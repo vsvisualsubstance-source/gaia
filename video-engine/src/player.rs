@@ -1,9 +1,10 @@
-//! Decodifica con GStreamer in una coda corta di frame NV12, in anticipo sull'orologio.
-//! Il render sceglie il frame giusto per l'istante dell'orologio: niente correzioni di velocita',
-//! seek solo quando l'orologio salta (seek o loop dello show).
+//! Decodifica con GStreamer in una coda corta di frame NV12, in anticipo sul tempo del canale.
+//! Il render sceglie il frame giusto per l'istante del canale: niente correzioni di velocita',
+//! seek solo quando il tempo salta (seek dello show, cue che riparte).
 //!
 //! Tempo "srotolato": un file di durata D in loop, al giro k, ha i frame a k*D + pts. Cosi' la coda
-//! resta ordinata anche a cavallo del loop e il render confronta direttamente con l'orologio.
+//! resta ordinata anche a cavallo del loop e il render confronta direttamente con il tempo del canale.
+//! Senza loop il file si ferma sull'ultimo frame (`ended`). Un'immagine e' un frame solo (`still`).
 
 use anyhow::{Context, anyhow};
 use gstreamer as gst;
@@ -29,6 +30,9 @@ pub struct Frame {
 struct Shared {
     queue: VecDeque<Frame>,
     seek_to: Option<f64>, // richiesta dal render: tempo srotolato
+    looping: bool,
+    ended: bool, // senza loop: fine del file raggiunta
+    stop: bool,  // il player e' stato chiuso: il thread esce
     decoded: u64,
     seeks: u64,
     eos_loops: u64,
@@ -36,37 +40,59 @@ struct Shared {
 
 pub struct Player {
     shared: Arc<(Mutex<Shared>, Condvar)>,
-    pub duration: f64,
+    pub duration: f64, // 0 per le immagini
     pub fps: f64,
     pub decoder: String,
+    pub width: u32,
+    pub height: u32,
+    still: Mutex<Option<Frame>>,
 }
 
 const QUEUE: usize = 6;
+const IMAGES: [&str; 7] = ["png", "jpg", "jpeg", "bmp", "gif", "webp", "tif"];
+
+pub fn is_image(path: &str) -> bool {
+    let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    IMAGES.contains(&ext.as_str())
+}
 
 impl Player {
-    pub fn open(path: &str) -> anyhow::Result<Self> {
+    /// Apre il file e prepara il primo frame (bloccante: va chiamata fuori dal thread di render).
+    /// `start`: tempo del canale da cui parte (secondi, oltre la durata = giri del loop).
+    pub fn open(path: &str, looping: bool, start: f64) -> anyhow::Result<Self> {
         gst::init()?;
-        let loc = path.replace('\\', "/");
+        if !std::path::Path::new(path).is_file() {
+            return Err(anyhow!("file non trovato"));
+        }
+        let loc = path.replace('\\', "/").replace('"', "\\\"");
+        let image = is_image(path);
         // d3d11download: dal decoder hardware (memoria D3D11) alla memoria normale; con un decoder
-        // software passa i buffer cosi' come sono
-        let desc = format!(
-            "filesrc location=\"{loc}\" ! decodebin3 name=dec ! d3d11download ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false"
-        );
+        // software (o un'immagine) passa i buffer cosi' come sono
+        let desc = if image {
+            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=1 drop=false")
+        } else {
+            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! d3d11download ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false")
+        };
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().map_err(|_| anyhow!("non e' una pipeline"))?;
         let sink = pipeline.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
 
         pipeline.set_state(gst::State::Paused)?;
         let bus = pipeline.bus().context("bus")?;
         // preroll: aspetta il primo frame per sapere durata e fps
-        loop {
-            let msg = bus.timed_pop(gst::ClockTime::from_seconds(10)).context("preroll: nessun messaggio in 10 s")?;
-            match msg.view() {
-                gst::MessageView::AsyncDone(_) => break,
-                gst::MessageView::Error(e) => return Err(anyhow!("GStreamer: {} ({:?})", e.error(), e.debug())),
-                _ => {}
+        let pre = (|| {
+            loop {
+                let msg = bus.timed_pop(gst::ClockTime::from_seconds(10)).context("il file non si apre in 10 s")?;
+                match msg.view() {
+                    gst::MessageView::AsyncDone(_) => return Ok(()),
+                    gst::MessageView::Error(e) => return Err(anyhow!("{}", e.error())),
+                    _ => {}
+                }
             }
+        })();
+        if let Err(e) = pre {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(e);
         }
-        let duration = pipeline.query_duration::<gst::ClockTime>().map(|d| d.seconds_f64()).context("durata del file")?;
         let caps = sink.static_pad("sink").and_then(|p| p.current_caps()).context("caps")?;
         let info = gst_video::VideoInfo::from_caps(&caps)?;
         let fps = if info.fps().denom() > 0 && info.fps().numer() > 0 { info.fps().numer() as f64 / info.fps().denom() as f64 } else { 30.0 };
@@ -81,29 +107,70 @@ impl Player {
                 }
             }
         }
+        let (width, height) = (info.width(), info.height());
 
-        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        if image {
+            // un frame solo: si prende e la pipeline si chiude
+            let sample = sink.pull_preroll().map_err(|_| anyhow!("immagine vuota"))?;
+            let f = sample.buffer_owned().and_then(|b| to_frame(b, &info, 0.0)).context("immagine non leggibile")?;
+            let _ = pipeline.set_state(gst::State::Null);
+            let shared = Arc::new((Mutex::new(Shared { ended: true, ..Default::default() }), Condvar::new()));
+            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)) });
+        }
+
+        let duration = pipeline.query_duration::<gst::ClockTime>().map(|d| d.seconds_f64()).filter(|d| *d > 0.0).context("durata del file")?;
+        let mut lap = 0.0;
+        if start > 0.0 {
+            lap = if looping { (start / duration).floor() } else { 0.0 };
+            let inner = (start - lap * duration).clamp(0.0, duration);
+            let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_seconds_f64(inner));
+        }
+        let shared = Arc::new((Mutex::new(Shared { looping, ..Default::default() }), Condvar::new()));
         pipeline.set_state(gst::State::Playing)?;
         let sh = shared.clone();
-        std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, sh))?;
-        Ok(Self { shared, duration, fps, decoder })
+        std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, lap, sh))?;
+        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None) })
+    }
+
+    pub fn set_looping(&self, on: bool) {
+        let (lock, cv) = &*self.shared;
+        let mut s = lock.lock().unwrap();
+        if s.looping != on {
+            s.looping = on;
+            cv.notify_all();
+        }
+    }
+
+    pub fn ended(&self) -> bool {
+        self.shared.0.lock().unwrap().ended
+    }
+
+    pub fn is_still(&self) -> bool {
+        self.duration == 0.0
     }
 
     /// Frame da mostrare all'istante `t` (srotolato). Toglie dalla coda quelli superati.
-    /// Torna (frame, frame saltati) oppure None se la coda non copre `t` (chiede un seek).
+    /// Torna (frame, frame saltati) oppure None se non c'e' niente di nuovo (o se ha chiesto un seek).
     pub fn frame_for(&self, t: f64, current: Option<f64>) -> (Option<Frame>, u64) {
+        if self.is_still() {
+            return (if current.is_none() { self.still.lock().unwrap().take() } else { None }, 0);
+        }
         let half = 0.5 / self.fps;
         let (lock, cv) = &*self.shared;
         let mut s = lock.lock().unwrap();
         let mut skipped = 0;
-        // orologio indietro rispetto a quello che c'e' (seek all'indietro): ricomincia da t
+        // senza loop il tempo oltre la fine resta sull'ultimo frame
+        let t = if s.looping { t } else { t.min(self.duration) };
+        // tempo indietro rispetto a quello che c'e' (seek all'indietro): ricomincia da t
         let behind = s.queue.front().map(|f| f.t > t + 2.0 / self.fps).unwrap_or(false)
             || current.map(|c| c > t + 2.0 / self.fps).unwrap_or(false);
-        // orologio molto avanti (seek in avanti, ritorno dopo una pausa lunga)
-        let ahead = s.queue.back().map(|f| t > f.t + 0.5).unwrap_or(false)
-            || (s.queue.is_empty() && current.map(|c| t > c + 0.5).unwrap_or(false));
+        // tempo molto avanti (seek in avanti, ritorno dopo una pausa lunga); non oltre la fine senza loop
+        let ahead = !s.ended
+            && (s.queue.back().map(|f| t > f.t + 0.5).unwrap_or(false)
+                || (s.queue.is_empty() && current.map(|c| t > c + 0.5).unwrap_or(false)));
         if (behind || ahead) && s.seek_to.is_none() {
             s.seek_to = Some(t.max(0.0));
+            s.ended = false;
             s.queue.clear();
             cv.notify_all();
             return (None, 0);
@@ -131,27 +198,51 @@ impl Player {
         (pick, skipped)
     }
 
+    /// (decodificati, seek, loop, frame in coda)
     pub fn stats(&self) -> (u64, u64, u64, usize) {
         let s = self.shared.0.lock().unwrap();
         (s.decoded, s.seeks, s.eos_loops, s.queue.len())
     }
 }
 
-fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video::VideoInfo, duration: f64, shared: Arc<(Mutex<Shared>, Condvar)>) {
+impl Drop for Player {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap().stop = true;
+        cv.notify_all();
+    }
+}
+
+fn to_frame(buffer: gst::Buffer, info: &gst_video::VideoInfo, t: f64) -> Option<Frame> {
+    let frame = gst_video::VideoFrame::from_buffer_readable(buffer, info).ok()?;
+    let (w, h) = (info.width(), info.height());
+    let ys = frame.plane_stride()[0] as u32;
+    let uvs = frame.plane_stride()[1] as u32;
+    let y = frame.plane_data(0).ok()?[..(ys * h) as usize].to_vec();
+    let uv = frame.plane_data(1).ok()?[..(uvs * h.div_ceil(2)) as usize].to_vec();
+    Some(Frame { t, width: w, height: h, y, y_stride: ys, uv, uv_stride: uvs })
+}
+
+fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video::VideoInfo, duration: f64, mut lap: f64, shared: Arc<(Mutex<Shared>, Condvar)>) {
     let (lock, cv) = &*shared;
-    let mut lap: f64 = 0.0; // giri del loop, per il tempo srotolato
     loop {
         // seek richiesto dal render
-        let want = {
+        let (want, looping) = {
             let mut s = lock.lock().unwrap();
-            // coda piena: aspetta che il render consumi (o che chieda un seek)
-            while s.queue.len() >= QUEUE && s.seek_to.is_none() {
+            // coda piena o file finito: aspetta che il render consumi (o chieda un seek)
+            while (s.queue.len() >= QUEUE || (s.ended && !s.looping)) && s.seek_to.is_none() && !s.stop {
                 s = cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
             }
-            s.seek_to.take()
+            if s.stop { break; }
+            if s.ended && s.looping && s.seek_to.is_none() {
+                // il loop e' stato riacceso a file finito: si riparte dal giro dopo
+                s.ended = false;
+                s.seek_to = Some((lap + 1.0) * duration);
+            }
+            (s.seek_to.take(), s.looping)
         };
         if let Some(t) = want {
-            lap = (t / duration).floor();
+            lap = if looping { (t / duration).floor() } else { 0.0 };
             let inner = (t - lap * duration).clamp(0.0, duration);
             let ok = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_seconds_f64(inner)).is_ok();
             let mut s = lock.lock().unwrap();
@@ -163,26 +254,27 @@ fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video:
             Some(s) => s,
             None => {
                 if sink.is_eos() {
-                    // fine del file: il giro dopo riparte da 0, tempo srotolato avanti di una durata
-                    lap += 1.0;
-                    let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::ZERO);
-                    lock.lock().unwrap().eos_loops += 1;
+                    let mut s = lock.lock().unwrap();
+                    if s.looping {
+                        // fine del file: il giro dopo riparte da 0, tempo srotolato avanti di una durata
+                        drop(s);
+                        lap += 1.0;
+                        let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::ZERO);
+                        lock.lock().unwrap().eos_loops += 1;
+                    } else {
+                        s.ended = true;
+                    }
                 }
                 continue;
             }
         };
         let Some(buffer) = sample.buffer_owned() else { continue };
         let pts = buffer.pts().map(|p| p.seconds_f64()).unwrap_or(0.0);
-        let Ok(frame) = gst_video::VideoFrame::from_buffer_readable(buffer, &info) else { continue };
-        let (w, h) = (info.width(), info.height());
-        let ys = frame.plane_stride()[0] as u32;
-        let uvs = frame.plane_stride()[1] as u32;
-        let y = frame.plane_data(0).map(|d| d[..(ys * h) as usize].to_vec()).unwrap_or_default();
-        let uv = frame.plane_data(1).map(|d| d[..(uvs * h.div_ceil(2)) as usize].to_vec()).unwrap_or_default();
-        let f = Frame { t: lap * duration + pts, width: w, height: h, y, y_stride: ys, uv, uv_stride: uvs };
+        let Some(f) = to_frame(buffer, &info, lap * duration + pts) else { continue };
         let mut s = lock.lock().unwrap();
         if s.seek_to.is_some() { continue; } // frame vecchio: e' arrivato un seek nel frattempo
         s.queue.push_back(f);
         s.decoded += 1;
     }
+    let _ = pipeline.set_state(gst::State::Null);
 }

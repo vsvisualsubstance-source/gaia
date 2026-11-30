@@ -381,6 +381,10 @@ const server = http.createServer((req, res) => {
     if (req.url.split('?')[0] === '/regia') { res.writeHead(301, { location: '/regia/' + (req.url.split('?')[1] ? '?' + req.url.split('?')[1] : '') }); res.end(); return; }
     fs.promises.readFile(path.join(REGIA_DIR, 'index.html')).then(buf => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(buf); },
       () => { res.writeHead(404); res.end(); });
+  } else if (/^\/regia\/motore\/?$/.test(req.url.split('?')[0])) {
+    // comandi del motore video nativo (video-engine/, docs/motore-video.md): non decodifica video
+    fs.promises.readFile(path.join(REGIA_DIR, 'motore.html')).then(buf => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(buf); },
+      () => { res.writeHead(404); res.end(); });
   } else if (/^\/regia\/fonts\/[\w.-]+\.(woff2|css)$/.test(req.url.split('?')[0])) {
     const name = req.url.split('?')[0].slice('/regia/fonts/'.length);
     fs.promises.readFile(path.join(REGIA_DIR, 'fonts', name)).then(buf => {
@@ -496,8 +500,11 @@ dmxMaster.onChange(() => { for (const c of wss.clients) if (c.readyState === 1) 
 // com'e' e poi i byte nei due sensi.
 const MQTT_WS = { host: process.env.MQTT_WS_HOST || '127.0.0.1', port: +process.env.MQTT_WS_PORT || 19001 };
 const CRLF = '\r\n';
-function proxyMqtt(req, sock, head) {
-  const up = net.connect(MQTT_WS.port, MQTT_WS.host);
+// motore video nativo (video-engine/, docs/motore-video.md): ascolta solo su 127.0.0.1, i tablet
+// passano da qui (ws://<plancia>:8080/video-engine)
+const VIDEO_ENGINE = { host: '127.0.0.1', port: +process.env.VIDEO_ENGINE_PORT || 8791 };
+function proxyMqtt(req, sock, head, to = MQTT_WS) {
+  const up = net.connect(to.port, to.host);
   const end = () => { sock.destroy(); up.destroy(); };
   up.on('error', end); sock.on('error', end); up.on('close', end); sock.on('close', end);
   up.on('connect', () => {
@@ -510,6 +517,7 @@ function proxyMqtt(req, sock, head) {
 }
 server.on('upgrade', (req, sock, head) => {
   if (req.url === '/mqtt' || req.url.startsWith('/mqtt?')) return proxyMqtt(req, sock, head);
+  if (req.url === '/video-engine' || req.url.startsWith('/video-engine?')) return proxyMqtt(req, sock, head, VIDEO_ENGINE);
   wss.handleUpgrade(req, sock, head, ws => wss.emit('connection', ws, req));
 });
 const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });

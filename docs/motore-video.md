@@ -1,6 +1,6 @@
 # Motore video nativo (`gaia-video`)
 
-> 30/11/2026, bozza del contratto. Il video dello show esce da un processo nativo, non dal
+> 30/11/2026, contratto; fase 0 provata, fase 1 fatta (vedi sotto). Il video dello show esce da un processo nativo, non dal
 > browser. Le interfacce (oggi Regia web, poi un'interfaccia nativa) lo comandano e basta.
 > Stesso schema del motore audio (`audio-engine/`, Rust).
 
@@ -81,6 +81,30 @@ acceso sulla stessa GPU. Log completo in `video-engine/prova-30min.log` (non nel
   (oggi c'è `d3d11download`);
 - in esercizio, TD sulla touring in Perform mode.
 
+## Fase 1 (30/11/2026)
+
+**Fatto:**
+- `video-engine/`: canali (fino a 16), scaletta con GO, comandi WebSocket, stato su WebSocket e
+  MQTT, modello salvato su disco. Prova della fase 0 sempre possibile con `--file`.
+- Priorità alta per il processo e per la GPU (`SetPriorityClass`,
+  `D3DKMTSetProcessSchedulingPriorityClass`): sulla touring Windows le concede tutte e due.
+- Superficie non sRGB: prima i colori del video venivano codificati due volte (immagine slavata).
+- Bridge: proxy `/video-engine` e pagina `/regia/motore` (`plancia/regia/motore.html`, link
+  "Motore →" dalla Regia). La pagina comanda il motore, mostra il suo stato e non decodifica video;
+  "Prendi la scaletta della Regia" copia scaletta e numero di canali della Regia web aperta nello
+  stesso browser.
+- Servizio `video` dell'agente sulla touring (`ops/agent/services.local.json`, spento): schermo
+  intero su `DISPLAY2`. Se cade l'agente lo riavvia e il motore riprende dal modello salvato.
+
+**Provato sulla touring** (finestra 1280×720, file 1080p60 H.264, `d3d12h264dec`): scaletta di
+5 cue con GO, `next`, `out`, file mancante (canale in errore, il motore va avanti), blackout,
+master con dissolvenza, pausa, panic; un file si apre in circa 0,6 s. Motore chiuso a forza con un
+cue in onda e riavviato: in 3 s di nuovo in onda, con il video alla posizione giusta. 0 refresh in
+ritardo durante le prove. Test della logica: `cargo test` (4 test in `engine.rs`).
+
+**Da fare per chiudere la fase 1:** prova lunga a schermo intero sul monitor HDMI comandata dalla
+pagina; frame dal decoder D3D12 direttamente in texture (oggi `d3d11download` e copia in memoria).
+
 ## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):
@@ -98,37 +122,63 @@ acceso sulla stessa GPU. Log completo in `video-engine/prova-30min.log` (non nel
 - **Uscita:** `{id, name, monitor, res, src: pgm|A|B|ch:N, map: {corners[4], n, off[n*n]}}`, cioè un
   quad con quattro angoli più una griglia di deformazione n×n, la stessa di `plancia/mapping/mapping-core.js`.
 
-Lo stato si salva nel progetto della Plancia (`layout.video`). Il motore riceve tutto il modello
-all'avvio e poi le modifiche, come oggi le timeline video e laser.
+Il motore salva il suo modello in `video-engine/cache/model.json` (a ogni cambio, e ogni 5 s con un
+cue in onda) e dopo un riavvio riparte da lì: canali alla loro posizione e cue in onda senza rifare
+il GO. Da fare: salvarlo anche nel progetto della Plancia (`layout.video`), che lo manda al motore
+quando si apre un progetto.
 
 ## Protocollo
 
-**Comandi:** WebSocket JSON su `127.0.0.1:8791`. Il bridge e le interfacce native si collegano qui,
-e il bridge li inoltra ai tablet. Gli stessi comandi arrivano anche via OSC, per MIDI e APC40.
+**Comandi:** WebSocket JSON su `127.0.0.1:8791`. I tablet e le pagine passano dal bridge della
+Plancia: `ws://<plancia>:8080/video-engine` (proxy verso il motore). Più avanti gli stessi comandi
+via OSC, per MIDI e APC40.
+
+Fatti nella fase 1 (`video-engine/src/engine.rs`):
 
 | Comando | Effetto |
 |---|---|
-| `{cmd:"model.set", model}` | tutto il modello (progetto aperto) |
-| `{cmd:"ch.set", ch, ...campi}` | parametri di un canale |
-| `{cmd:"ch.load", ch, src}` | carica una sorgente (prepara la pipeline, pronta senza scatti) |
-| `{cmd:"xf", v}`, `{cmd:"master", v}` | crossfader, master |
-| `{cmd:"take"}` / `{cmd:"cut"}` | transizione A↔B |
-| `{cmd:"scene.recall", i}` / `{cmd:"scene.store", i}` | scene |
-| `{cmd:"cue.go"}` / `{cmd:"cue.back"}` / `{cmd:"cue.goto", id}` | scaletta |
-| `{cmd:"out.set", id, ...}` / `{cmd:"out.map", id, map}` | uscite e mapping |
-| `{cmd:"blackout", on}` | nero su tutte le uscite, subito |
+| `{cmd:"model.set", model:{channels, cues, sb, master}}` | modello; ogni parte è facoltativa. `channels` è un array di canali (1-16) con i campi di `ch.set`: un campo che manca non cambia |
+| `{cmd:"model.get"}` | risponde `{type:"model", model}` |
+| `{cmd:"ch.set", ch, src?, fader?, fade?, bus?, fit?, loop?, speed?, color?, sync?, t?, in?}` | parametri di un canale; `fade` = secondi della dissolvenza del fader; `sync:"clock"` aggancia il canale all'orologio dello show (`pos = clock - t + in`) |
+| `{cmd:"ch.load", ch, src, start?, loop?, ...}` | carica una sorgente da capo (o da `start`); il file si apre in un thread, la dissolvenza parte quando è pronto |
+| `{cmd:"master", v, fade?}` / `{cmd:"blackout", on?}` | master con dissolvenza; nero subito (senza `on` inverte) |
+| `{cmd:"cue.go", i?}` | lancia il cue in standby, o il cue `i` |
+| `{cmd:"cue.back"}` | rilancia il cue prima di quello in onda |
+| `{cmd:"cue.goto", i}` | sposta lo standby senza lanciare |
+| `{cmd:"cue.pause", on?}` | pausa del cue in onda (tempo del canale e del cue) |
+| `{cmd:"panic", t?}` | tutti i canali a zero in `t` secondi (2 di default), nessun cue in onda |
+| `{cmd:"state"}` | risponde subito con lo stato |
+
+Ogni comando risponde `{type:"ok", cmd, id}` o `{type:"error", cmd, id, error}` (`id` è quello del comando, se c'è).
+
+**Sorgenti:** `m:<percorso>` nella cartella video della Plancia (`VIDEO_DIR`, `media/video`; niente
+`..`), un percorso assoluto, `black`, `solid` (colore `color` `#rrggbb`), `testcard`. Video
+H.264/HEVC e immagini (png, jpg, bmp, gif, webp, tif). Gli altri generatori della Regia web
+(plasma, tunnel, testo…), webcam e NDI: il canale resta nero e lo stato dice "non supportato dal motore".
+
+**Scaletta:** stessi cue della Regia web (`{name, src, ch, bus, fi, xo, op, end, fo, dur}`) e stessa
+logica di `showGo`/`showTick`: il cue va sul suo canale o sul primo libero, il fader va a `op` in
+`fi` secondi, gli altri canali si spengono in `xo` (`-1` = restano). Fine: `hold` resta (con `dur`
+si ferma sul frame), `loop`, `next` lancia il cue dopo in anticipo del suo `fi`, `out` sfuma a nero
+in `fo`. `dur` 0 = tutto il file.
+
+**Livelli:** bus A e B per indice di canale, poi T sopra; opacità = fader × master. Il crossfader
+A/B è della fase 2. Adattamento `cover` (Riempi), `contain` (Intero), `stretch`.
 
 **Stato:**
 
-- `{type:"state"}` sul WebSocket a ogni cambio e almeno 1 volta al secondo;
-- retained su MQTT `gaia/devices/<id>/video_state`;
-- contenuto:
-  - canali con sorgente, posizione, durata, fps veri e frame persi;
-  - bus e cue corrente;
-  - uscite: monitor, risoluzione, fps e frame persi;
-  - orologio: scarto in ms.
+- `{type:"state"}` sul WebSocket 4 volte al secondo (e subito dopo ogni comando);
+- retained su MQTT `gaia/devices/<id>/video_state` ogni secondo;
+- salute dell'orologio su `gaia/show/clock/report/<id>-video` ogni 2 s (pannello ⏱ della Plancia);
+- contenuto: canali (`src, status, fader, bus, fit, loop, pos, dur, fps, size, decoder, skipped`),
+  `live` (cue in onda: `i, ch, name, el, dur, paused, held`), `sb`, `master`, `blackout`, `out`
+  (`monitor, res, refresh, fps, late` nell'ultimo secondo, totali, GPU), `clock` (`master, via,
+  pos, playing, err_ms`).
 
-**Anteprime:**
+**Da fare:** `xf`, `take`/`cut` (fase 2), scene (`scene.recall`/`scene.store`), `out.set`/`out.map`
+(fase 3), anteprime.
+
+**Anteprime (da fare):**
 
 - JPEG piccoli (320 px) a richiesta, al massimo 5 al secondo per canale e per PGM;
 - oppure un'uscita NDI di anteprima a bassa risoluzione.
@@ -180,4 +230,3 @@ riserva.
 - Interfaccia nativa: Qt/QML o Slint. Si decide con la Console Audio, il primo pilota.
 - Audio dei video: per ora niente; se servirà, passerà dal motore audio (canale o VBAN), non dal
   motore video.
-- Dove compilare: la touring non ha Rust né MSVC.

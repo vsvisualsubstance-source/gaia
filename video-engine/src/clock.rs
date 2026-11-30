@@ -110,6 +110,15 @@ impl ShowClock {
         (self.started.elapsed().as_secs_f64(), true, "locale")
     }
 
+    /// per lo stato e il rapporto di salute: (master, via, eta' dell'ultimo stato in ms, pacchetti ricevuti)
+    pub fn info(&self) -> (Option<String>, &'static str, Option<f64>, u64) {
+        if self.free { return (None, "locale", None, 0); }
+        match self.snap.lock().unwrap().as_ref() {
+            Some(s) => (Some(s.master.clone()), s.via, Some(s.at.elapsed().as_secs_f64() * 1000.0), s.packets),
+            None => (None, "locale", None, 0),
+        }
+    }
+
     pub fn master(&self) -> String {
         self.snap.lock().unwrap().as_ref().map(|s| format!("{} via {} ({} pacchetti)", s.master, s.via, s.packets)).unwrap_or_else(|| "nessuno".into())
     }
