@@ -52,6 +52,35 @@ le uscite.
 Due uscite con due video in mix ciascuna (4 flussi a 60 fps) stanno dentro con margine. Da rifare con
 l'upload in texture e le uscite vere.
 
+## Fase 0: prova di 30 minuti (30/11/2026)
+
+**Condizioni:** touring, Radeon 780M, backend DX12, decoder `d3d12h264dec`. File 1080p60 H.264 di
+circa 32 Mbit/s in loop (15 s). Uscita a schermo intero sul monitor HDMI (`--monitor DISPLAY2`,
+3840×2160 a 59 Hz). Orologio vero dello show via UDP, con lo show in play. TouchDesigner (DMX Master)
+acceso sulla stessa GPU. Log completo in `video-engine/prova-30min.log` (non nel repo).
+
+| | 31 min |
+|---|---|
+| Crash, seek, blocchi | nessuno; 124 loop del file |
+| Scarto dall'orologio | medio **4,63 ms**, massimo **12,50 ms**: sempre sotto un frame (16,9 ms a 59 Hz) |
+| Frame saltati di base | circa 10-12 al minuto: un video a 60 fps su un monitor a 59 Hz deve perderne circa 1 ogni 60 refresh per restare a tempo |
+| Refresh in ritardo, TD in modalità editor | 6-9 al minuto (0,2%), un vsync (circa 35 ms) |
+| Refresh in ritardo, TD bloccato o in cambio di modalità | fino a 314 al minuto (minuti 7-9 e 20-25), massimo 55 ms |
+| Refresh in ritardo, TD in **Perform mode** | **0** al minuto (dal minuto 26 alla fine) |
+
+**Esito.**
+- **Sincronia:** il criterio "scarto sotto 1 frame" è rispettato per tutta la prova. Anche nei
+  minuti peggiori il motore perde frame ma non va mai fuori tempo.
+- **Frame persi:** "nessun frame perso" vale solo con TD in Perform mode. Sulla touring la GPU
+  integrata è condivisa: TouchDesigner in modalità editor, o quando si blocca, ruba refresh al
+  motore video.
+
+**Da fare in fase 1:**
+- coda della GPU ad alta priorità e processo a priorità alta;
+- frame dal decoder D3D12 direttamente in texture wgpu, senza passare dalla memoria di sistema
+  (oggi c'è `d3d11download`);
+- in esercizio, TD sulla touring in Perform mode.
+
 ## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):

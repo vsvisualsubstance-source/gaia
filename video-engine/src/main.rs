@@ -4,7 +4,7 @@
 //!   gaia-video --file C:\video\x.mp4 [--monitor 1] [--windowed] [--free] [--offset 0]
 //!              [--test 1800] [--report 10] [--log video-engine.log]
 //!
-//!   --monitor N   monitor (0 = il primo); --windowed: finestra 1280x720 invece dello schermo intero
+//!   --monitor N   monitor (0 = il primo) o parte del nome (DISPLAY2); --windowed: finestra 1280x720 invece dello schermo intero
 //!   --free        orologio locale invece di quello dello show
 //!   --offset S    il video parte quando l'orologio vale S secondi
 //!   --test S      esce dopo S secondi con il riepilogo
@@ -25,7 +25,7 @@ use winit::window::{Fullscreen, WindowId};
 
 struct Opts {
     file: String,
-    monitor: usize,
+    monitor: String,
     windowed: bool,
     free: bool,
     offset: f64,
@@ -39,7 +39,7 @@ fn opts() -> anyhow::Result<Opts> {
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
     Ok(Opts {
         file: get("--file").ok_or_else(|| anyhow::anyhow!("manca --file <video>"))?,
-        monitor: get("--monitor").and_then(|v| v.parse().ok()).unwrap_or(0),
+        monitor: get("--monitor").unwrap_or_else(|| "0".into()),
         windowed: a.iter().any(|x| x == "--windowed"),
         free: a.iter().any(|x| x == "--free"),
         offset: get("--offset").and_then(|v| v.parse().ok()).unwrap_or(0.0),
@@ -153,7 +153,17 @@ impl ApplicationHandler for App {
         if self.o.windowed {
             attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
         } else {
-            let m = el.available_monitors().nth(self.o.monitor).or_else(|| el.primary_monitor());
+            // --monitor N (ordine di winit) oppure parte del nome (DISPLAY2): l'ordine puo' non essere quello di Windows
+            let all: Vec<_> = el.available_monitors().collect();
+            for (i, m) in all.iter().enumerate() {
+                let s = m.size();
+                self.line(&format!("monitor {i}: {} {}x{} @ {:?}", m.name().unwrap_or_default(), s.width, s.height, m.position()));
+            }
+            let m = match self.o.monitor.parse::<usize>() {
+                Ok(i) => all.get(i).cloned(),
+                Err(_) => all.iter().find(|m| m.name().unwrap_or_default().to_lowercase().contains(&self.o.monitor.to_lowercase())).cloned(),
+            }.or_else(|| el.primary_monitor());
+            if let Some(m) = &m { self.line(&format!("uscita su {}", m.name().unwrap_or_default())); }
             if let Some(m) = &m {
                 self.refresh = m.refresh_rate_millihertz().map(|r| r as f64 / 1000.0).unwrap_or(60.0);
             }
