@@ -105,6 +105,38 @@ ritardo durante le prove. Test della logica: `cargo test` (4 test in `engine.rs`
 **Da fare per chiudere la fase 1:** prova lunga a schermo intero sul monitor HDMI comandata dalla
 pagina; frame dal decoder D3D12 direttamente in texture (oggi `d3d11download` e copia in memoria).
 
+## La Regia web comanda il motore (30/11/2026)
+
+La Regia web (`/regia/`) resta l'interfaccia e il cervello: dissolvenze, scaletta, timeline, scene,
+audio. Con **Uscite dal motore** (pannello Uscite e mapping) l'immagine la fa il motore sulla GPU e
+il browser non apre finestre di uscita. Ogni uscita ha il suo **Monitor motore** ("predefinito" =
+quello di `--monitor`, cioè DISPLAY2 sulla touring).
+
+| Messaggio (Regia -> motore) | Quando | Contenuto |
+|---|---|---|
+| `regia.model` | quando cambia | risoluzione, transizione e blend della transizione, uscite (sorgente, ritaglio, bordi sfumati, specchio, luminosità, monitor, mapping), canali (sorgente, bus, blend, adattamento, loop) |
+| `regia.frame` | a ogni frame | crossfader, master, e per canale `[fader×timeline, zoom, rotazione, hue, invert, blur, brightness, contrast, saturate, rumore, deformazione, frequenza, tempo, posizione del video, pausa, tinta, velocità]`: gli effetti arrivano già calcolati, audio compreso |
+
+Il motore rifà la catena della Regia (`video-engine/src/comp.rs`): canale (sorgente, zoom,
+rotazione, deformazione, rumore, filtri colore) -> bus A e B con i 17 blend mode -> le 7 transizioni
+col crossfader -> canali T sopra -> master -> uscite con ritaglio, bordi, specchio, luminosità e
+maglia del mapping (omografia + griglia Catmull-Rom, `mapping.rs`). Una finestra per uscita.
+
+- **Video:** solo i file della cartella video (`m:<percorso>`). Il motore segue la posizione del
+  video nella Regia e si riallinea oltre 0,4 s.
+- **Generatori sulla GPU:** black, solid, testcard (senza la scritta), bars, gradient, plasma,
+  tunnel, grid, noise, strobe.
+- **Non ancora nel motore** (sull'uscita restano neri, la Regia lo dice): particelle, testo, webcam,
+  NDI, file importati da fuori dalla cartella video.
+- Se la Regia si chiude il motore tiene l'ultimo stato; lo salva su disco e lo riprende dopo un riavvio.
+- Monitor che manca: finestra normale (mai a schermo intero sul monitor della regia) e nuovo tentativo
+  ogni 5 s; quando torna, schermo intero.
+- Finestra della Regia nascosta: il ciclo continua con un timer (il launcher della Regia toglie il
+  rallentamento dei timer di Chrome).
+
+**Da fare:** anteprime dal motore (oggi la Regia decodifica ancora i video per le sue anteprime),
+particelle e testo, webcam e NDI, griglia del mapping sull'uscita (tasto G), registrazione.
+
 ## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):

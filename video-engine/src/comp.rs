@@ -1,0 +1,746 @@
+//! Compositore GPU (wgpu): la stessa catena della Regia web (plancia/regia/index.html), sulla GPU.
+//!
+//!   canale  : sorgente (video NV12 o generatore) -> zoom/rotazione/deformazione/rumore -> filtri
+//!             colore (hue-rotate, invert, blur, brightness, contrast, saturate)   [renderSource, buildFx, fxStr]
+//!   bus A/B : i canali del bus uno sopra l'altro con fader e blend mode          [composeBus]
+//!   PGM     : transizione A->B col crossfader, poi i canali T sopra, poi master  [transition]
+//!   uscite  : una finestra per monitor; ritaglio, bordi sfumati, specchio, luminosita' e maglia del
+//!             mapping (omografia + griglia)                                    [renderWarp, mapping.rs]
+//!
+//! Tutte le texture intermedie sono RGBA8 "in gamma" come i canvas del browser, cosi' blend e
+//! dissolvenze vengono uguali alla Regia. Le superfici delle finestre sono non sRGB per lo stesso motivo.
+
+use crate::engine::{OutCfg, Scene};
+use crate::mapping::{self, Map};
+use crate::player::Frame;
+use std::collections::HashMap;
+use std::sync::Arc;
+use winit::window::Window;
+
+const COMMON: &str = r#"
+const TAU: f32 = 6.2831853;
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+@group(0) @binding(0) var t0: texture_2d<f32>;
+@group(0) @binding(1) var t1: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
+@vertex fn vs_full(@builtin(vertex_index) i: u32) -> VOut {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: VOut;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+fn hsl(h: f32, s: f32, l: f32) -> vec3<f32> {
+    let hh = fract(h / 360.0);
+    let k = (vec3<f32>(0.0, 8.0, 4.0) + hh * 12.0) % vec3<f32>(12.0);
+    let a = s * min(l, 1.0 - l);
+    return l - a * clamp(min(k - 3.0, 9.0 - k), vec3<f32>(-1.0), vec3<f32>(1.0));
+}
+fn hash(p: vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453); }
+fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.3, 0.59, 0.11)); }
+fn clipc(c: vec3<f32>) -> vec3<f32> {
+    let l = lum(c);
+    let n = min(c.r, min(c.g, c.b));
+    let x = max(c.r, max(c.g, c.b));
+    var o = c;
+    if (n < 0.0) { o = l + (o - l) * l / max(l - n, 1e-5); }
+    if (x > 1.0) { o = l + (o - l) * (1.0 - l) / max(x - l, 1e-5); }
+    return o;
+}
+fn setlum(c: vec3<f32>, l: f32) -> vec3<f32> { return clipc(c + (l - lum(c))); }
+fn satf(c: vec3<f32>) -> f32 { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+fn setsat(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let mx = max(c.r, max(c.g, c.b));
+    let mn = min(c.r, min(c.g, c.b));
+    if (mx > mn) { return (c - mn) * s / (mx - mn); }
+    return vec3<f32>(0.0);
+}
+// blend mode del canvas (W3C compositing): b = sotto, s = sopra
+fn blendf(m: i32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
+    var r = s;
+    let one = vec3<f32>(1.0);
+    let half = vec3<f32>(0.5);
+    switch m {
+        case 1: { r = min(b + s, one); }
+        case 2: { r = b + s - b * s; }
+        case 3: { r = b * s; }
+        case 4: { r = select(one - 2.0 * (one - b) * (one - s), 2.0 * b * s, b <= half); }
+        case 5: { r = abs(b - s); }
+        case 6: { r = b + s - 2.0 * b * s; }
+        case 7: { r = max(b, s); }
+        case 8: { r = min(b, s); }
+        case 9: { r = select(select(min(one, b / max(one - s, vec3<f32>(1e-5))), one, s >= one), vec3<f32>(0.0), b <= vec3<f32>(0.0)); }
+        case 10: { r = select(select(one - min(one, (one - b) / max(s, vec3<f32>(1e-5))), vec3<f32>(0.0), s <= vec3<f32>(0.0)), one, b >= one); }
+        case 11: { let s2 = 2.0 * s - one; r = select(b + s2 - b * s2, b * 2.0 * s, s <= half); }
+        case 12: {
+            let d = select(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, b <= vec3<f32>(0.25));
+            r = select(b + (2.0 * s - one) * (d - b), b - (one - 2.0 * s) * b * (one - b), s <= half);
+        }
+        case 13: { r = setlum(setsat(s, satf(b)), lum(b)); }
+        case 14: { r = setlum(setsat(b, satf(s)), lum(b)); }
+        case 15: { r = setlum(s, lum(b)); }
+        case 16: { r = setlum(b, lum(s)); }
+        default: { r = s; }
+    }
+    return clamp(r, vec3<f32>(0.0), one);
+}
+"#;
+
+const SH_CH: &str = r#"
+// a: gen, t, hue, aspect | b: scala video xy, zoom, rotazione (rad) | c: deform, dfreq, noise, seme
+// d: hue-rotate (gradi), invert, brightness %, contrast % | e: saturate %, blur px, altezza px, - | f: colore
+struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>, f: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+
+fn video(q: vec2<f32>) -> vec3<f32> {
+    let v = (q - vec2<f32>(0.5)) * u.b.xy + vec2<f32>(0.5);
+    let y = (textureSampleLevel(t0, smp, v, 0.0).r - 16.0 / 255.0) * (255.0 / 219.0);
+    let c = (textureSampleLevel(t1, smp, v, 0.0).rg - vec2<f32>(128.0 / 255.0)) * (255.0 / 224.0);
+    let rgb = clamp(vec3<f32>(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), vec3<f32>(0.0), vec3<f32>(1.0));
+    let inside = all(v >= vec2<f32>(0.0)) && all(v <= vec2<f32>(1.0));
+    return select(vec3<f32>(0.0), rgb, inside); // fitDraw: fondo nero
+}
+fn g_plasma(q: vec2<f32>, t: f32, hue: f32) -> vec3<f32> {
+    let x = q.x * 128.0;
+    let y = q.y * 72.0;
+    let cx = 64.0 + 30.0 * sin(t * 0.37);
+    let cy = 36.0 + 20.0 * cos(t * 0.29);
+    let v = sin(x * 0.09 + t) + sin(y * 0.11 - t * 1.3) + sin((x + y) * 0.06 + t * 0.7) + sin(length(vec2<f32>(x - cx, y - cy)) * 0.15 - t * 1.1);
+    let a = v * 1.2 + hue * 0.017453293;
+    return (128.0 + 127.0 * sin(vec3<f32>(a, a + 2.094, a + 4.189))) / 255.0;
+}
+fn g_tunnel(p: vec2<f32>, W: f32, H: f32, t: f32, hue: f32) -> vec3<f32> {
+    let c = vec2<f32>(W * 0.5 + sin(t * 0.5) * W * 0.06, H * 0.5 + cos(t * 0.4) * H * 0.06);
+    let R = length(vec2<f32>(W, H)) * 0.6;
+    let sp = 70.0;
+    let ph = sp * fract(t * 90.0 / sp);
+    let d = distance(p, c);
+    let k = floor((d - ph) / sp);
+    var col = vec3<f32>(0.0);
+    for (var j = 0; j < 2; j++) {
+        let r = ph + (k + f32(j)) * sp;
+        if (r >= ph - 0.01 && r < R) {
+            let q = r / R;
+            let lw = max(1.0, 2.0 + q * 22.0);
+            col = mix(col, hsl(hue + q * 120.0, 0.9, 0.35 + 0.4 * q), clamp(lw * 0.5 - abs(d - r) + 0.5, 0.0, 1.0));
+        }
+    }
+    return col;
+}
+fn g_bars(p: vec2<f32>, W: f32, t: f32, hue: f32) -> vec3<f32> {
+    let bw = W / 12.0;
+    let ph = 2.0 * fract(t * 0.3);
+    let i = floor(p.x / bw - ph);
+    if (i - 2.0 * floor(i * 0.5) > 0.5) { return vec3<f32>(6.0 / 255.0); }
+    return hsl(hue, 0.85, 0.55);
+}
+fn g_gradient(p: vec2<f32>, W: f32, H: f32, t: f32, hue: f32) -> vec3<f32> {
+    let a = t * 0.25;
+    let r = vec2<f32>(cos(a) * W * 0.6, sin(a) * H * 0.6);
+    let p0 = vec2<f32>(W, H) * 0.5 - r;
+    let d = 2.0 * r;
+    let s = clamp(dot(p - p0, d) / max(dot(d, d), 1e-5), 0.0, 1.0);
+    let c0 = hsl(hue + sin(t * 0.3) * 30.0, 0.85, 0.5);
+    let c1 = hsl(hue + 120.0, 0.8, 0.4);
+    let c2 = hsl(hue + 240.0 + cos(t * 0.2) * 30.0, 0.85, 0.55);
+    if (s < 0.5) { return mix(c0, c1, s * 2.0); }
+    return mix(c1, c2, s * 2.0 - 1.0);
+}
+fn g_grid(p: vec2<f32>, W: f32, H: f32, t: f32, hue: f32) -> vec3<f32> {
+    var col = vec3<f32>(0.0);
+    let hz = H * 0.42;
+    let sr = H * 0.22;
+    if (p.y <= hz && distance(p, vec2<f32>(W * 0.5, hz)) <= sr) {
+        col = mix(hsl(hue + 40.0, 0.95, 0.6), hsl(hue - 20.0, 0.95, 0.48), clamp((p.y - (hz - sr)) / sr, 0.0, 1.0));
+    }
+    if (p.y >= hz) {
+        let span = H - hz;
+        let ph = fract(t * 0.5);
+        let f = sqrt((p.y - hz) / span);
+        var dm = 1e9;
+        let i0 = round(f * 22.0 - ph);
+        for (var k = -1; k <= 1; k++) {
+            let i = clamp(i0 + f32(k), 0.0, 21.0);
+            let fi = (i + ph) / 22.0;
+            dm = min(dm, abs(p.y - (hz + span * fi * fi)));
+        }
+        let s = (p.y - hz) / span;
+        let unit = W * (0.02 + 0.14 * s);
+        let j = clamp(round((p.x - W * 0.5) / unit), -16.0, 16.0);
+        let slope = j * W * 0.14 / span;
+        dm = min(dm, abs(p.x - (W * 0.5 + j * unit)) / sqrt(1.0 + slope * slope));
+        col = mix(col, hsl(hue + 200.0, 0.9, 0.62), clamp(1.5 - dm, 0.0, 1.0));
+    }
+    return col;
+}
+fn g_testcard(p: vec2<f32>, W: f32, H: f32, hue: f32) -> vec3<f32> {
+    var cols = array<vec3<f32>, 7>(vec3<f32>(0.753, 0.753, 0.753), vec3<f32>(0.753, 0.753, 0.0), vec3<f32>(0.0, 0.753, 0.753), vec3<f32>(0.0, 0.753, 0.0),
+                                   vec3<f32>(0.753, 0.0, 0.753), vec3<f32>(0.753, 0.0, 0.0), vec3<f32>(0.0, 0.0, 0.753));
+    var col: vec3<f32>;
+    if (p.y < H * 0.67) { col = cols[min(u32(max(floor(p.x / W * 7.0), 0.0)), 6u)]; }
+    else { col = vec3<f32>(round(clamp(floor(p.x / W * 8.0), 0.0, 7.0) / 7.0 * 255.0) / 255.0); }
+    let cell = H / 9.0;
+    let ox = (W * 0.5) % cell;
+    let oy = (H * 0.5) % cell;
+    let dx = abs(fract((p.x - ox) / cell + 0.5) - 0.5) * cell;
+    let dy = abs(fract((p.y - oy) / cell + 0.5) - 0.5) * cell;
+    col = mix(col, vec3<f32>(1.0), 0.6 * clamp(1.0 - min(dx, dy), 0.0, 1.0));
+    let lw = max(2.0, H / 240.0);
+    let db = min(min(p.x, W - p.x), min(p.y, H - p.y));
+    var m = clamp(lw * 0.5 - abs(db - 1.0) + 0.5, 0.0, 1.0);
+    m = max(m, clamp(lw * 0.5 - abs(distance(p, vec2<f32>(W, H) * 0.5) - H * 0.44) + 0.5, 0.0, 1.0));
+    m = max(m, clamp(lw * 0.5 - abs(p.x - W * 0.5) + 0.5, 0.0, 1.0));
+    m = max(m, clamp(lw * 0.5 - abs(p.y - H * 0.5) + 0.5, 0.0, 1.0));
+    col = mix(col, vec3<f32>(1.0), m);
+    let fs = H * 0.075;
+    if (abs(p.x - W * 0.5) < fs * 3.6 && abs(p.y - H * 0.5) < fs * 1.25) {
+        col = vec3<f32>(0.0);
+        if (abs(p.y - (H * 0.5 + fs * 0.6)) < fs * 0.18 && abs(p.x - W * 0.5) < fs * 2.6) { col = hsl(hue, 0.9, 0.65); }
+    }
+    return col;
+}
+fn gen(q: vec2<f32>) -> vec3<f32> {
+    let g = i32(u.a.x + 0.5);
+    let t = u.a.y;
+    let hue = u.a.z;
+    let H = 720.0;
+    let W = u.a.w * H;
+    let p = q * vec2<f32>(W, H);
+    var c = vec3<f32>(0.0);
+    switch g {
+        case 2: { c = u.f.rgb; }
+        case 3: { c = g_testcard(p, W, H, hue); }
+        case 4: { c = g_bars(p, W, t, hue); }
+        case 5: { c = g_gradient(p, W, H, t, hue); }
+        case 6: { c = g_plasma(q, t, hue); }
+        case 7: { c = g_tunnel(p, W, H, t, hue); }
+        case 8: { c = g_grid(p, W, H, t, hue); }
+        case 9: {
+            let fr = floor(t * 30.0);
+            let v = pow(hash(floor(q * vec2<f32>(192.0, 108.0)) + vec2<f32>(fr * 1.7, fr * 9.2)), 1.4);
+            c = v * (0.45 + hsl(hue, 0.7, 0.6) * 0.55);
+        }
+        case 10: { c = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(floor(t * 12.0) * 0.5) < 0.25); }
+        default: { c = vec3<f32>(0.0); }
+    }
+    return c;
+}
+fn src(q: vec2<f32>) -> vec3<f32> {
+    if (u.a.x < 0.5) { return video(q); }
+    return gen(q);
+}
+@fragment fn fs_ch(i: VOut) -> @location(0) vec4<f32> {
+    let ao = u.a.w;
+    let t = u.a.y;
+    // zoom e rotazione attorno al centro (buildFx: translate, rotate, scale)
+    var P = (i.uv - vec2<f32>(0.5)) * vec2<f32>(ao, 1.0);
+    let cr = cos(-u.b.w);
+    let sr = sin(-u.b.w);
+    P = vec2<f32>(cr * P.x - sr * P.y, sr * P.x + cr * P.y) / max(u.b.z, 0.001);
+    var q = P / vec2<f32>(ao, 1.0) + vec2<f32>(0.5);
+    let def = u.c.x;
+    let fr = u.c.y;
+    let nz = u.c.z;
+    let seed = u.c.w;
+    if (def >= 0.002) {
+        // deformazione a fasce orizzontali (80 come la Regia)
+        let row = floor(q.y * 80.0) / 80.0;
+        let amp = def * 0.12;
+        let off = sin(row * fr * TAU + t * 2.5) * amp + sin(row * fr * 2.7 * TAU - t * 1.7) * amp * 0.35;
+        let sc = 1.0 + sin(row * fr * TAU * 0.5 + t) * def * 0.15;
+        q.x = (q.x - off + (sc - 1.0) * 0.5) / sc;
+    }
+    if (nz >= 0.002) {
+        // strappi orizzontali del rumore
+        let band = floor(i.uv.y * 50.0);
+        if (hash(vec2<f32>(band, seed)) < nz * nz * 0.16) { q.x += (hash(vec2<f32>(band + 0.5, seed)) - 0.5) * 0.15 * nz; }
+    }
+    let inside = all(q >= vec2<f32>(0.0)) && all(q <= vec2<f32>(1.0));
+    var c: vec3<f32>;
+    let blur = u.e.y;
+    if (blur > 0.01) {
+        // blur(px) del CSS, approssimato con 13 campioni su due cerchi
+        let r = vec2<f32>(blur / (u.e.z * ao), blur / u.e.z);
+        c = src(q) * 0.2;
+        for (var k = 0; k < 6; k++) {
+            let a = f32(k) * TAU / 6.0;
+            c += src(q + vec2<f32>(cos(a), sin(a)) * r * 0.9) * 0.08;
+            c += src(q + vec2<f32>(cos(a + 0.52), sin(a + 0.52)) * r * 1.9) * 0.0533;
+        }
+    } else {
+        c = src(q);
+    }
+    if (nz >= 0.002) {
+        let n = hash(floor(i.uv * vec2<f32>(320.0, 180.0)) + seed * vec2<f32>(13.1, 7.7));
+        c = mix(c, blendf(4, c, vec3<f32>(n)), min(1.0, nz * 1.2));
+        let n2 = hash(floor(i.uv * vec2<f32>(140.0, 80.0)) + seed * vec2<f32>(3.3, 5.9));
+        c = mix(c, vec3<f32>(n2), nz * nz * 0.55);
+    }
+    // filtri colore nell'ordine del CSS: hue-rotate, invert, brightness, contrast, saturate
+    let ha = u.d.x * 0.017453293;
+    let ca = cos(ha);
+    let sa = sin(ha);
+    if (abs(u.d.x) > 0.01) {
+        c = clamp(vec3<f32>(
+            dot(c, vec3<f32>(0.213 + ca * 0.787 - sa * 0.213, 0.715 - ca * 0.715 - sa * 0.715, 0.072 - ca * 0.072 + sa * 0.928)),
+            dot(c, vec3<f32>(0.213 - ca * 0.213 + sa * 0.143, 0.715 + ca * 0.285 + sa * 0.140, 0.072 - ca * 0.072 - sa * 0.283)),
+            dot(c, vec3<f32>(0.213 - ca * 0.213 - sa * 0.787, 0.715 - ca * 0.715 + sa * 0.715, 0.072 + ca * 0.928 + sa * 0.072))), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    c = mix(c, vec3<f32>(1.0) - c, u.d.y);
+    c = clamp(c * u.d.z / 100.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    c = clamp((c - 0.5) * u.d.w / 100.0 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    let s = u.e.x / 100.0;
+    c = clamp(vec3<f32>(
+        dot(c, vec3<f32>(0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s)),
+        dot(c, vec3<f32>(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s)),
+        dot(c, vec3<f32>(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(c, select(0.0, 1.0, inside));
+}
+"#;
+
+const SH_BL: &str = r#"
+// a: blend mode, opacita'
+struct U { a: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+@fragment fn fs_bl(i: VOut) -> @location(0) vec4<f32> {
+    let b = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
+    let s = textureSampleLevel(t1, smp, i.uv, 0.0);
+    let a = u.a.y * s.a;
+    let m = i32(u.a.x + 0.5);
+    if (m == 1) { return vec4<f32>(min(b + s.rgb * a, vec3<f32>(1.0)), 1.0); } // lighter
+    return vec4<f32>(mix(b, blendf(m, b, s.rgb), a), 1.0);
+}
+"#;
+
+const SH_TR: &str = r#"
+// a: crossfader, transizione, blend della transizione, aspetto
+struct U { a: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+@fragment fn fs_tr(i: VOut) -> @location(0) vec4<f32> {
+    let A = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
+    let B = textureSampleLevel(t1, smp, i.uv, 0.0).rgb;
+    let x = u.a.x;
+    var c = mix(A, B, x);
+    if (x <= 0.0) { c = A; }
+    else if (x >= 1.0) { c = B; }
+    else {
+        switch i32(u.a.y + 0.5) {
+            case 1: { c = min((1.0 - x) * A + x * B, vec3<f32>(1.0)); }
+            case 2: { c = select((2.0 * x - 1.0) * B, (1.0 - 2.0 * x) * A, x < 0.5); }
+            case 3: {
+                let m = i32(u.a.z + 0.5);
+                c = select(mix(B, blendf(m, B, A), 2.0 - 2.0 * x), mix(A, blendf(m, A, B), 2.0 * x), x < 0.5);
+            }
+            case 4: { c = select(A, B, i.uv.x < x); }
+            case 5: { c = select(A, B, i.uv.y < x); }
+            case 6: {
+                let ao = u.a.w;
+                c = select(A, B, length((i.uv - vec2<f32>(0.5)) * vec2<f32>(ao, 1.0)) < x * length(vec2<f32>(ao, 1.0)) * 0.5);
+            }
+            default: { c = mix(A, B, x); }
+        }
+    }
+    return vec4<f32>(c, 1.0);
+}
+"#;
+
+const SH_OUT: &str = r#"
+// crop: x, y, w, h | feather: sinistra, destra, alto, basso | misc: specchio, luminosita', nero
+struct U { crop: vec4<f32>, feather: vec4<f32>, misc: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+struct VI { @location(0) pos: vec4<f32>, @location(1) uv: vec2<f32> };
+@vertex fn vs_out(v: VI) -> VOut {
+    var o: VOut;
+    o.pos = v.pos;
+    o.uv = v.uv;
+    return o;
+}
+fn rp(x: f32, w: f32) -> f32 {
+    if (w <= 0.0) { return 1.0; }
+    return pow(clamp(x / w, 0.0, 1.0), 1.0 / 2.2);
+}
+@fragment fn fs_out(i: VOut) -> @location(0) vec4<f32> {
+    var uu = i.uv;
+    if (u.misc.x > 0.5) { uu.x = 1.0 - uu.x; }
+    let c = textureSampleLevel(t0, smp, u.crop.xy + uu * u.crop.zw, 0.0).rgb;
+    let a = rp(i.uv.x, u.feather.x) * rp(1.0 - i.uv.x, u.feather.y) * rp(i.uv.y, u.feather.z) * rp(1.0 - i.uv.y, u.feather.w);
+    return vec4<f32>(c * a * u.misc.y * (1.0 - u.misc.z), 1.0);
+}
+"#;
+
+const FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+struct Tex {
+    tex: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+/// una finestra d'uscita (un monitor)
+pub struct Win {
+    pub id: i64,
+    pub mon: String,
+    pub window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    vbuf: Option<wgpu::Buffer>,
+    map: Option<Map>,
+}
+
+impl Win {
+    pub fn size(&self) -> (u32, u32) { (self.config.width, self.config.height) }
+}
+
+pub struct Comp {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    layout: wgpu::BindGroupLayout,
+    pl: wgpu::PipelineLayout,
+    smp: wgpu::Sampler,
+    p_ch: wgpu::RenderPipeline,
+    p_bl: wgpu::RenderPipeline,
+    p_tr: wgpu::RenderPipeline,
+    out_shader: wgpu::ShaderModule,
+    p_out: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    ibuf: wgpu::Buffer,
+    icount: u32,
+    dummy: (Tex, Tex),
+    black: Tex,
+    nv12: Vec<Option<(Tex, Tex, u32, u32)>>,
+    chan: Vec<Option<Tex>>,
+    bus: Vec<Tex>, // A0 A1 B0 B1 P0 P1
+    res: (u32, u32),
+    ubufs: Vec<wgpu::Buffer>,
+    upos: usize,
+    frame_no: u64,
+    pub wins: Vec<Win>,
+    pub adapter_name: String,
+}
+
+fn mk_tex(device: &wgpu::Device, w: u32, h: u32, fmt: wgpu::TextureFormat, target: bool) -> Tex {
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    if target { usage |= wgpu::TextureUsages::RENDER_ATTACHMENT; }
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: fmt,
+        usage,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    Tex { tex, view }
+}
+
+impl Comp {
+    pub fn new(window: Arc<Window>, id: i64, mon: &str) -> anyhow::Result<Self> {
+        // Windows: DirectX 12 (il backend nativo, e quello dei decoder D3D di GStreamer); altrove i default
+        let backends = std::env::var("GAIA_VIDEO_BACKEND").ok().map(|b| wgpu::Backends::from_comma_list(&b))
+            .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY });
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
+        let surface = instance.create_surface(window.clone())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))?;
+        let adapter_name = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+
+        let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                tex_entry(0),
+                tex_entry(1),
+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], ..Default::default() });
+        let module = |name: &str, body: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}{body}").into()) });
+        let full = |m: &wgpu::ShaderModule, fs: &str| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: m, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: m, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(FMT.into())] }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let p_ch = full(&module("canale", SH_CH), "fs_ch");
+        let p_bl = full(&module("blend", SH_BL), "fs_bl");
+        let p_tr = full(&module("transizione", SH_TR), "fs_tr");
+        let out_shader = module("uscita", SH_OUT);
+        let smp = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let idx = mapping::indices();
+        let ibuf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (idx.len() * 2) as u64, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        queue.write_buffer(&ibuf, 0, bytemuck::cast_slice(&idx));
+        let dummy = (mk_tex(&device, 1, 1, wgpu::TextureFormat::R8Unorm, false), mk_tex(&device, 1, 1, wgpu::TextureFormat::Rg8Unorm, false));
+        let black = mk_tex(&device, 1, 1, FMT, false);
+        queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
+        let mut c = Self {
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, wins: Vec::new(), adapter_name,
+        };
+        c.add_surface(window, surface, id, mon);
+        Ok(c)
+    }
+
+    fn add_surface(&mut self, window: Arc<Window>, surface: wgpu::Surface<'static>, id: i64, mon: &str) {
+        let size = window.inner_size();
+        let mut config = surface.get_default_config(&self.adapter, size.width.max(1), size.height.max(1)).expect("superficie non configurabile");
+        // non sRGB: i valori sono gia' in gamma come nei canvas (vedi sopra)
+        if let Some(f) = surface.get_capabilities(&self.adapter).formats.iter().find(|f| !f.is_srgb()) { config.format = *f; }
+        config.present_mode = wgpu::PresentMode::Fifo;
+        config.desired_maximum_frame_latency = 2;
+        surface.configure(&self.device, &config);
+        self.wins.push(Win { id, mon: mon.to_string(), window, surface, config, vbuf: None, map: None });
+    }
+
+    pub fn add_window(&mut self, window: Arc<Window>, id: i64, mon: &str) -> anyhow::Result<()> {
+        let surface = self.instance.create_surface(window.clone())?;
+        self.add_surface(window, surface, id, mon);
+        Ok(())
+    }
+
+    pub fn remove_window(&mut self, k: usize) { self.wins.remove(k); }
+
+    pub fn resize(&mut self, wid: winit::window::WindowId, w: u32, h: u32) {
+        if w == 0 || h == 0 { return; }
+        if let Some(win) = self.wins.iter_mut().find(|x| x.window.id() == wid) {
+            win.config.width = w;
+            win.config.height = h;
+            win.surface.configure(&self.device, &win.config);
+        }
+    }
+
+    /// carica un frame NV12 nelle texture del canale `i`
+    pub fn upload(&mut self, i: usize, f: &Frame) {
+        while self.nv12.len() <= i { self.nv12.push(None); }
+        if !matches!(&self.nv12[i], Some((_, _, w, h)) if *w == f.width && *h == f.height) {
+            let ty = mk_tex(&self.device, f.width, f.height, wgpu::TextureFormat::R8Unorm, false);
+            let tuv = mk_tex(&self.device, f.width.div_ceil(2), f.height.div_ceil(2), wgpu::TextureFormat::Rg8Unorm, false);
+            self.nv12[i] = Some((ty, tuv, f.width, f.height));
+        }
+        let (ty, tuv, ..) = self.nv12[i].as_ref().unwrap();
+        let put = |t: &wgpu::Texture, data: &[u8], stride: u32, w: u32, h: u32| {
+            self.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        };
+        put(&ty.tex, &f.y, f.y_stride, f.width, f.height);
+        put(&tuv.tex, &f.uv, f.uv_stride, f.width.div_ceil(2), f.height.div_ceil(2));
+    }
+
+    fn ubuf(&mut self, data: &[f32]) -> usize {
+        if self.upos >= self.ubufs.len() {
+            self.ubufs.push(self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 256, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+        }
+        self.queue.write_buffer(&self.ubufs[self.upos], 0, bytemuck::cast_slice(data));
+        self.upos += 1;
+        self.upos - 1
+    }
+
+    fn bind(&self, a: &wgpu::TextureView, b: &wgpu::TextureView, u: usize) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.smp) },
+                wgpu::BindGroupEntry { binding: 3, resource: self.ubufs[u].as_entire_binding() },
+            ],
+        })
+    }
+
+    fn pass(enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, pipe: &wgpu::RenderPipeline, bg: Option<&wgpu::BindGroup>) {
+        let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        if let Some(bg) = bg {
+            p.set_pipeline(pipe);
+            p.set_bind_group(0, bg, &[]);
+            p.draw(0..3, 0..1);
+        }
+    }
+
+    fn out_pipeline(&mut self, fmt: wgpu::TextureFormat) {
+        if self.p_out.contains_key(&fmt) { return; }
+        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("uscita"),
+            layout: Some(&self.pl),
+            vertex: wgpu::VertexState {
+                module: &self.out_shader,
+                entry_point: Some("vs_out"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 24,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState { module: &self.out_shader, entry_point: Some("fs_out"), compilation_options: Default::default(), targets: &[Some(fmt.into())] }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.p_out.insert(fmt, p);
+    }
+
+    /// disegna la scena in tutte le finestre e le presenta al prossimo refresh.
+    /// `outs`: uscite della Regia (vuoto = una sola uscita col programma, senza mapping)
+    pub fn render(&mut self, sc: &Scene, outs: &[OutCfg]) -> bool {
+        self.upos = 0;
+        self.frame_no += 1;
+        let (w, h) = sc.res;
+        if self.res != (w, h) {
+            self.res = (w, h);
+            self.bus = (0..6).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
+            self.chan.clear();
+        }
+        let ao = w as f32 / h.max(1) as f32;
+        let mut enc = self.device.create_command_encoder(&Default::default());
+
+        // canali
+        for cd in &sc.chans {
+            while self.chan.len() <= cd.ch { self.chan.push(None); }
+            if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
+            let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
+            let r = ao / (vw as f32 / vh.max(1) as f32);
+            let scale = match cd.fit { 1 => [r.max(1.0), (1.0 / r).max(1.0)], 2 => [1.0, 1.0], _ => [r.min(1.0), (1.0 / r).min(1.0)] };
+            let fx = cd.fx;
+            let data = [
+                cd.gk as f32, cd.t, cd.hue, ao,
+                scale[0], scale[1], fx.zoom, fx.rot.to_radians(),
+                fx.deform, fx.dfreq, fx.noise, (self.frame_no % 997) as f32,
+                fx.fhue, fx.inv, fx.bri, fx.con,
+                fx.sat, fx.blur, h as f32, 0.0,
+                cd.color[0], cd.color[1], cd.color[2], 1.0,
+            ];
+            let u = self.ubuf(&data);
+            let (a, b) = match (cd.gk, self.nv12.get(cd.ch).and_then(|x| x.as_ref())) {
+                (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
+                _ => (&self.dummy.0.view, &self.dummy.1.view),
+            };
+            let bg = self.bind(a, b, u);
+            Self::pass(&mut enc, &self.chan[cd.ch].as_ref().unwrap().view, &self.p_ch, Some(&bg));
+        }
+
+        // bus A e B, poi programma
+        let a_fin = self.compose(&mut enc, sc, 0, 0, true);
+        let b_fin = self.compose(&mut enc, sc, 1, 2, true);
+        let u = self.ubuf(&[sc.xf, sc.trans as f32, sc.tblend as f32, ao]);
+        let bg = self.bind(&self.bus[a_fin].view, &self.bus[b_fin].view, u);
+        Self::pass(&mut enc, &self.bus[4].view, &self.p_tr, Some(&bg));
+        let mut p_fin = self.compose(&mut enc, sc, 2, 4, false);
+        if sc.master < 0.999 {
+            let u = self.ubuf(&[0.0, 1.0 - sc.master, 0.0, 0.0]);
+            let bg = self.bind(&self.bus[p_fin].view, &self.black.view, u);
+            let dst = if p_fin == 4 { 5 } else { 4 };
+            Self::pass(&mut enc, &self.bus[dst].view, &self.p_bl, Some(&bg));
+            p_fin = dst;
+        }
+
+        // uscite
+        let default_out = OutCfg { id: 0, name: String::new(), src: "pgm".into(), crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, mon: "*".into(), map: Map::default() };
+        let mut frames = Vec::new();
+        for k in 0..self.wins.len() {
+            let o = outs.iter().find(|o| o.id == self.wins[k].id).unwrap_or(&default_out).clone();
+            let fmt = self.wins[k].config.format;
+            self.out_pipeline(fmt);
+            if self.wins[k].map.as_ref() != Some(&o.map) {
+                let v = o.map.mesh();
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                self.queue.write_buffer(&buf, 0, bytemuck::cast_slice(&v));
+                self.wins[k].vbuf = Some(buf);
+                self.wins[k].map = Some(o.map.clone());
+            }
+            let frame = match self.wins[k].surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(f) => f,
+                wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
+                    self.wins[k].surface.configure(&self.device, &self.wins[k].config);
+                    f
+                }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => continue,
+                _ => {
+                    self.wins[k].surface.configure(&self.device, &self.wins[k].config);
+                    continue;
+                }
+            };
+            let data = [o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
+                        if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0];
+            let u = self.ubuf(&data);
+            let src = match o.src.as_str() {
+                "A" => &self.bus[a_fin].view,
+                "B" => &self.bus[b_fin].view,
+                s if s.starts_with('c') => s[1..].parse::<usize>().ok().and_then(|n| self.chan.get(n)).and_then(|t| t.as_ref()).map(|t| &t.view).unwrap_or(&self.black.view),
+                _ => &self.bus[p_fin].view,
+            };
+            let bg = self.bind(src, &self.dummy.1.view, u);
+            let view = frame.texture.create_view(&Default::default());
+            {
+                let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                });
+                p.set_pipeline(&self.p_out[&fmt]);
+                p.set_bind_group(0, &bg, &[]);
+                p.set_vertex_buffer(0, self.wins[k].vbuf.as_ref().unwrap().slice(..));
+                p.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                p.draw_indexed(0..self.icount, 0, 0..1);
+            }
+            frames.push((k, frame));
+        }
+        self.queue.submit([enc.finish()]);
+        let drawn = !frames.is_empty();
+        for (k, f) in frames {
+            self.wins[k].window.pre_present_notify();
+            self.queue.present(f);
+        }
+        drawn
+    }
+
+    /// i canali di un bus uno sopra l'altro (composeBus); `base`: prima delle due texture del bus.
+    /// `clear`: parte dal nero (A e B), altrimenti da quello che c'e' (T sopra al programma)
+    fn compose(&mut self, enc: &mut wgpu::CommandEncoder, sc: &Scene, bus: u8, base: usize, clear: bool) -> usize {
+        if clear { Self::pass(enc, &self.bus[base].view, &self.p_bl, None); }
+        let mut cur = base;
+        for cd in sc.chans.iter().filter(|c| c.bus == bus && c.a > 0.0005) {
+            if self.chan.get(cd.ch).and_then(|t| t.as_ref()).is_none() { continue; }
+            let u = self.ubuf(&[cd.blend as f32, cd.a, 0.0, 0.0]);
+            let src = self.chan[cd.ch].as_ref().unwrap();
+            let bg = self.bind(&self.bus[cur].view, &src.view, u);
+            let dst = if cur == base { base + 1 } else { base };
+            Self::pass(enc, &self.bus[dst].view, &self.p_bl, Some(&bg));
+            cur = dst;
+        }
+        cur
+    }
+}

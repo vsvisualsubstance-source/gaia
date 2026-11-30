@@ -17,7 +17,8 @@
 mod clock;
 mod engine;
 mod player;
-mod render;
+mod comp;
+mod mapping;
 mod ws;
 
 use serde_json::{Value, json};
@@ -101,7 +102,11 @@ struct App {
     o: Opts,
     clock: clock::ShowClock,
     engine: engine::Engine,
-    out: Option<render::Output>,
+    comp: Option<comp::Comp>,
+    monitors: Vec<(String, u32, u32)>, // nome, larghezza, altezza
+    wins_rev: u64,                    // outputs_rev applicato alle finestre
+    forced_window: bool,              // monitor delle uscite assente: finestre normali finche' non torna
+    last_mon_check: Instant,
     monitor: String,
     ws_rx: Receiver<ws::In>,
     clients: ws::Clients,
@@ -176,7 +181,7 @@ impl App {
         let mut s = self.engine.state();
         let (master, via, age, _) = self.clock.info();
         let (pos, playing, _) = self.clock.now();
-        let (w, h) = self.out.as_ref().map(|o| o.size()).unwrap_or((0, 0));
+        let (w, h) = self.comp.as_ref().and_then(|c| c.wins.first()).map(|x| x.size()).unwrap_or((0, 0));
         s["type"] = json!("state");
         s["v"] = json!(1);
         s["id"] = json!(self.o.id);
@@ -185,7 +190,8 @@ impl App {
             "monitor": self.monitor, "res": format!("{w}x{h}"), "refresh": (self.refresh * 100.0).round() / 100.0,
             "fps": (self.sec_view.0 * 10.0).round() / 10.0, "late": self.sec_view.1, "gap_max_ms": (self.sec_view.2 * 10.0).round() / 10.0,
             "late_total": self.total.late_redraws + self.win.late_redraws, "skipped_total": self.total.skipped + self.win.skipped,
-            "gpu": self.out.as_ref().map(|o| o.adapter_name.clone()),
+            "gpu": self.comp.as_ref().map(|c| c.adapter_name.clone()),
+            "windows": self.comp.as_ref().map(|c| c.wins.iter().map(|x| json!({ "id": x.id, "mon": x.mon, "res": format!("{}x{}", x.size().0, x.size().1) })).collect::<Vec<_>>()),
         });
         let e = self.engine.clock_err;
         s["clock"] = json!({
@@ -193,6 +199,10 @@ impl App {
             "err_ms": if e.0 > 0 { Some((e.1 / e.0 as f64 * 100.0).round() / 100.0) } else { None },
         });
         s["uptime"] = json!(self.started.elapsed().as_secs());
+        s["monitors"] = json!(self.monitors.iter().map(|(n, w, h)| json!({ "name": n, "w": w, "h": h })).collect::<Vec<_>>());
+        s["default_monitor"] = json!(self.o.monitor);
+        s["res"] = json!(format!("{}x{}", self.engine.res.0, self.engine.res.1));
+        s["regia"] = json!(self.engine.regia_at.map(|t| self.started.elapsed().as_secs_f64() - t < 2.0).unwrap_or(false));
         s
     }
 
@@ -215,7 +225,7 @@ impl App {
         }
         match self.engine.handle(&v) {
             Ok(loads) => {
-                if !matches!(cmd.as_str(), "ping" | "ch.set" | "master") || v["log"].as_bool() == Some(true) {
+                if !matches!(cmd.as_str(), "ping" | "ch.set" | "master" | "regia.frame") || v["log"].as_bool() == Some(true) {
                     let short: String = m.text.chars().take(160).collect();
                     self.line(&format!("comando {short}"));
                 }
@@ -321,70 +331,124 @@ impl App {
         self.spawn_loads(loads);
 
         let mut new_frames = 0;
-        let skipped = match self.out.as_mut() {
-            Some(out) => self.engine.pull_frames(|i, f| { out.upload(i, f); new_frames += 1; }),
+        let skipped = match self.comp.as_mut() {
+            Some(c) => self.engine.pull_frames(|i, f| { c.upload(i, f); new_frames += 1; }),
             None => 0,
         };
         self.win.skipped += skipped;
         self.win.new_frames += new_frames;
         self.sec.skipped += skipped;
-        let layers = self.engine.layers();
-        let drawn = self.out.as_mut().map(|o| o.present(&layers)).unwrap_or(false);
+        // canali che un'uscita mostra da soli (src "c<n>"): si preparano anche a fader giu'
+        let used: Vec<usize> = self.engine.outputs.iter().filter_map(|o| o.src.strip_prefix('c').and_then(|n| n.parse().ok())).collect();
+        let scene = self.engine.scene(&used);
+        let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs), None => false };
         if !drawn { std::thread::sleep(Duration::from_millis(5)); } // finestra ridotta: niente vsync che rallenti il giro
         self.periodic();
     }
 }
 
-impl ApplicationHandler for App {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.out.is_some() { return; }
-        let mut attrs = winit::window::Window::default_attributes().with_title("gaia-video");
-        if self.o.windowed {
-            attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
-            self.monitor = "finestra".into();
+impl App {
+    /// finestre che servono: una per uscita della Regia con un monitor; senza uscite, una sola col programma
+    fn wanted(&self) -> Vec<(i64, String)> {
+        let tag = |m: &str| if self.forced_window { format!("~{m}") } else { m.to_string() };
+        let w: Vec<(i64, String)> = self.engine.outputs.iter().filter(|o| !o.mon.is_empty()).map(|o| (o.id, tag(&o.mon))).collect();
+        // almeno una finestra: il giro di disegno (e quindi tutto il motore) parte da li'
+        if w.is_empty() { vec![(0, tag("*"))] } else { w }
+    }
+
+    fn make_window(&mut self, el: &ActiveEventLoop, mon: &str, title: &str) -> Option<Arc<winit::window::Window>> {
+        let mut attrs = winit::window::Window::default_attributes().with_title(format!("gaia-video {title}"));
+        if self.o.windowed || mon.starts_with('~') {
+            attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
         } else {
-            // --monitor N (ordine di winit) oppure parte del nome (DISPLAY2): l'ordine puo' non essere quello di Windows
+            // "*" = --monitor; un numero (ordine di winit) o parte del nome (DISPLAY2): l'ordine puo' non essere quello di Windows
+            let want = if mon == "*" { self.o.monitor.clone() } else { mon.to_string() };
             let all: Vec<_> = el.available_monitors().collect();
-            for (i, m) in all.iter().enumerate() {
-                let s = m.size();
-                self.line(&format!("monitor {i}: {} {}x{} @ {:?}", m.name().unwrap_or_default(), s.width, s.height, m.position()));
-            }
-            let m = match self.o.monitor.parse::<usize>() {
+            let m = match want.parse::<usize>() {
                 Ok(i) => all.get(i).cloned(),
-                Err(_) => all.iter().find(|m| m.name().unwrap_or_default().to_lowercase().contains(&self.o.monitor.to_lowercase())).cloned(),
+                Err(_) => all.iter().find(|m| m.name().unwrap_or_default().to_lowercase().contains(&want.to_lowercase())).cloned(),
             };
-            if m.is_none() { self.line(&format!("monitor \"{}\" non trovato: uso il principale", self.o.monitor)); }
-            let m = m.or_else(|| el.primary_monitor());
-            if let Some(m) = &m {
+            let Some(m) = m else {
+                self.line(&format!("{title}: monitor \"{want}\" non trovato, uscita non aperta"));
+                return None;
+            };
+            self.line(&format!("{title} su {}", m.name().unwrap_or_default()));
+            if self.comp.as_ref().is_none_or(|c| c.wins.is_empty()) {
                 self.monitor = m.name().unwrap_or_default();
-                self.line(&format!("uscita su {}", self.monitor));
                 self.refresh = m.refresh_rate_millihertz().map(|r| r as f64 / 1000.0).unwrap_or(60.0);
             }
-            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(m)));
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(m))));
         }
-        let window = Arc::new(el.create_window(attrs).expect("finestra"));
-        window.set_cursor_visible(false);
-        match render::Output::new(window) {
-            Ok(o) => {
-                let s = format!("GPU {} | refresh monitor {:.2} Hz | orologio {}", o.adapter_name, self.refresh, self.clock.master());
-                self.out = Some(o);
-                self.line(&s);
+        let w = Arc::new(el.create_window(attrs).ok()?);
+        w.set_cursor_visible(false);
+        Some(w)
+    }
+
+    /// apre e chiude le finestre secondo le uscite della Regia
+    fn sync_windows(&mut self, el: &ActiveEventLoop) {
+        self.wins_rev = self.engine.outputs_rev;
+        let wanted = self.wanted();
+        if let Some(c) = self.comp.as_mut() {
+            // via quelle che non servono piu' (tenendone sempre almeno una: il giro di disegno parte da li')
+            let mut k = c.wins.len();
+            while k > 0 {
+                k -= 1;
+                let keep = wanted.iter().any(|(id, mon)| *id == c.wins[k].id && *mon == c.wins[k].mon);
+                if !keep && c.wins.len() > 1 { c.remove_window(k); }
             }
-            Err(e) => {
-                self.line(&format!("uscita: {e}"));
-                el.exit();
+        }
+        for (id, mon) in wanted {
+            if self.comp.as_ref().is_some_and(|c| c.wins.iter().any(|x| x.id == id && x.mon == mon)) { continue; }
+            let title = self.engine.outputs.iter().find(|o| o.id == id).map(|o| o.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "uscita".into());
+            let Some(w) = self.make_window(el, &mon, &title) else { continue };
+            match self.comp.as_mut() {
+                None => match comp::Comp::new(w, id, &mon) {
+                    Ok(c) => {
+                        let s = format!("GPU {} | refresh monitor {:.2} Hz | orologio {}", c.adapter_name, self.refresh, self.clock.master());
+                        self.comp = Some(c);
+                        self.line(&s);
+                    }
+                    Err(e) => { self.line(&format!("uscita: {e}")); el.exit(); return; }
+                },
+                Some(c) => { if let Err(e) = c.add_window(w, id, &mon) { self.line(&format!("{title}: {e}")); } }
+            }
+        }
+        // la finestra tenuta per forza che non serve piu' (se ora ce ne sono altre)
+        let wanted = self.wanted();
+        if let Some(c) = self.comp.as_mut() {
+            if c.wins.len() > 1 {
+                if let Some(k) = c.wins.iter().position(|x| !wanted.iter().any(|(id, mon)| *id == x.id && *mon == x.mon)) { c.remove_window(k); }
             }
         }
     }
+}
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.comp.is_some() { return; }
+        self.monitors = el.available_monitors().map(|m| (m.name().unwrap_or_default(), m.size().width, m.size().height)).collect();
+        for (i, (n, w, h)) in self.monitors.clone().iter().enumerate() { self.line(&format!("monitor {i}: {n} {w}x{h}")); }
+        if self.o.windowed { self.monitor = "finestra".into(); }
+        self.sync_windows(el);
+        if self.comp.is_none() {
+            // nessun monitor delle uscite trovato: una finestra normale (mai a schermo intero sul
+            // monitor principale, coprirebbe il desktop della regia), per non restare senza giro
+            self.line("monitor delle uscite assente: apro una finestra normale e riprovo ogni 5 s");
+            self.forced_window = true;
+            self.sync_windows(el);
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         match ev {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => { if self.o.windowed || self.o.file.is_some() { el.exit(); } }
             WindowEvent::KeyboardInput { event: KeyEvent { logical_key: Key::Named(NamedKey::Escape), state: ElementState::Pressed, .. }, .. } => {
                 if self.o.windowed || self.o.file.is_some() { el.exit(); }
             }
-            WindowEvent::Resized(s) => { if let Some(o) = self.out.as_mut() { o.resize(s.width, s.height); } }
+            WindowEvent::Resized(s) => { if let Some(c) = self.comp.as_mut() { c.resize(id, s.width, s.height); } }
             WindowEvent::RedrawRequested => {
+                // il giro parte dalla prima finestra: le altre si disegnano insieme
+                if self.comp.as_ref().and_then(|c| c.wins.first()).map(|x| x.window.id()) != Some(id) { return; }
                 self.frame();
                 if self.last_report.elapsed().as_secs_f64() >= self.o.report { self.report(false); }
                 if self.o.test.is_some_and(|t| self.started.elapsed().as_secs_f64() >= t) { el.exit(); }
@@ -393,8 +457,25 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-        if let Some(o) = &self.out { o.window.request_redraw(); }
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.last_mon_check.elapsed().as_secs_f64() >= 5.0 {
+            // monitor collegati o scollegati: elenco aggiornato per la Regia; se mancava quello delle
+            // uscite e ora c'e', si torna a schermo intero
+            self.last_mon_check = Instant::now();
+            self.monitors = el.available_monitors().map(|m| (m.name().unwrap_or_default(), m.size().width, m.size().height)).collect();
+            if self.forced_window && !self.o.windowed {
+                let names: Vec<String> = self.monitors.iter().map(|m| m.0.to_lowercase()).collect();
+                let has = |want: &str| match want.parse::<usize>() { Ok(i) => i < names.len(), Err(_) => names.iter().any(|n| n.contains(&want.to_lowercase())) };
+                let all_ok = self.wanted().iter().all(|(_, m)| { let m = m.trim_start_matches('~'); has(if m == "*" { &self.o.monitor } else { m }) });
+                if all_ok {
+                    self.line("monitor delle uscite tornato: schermo intero");
+                    self.forced_window = false;
+                    self.engine.outputs_rev += 1;
+                }
+            }
+        }
+        if self.comp.is_some() && self.engine.outputs_rev != self.wins_rev { self.sync_windows(el); }
+        if let Some(x) = self.comp.as_ref().and_then(|c| c.wins.first()) { x.window.request_redraw(); }
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
@@ -470,7 +551,7 @@ fn main() -> anyhow::Result<()> {
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, out: None, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,

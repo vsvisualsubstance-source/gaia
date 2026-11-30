@@ -1,5 +1,6 @@
 //! Logica del motore (docs/motore-video.md, fase 1): canali, dissolvenze, master, blackout e
-//! scaletta con GO. Niente GPU qui: il render chiede i livelli da disegnare (`layers`) e i frame
+//! scaletta con GO, e mixer/uscite della Regia web (regia.model, regia.frame). Niente GPU qui: il
+//! compositore chiede cosa disegnare (`scene`) e i frame
 //! nuovi (`pull_frames`). I file si aprono fuori dal thread di render: `tick` e `handle` tornano
 //! le richieste di caricamento (`Load`) e il main le esegue in un thread, poi chiama `loaded`.
 //!
@@ -8,11 +9,90 @@
 //! spegne gli altri canali in `xo` secondi. Fine del cue: `hold` resta, `loop` ripete, `next`
 //! lancia il cue dopo (in anticipo del suo `fi`), `out` sfuma a nero in `fo`.
 
+use crate::mapping::Map;
 use crate::player::{Frame, Player};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub const MAXCH: usize = 16;
+
+/// generatori disegnati dalla GPU (comp.rs, shader `gen`): stessi nomi della Regia web
+pub const GENS: [&str; 10] = ["black", "solid", "testcard", "bars", "gradient", "plasma", "tunnel", "grid", "noise", "strobe"];
+/// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
+pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
+    "color-dodge", "color-burn", "hard-light", "soft-light", "hue", "saturation", "color", "luminosity"];
+/// transizioni A/B della Regia, nell'ordine dello shader
+pub const TRANS: [&str; 7] = ["dissolve", "add", "dip", "blend", "wipeL", "wipeV", "iris"];
+
+fn code_of(list: &[&str], s: &str) -> u32 { list.iter().position(|x| *x == s).unwrap_or(0) as u32 }
+
+/// effetti per canale, gia' calcolati dalla Regia (audio compreso): computeEff + fx
+#[derive(Clone, Copy, Debug)]
+pub struct Fx {
+    pub zoom: f32,
+    pub rot: f32,
+    pub fhue: f32,
+    pub inv: f32,
+    pub blur: f32,
+    pub bri: f32,
+    pub con: f32,
+    pub sat: f32,
+    pub noise: f32,
+    pub deform: f32,
+    pub dfreq: f32,
+}
+
+impl Default for Fx {
+    fn default() -> Self { Self { zoom: 1.0, rot: 0.0, fhue: 0.0, inv: 0.0, blur: 0.0, bri: 100.0, con: 100.0, sat: 100.0, noise: 0.0, deform: 0.0, dfreq: 4.0 } }
+}
+
+/// un'uscita della Regia (defOut): ritaglio dalla sorgente, bordi sfumati, specchio, luminosita', mapping
+#[derive(Clone, Debug)]
+pub struct OutCfg {
+    pub id: i64,
+    pub name: String,
+    pub src: String,       // pgm, A, B, c<n>
+    pub crop: [f32; 4],    // x, y, w, h in 0..1
+    pub feather: [f32; 4], // sinistra, destra, alto, basso in 0..1
+    pub mirror: bool,
+    pub bri: f32,
+    pub mon: String, // monitor del motore: "*" = quello di --monitor, "" = nessuno
+    pub map: Map,
+}
+
+/// un canale da disegnare in questo frame
+pub struct ChanDraw {
+    pub ch: usize,
+    pub gk: u32, // 0 = video/immagine, poi 1 + indice in GENS
+    pub a: f32,
+    pub bus: u8, // 0 A, 1 B, 2 T
+    pub blend: u32,
+    pub color: [f32; 3],
+    pub hue: f32,
+    pub t: f32,
+    pub fit: u32, // 0 cover, 1 contain, 2 stretch
+    pub fx: Fx,
+}
+
+/// tutto quello che il compositore deve disegnare
+pub struct Scene {
+    pub chans: Vec<ChanDraw>,
+    pub xf: f32,
+    pub trans: u32,
+    pub tblend: u32,
+    pub master: f32,
+    pub blackout: bool,
+    pub res: (u32, u32),
+}
+
+fn hsl(h: f64, s: f64, l: f64) -> [f32; 3] {
+    let h = (h / 360.0).rem_euclid(1.0);
+    let f = |n: f64| {
+        let k = (n + h * 12.0) % 12.0;
+        (l - s * l.min(1.0 - l) * (-1.0f64).max((k - 3.0).min(9.0 - k).min(1.0))) as f32
+    };
+    [f(0.0), f(8.0), f(4.0)]
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sync {
@@ -38,20 +118,22 @@ pub struct ChanCfg {
     pub fi: f64,
     pub fo: f64,
     pub op: f64,
+    pub blend: u32,
+    pub hue: f64,
+    pub fx: Fx,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
-        Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0 }
+        Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
+               blend: 0, hue: 0.0, fx: Fx::default() }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Empty,
-    Black,
-    Color,
-    Test,
+    Gen(u32), // 1 + indice in GENS
     File,
     Unsupported,
 }
@@ -125,14 +207,6 @@ pub struct Load {
     pub start: f64,
 }
 
-/// un livello da disegnare, nell'ordine
-pub struct Layer {
-    pub ch: usize,
-    pub kind: Kind,
-    pub op: f32,
-    pub color: [f32; 3],
-    pub fit: u32, // 0 cover, 1 contain, 2 stretch
-}
 
 #[derive(Default)]
 struct Live {
@@ -158,6 +232,16 @@ pub struct Engine {
     pub dirty: bool, // modello da salvare
     pub clock_err: (u64, f64, f64), // scarto dei canali a orologio: n, somma, max (ms)
     clock_playing: bool,
+    // mixer e uscite (dalla Regia web: regia.model / regia.frame)
+    pub xf: f64,
+    pub trans: u32,
+    pub tblend: u32,
+    pub res: (u32, u32),
+    pub outputs: Vec<OutCfg>,
+    pub outputs_rev: u64, // cambia quando cambiano le uscite (il main rifa' le finestre)
+    regia_model: Value,
+    regia_frame: Value,
+    pub regia_at: Option<f64>, // ultimo frame della Regia (tempo del motore)
 }
 
 pub fn clampf(v: f64, a: f64, b: f64) -> f64 { if v.is_nan() { a } else { v.clamp(a, b) } }
@@ -173,7 +257,8 @@ fn hex_color(s: &str) -> Option<[f32; 3]> {
 
 impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
-        let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false };
+        let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
+            xf: 0.0, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None };
         e.resize(n);
         e
     }
@@ -231,9 +316,8 @@ impl Engine {
         c.loading = false;
         let kind = match src {
             "" => Kind::Empty,
-            "black" => Kind::Black,
-            "solid" => Kind::Color,
-            "testcard" | "test" => Kind::Test,
+            "test" => Kind::Gen(3),
+            s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
             s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
             _ => Kind::Unsupported,
         };
@@ -404,6 +488,11 @@ impl Engine {
                 for j in 0..self.chans.len() { self.fade_to(j, 0.0, d); }
                 self.live = None;
             }
+            "regia.model" => self.regia_model(v, &mut loads),
+            "regia.frame" => {
+                self.regia_frame(v);
+                return Ok(loads); // a ogni frame: non segna il modello da salvare
+            }
             "state" | "ping" => {}
             _ => return Err(format!("comando sconosciuto: {cmd}")),
         }
@@ -518,28 +607,102 @@ impl Engine {
         skipped
     }
 
-    /// livelli da disegnare: bus A e B (per indice), poi T sopra
-    pub fn layers(&self) -> Vec<Layer> {
-        let gain = if self.blackout { 0.0 } else { self.master };
-        let mut out = Vec::new();
-        for pass in 0..2 {
-            for (i, c) in self.chans.iter().enumerate() {
-                if (c.cfg.bus == "T") != (pass == 1) { continue; }
-                let op = (c.cfg.fader * gain) as f32;
-                if op <= 0.001 { continue; }
-                let kind = c.kind();
-                let draw = match kind {
-                    Kind::File => c.has_frame,
-                    Kind::Black | Kind::Color | Kind::Test => true,
-                    _ => false,
-                };
-                if !draw { continue; }
-                let color = if kind == Kind::Black { [0.0; 3] } else { c.cfg.color };
-                let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
-                out.push(Layer { ch: i, kind, op, color, fit });
+    /// cosa disegnare in questo frame; `used`: canali che un'uscita mostra da soli (src c<n>)
+    pub fn scene(&self, used: &[usize]) -> Scene {
+        let mut chans = Vec::new();
+        for (i, c) in self.chans.iter().enumerate() {
+            let gk = match c.kind() {
+                Kind::File if c.has_frame => 0,
+                Kind::Gen(g) => g,
+                _ => continue,
+            };
+            let a = c.cfg.fader as f32;
+            if a <= 0.0005 && !used.contains(&i) { continue; }
+            let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
+            let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
+            let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
+            chans.push(ChanDraw { ch: i, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx: c.cfg.fx });
+        }
+        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: self.master as f32, blackout: self.blackout, res: self.res }
+    }
+
+    /// stato lento della Regia: risoluzione, transizione, uscite, sorgenti e blend dei canali
+    fn regia_model(&mut self, v: &Value, loads: &mut Vec<Load>) {
+        if let (Some(w), Some(h)) = (v["res"]["w"].as_f64(), v["res"]["h"].as_f64()) {
+            self.res = ((w as u32).clamp(160, 7680), (h as u32).clamp(90, 4320));
+        }
+        if let Some(t) = v["trans"].as_str() { self.trans = code_of(&TRANS, t); }
+        if let Some(t) = v["transBlend"].as_str() { self.tblend = code_of(&BLENDS, t); }
+        if let Some(outs) = v["outputs"].as_array() {
+            let n: Vec<OutCfg> = outs.iter().map(|o| {
+                let f = |k: &str, d: f64| o[k].as_f64().unwrap_or(d) as f32;
+                OutCfg {
+                    id: o["id"].as_i64().unwrap_or(0), name: o["name"].as_str().unwrap_or("").into(), src: o["src"].as_str().unwrap_or("pgm").into(),
+                    crop: [f("x", 0.0) / 100.0, f("y", 0.0) / 100.0, f("w", 100.0) / 100.0, f("h", 100.0) / 100.0],
+                    feather: [f("fl", 0.0) / 100.0, f("fr", 0.0) / 100.0, f("ft", 0.0) / 100.0, f("fb", 0.0) / 100.0],
+                    mirror: o["mirror"].as_bool().unwrap_or(false), bri: f("bri", 1.0), mon: o["mon"].as_str().unwrap_or("").into(), map: Map::from_json(&o["map"]),
+                }
+            }).collect();
+            let key = |o: &Vec<OutCfg>| o.iter().map(|x| format!("{}|{}", x.id, x.mon)).collect::<Vec<_>>().join(",");
+            if key(&n) != key(&self.outputs) { self.outputs_rev += 1; }
+            self.outputs = n;
+        }
+        if let Some(chs) = v["ch"].as_array() {
+            self.resize(chs.len());
+            for (i, c) in chs.iter().enumerate() {
+                let ch = &mut self.chans[i];
+                if let Some(b) = c["ab"].as_str() { if ["A", "B", "T"].contains(&b) { ch.cfg.bus = b.into(); } }
+                if let Some(b) = c["blend"].as_str() { ch.cfg.blend = code_of(&BLENDS, b); }
+                if let Some(f) = c["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { ch.cfg.fit = f.into(); } }
+                ch.cfg.sync = Sync::Free;
+                ch.cfg.d = 0.0;
+                let looping = c["loop"].as_bool().unwrap_or(true);
+                if let Some(p) = &ch.player { p.set_looping(looping); }
+                ch.cfg.looping = looping;
+                if let Some(src) = c["src"].as_str() {
+                    if src != ch.cfg.src {
+                        if let Some(l) = self.load_src(i, src, looping, 0.0) { loads.push(l); }
+                    }
+                }
             }
         }
-        out
+        self.regia_model = v.clone();
+    }
+
+    /// stato veloce della Regia (a ogni frame): crossfader, master, e per canale
+    /// [a, zoom, rot, fhue, inv, blur, bri, con, sat, noise, deform, dfreq, t, pos, paused, hue, speed]
+    fn regia_frame(&mut self, v: &Value) {
+        if let Some(x) = v["xf"].as_f64() { self.xf = clampf(x, 0.0, 1.0); }
+        if let Some(x) = v["master"].as_f64() { self.master = clampf(x, 0.0, 1.0); self.master_fade = None; }
+        if let Some(rows) = v["ch"].as_array() {
+            for (i, r) in rows.iter().enumerate().take(self.chans.len()) {
+                let g = |k: usize| r[k].as_f64();
+                let gf = |k: usize, d: f64| r[k].as_f64().unwrap_or(d) as f32;
+                let c = &mut self.chans[i];
+                if let Some(a) = g(0) { c.cfg.fader = clampf(a, 0.0, 1.0); c.fade = None; }
+                c.cfg.fx = Fx { zoom: gf(1, 1.0), rot: gf(2, 0.0), fhue: gf(3, 0.0), inv: gf(4, 0.0), blur: gf(5, 0.0), bri: gf(6, 100.0), con: gf(7, 100.0),
+                                sat: gf(8, 100.0), noise: gf(9, 0.0), deform: gf(10, 0.0), dfreq: gf(11, 4.0) };
+                if let Some(h) = g(15) { c.cfg.hue = h; c.cfg.color = hsl(h, 0.8, 0.5); }
+                if let Some(sp) = g(16) { c.cfg.speed = clampf(sp, 0.0, 4.0); }
+                c.paused = r[14].as_bool().unwrap_or(false) || g(14) == Some(1.0);
+                // tempo: posizione del video nella Regia (o tempo del generatore); si riallinea solo
+                // oltre una soglia, cosi' i piccoli ritardi della rete non fanno saltare il video
+                let video = matches!(c.kind(), Kind::File);
+                if let Some(tg) = if video { g(13) } else { g(12) } {
+                    let mut diff = c.time - tg;
+                    let dur = c.player.as_ref().filter(|p| c.cfg.looping && !p.is_still()).map(|p| p.duration).unwrap_or(0.0);
+                    if dur > 0.0 { diff -= dur * (diff / dur).round(); }
+                    if diff.abs() > if video { 0.4 } else { 0.2 } {
+                        c.time -= diff;
+                        // il giro di loop piu' vicino puo' cadere sotto zero: si resta nel tempo positivo
+                        if c.time < 0.0 && dur > 0.0 { c.time = c.time.rem_euclid(dur); }
+                        if c.time < 0.0 { c.time = tg; }
+                    }
+                }
+            }
+        }
+        self.regia_frame = v.clone();
+        self.regia_at = Some(self.now);
     }
 
     fn status(c: &Chan) -> String {
@@ -593,7 +756,7 @@ impl Engine {
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
-        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master, "live": live })
+        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master, "live": live, "regia": { "model": self.regia_model, "frame": self.regia_frame } })
     }
 
     /// riprende un modello salvato: canali con la loro posizione, cue in onda senza rifare il GO
@@ -607,6 +770,13 @@ impl Engine {
             }
         }
         let _ = self.handle(&json!({ "cmd": "model.set", "model": m2 })).map(|l| loads.extend(l));
+        // ultimo stato della Regia: uscite, mapping, mixer ed effetti come erano
+        if m["regia"]["model"].is_object() {
+            let mut rm = m["regia"]["model"].clone();
+            rm["cmd"] = json!("regia.model");
+            let _ = self.handle(&rm).map(|l| loads.extend(l));
+        }
+        if m["regia"]["frame"].is_object() { self.regia_frame(&m["regia"]["frame"]); self.regia_at = None; }
         if let Some(l) = m.get("live").filter(|l| l.is_object()) {
             let (cue, ch) = (l["cue"].as_u64().unwrap_or(0) as usize, l["ch"].as_u64().unwrap_or(0) as usize);
             if cue < self.cues.len() && ch < self.chans.len() {
@@ -657,7 +827,7 @@ mod tests {
         run(&mut e, 2.0, 2.6);
         assert_eq!(e.sb, 2);
         assert_eq!(e.live.as_ref().unwrap().ch, 1);
-        assert_eq!(e.chans[1].kind, Some(Kind::Test));
+        assert_eq!(e.chans[1].kind, Some(Kind::Gen(3)));
         // il cue 1 sfuma in xo = 2 s
         run(&mut e, 2.6, 5.0);
         assert!(e.chans[0].cfg.fader < 1e-9);
@@ -669,19 +839,37 @@ mod tests {
     }
 
     #[test]
-    fn livelli_master_blackout() {
+    fn scena_dalla_regia() {
         let mut e = eng();
-        e.handle(&json!({ "cmd": "ch.set", "ch": 2, "src": "solid", "color": "#ff0000", "fader": 1, "bus": "T" })).unwrap();
-        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "testcard", "fader": 0.5 })).unwrap();
-        let l = e.layers();
-        assert_eq!(l.len(), 2);
-        assert_eq!(l[0].ch, 0); // A sotto
-        assert_eq!(l[1].ch, 2); // T sopra
-        assert_eq!(l[1].color, [1.0, 0.0, 0.0]);
-        e.handle(&json!({ "cmd": "master", "v": 0.5 })).unwrap();
-        assert!((e.layers()[0].op - 0.25).abs() < 1e-6);
-        e.handle(&json!({ "cmd": "blackout", "on": true })).unwrap();
-        assert!(e.layers().is_empty());
+        e.handle(&json!({ "cmd": "regia.model", "res": { "w": 1280, "h": 720 }, "trans": "iris", "transBlend": "screen",
+            "outputs": [{ "id": 1, "src": "pgm", "x": 50, "w": 50, "fl": 10, "mon": "*", "map": { "corners": [[0,0],[1,0],[1,1],[0,1]], "n": 2, "off": [[0,0],[0,0],[0,0],[0.1,0]] } }],
+            "ch": [{ "src": "plasma", "ab": "A", "blend": "source-over" }, { "src": "m:x.mp4", "ab": "B", "blend": "screen" }, { "src": "solid", "ab": "T", "blend": "difference" }, { "src": "x:webcam", "ab": "T" }] })).unwrap();
+        assert_eq!(e.res, (1280, 720));
+        assert_eq!((e.trans, e.tblend), (6, 2));
+        assert_eq!(e.outputs.len(), 1);
+        assert!((e.outputs[0].crop[0] - 0.5).abs() < 1e-6 && e.outputs[0].map.n == 2);
+        e.handle(&json!({ "cmd": "regia.frame", "xf": 0.3, "master": 0.9, "ch": [
+            [1, 1.5, 10, 0, 0, 0, 100, 100, 100, 0, 0, 4, 12.5, null, false, 200, 1],
+            [0.5, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, 3.0, false, 0, 1],
+            [0.7, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 1, null, false, 0, 1],
+            [1, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, null, false, 0, 1]] })).unwrap();
+        let sc = e.scene(&[]);
+        // il file non ha ancora un frame e la webcam non e' supportata: restano plasma e colore
+        assert_eq!(sc.chans.iter().map(|c| c.ch).collect::<Vec<_>>(), vec![0, 2]);
+        assert_eq!(sc.chans[0].gk, 6);
+        assert!((sc.chans[0].fx.zoom - 1.5).abs() < 1e-6 && (sc.chans[0].t - 12.5).abs() < 1e-6);
+        assert_eq!((sc.chans[1].bus, sc.chans[1].blend), (2, 5));
+        assert!((sc.xf - 0.3).abs() < 1e-6 && (sc.master - 0.9).abs() < 1e-6);
+        // tempo dei generatori dalla Regia, e video (senza player) allineato alla sua posizione
+        assert!((e.chans[0].time - 12.5).abs() < 1e-9);
+        assert!((e.chans[1].time - 3.0).abs() < 1e-9);
+        // il modello salvato si riprende con uscite e mixer
+        let m = e.model();
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&m, 0.0);
+        assert_eq!(e2.outputs.len(), 1);
+        assert_eq!(e2.chans.len(), 4);
+        assert!((e2.xf - 0.3).abs() < 1e-6);
     }
 
     #[test]
@@ -694,7 +882,7 @@ mod tests {
         // finche' il file si apre la dissolvenza non parte e il cue non avanza
         run(&mut e, 0.0, 3.0);
         assert!(e.chans[0].cfg.fader < 1e-9);
-        assert!(e.layers().is_empty());
+        assert!(e.scene(&[]).chans.is_empty());
         assert_eq!(Engine::status(&e.chans[0]), "carico");
         // un file che non si apre: errore nello stato, il motore va avanti
         e.loaded(0, loads[0].serial, Err(anyhow::anyhow!("file non trovato")));
@@ -734,6 +922,6 @@ mod tests {
         assert!((e2.chans[ch].cfg.fader - 1.0).abs() < 1e-6);
         e.handle(&json!({ "cmd": "panic", "t": 0 })).unwrap();
         assert!(e.live.is_none());
-        assert!(e.layers().is_empty());
+        assert!(e.scene(&[]).chans.is_empty());
     }
 }
