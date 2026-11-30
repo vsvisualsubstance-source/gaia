@@ -1134,6 +1134,29 @@ const engDraw=()=>S.eng.on&&!!ENG.ws&&ENG.ws.readyState===1&&performance.now()-E
 function engPaint(){const put=(key,cv,g)=>{const b=ENG.img[key];if(!b||ENG.drawn[key]===ENG.ver[key])return;ENG.drawn[key]=ENG.ver[key];
     g.save();g.globalAlpha=1;g.globalCompositeOperation='source-over';g.filter='none';g.imageSmoothingEnabled=true;g.drawImage(b,0,0,cv.width,cv.height);g.restore()};
   put('pgm',pgm,gP);put('A',busA,gA);put('B',busB,gB);RT.forEach((r,i)=>{if(S.ch[i].src!=='text')put('c'+i,r.raw,r.g);r.out=r.raw})}
+/* ---------- tempo dei video senza il browser ----------
+   Con le immagini dal motore il browser non deve decodificare i video: l'elemento <video> vero resta
+   in pausa e sopra ci va un orologio con la stessa interfaccia (currentTime, paused, ended, seeking,
+   play, pause; loop e duration restano quelli veri). Scaletta, timeline, scrub e il riallineamento del
+   motore leggono e scrivono currentTime come prima. Velocita' = quella del canale. Se le immagini del
+   motore smettono di arrivare si torna al video vero dalla stessa posizione. */
+function vClock(el,i){if(el._v)return;
+  const v={t:+el.currentTime||0,at:performance.now(),play:!el.paused&&!el.ended,i};el._v=v;
+  HTMLMediaElement.prototype.pause.call(el);
+  const rate=()=>clamp(+(S.ch[v.i]||{}).speed||1,.1,4),dur=()=>{const d=el.duration;return isFinite(d)&&d>0?d:0};
+  const cur=()=>{let t=v.t+(v.play?(performance.now()-v.at)/1000*rate():0);const d=dur();if(d){if(el.loop)t%=d;else t=Math.min(t,d)}return t};
+  const ended=()=>{const d=dur();return !el.loop&&d>0&&cur()>=d-1e-3};
+  v.fold=()=>{v.t=cur();v.at=performance.now()};
+  const def=(k,o)=>Object.defineProperty(el,k,{configurable:true,...o});
+  def('currentTime',{get:cur,set(x){v.t=Math.max(0,+x||0);v.at=performance.now()}});
+  def('paused',{get:()=>!v.play||ended()});def('ended',{get:ended});def('seeking',{get:()=>false});
+  def('play',{value:()=>{v.fold();if(ended())v.t=0;v.play=true;return Promise.resolve()}});
+  def('pause',{value:()=>{v.fold();v.play=false}})}
+function vRelease(el){if(!el._v)return;const t=el.currentTime,play=!el.paused;
+  for(const k of ['currentTime','paused','ended','seeking','play','pause'])delete el[k];el._v=null;
+  try{el.currentTime=t}catch(e){}if(play)el.play().catch(()=>{})}
+function engVideos(on){RT.forEach((r,i)=>{for(const b of r.bin){if(b.type!=='video')continue;
+  if(on){vClock(b.el,i);b.el._v.fold()}else vRelease(b.el)}})}
 function engStatus(){const b=$('#btnEng'),el=$('#engSt');if(!b||!el)return;b.classList.toggle('hot',S.eng.on);
   let t='',c='';if(S.eng.on){const st=ENG.st;if(!onBridge){t='solo aprendo la Regia dalla Plancia';c='bad'}else if(!st){t='motore non raggiungibile';c='bad'}
     else{t=`motore ● ${st.out.fps}/${Math.round(st.out.refresh)} Hz · ritardi ${st.out.late}/s`;c=st.out.late>2?'bad':'ok'}}
@@ -1871,7 +1894,7 @@ function drawPgmSubs(dt){const cm=$('#cueMons'),om=$('#outMons');
 let last=performance.now(),fc=0,ft=last,rafWait=false;
 function frameRaf(now){rafWait=false;frame(now)}
 function frame(now){const dt=Math.min(.1,Math.max(0,(now-last)/1000));last=now;frameNo++;runTweens(now);audioTick(dt,now);FDT=dt;tlTick(dt);
-  const ED=engDraw();
+  const ED=engDraw();engVideos(ED);
   S.ch.forEach((c,i)=>{const r=RT[i];r.dt=r.frozen?0:dt*c.speed;r.time+=r.dt;if(!ED||c.src==='text')renderSource(i);computeEff(i);if(!ED)buildFx(i);
     if(S.eng.on&&c.src==='text')engStream(i)});
   if(ED)engPaint();else{composeBus(gA,'A');composeBus(gB,'B');transition()}

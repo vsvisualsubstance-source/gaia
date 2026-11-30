@@ -739,6 +739,10 @@ impl Engine {
                         // il giro di loop piu' vicino puo' cadere sotto zero: si resta nel tempo positivo
                         if c.time < 0.0 && dur > 0.0 { c.time = c.time.rem_euclid(dur); }
                         if c.time < 0.0 { c.time = tg; }
+                    } else if video && diff.abs() > 0.03 {
+                        // sotto la soglia: si recupera poco alla volta (circa un secondo a 60 frame/s),
+                        // cosi' non resta uno scarto fisso e il video non salta
+                        c.time -= diff * 0.05;
                     }
                 }
             }
@@ -914,6 +918,11 @@ mod tests {
         assert_eq!(e2.outputs.len(), 1);
         assert_eq!(e2.chans.len(), 4);
         assert!((e2.xf - 0.3).abs() < 1e-6);
+        // scarto piccolo su un video: recuperato a poco a poco, non tutto in un colpo
+        e.chans[1].kind = Some(Kind::File);
+        e.chans[1].time = 3.2;
+        e.handle(&json!({ "cmd": "regia.frame", "ch": [[1], [0.5, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, 3.0, false, 0, 1]] })).unwrap();
+        assert!(e.chans[1].time < 3.2 && e.chans[1].time > 3.15);
     }
 
     #[test]

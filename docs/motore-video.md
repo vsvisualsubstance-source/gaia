@@ -156,11 +156,19 @@ binari `[lunghezza chiave][chiave][JPEG]`, solo ai client che le hanno chieste; 
 solo l'ultima per chiave. Con le anteprime la Regia non compone più niente da sola (programma, bus,
 miniature dei canali, uscite ed editor del mapping partono dalle immagini del motore): il suo lavoro
 per frame scende da 4,8 a 1,4 ms (prova del 30/11). Senza anteprime da 1,5 s torna a comporre nel
-browser. I video li decodifica ancora anche il browser, perché la loro posizione fa da tempo per
-scaletta e timeline. Con il motore la registrazione della Regia registra le anteprime (640 px).
+browser. Con il motore la registrazione della Regia registra le anteprime (640 px).
+
+**Tempo dei video senza il browser.** Con le immagini dal motore l'elemento `<video>` della Regia
+resta in pausa (il browser non decodifica più) e sopra ci va un orologio con la stessa interfaccia:
+`currentTime`, `paused`, `ended`, `seeking`, `play()`, `pause()`; `loop` e `duration` restano quelli
+veri, la velocità è quella del canale. Scaletta, timeline e scrub non cambiano. Il motore segue la
+posizione: oltre 0,4 s salta, sotto la recupera poco alla volta (circa 1 s). Se le immagini del
+motore smettono di arrivare, il video vero riparte dalla stessa posizione. Prova del 30/11 con la
+Regia vera: 0 frame decodificati dal browser in 2 s (98 con il motore spento), scarto tra Regia e
+motore 0,03 s, salto a 12 s seguito.
 
 **Da fare:** provare webcam e NDI con i dispositivi veri (sulla touring il 30/11 non ce n'erano), griglia del mapping sull'uscita (tasto G),
-registrazione dal motore, tempo dei video senza il video del browser.
+registrazione dal motore.
 
 ## Modello (ripreso da Regia)
 
