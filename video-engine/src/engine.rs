@@ -567,7 +567,8 @@ impl Engine {
     }
 
     /// frame nuovi dai player: `put(canale, frame)` li carica in GPU
-    pub fn pull_frames(&mut self, mut put: impl FnMut(usize, &Frame)) -> u64 {
+    /// `extra`: canali che servono anche a fader giu' (anteprime, uscite che mostrano un canale)
+    pub fn pull_frames(&mut self, extra: &[usize], mut put: impl FnMut(usize, &Frame)) -> u64 {
         let mut skipped = 0;
         let mut errs: Vec<f64> = Vec::new();
         let playing_clock = self.clock_playing;
@@ -580,7 +581,7 @@ impl Engine {
                 if c.cfg.sync == Sync::Clock && c.time < 0.0 { continue; }
                 // canale spento: niente frame (la coda si riempie e il decoder si ferma); quando torna
                 // visibile il player fa un seek al tempo giusto
-                if c.has_frame && !c.visible_target() { continue; }
+                if c.has_frame && !c.visible_target() && !extra.contains(&i) { continue; }
             }
             let (f, sk) = p.frame_for(c.time.max(0.0), c.current);
             c.skipped += sk;

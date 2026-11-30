@@ -15,6 +15,7 @@ use crate::mapping::{self, Map};
 use crate::player::Frame;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use winit::window::Window;
 
 const COMMON: &str = r#"
@@ -370,6 +371,16 @@ fn rp(x: f32, w: f32) -> f32 {
 
 const FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// un'anteprima: texture piccola + buffer da rileggere. state: 0 libera, 1 in lettura, 2 pronta
+struct Pv {
+    tex: Tex,
+    buf: wgpu::Buffer,
+    w: u32,
+    h: u32,
+    bpr: u32,
+    state: Arc<AtomicU8>,
+}
+
 struct Tex {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -414,6 +425,8 @@ pub struct Comp {
     ubufs: Vec<wgpu::Buffer>,
     upos: usize,
     frame_no: u64,
+    previews: HashMap<String, Pv>,
+    pv_ready: Vec<(String, u32, u32, Vec<u8>)>,
     pub wins: Vec<Win>,
     pub adapter_name: String,
 }
@@ -492,7 +505,7 @@ impl Comp {
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let mut c = Self {
             instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
-            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, wins: Vec::new(), adapter_name,
+            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name,
         };
         c.add_surface(window, surface, id, mon);
         Ok(c)
@@ -610,7 +623,27 @@ impl Comp {
 
     /// disegna la scena in tutte le finestre e le presenta al prossimo refresh.
     /// `outs`: uscite della Regia (vuoto = una sola uscita col programma, senza mapping)
-    pub fn render(&mut self, sc: &Scene, outs: &[OutCfg]) -> bool {
+    /// anteprime rilette dalla GPU dall'ultima chiamata: (chiave, larghezza, altezza, RGBA)
+    pub fn take_previews(&mut self) -> Vec<(String, u32, u32, Vec<u8>)> { std::mem::take(&mut self.pv_ready) }
+
+    /// raccoglie le anteprime gia' copiate (lettura asincrona: non aspetta mai la GPU)
+    fn collect_previews(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        for (k, pv) in self.previews.iter() {
+            if pv.state.load(Ordering::Acquire) != 2 { continue; }
+            if let Ok(view) = pv.buf.get_mapped_range(..) {
+                let mut rgba = Vec::with_capacity((pv.w * pv.h * 4) as usize);
+                for row in 0..pv.h as usize { rgba.extend_from_slice(&view[row * pv.bpr as usize..row * pv.bpr as usize + pv.w as usize * 4]); }
+                drop(view);
+                self.pv_ready.push((k.clone(), pv.w, pv.h, rgba));
+            }
+            pv.buf.unmap();
+            pv.state.store(0, Ordering::Release);
+        }
+    }
+
+    pub fn render(&mut self, sc: &Scene, outs: &[OutCfg], pv_want: &[(String, u32)]) -> bool {
+        self.collect_previews();
         self.upos = 0;
         self.frame_no += 1;
         let (w, h) = sc.res;
@@ -660,6 +693,52 @@ impl Comp {
             let dst = if p_fin == 4 { 5 } else { 4 };
             Self::pass(&mut enc, &self.bus[dst].view, &self.p_bl, Some(&bg));
             p_fin = dst;
+        }
+
+        // anteprime: ridotte sulla GPU e copiate in un buffer, rilette ai frame dopo
+        let mut copied = Vec::new();
+        for (key, pw) in pv_want {
+            let src = match key.as_str() {
+                "pgm" => Some(p_fin),
+                "A" => Some(a_fin),
+                "B" => Some(b_fin),
+                _ => None,
+            };
+            let chan = key.strip_prefix('c').and_then(|n| n.parse::<usize>().ok());
+            if src.is_none() && chan.and_then(|n| self.chan.get(n)).and_then(|t| t.as_ref()).is_none() { continue; }
+            let pw = (*pw).clamp(64, 1280);
+            let ph = ((pw as f32 * h as f32 / w.max(1) as f32).round() as u32).max(2) & !1;
+            if self.previews.get(key).is_none_or(|p| p.w != pw || p.h != ph) {
+                let bpr = (pw * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FMT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let view = tex.create_view(&Default::default());
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (bpr * ph) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                if let Some(old) = self.previews.get(key) { if old.state.load(Ordering::Acquire) != 0 { continue; } }
+                self.previews.insert(key.clone(), Pv { tex: Tex { tex, view }, buf, w: pw, h: ph, bpr, state: Arc::new(AtomicU8::new(0)) });
+            }
+            if self.previews[key].state.load(Ordering::Acquire) != 0 { continue; } // la lettura di prima non e' finita
+            let u = self.ubuf(&[0.0, 1.0, 0.0, 0.0]);
+            let sv = match (src, chan) {
+                (Some(i), _) => &self.bus[i].view,
+                (None, Some(n)) => &self.chan[n].as_ref().unwrap().view,
+                _ => continue,
+            };
+            let bg = self.bind(&self.black.view, sv, u);
+            let pv = &self.previews[key];
+            Self::pass(&mut enc, &pv.tex.view, &self.p_bl, Some(&bg));
+            enc.copy_texture_to_buffer(pv.tex.tex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo { buffer: &pv.buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pv.bpr), rows_per_image: Some(pv.h) } },
+                wgpu::Extent3d { width: pv.w, height: pv.h, depth_or_array_layers: 1 });
+            copied.push(key.clone());
         }
 
         // uscite
@@ -719,6 +798,12 @@ impl Comp {
             frames.push((k, frame));
         }
         self.queue.submit([enc.finish()]);
+        for k in copied {
+            let pv = &self.previews[&k];
+            pv.state.store(1, Ordering::Release);
+            let st = pv.state.clone();
+            pv.buf.map_async(wgpu::MapMode::Read, .., move |r| st.store(if r.is_ok() { 2 } else { 0 }, Ordering::Release));
+        }
         let drawn = !frames.is_empty();
         for (k, f) in frames {
             self.wins[k].window.pre_present_notify();

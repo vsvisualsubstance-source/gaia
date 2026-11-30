@@ -1,6 +1,7 @@
 //! Comandi WebSocket JSON (docs/motore-video.md, Protocollo), come il motore audio (audio-engine/src/serve.rs):
 //! un thread per client, i testi arrivano al main in un canale con il modo di rispondere a quel
-//! client; lo stato va a tutti con `broadcast`.
+//! client; lo stato va a tutti con `broadcast`. Le anteprime (JPEG) sono messaggi binari e vanno solo
+//! ai client che le hanno chieste con il comando `preview`.
 
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -8,18 +9,36 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tungstenite::Message;
 
+pub enum Out {
+    Text(String),
+    Bin(Arc<Vec<u8>>),
+}
+
+/// risposta al client che ha mandato il comando
+pub struct Reply(Sender<Out>);
+
+impl Reply {
+    pub fn send(&self, s: String) -> Result<(), ()> { self.0.send(Out::Text(s)).map_err(|_| ()) }
+}
+
 pub struct In {
     pub text: String,
-    pub reply: Sender<String>,
+    pub reply: Reply,
 }
 
 #[derive(Clone, Default)]
-pub struct Clients(Arc<Mutex<Vec<Sender<String>>>>);
+pub struct Clients(Arc<Mutex<Vec<Sender<Out>>>>);
 
 impl Clients {
     pub fn broadcast(&self, s: &str) {
         if let Ok(mut c) = self.0.lock() {
-            c.retain(|tx| tx.send(s.to_string()).is_ok());
+            c.retain(|tx| tx.send(Out::Text(s.to_string())).is_ok());
+        }
+    }
+    pub fn broadcast_bin(&self, b: Vec<u8>) {
+        let b = Arc::new(b);
+        if let Ok(mut c) = self.0.lock() {
+            c.retain(|tx| tx.send(Out::Bin(b.clone())).is_ok());
         }
     }
     pub fn count(&self) -> usize {
@@ -52,25 +71,41 @@ fn client(stream: TcpStream, tx: Sender<In>, clients: Clients) {
         }
     };
     let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(10)));
-    let (otx, orx) = mpsc::channel::<String>();
+    let (otx, orx) = mpsc::channel::<Out>();
+    let mut wants_bin = false;
     if let Ok(mut c) = clients.0.lock() {
         c.push(otx.clone());
     }
     println!("collegato: {peer}");
     // il primo stato lo chiede il client stesso: cosi' arriva subito
-    let _ = tx.send(In { text: r#"{"cmd":"state"}"#.into(), reply: otx.clone() });
+    let _ = tx.send(In { text: r#"{"cmd":"state"}"#.into(), reply: Reply(otx.clone()) });
     loop {
         match ws.read() {
             Ok(Message::Text(t)) => {
-                if tx.send(In { text: t.to_string(), reply: otx.clone() }).is_err() { break; }
+                if t.contains("\"preview\"") { wants_bin = true; }
+                if tx.send(In { text: t.to_string(), reply: Reply(otx.clone()) }).is_err() { break; }
             }
             Ok(Message::Close(_)) => break,
             Ok(_) => {}
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(_) => break,
         }
-        while let Ok(s) = orx.try_recv() {
-            if ws.send(Message::text(s)).is_err() {
+        // tutto quello che c'e' in coda; delle anteprime solo l'ultima per chiave (client lento: le
+        // vecchie si scartano invece di accumularsi)
+        let mut pend: Vec<Out> = orx.try_iter().collect();
+        let key = |b: &Arc<Vec<u8>>| b.get(1..1 + *b.first().unwrap_or(&0) as usize).map(|k| k.to_vec());
+        let mut seen = std::collections::HashSet::new();
+        for k in (0..pend.len()).rev() {
+            if let Out::Bin(b) = &pend[k] {
+                if !wants_bin || !seen.insert(key(b)) { pend.remove(k); }
+            }
+        }
+        for o in pend {
+            let m = match o {
+                Out::Text(s) => Message::text(s),
+                Out::Bin(b) => Message::binary(b.as_ref().clone()),
+            };
+            if ws.send(m).is_err() {
                 println!("scollegato: {peer}");
                 return;
             }

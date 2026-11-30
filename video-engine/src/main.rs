@@ -23,6 +23,7 @@ mod ws;
 
 use serde_json::{Value, json};
 use std::io::Write;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -105,7 +106,11 @@ struct App {
     comp: Option<comp::Comp>,
     monitors: Vec<(String, u32, u32)>, // nome, larghezza, altezza
     wins_rev: u64,                    // outputs_rev applicato alle finestre
-    forced_window: bool,              // monitor delle uscite assente: finestre normali finche' non torna
+    forced_window: bool,
+    pv_want: HashMap<String, (f64, u32)>, // anteprime chieste: chiave -> (al secondo, larghezza)
+    pv_until: Instant,                     // valgono fino a qui (le interfacce le richiedono ogni secondo)
+    pv_last: HashMap<String, Instant>,
+    jpeg_tx: mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
     monitor: String,
     ws_rx: Receiver<ws::In>,
@@ -219,6 +224,18 @@ impl App {
             let _ = m.reply.send(self.state().to_string());
             return;
         }
+        if cmd == "preview" {
+            // {cmd:"preview", want:{pgm:15, A:[6,320], c0:5, ...}}: chiave -> al secondo, o [al secondo, larghezza]
+            self.pv_want.clear();
+            if let Some(w) = v["want"].as_object() {
+                for (k, x) in w {
+                    let (fps, pw) = match x { Value::Array(a) => (a.first().and_then(|f| f.as_f64()).unwrap_or(5.0), a.get(1).and_then(|f| f.as_u64()).unwrap_or(320) as u32), _ => (x.as_f64().unwrap_or(5.0), 320) };
+                    if k == "pgm" || k == "A" || k == "B" || k.strip_prefix('c').is_some_and(|n| n.parse::<usize>().is_ok()) { self.pv_want.insert(k.clone(), (fps.clamp(0.5, 30.0), pw)); }
+                }
+            }
+            self.pv_until = Instant::now() + Duration::from_secs(3);
+            return;
+        }
         if cmd == "model.get" {
             let _ = m.reply.send(json!({ "type": "model", "model": self.engine.model() }).to_string());
             return;
@@ -330,18 +347,34 @@ impl App {
         let loads = self.engine.tick(now, dt, (pos, playing));
         self.spawn_loads(loads);
 
+        // anteprime da preparare in questo frame (ognuna col suo ritmo)
+        let now_i = Instant::now();
+        let mut pv: Vec<(String, u32)> = Vec::new();
+        if now_i < self.pv_until {
+            for (k, (fps, pw)) in &self.pv_want {
+                if self.pv_last.get(k).is_none_or(|t| now_i.duration_since(*t).as_secs_f64() >= 1.0 / fps) {
+                    self.pv_last.insert(k.clone(), now_i);
+                    pv.push((k.clone(), *pw));
+                }
+            }
+        }
+        // canali che servono anche a fader giu': uscite che mostrano un canale, anteprime dei canali
+        let mut used: Vec<usize> = self.engine.outputs.iter().filter_map(|o| o.src.strip_prefix('c').and_then(|n| n.parse().ok())).collect();
+        if now_i < self.pv_until { used.extend(self.pv_want.keys().filter_map(|k| k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()))); }
+
         let mut new_frames = 0;
         let skipped = match self.comp.as_mut() {
-            Some(c) => self.engine.pull_frames(|i, f| { c.upload(i, f); new_frames += 1; }),
+            Some(c) => self.engine.pull_frames(&used, |i, f| { c.upload(i, f); new_frames += 1; }),
             None => 0,
         };
         self.win.skipped += skipped;
         self.win.new_frames += new_frames;
         self.sec.skipped += skipped;
-        // canali che un'uscita mostra da soli (src "c<n>"): si preparano anche a fader giu'
-        let used: Vec<usize> = self.engine.outputs.iter().filter_map(|o| o.src.strip_prefix('c').and_then(|n| n.parse().ok())).collect();
         let scene = self.engine.scene(&used);
-        let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs), None => false };
+        let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv), None => false };
+        if let Some(c) = self.comp.as_mut() {
+            for p in c.take_previews() { let _ = self.jpeg_tx.try_send(p); } // coda piena: si salta, ne arriva un'altra
+        }
         if !drawn { std::thread::sleep(Duration::from_millis(5)); } // finestra ridotta: niente vsync che rallenti il giro
         self.periodic();
     }
@@ -545,13 +578,27 @@ fn main() -> anyhow::Result<()> {
     let addr = format!("127.0.0.1:{}", o.port);
     let (ws_rx, clients) = ws::start(&addr).map_err(|e| anyhow::anyhow!("porta {addr} occupata ({e}): c'e' gia' un motore video acceso?"))?;
     let (load_tx, load_rx) = mpsc::channel();
+    // anteprime: JPEG in un thread a parte, poi a chi le ha chieste. Messaggio binario:
+    // [lunghezza della chiave][chiave][JPEG]
+    let (jpeg_tx, jpeg_rx) = mpsc::sync_channel::<(String, u32, u32, Vec<u8>)>(6);
+    {
+        let clients = clients.clone();
+        std::thread::Builder::new().name("anteprime".into()).spawn(move || {
+            for (k, w, h, rgba) in jpeg_rx {
+                let mut out = vec![k.len() as u8];
+                out.extend_from_slice(k.as_bytes());
+                let enc = jpeg_encoder::Encoder::new(&mut out, 72);
+                if enc.encode(&rgba, w as u16, h as u16, jpeg_encoder::ColorType::Rgba).is_ok() { clients.broadcast_bin(out); }
+            }
+        })?;
+    }
     let mqtt = Some(mqtt_publisher(&o.id));
     let engine = engine::Engine::new(o.video_dir.clone(), 4);
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,

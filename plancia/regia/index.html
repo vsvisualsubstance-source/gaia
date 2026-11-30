@@ -1081,7 +1081,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#rgModal')&&!$('
    (regia.frame: crossfader, master, fader ed effetti gia' calcolati, audio compreso, tempo dei
    generatori e posizione dei video). Le finestre di uscita del browser restano chiuse. Se la Regia
    si chiude il motore tiene l'ultimo stato: le uscite non si fermano. */
-const ENG={ws:null,st:null,last:'',warned:new Set(),monSig:''};
+const ENG={ws:null,st:null,last:'',warned:new Set(),monSig:'',img:{},ver:{},drawn:{},imgAt:0,pvAt:0};
 const EGENS=new Set(['black','solid','testcard','bars','gradient','plasma','tunnel','grid','noise','strobe']);
 const monName=n=>String(n||'').split('\\').pop();
 function engMonOpts(){const st=ENG.st,def=st?monName(st.default_monitor):'';
@@ -1099,13 +1099,25 @@ function engSend(o){const ws=ENG.ws;if(!ws||ws.readyState!==1||ws.bufferedAmount
 function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   const m=engModel(),js=JSON.stringify(m);if(js!==ENG.last&&engSend({cmd:'regia.model',...m}))ENG.last=js;
   engSend({cmd:'regia.frame',...engFrame()});
+  const now=performance.now();
+  if(now-ENG.pvAt>1000){ENG.pvAt=now;const want={pgm:[15,640]};if(monA.offsetParent){want.A=[6,320];want.B=[6,320]}
+    S.ch.forEach((_,i)=>{const th=document.getElementById('th'+i);if(th&&th.offsetParent)want['c'+i]=[6,240]});engSend({cmd:'preview',want})}
   m.ch.forEach((c,i)=>{if(!c.src.startsWith('x:')||S.ch[i].fader<=.001)return;const k=i+'|'+c.src;if(ENG.warned.has(k))return;ENG.warned.add(k);
     toast(c.src==='x:file'?`CH${i+1}: il file non è nella cartella video, sul motore resta nero. Caricalo dalla cartella video.`:`CH${i+1}: "${c.src.slice(2)}" non c'è ancora nel motore, sull'uscita resta nero.`)})}
 function engConnect(){if(!onBridge||ENG.ws)return;let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`)}catch(e){return}
-  ENG.ws=ws;ws.onopen=()=>{ENG.last='';if(S.eng.on)engSend({cmd:'blackout',on:false})};
-  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){ENG.st=m;const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
+  ENG.ws=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{ENG.last='';ENG.pvAt=0;if(S.eng.on)engSend({cmd:'blackout',on:false})};
+  ws.onmessage=e=>{if(e.data instanceof ArrayBuffer){const u=new Uint8Array(e.data),n=u[0],key=new TextDecoder().decode(u.subarray(1,1+n));
+      createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(b=>{const o=ENG.img[key];if(o&&o.close)o.close();ENG.img[key]=b;ENG.ver[key]=(ENG.ver[key]||0)+1;ENG.imgAt=performance.now()}).catch(()=>{});return}
+    let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){ENG.st=m;const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
     else if(m.type==='error')toast('Motore video: '+m.error)};
   ws.onclose=()=>{ENG.ws=null;ENG.st=null;if(S.eng.on)setTimeout(engConnect,2000)}}
+/* con le anteprime del motore la Regia non compone piu' niente da sola: programma, bus e canali
+   sono le immagini del motore (le miniature delle uscite e l'editor del mapping partono dal programma).
+   Senza anteprime da 1,5 s (motore lento o spento) torna a comporre nel browser. */
+const engDraw=()=>S.eng.on&&!!ENG.ws&&ENG.ws.readyState===1&&performance.now()-ENG.imgAt<1500;
+function engPaint(){const put=(key,cv,g)=>{const b=ENG.img[key];if(!b||ENG.drawn[key]===ENG.ver[key])return;ENG.drawn[key]=ENG.ver[key];
+    g.save();g.globalAlpha=1;g.globalCompositeOperation='source-over';g.filter='none';g.imageSmoothingEnabled=true;g.drawImage(b,0,0,cv.width,cv.height);g.restore()};
+  put('pgm',pgm,gP);put('A',busA,gA);put('B',busB,gB);RT.forEach((r,i)=>{put('c'+i,r.raw,r.g);r.out=r.raw})}
 function engStatus(){const b=$('#btnEng'),el=$('#engSt');if(!b||!el)return;b.classList.toggle('hot',S.eng.on);
   let t='',c='';if(S.eng.on){const st=ENG.st;if(!onBridge){t='solo aprendo la Regia dalla Plancia';c='bad'}else if(!st){t='motore non raggiungibile';c='bad'}
     else{t=`motore ● ${st.out.fps}/${Math.round(st.out.refresh)} Hz · ritardi ${st.out.late}/s`;c=st.out.late>2?'bad':'ok'}}
@@ -1842,11 +1854,12 @@ function drawPgmSubs(dt){const cm=$('#cueMons'),om=$('#outMons');
 let last=performance.now(),fc=0,ft=last,rafWait=false;
 function frameRaf(now){rafWait=false;frame(now)}
 function frame(now){const dt=Math.min(.1,Math.max(0,(now-last)/1000));last=now;frameNo++;runTweens(now);audioTick(dt,now);FDT=dt;tlTick(dt);
-  S.ch.forEach((c,i)=>{const r=RT[i];r.dt=r.frozen?0:dt*c.speed;r.time+=r.dt;renderSource(i);computeEff(i);buildFx(i)});
-  composeBus(gA,'A');composeBus(gB,'B');transition();
+  const ED=engDraw();
+  S.ch.forEach((c,i)=>{const r=RT[i];r.dt=r.frozen?0:dt*c.speed;r.time+=r.dt;if(!ED)renderSource(i);computeEff(i);if(!ED)buildFx(i)});
+  if(ED)engPaint();else{composeBus(gA,'A');composeBus(gB,'B');transition()}
   gPM.drawImage(pgm,0,0,pgmMon.width,pgmMon.height);if(monA.offsetParent){gMA.drawImage(busA,0,0,monA.width,monA.height);gMB.drawImage(busB,0,0,monB.width,monB.height)}
   drawPgmSubs(dt);
-  for(let i=0;i<RT.length;i++){const th=document.getElementById('th'+i);if(!th)continue;const g=th.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,th.width,th.height);drawLayer(g,i,th.width,th.height)}
+  for(let i=0;i<RT.length;i++){const th=document.getElementById('th'+i);if(!th)continue;const g=th.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,th.width,th.height);if(ED){const b=ENG.img['c'+i];if(b)g.drawImage(b,0,0,th.width,th.height)}else drawLayer(g,i,th.width,th.height)}
   const ident=now<identUntil;
   for(const o of S.outputs){const r=OUT.get(o.id);
     if(r){if(r.win.closed)OUT.delete(o.id);else if(r.R){const dpr=r.win.devicePixelRatio||1,cw=Math.max(1,Math.round(r.win.innerWidth*dpr)),ch=Math.max(1,Math.round(r.win.innerHeight*dpr));

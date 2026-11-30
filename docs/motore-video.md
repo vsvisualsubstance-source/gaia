@@ -134,8 +134,18 @@ maglia del mapping (omografia + griglia Catmull-Rom, `mapping.rs`). Una finestra
 - Finestra della Regia nascosta: il ciclo continua con un timer (il launcher della Regia toglie il
   rallentamento dei timer di Chrome).
 
-**Da fare:** anteprime dal motore (oggi la Regia decodifica ancora i video per le sue anteprime),
-particelle e testo, webcam e NDI, griglia del mapping sull'uscita (tasto G), registrazione.
+**Anteprime dal motore.** La Regia chiede ogni secondo `{cmd:"preview", want:{pgm:[15,640], A:[6,320],
+B:[6,320], c0:[6,240], ...}}` (chiave -> al secondo e larghezza). Il motore le riduce sulla GPU, le
+rilegge senza aspettare la GPU, le comprime in JPEG in un thread a parte e le manda come messaggi
+binari `[lunghezza chiave][chiave][JPEG]`, solo ai client che le hanno chieste; a un client lento va
+solo l'ultima per chiave. Con le anteprime la Regia non compone più niente da sola (programma, bus,
+miniature dei canali, uscite ed editor del mapping partono dalle immagini del motore): il suo lavoro
+per frame scende da 4,8 a 1,4 ms (prova del 30/11). Senza anteprime da 1,5 s torna a comporre nel
+browser. I video li decodifica ancora anche il browser, perché la loro posizione fa da tempo per
+scaletta e timeline. Con il motore la registrazione della Regia registra le anteprime (640 px).
+
+**Da fare:** particelle e testo, webcam e NDI, griglia del mapping sull'uscita (tasto G),
+registrazione dal motore, tempo dei video senza il video del browser.
 
 ## Modello (ripreso da Regia)
 
