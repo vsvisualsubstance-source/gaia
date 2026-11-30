@@ -75,18 +75,26 @@ function migrateUiChannelTest(){
   L.uiRev=18;save();
 }
 
-/* ---------- strobo comandata sui suoi canali (27/11/2026, show Lowtopic) ----------
-   DMX Master non ha un comando per il solo canale strobo di una luce (/dmx/strobe fa lampeggiare
-   tutte le luci): pulsante e fader con indirizzo /plancia/strobe/... mandano dmx_channel_test sui
-   canali della luce (dimmer pieno + frequenza sul canale "strobe" del modello). Indirizzi:
-     /plancia/strobe/go/<NOME LUCE>     pulsante: premuto = lampeggia, rilasciato = torna a DMX Master
-     /plancia/strobe/speed/<NOME LUCE>  fader: frequenza (0..1 -> 0..255 sul canale strobe)
-   Rilasciato si toglie il test: la luce torna a quello che dice DMX Master (fader Strobo, scene). */
+/* ---------- strobo per singola luce (27/11/2026, show Lowtopic; TD/Win-PD 76) ----------
+   Pulsanti e fader con indirizzo /plancia/strobe/... comandano la strobo di una luce sola
+   (/dmx/strobe fa lampeggiare tutte le luci):
+     /plancia/strobe/go/<NOME LUCE>     pulsante: premuto = lampeggia alla velocita' di speed
+     /plancia/strobe/speed/<NOME LUCE>  fader: frequenza 0..1
+     /plancia/strobe/flash/<NOME LUCE>  pulsante: piena alla frequenza massima
+     /plancia/strobe/level/<NOME LUCE>  fader d'intensita' (frequenza massima)
+   Rilasciata, la luce torna a quello che dice DMX Master (scene, fader Strobo).
+   Comando dmx_fixture_strobe di DMX Master: un posto e una scadenza per ogni luce, sopra
+   scene ed effetti, sotto il Blackout. Senza canale strobe nel modello TD fa una strobo
+   software sull'intensita'. Prima passava da dmx_channel_test (un solo posto, sopra anche
+   il blackout) e allo show del 28/11 rallentava tutto. Ora:
+   - al massimo un comando ogni STROBE_GAP ms, sempre con l'ultimo stato (il primo parte subito);
+   - lo stato intero (tutte le strobo accese) in ogni comando, ttl corto rinnovato ogni
+     STROBE_RENEW ms mentre una strobo e' accesa: se la Plancia si pianta, la luce si ferma
+     da sola in pochi secondi;
+   - null quando l'ultima si spegne. */
 const STROBE_LOCAL={};
-// TD ignora un valore uguale all'ultimo (il parametro non cambia): ogni invio ha un ttl diverso
-let STROBE_N=0;
-// go = lampeggio alla velocita' del fader speed; flash = piena alla frequenza massima (tenuto);
-// level = fader d'intensita' (frequenza massima). Una COB "pura" si accende solo col canale strobo > 0.
+const STROBE_GAP=60,STROBE_TTL=5,STROBE_RENEW=1500;
+const STROBE_TX={last:0,timer:null,renew:null,sent:false};
 function strobeLocal(w){
   const [,,,kind,...rest]=String(w.addr).split('/'),name=decodeURIComponent(rest.join('/'));
   const st=STROBE_LOCAL[name]||(STROBE_LOCAL[name]={speed:.5,on:false,flash:false,level:0});
@@ -96,16 +104,34 @@ function strobeLocal(w){
   else if(kind==='flash')st.flash=v>.5;
   else if(kind==='level')st.level=v;
   else return;
-  strobeLocalSend(name);
+  strobeLocalSend();
 }
-function strobeLocalSend(name){
-  const st=STROBE_LOCAL[name],f=(L.fixtures||[]).find(x=>x.name===name),t=f&&tdFixtureByUid(f.id);
-  if(!t){showError(`Strobo: "${name}" non è in DMX Master.`);return}
-  const dim=st.on||st.flash?1:st.level,freq=st.on?st.speed:1;
-  if(dim<=0.004){devCmd(dmxId(),{action:'set',param:'dmx_channel_test',value:null});return}
-  const m=tdModels().find(x=>x.model===t.profile),ch=m?.channels||[],a=+t.address,values={};
-  // canale strobo: quello col ruolo "strobe" nel modello, se no il secondo (strobo a 5 canali: dimmer, strobo, ...)
-  const si=ch.includes('strobe')?ch.indexOf('strobe'):1,di=ch.includes('dimmer')?ch.indexOf('dimmer'):0;
-  for(let i=0;i<Math.max(ch.length,2);i++)values[a+i]=i===di?Math.round(dim*255):i===si?Math.max(1,Math.round(freq*255)):0;
-  if(!devCmd(dmxId(),{action:'set',param:'dmx_channel_test',value:{port_id:t.port_id,values,ttl:600+(STROBE_N++%60)}}))showError('Strobo: non collegata a Gaia.');
+// voce di dmx_fixture_strobe per una luce accesa, o null se e' spenta
+function strobeEntry(name){
+  const st=STROBE_LOCAL[name],level=st.on||st.flash?1:st.level,rate=st.on?st.speed:1;
+  if(level<=0.004)return null;
+  const f=(L.fixtures||[]).find(x=>x.name===name),t=f&&tdFixtureByUid(f.id);
+  if(!t){if(!st.warned){st.warned=true;showError(`Strobo: "${name}" non è in DMX Master.`)}return null}
+  st.warned=false;
+  return{fixtures:[t.uid],rate:+rate.toFixed(3),level:+level.toFixed(3)};
+}
+// chiamata a ogni cambio: invia subito se e' passato STROBE_GAP, se no una volta sola alla fine
+function strobeLocalSend(){
+  if(STROBE_TX.timer)return;
+  const wait=STROBE_TX.last+STROBE_GAP-Date.now();
+  if(wait>0){STROBE_TX.timer=setTimeout(()=>{STROBE_TX.timer=null;strobeFlush()},wait);return}
+  strobeFlush();
+}
+function strobeFlush(){
+  STROBE_TX.last=Date.now();
+  const on=Object.keys(STROBE_LOCAL).map(strobeEntry).filter(Boolean);
+  if(!on.length){
+    clearInterval(STROBE_TX.renew);STROBE_TX.renew=null;
+    if(STROBE_TX.sent){STROBE_TX.sent=false;devCmd(dmxId(),{action:'set',param:'dmx_fixture_strobe',value:null})}
+    return;
+  }
+  // stato intero: restano accese solo queste; rimandato uguale rinnova il ttl
+  if(!devCmd(dmxId(),{action:'set',param:'dmx_fixture_strobe',value:{strobes:on,ttl:STROBE_TTL}})){showError('Strobo: non collegata a Gaia.');return}
+  STROBE_TX.sent=true;
+  if(!STROBE_TX.renew)STROBE_TX.renew=setInterval(strobeLocalSend,STROBE_RENEW);
 }
