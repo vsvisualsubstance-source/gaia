@@ -48,13 +48,28 @@ function tlWithGaps(cues,off){
 // visibile se ha delle cue o l'ha scelta chi usa la pagina (mai nascondere del contenuto).
 // Le timeline secondarie (Show, Sequenze ed effetti) hanno w.onlyTracks: solo quelle,
 // tutte le tracce restano nella pagina Timeline.
-function tlTrackVisible(d,w){if(Array.isArray(w.onlyTracks))return w.onlyTracks.includes(d.id);return d.count(w)>0||(!w.readonly&&(w.tracks||[]).includes(d.id))}
+// 30/11: in un progetto nuovo le tracce vuote non si vedevano e laser, video e audio sembravano
+// mancare. Una traccia vuota si vede da sola se il progetto ha quella cosa (un laser, un LED wall
+// o un proiettore, la Console Audio o il motore audio, le teste), a meno che non sia stata
+// nascosta con "Tracce" (w.tracksHidden).
+function tlTrackRelevant(id){
+  const fx=L.fixtures||[],has=t=>fx.some(f=>f.type===t);
+  if(id==='laser')return has('laser');
+  if(id==='video')return has('wall')||has('projector');
+  if(id==='audio')return!!(typeof AU==='object'&&AU.live)||(L.pages||[]).some(p=>p.widgets.some(w=>/^audio(deck|mixer|lib)$/.test(w.type)));
+  if(id==='heads'||id==='motion')return has('mh');
+  return false;
+}
+function tlTrackVisible(d,w){if(Array.isArray(w.onlyTracks))return w.onlyTracks.includes(d.id);
+  if(d.count(w)>0)return true;if(w.readonly)return false;
+  return(w.tracks||[]).includes(d.id)||(tlTrackRelevant(d.id)&&!(w.tracksHidden||[]).includes(d.id))}
 function tlTracksHtml(w,D){return tlTrackDefs().filter(d=>tlTrackVisible(d,w)).map(d=>d.html(w,D)).join('')}
 async function tlChooseTracks(w){
   const only=Array.isArray(w.onlyTracks);
   const v=await uiChoose('Tracce da vedere in questa timeline',tlTrackDefs().map(d=>({label:d.label,value:d.id,on:tlTrackVisible(d,w),off:!only&&d.count(w)>0})),{multi:true,done:'Fatto',hint:only?'Qui solo le tracce scelte: tutte le tracce sono nella pagina Timeline.':'Una traccia con delle cue resta sempre visibile.'});
   if(v==null)return;
-  if(only)w.onlyTracks=v;else w.tracks=v;save();refresh(w);
+  if(only)w.onlyTracks=v;else{w.tracks=v;w.tracksHidden=tlTrackDefs().map(d=>d.id).filter(id=>!v.includes(id)&&tlTrackRelevant(id))}
+  save();refresh(w);
 }
 function tlMarkTd(){L.tlTdDirty=true}
 // tutte le timeline dello show sono la stessa: una modifica vale per ogni pagina

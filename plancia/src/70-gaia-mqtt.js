@@ -208,6 +208,29 @@ function tdParamsChanged(id,old){
   syncHeadSelectors();
   if(old.cues!==JSON.stringify(p.params?.show_cues))refreshShowTimelines();
   if(old.scenes!==JSON.stringify(p.params?.show_scene_catalog))refreshTdSceneWidgets();
+  syncGroupFadersFromTD(p.params||{});
+}
+// Fader dei gruppi (/dmx/group/<g>) dal livello vero di DMX Master (30/11): un fader poteva
+// dire 1,00 con il gruppo a 0 in TD (scena richiamata, TD riaperto) e le teste restavano
+// spente senza capire perche'. front/back = dmx_a/b_level, teste = heads_level, gli altri
+// dmx_<g>_level. Un fader toccato negli ultimi 2 s non si muove: comanda chi lo sta usando.
+function groupLevelParam(g){const b=(L.groups||[]).find(x=>x.group===g)?.bind||{front:'rig_a',back:'rig_b',mh:'heads'}[g];
+  return b==='rig_a'?'dmx_a_level':b==='rig_b'?'dmx_b_level':b==='heads'?'heads_level':`dmx_${g}_level`}
+// Solo quando il valore di TD CAMBIA: lo status di TD non si ripubblica dopo un fader mosso via
+// OSC, e rileggere lo stesso valore vecchio a ogni aggiornamento riportava indietro il fader.
+const GF_SEEN={};
+function syncGroupFadersFromTD(params){
+  const fresh={};
+  for(const pg of L.pages||[])for(const w of pg.widgets){
+    if(!String(w.addr||'').startsWith('/dmx/group/')||w.type!=='fader')continue;
+    const g=w.addr.slice(11),k=groupLevelParam(g),v=+params[k];if(!Number.isFinite(v))continue;
+    if(!(k in fresh))fresh[k]=GF_SEEN[k]!==v;   // tutti i fader dello stesso gruppo vedono lo stesso cambio
+    GF_SEEN[k]=v;if(!fresh[k])continue;
+    if(Date.now()-(SH.gAt?.[g]||0)<2000)continue;
+    const n=clamp((v-(+w.min||0))/((+w.max||1)-(+w.min||0)||1));
+    if(Math.abs((+w.value||0)-n)<.004)continue;
+    w.value=n;SH.g[g]=v;const el=elOf(w.id);if(el)paint(el,w);
+  }
 }
 function gFam(id,d){if(d?.family)return d.family;if(G.pdm[id])return'patchdeck';if(G.dxm[id])return'dmx';if(/controller|mixer/i.test(id+' '+(d?.name||'')))return'mixeraudio';return d?.role||''}
 function devIds(fam){

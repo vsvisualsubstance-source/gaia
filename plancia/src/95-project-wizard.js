@@ -10,12 +10,21 @@ const WZ_TYPES=[   // [tipo, etichetta domanda, massimo]
   ['haze','Macchine del fumo',4],['laser','Laser (LaserCube)',4],['wall','LED wall',4],['projector','Proiettori',4],['speaker','Casse',8]];
 const WZ_STAGES={small:{label:'Piccolo · 6×4 m',width:6,depth:4,trussHeight:3.5},medium:{label:'Medio · 10×6 m',width:10,depth:6,trussHeight:5},large:{label:'Grande · 14×8 m',width:14,depth:8,trussHeight:7}};
 
+// Gruppo di ogni tipo di luce (30/11): quello che DMX Master pubblica in dmx_types, se no quello
+// della Plancia. Cosi' un progetto nuovo usa i gruppi che TD ha gia' e la patch entra subito.
+function wzGroupFor(type){const t=(tdParams().dmx_types||[]).find(x=>x&&x.type===type);return(t&&t.group)||FIX_TYPES[type]?.group||''}
+// riepilogo per la domanda "Gruppi": tipo -> gruppo, e se DMX Master ce l'ha gia'
+function wzGroupPlan(counts){
+  const td=tdParams().dmx_groups,known=Array.isArray(td),have=new Set((td||[]).map(g=>g.group));
+  return WZ_TYPES.filter(([t])=>counts[t]>0&&FIX_TYPES[t]?.ch).map(([t,l])=>{const g=wzGroupFor(t);return{type:t,label:l,n:counts[t],group:g,inTd:known?have.has(g):null}});
+}
 // luci in posizioni sensate e patch in fila (universo nuovo quando non ci stanno piu' nei 512 canali)
 function wzFixtures(counts,st){
   const out=[],W2=st.width/2,D=st.depth;let uni=1,addr=1;
   const patch=type=>{const ch=FIX_TYPES[type].ch||0;if(!ch)return[0,0];if(addr+ch-1>512){uni++;addr=1}const a=addr;addr+=ch;return[uni,a]};
   const row=(n,i,w=st.width-1)=>n>1?-w/2+w*i/(n-1):0;
   const add=(type,prefix,n,pos,extra)=>{for(let i=0;i<n;i++){const[u,a]=patch(type),[x,y]=pos(i,n);const f=mkFix(type,n>1?`${prefix}${i+1}`:prefix,+x.toFixed(2),+y.toFixed(2),u,a);
+    if(FIX_TYPES[type]?.ch)f.group=wzGroupFor(type)||f.group;
     if(extra)Object.assign(f,typeof extra==='function'?extra(f,i):extra);f.z=Number.isFinite(f.z)?f.z:fixtureZDefault(type,st);out.push(f)}};
   add('bar','BAR',counts.bar,(i,n)=>[row(n,i),.6]);
   add('par','PAR',counts.par,(i,n)=>[row(n,i),D-.5]);
@@ -34,7 +43,14 @@ function wzFixtures(counts,st){
 function wzGroups(fixtures,extra=[]){
   const used=new Set(fixtures.filter(f=>FIX_TYPES[f.type]?.ch).map(f=>f.group));
   // i gruppi legati ai motori di TD (front = rig_a, back = rig_b, mh = teste) ci devono essere sempre
-  return[...DEFAULT_GROUPS.filter(g=>used.has(g.group)||g.bind).map(g=>({...g})),...extra.filter(g=>used.has(g.group))];
+  const base=[...DEFAULT_GROUPS.filter(g=>used.has(g.group)||g.bind).map(g=>({...g})),...extra.filter(g=>used.has(g.group))],have=new Set(base.map(g=>g.group));
+  // gruppi di DMX Master usati dalle luci e non tra quelli di sempre (dmx_types di TD personalizzati)
+  const td=groupsFromTD(tdParams().dmx_groups).filter(g=>used.has(g.group)&&!have.has(g.group)).map(({group,kind,label})=>({group,kind,label:label||group}));
+  td.forEach(g=>have.add(g.group));
+  // e quelli che non ci sono ancora da nessuna parte: si creano in TD con la patch, col kind del tipo
+  const fresh=[...new Set(fixtures.filter(f=>FIX_TYPES[f.type]?.ch&&!have.has(f.group)).map(f=>f.group))].filter(Boolean)
+    .map(g=>{const t=fixtures.find(f=>f.group===g).type;return{group:g,kind:FIX_TYPES[t].kind==='level'?'level':'chase',label:g}});
+  return[...base,...td,...fresh];
 }
 // "Un fader per luce" (26/11): in DMX Master il livello e' del gruppo (rig), non della singola luce.
 // Ogni luce del gruppo diventa un gruppo suo (nome dalla luce: PAR1 -> par1), stesso tipo; le teste
@@ -129,10 +145,11 @@ function openStageAnalysis(){
     ${a.missing.length?`<p class="hint">Suggerite per questo palco:</p><div class="sa-chips">${a.missing.map(m=>`<label class="chk"><input type="checkbox" data-sa-add="${m.k}" checked> ${esc(m.label)}</label>`).join('')}</div>`:''}
     <h4>Regia su misura</h4>
     <p class="hint">Scene GO e scene a mano, palco, orologi e timeline; fader Master${a.groups.length?' + '+esc(a.groups.slice(0,7).map(g=>g.label).join(', ')):''}${a.heads?'; comandi teste':''}; blackout, flash, fade${a.lasers.length?', blackout laser':''}. ${a.pages.includes('Regia')?'La Regia di adesso resta salvata nel progetto (copia di sicurezza).':''}</p>
-    <div class="cue-editor-actions"><button class="btn" id="saPages"${a.missing.length?'':' disabled'}>＋ Aggiungi le pagine spuntate</button><button class="btn primary" id="saRegia">${a.pages.includes('Regia')?'Rifai la Regia':'Crea la Regia'}</button></div>
+    <div class="cue-editor-actions"><button class="btn" id="saPages"${a.missing.length?'':' disabled'}>＋ Aggiungi le pagine spuntate</button><button class="btn ghost" id="saOpt" title="Toglie gruppi senza luci, copie di sicurezza e pagine vuote">🧹 Ottimizza</button><button class="btn primary" id="saRegia">${a.pages.includes('Regia')?'Rifai la Regia':'Crea la Regia'}</button></div>
   </div>`;
   const q=x=>s.querySelector(x);
   q('#saClose').onclick=closeSheet;
+  q('#saOpt').onclick=openProjectOptimize;
   q('#saPages').onclick=()=>{const ks=[...s.querySelectorAll('[data-sa-add]:checked')].map(i=>i.dataset.saAdd);if(!ks.length)return;
     const ps=ks.flatMap(k=>WZ_PAGE[k](a));L.pages.push(...ps);save();render();initShow();closeSheet();showInfo(`Aggiunte ${ps.length} pagine: ${ps.map(p=>p.name).join(', ')}.`)};
   q('#saRegia').onclick=()=>{rebuildRegia();closeSheet();showInfo('Regia su misura pronta. Salva il progetto da 📁 per tenerla.')};
@@ -167,7 +184,7 @@ async function saSplit(group){
 
 function openProjectWizard(){
   const s=$('#scrim');s.hidden=false;
-  const st={name:'',mode:'lights',stage:'medium',counts:Object.fromEntries(WZ_TYPES.map(([t])=>[t,0])),extra:{consoleaudio:false,render3d:true},indep:true};
+  const st={name:'',mode:'lights',stage:'medium',counts:Object.fromEntries(WZ_TYPES.map(([t])=>[t,0])),extra:{consoleaudio:false,render3d:true},indep:false};
   Object.assign(st.counts,{bar:4,par:4});
   const paint=()=>{
     const tot=Object.values(st.counts).reduce((x,y)=>x+y,0);
@@ -179,7 +196,10 @@ function openProjectWizard(){
       <div class="ac-f">3 · Quanto è grande il palco?<div class="px-chips">${Object.entries(WZ_STAGES).map(([k,v])=>`<button class="btn sm${st.stage===k?' primary':' ghost'}" data-wz-s="${k}">${esc(v.label)}</button>`).join('')}</div></div>
       <div class="ac-f">4 · Che luci e quante?</div>
       <div class="wz-grid">${WZ_TYPES.map(([t,l,max])=>`<div class="wz-row"><span>${esc(l)}</span><button class="btn sm ghost" data-wz-d="${t}" data-v="-1"${st.counts[t]?'':' disabled'}>−</button><b>${st.counts[t]}</b><button class="btn sm ghost" data-wz-d="${t}" data-v="1"${st.counts[t]<max?'':' disabled'}>＋</button></div>`).join('')}</div>
-      <label class="chk"><input type="checkbox" id="wzIndep"${st.indep?' checked':''}> Un fader per ogni luce <em>(ogni luce in un gruppo suo; le teste restano insieme)</em></label>
+      ${(()=>{const plan=wzGroupPlan(st.counts);return plan.length?`<div class="ac-f">Gruppi di DMX Master</div><div class="wz-grid">${plan.map(x=>`<div class="wz-row"><span>${esc(x.label)} ×${x.n} → <b>${esc(x.group)}</b></span><span class="hint">${x.inTd===null?'DMX Master non collegato':x.inTd?'✓ già in DMX Master':'✚ verrà creato'}</span></div>`).join('')}</div>`:''})()}
+      <details class="wz-adv"${st.indep?' open':''}><summary>Avanzato</summary>
+      <label class="chk"><input type="checkbox" id="wzIndep"${st.indep?' checked':''}> Un fader per ogni luce <em>(ogni luce in un gruppo suo, le teste restano insieme)</em></label>
+      <p class="hint">Crea un gruppo per luce anche in DMX Master. Da usare solo se serve davvero: più gruppi = più motori in TD. Si può fare anche dopo, per un solo gruppo, da 🔍 Analisi del palco.</p></details>
       <p class="hint">Le luci vanno in posizioni di partenza (barre in fondo, PAR davanti, teste sul truss, strobo ai lati) con la patch in fila dal canale 1. Poi le sposti nella Pianta e correggi indirizzi e modelli.</p>`:'<p class="hint">Progetto senza luci e con tutte le timeline vuote: Regia e Palco. Le luci si aggiungono dalla Pianta.</p>'}
       <div class="ac-f">${st.mode==='lights'?'5':'3'} · Pagine in più<div class="px-chips">
         <label class="chk"><input type="checkbox" id="wzCa"${st.extra.consoleaudio?' checked':''}> Console Audio</label>
@@ -223,4 +243,50 @@ function wzCreate(name,st){
   L=lay;ensureStageData(L);
   const tl=L.pages.flatMap(p=>p.widgets).find(w=>w.type==='timeline'&&w.addr==='/show'&&!w.readonly);if(tl)syncShowWidgets(tl);
   pi=0;selId=null;projSaveAs(name);render();initShow();
+}
+
+/* ---------- 🧹 Ottimizza progetto (30/11/2026) ----------
+   A progetto finito ("congelato"): togliere quello che non serve piu'. Ogni voce dice cosa e quanto
+   pesa e si spunta da sola; niente tocca luci, scene, timeline o scene laser. */
+function optimizeItems(lay=L){
+  const fx=lay.fixtures||[],used=new Set(fx.filter(f=>FIX_TYPES[f.type]?.ch).map(f=>f.group)),kb=v=>Math.round(JSON.stringify(v??null).length/1024);
+  const td=tdParams().dmx_groups,out=[];
+  const gUnused=(Array.isArray(lay.groups)?lay.groups:[]).filter(g=>!g.bind&&!used.has(g.group));
+  if(gUnused.length)out.push({id:'groups',on:true,label:`Gruppi del progetto senza luci: ${gUnused.map(g=>g.label||g.group).join(', ')}`,
+    hint:'Spariscono dai menu e dai fader della Regia.',apply:l=>{l.groups=l.groups.filter(g=>!gUnused.includes(g))}});
+  // in TD solo i gruppi creati dalla Plancia, vuoti e non usati da questo progetto: quelli di TD non si toccano
+  const tdEmpty=Array.isArray(td)?td.filter(g=>g&&g.source==='plancia'&&!g.builtin&&!+g.fixtures&&!used.has(g.group)):[];
+  if(tdEmpty.length)out.push({id:'tdgroups',on:true,td:true,label:`Gruppi vuoti in DMX Master creati dalla Plancia: ${tdEmpty.map(g=>g.group).join(', ')}`,
+    hint:'Un motore in meno in TD per ognuno. Restano quelli di TD e quelli con luci.',groups:tdEmpty.map(g=>g.group)});
+  const backups=[['pagesBackup','Copie della Regia e delle pagine sostituite'],['aiBackup','Palco prima dell\'ultimo Palco AI']].filter(([k])=>lay[k]&&Object.keys(lay[k]).length);
+  for(const[k,label]of backups)out.push({id:k,on:true,label:`${label} (${kb(lay[k])} KB)`,hint:'Servono solo per tornare indietro.',apply:l=>{delete l[k]}});
+  const empty=(lay.pages||[]).filter(p=>!(p.widgets||[]).length);
+  if(empty.length&&empty.length<(lay.pages||[]).length)out.push({id:'pages',on:true,label:`Pagine vuote: ${empty.map(p=>p.name).join(', ')}`,apply:l=>{l.pages=l.pages.filter(p=>!empty.includes(p))}});
+  return out;
+}
+function openProjectOptimize(){
+  const s=$('#scrim');s.hidden=false;const items=optimizeItems(),before=Math.round(JSON.stringify(L).length/1024);
+  s.innerHTML=`<div class="sheet" role="dialog" aria-label="Ottimizza progetto">
+    <div class="top"><h3>🧹 Ottimizza · ${esc(L._projectName||'layout')}</h3><button class="btn ghost" id="opClose">Chiudi</button></div>
+    ${items.length?`<p class="hint">Per un progetto finito: togli quello che non serve. Luci, scene, timeline e scene laser restano come sono. Layout di ${before} KB.</p>
+    <div class="op-list">${items.map((x,i)=>`<label class="chk"><input type="checkbox" data-op="${i}"${x.on?' checked':''}> ${esc(x.label)}${x.hint?`<br><em>${esc(x.hint)}</em>`:''}</label>`).join('')}</div>
+    ${L._projectId?`<label class="chk"><input type="checkbox" id="opSave" checked> Aggiorna anche il progetto salvato "${esc(L._projectName)}"</label>`:''}
+    <div class="cue-editor-actions"><button class="btn ghost" id="opCancel">Annulla</button><button class="btn primary" id="opGo">Ottimizza</button></div>`
+    :'<p class="hint">Niente da togliere: nessun gruppo inutile, copia di sicurezza o pagina vuota.</p><div class="cue-editor-actions"><button class="btn" id="opCancel">Chiudi</button></div>'}</div>`;
+  const q=x=>s.querySelector(x);q('#opClose').onclick=q('#opCancel').onclick=closeSheet;
+  if(!q('#opGo'))return;
+  q('#opGo').onclick=async()=>{
+    const pick=[...s.querySelectorAll('[data-op]:checked')].map(i=>items[+i.dataset.op]);if(!pick.length){closeSheet();return}
+    for(const x of pick)x.apply?.(L);
+    const tdDel=pick.find(x=>x.td),done=pick.filter(x=>!x.td).length;
+    save();render();initShow();
+    if(q('#opSave')?.checked)projUpdate(L._projectId);
+    closeSheet();
+    const after=Math.round(JSON.stringify(L).length/1024);
+    showInfo(`Progetto ottimizzato: ${done} voci tolte, layout da ${before} a ${after} KB.${tdDel?' Tolgo in DMX Master: '+tdDel.groups.join(', ')+'…':''}`);
+    if(tdDel){const tdList=tdParams().dmx_groups;
+      try{await tdSceneCommand('dmx_groups',groupsToSend(groupsOf(),tdList,tdDel.groups),()=>{const now=new Set((tdParams().dmx_groups||[]).map(g=>g.group));return tdDel.groups.every(g=>!now.has(g))},12000);
+        showInfo(`DMX Master: tolti ${tdDel.groups.join(', ')}.`)}
+      catch(e){showError('Gruppi in DMX Master: '+e.message)}}
+  };
 }

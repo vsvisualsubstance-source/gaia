@@ -69,7 +69,7 @@ function openProjects(){
         :`<p class="hint"><b>Nessun progetto aperto.</b> Stai lavorando sul layout autosalvato su OPS (${esc(projMeta(L))}). Dagli un nome per ritrovarlo.</p>`}
         <div class="row" id="prSaveAsRow"${cur?' hidden':''}><input id="prNewName" placeholder="Nome del progetto (es. BASE 31/10)" style="flex:1"><button class="btn primary" id="prSaveAs">Salva come nuovo progetto</button></div>
       </section>
-      <div class="row"><button class="btn primary" id="prWizard">✨ Nuovo progetto guidato</button><button class="btn" id="prAnalyze" title="Cosa c'è nel palco di questo progetto, pagine suggerite e Regia su misura">🔍 Analisi del palco</button></div>
+      <div class="row"><button class="btn primary" id="prWizard">✨ Nuovo progetto guidato</button><button class="btn" id="prOptimize" title="Per un progetto finito: toglie gruppi senza luci, copie di sicurezza, pagine vuote">🧹 Ottimizza progetto</button><button class="btn" id="prAnalyze" title="Cosa c'è nel palco di questo progetto, pagine suggerite e Regia su misura">🔍 Analisi del palco</button></div>
       <h4>I tuoi progetti</h4>
       <div class="md-list">${list.length?list.map(p=>{const snap=store.get('plancia.project.'+p.id),off=snap?'':' disabled';return`<div class="md-row${p.id===L._projectId?' pr-on':''}">
         <b>${esc(p.name)}</b><span class="hint">${p.id===L._projectId?'<b>aperto</b> · ':''}${esc(projDate(p.updated))} · ${snap?esc(projMeta(snap)):projDataComplete?'senza dati':'carico…'}</span>
@@ -91,6 +91,7 @@ function openProjects(){
     q('#prSaveAs').onclick=()=>{const n=q('#prNewName').value.trim();if(!n){q('#prNewName').focus();return}projSaveAs(n);showInfo(`Progetto "${n}" creato.`);paint();updateProjChip()};
     q('#prNewName').onkeydown=e=>{if(e.key==='Enter')q('#prSaveAs').click()};
     q('#prImport').onclick=()=>projImportFile(paint);
+    q('#prOptimize').onclick=openProjectOptimize;
     // apri / nuovo da modello: se il progetto aperto ha modifiche, prima chiedi
     const guard=(label,go)=>{if(!projDirty()){go();return}
       ask={text:`"${L._projectName}" ha modifiche non salvate. ${label}`,buttons:[
