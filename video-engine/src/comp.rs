@@ -10,7 +10,7 @@
 //! Tutte le texture intermedie sono RGBA8 "in gamma" come i canvas del browser, cosi' blend e
 //! dissolvenze vengono uguali alla Regia. Le superfici delle finestre sono non sRGB per lo stesso motivo.
 
-use crate::engine::{OutCfg, Scene};
+use crate::engine::{ChanDraw, OutCfg, Scene, hsl};
 use crate::mapping::{self, Map};
 use crate::player::Frame;
 use std::collections::HashMap;
@@ -222,6 +222,7 @@ fn gen(q: vec2<f32>) -> vec3<f32> {
             c = v * (0.45 + hsl(hue, 0.7, 0.6) * 0.55);
         }
         case 10: { c = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(floor(t * 12.0) * 0.5) < 0.25); }
+        case 11, 12: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
         default: { c = vec3<f32>(0.0); }
     }
     return c;
@@ -295,9 +296,38 @@ fn src(q: vec2<f32>) -> vec3<f32> {
         dot(c, vec3<f32>(0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s)),
         dot(c, vec3<f32>(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s)),
         dot(c, vec3<f32>(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))), vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(c, select(0.0, 1.0, inside));
+    var alpha = select(0.0, 1.0, inside);
+    if (u.a.x > 11.5) { alpha *= textureSampleLevel(t0, smp, q, 0.0).a; } // testo: sfondo trasparente
+    return vec4<f32>(c, alpha);
 }
 "#;
+
+const SH_PTS: &str = r#"
+// particelle: un quadratino per punto (fillRect della Regia). col: colore | sz: lato in 0..1 (x, y)
+struct U { col: vec4<f32>, sz: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+@vertex fn vs_pts(@builtin(vertex_index) vi: u32, @location(0) p: vec2<f32>) -> VOut {
+    let c = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u));
+    let q = p + c * u.sz.xy;
+    var o: VOut;
+    o.pos = vec4<f32>(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0);
+    o.uv = q;
+    return o;
+}
+@fragment fn fs_pts(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(u.col.rgb, 1.0); }
+"#;
+
+/// particelle di un canale (GEN.particles della Regia): 700 punti che seguono un campo di flusso,
+/// scie che sfumano del 10% a ogni frame
+struct Parts {
+    pts: Vec<[f32; 2]>,
+    trail: [Tex; 2],
+    cur: usize,
+    last_t: f32,
+    vbuf: wgpu::Buffer,
+    res: (u32, u32),
+}
+const NPTS: usize = 700;
 
 const SH_BL: &str = r#"
 // a: blend mode, opacita'
@@ -412,6 +442,9 @@ pub struct Comp {
     p_ch: wgpu::RenderPipeline,
     p_bl: wgpu::RenderPipeline,
     p_tr: wgpu::RenderPipeline,
+    p_pts: wgpu::RenderPipeline,
+    parts: HashMap<usize, Parts>,
+    canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
     p_out: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     ibuf: wgpu::Buffer,
@@ -476,7 +509,7 @@ impl Comp {
                 tex_entry(0),
                 tex_entry(1),
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], ..Default::default() });
@@ -496,6 +529,23 @@ impl Comp {
         let p_bl = full(&module("blend", SH_BL), "fs_bl");
         let p_tr = full(&module("transizione", SH_TR), "fs_tr");
         let out_shader = module("uscita", SH_OUT);
+        let m_pts = module("particelle", SH_PTS);
+        let p_pts = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particelle"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &m_pts,
+                entry_point: Some("vs_pts"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![0 => Float32x2] })],
+            },
+            fragment: Some(wgpu::FragmentState { module: &m_pts, entry_point: Some("fs_pts"), compilation_options: Default::default(), targets: &[Some(FMT.into())] }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let smp = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let idx = mapping::indices();
         let ibuf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (idx.len() * 2) as u64, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -504,7 +554,7 @@ impl Comp {
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_pts, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name,
         };
         c.add_surface(window, surface, id, mon);
@@ -554,6 +604,68 @@ impl Comp {
         };
         put(&ty.tex, &f.y, f.y_stride, f.width, f.height);
         put(&tuv.tex, &f.uv, f.uv_stride, f.width.div_ceil(2), f.height.div_ceil(2));
+    }
+
+    /// immagine RGBA mandata dalla Regia per il canale `i` (testo)
+    pub fn upload_canvas(&mut self, i: usize, w: u32, h: u32, rgba: &[u8]) {
+        while self.canvas.len() <= i { self.canvas.push(None); }
+        if !matches!(&self.canvas[i], Some((_, cw, ch)) if *cw == w && *ch == h) {
+            self.canvas[i] = Some((mk_tex(&self.device, w, h, FMT, false), w, h));
+        }
+        let (t, ..) = self.canvas[i].as_ref().unwrap();
+        self.queue.write_texture(t.tex.as_image_copy(), rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+    }
+
+    /// un passo delle particelle del canale: sposta i punti, sfuma la scia, disegna i punti
+    fn step_particles(&mut self, enc: &mut wgpu::CommandEncoder, cd: &ChanDraw, w: u32, h: u32) {
+        if self.parts.get(&cd.ch).is_none_or(|p| p.res != (w, h)) {
+            let mut seed = 0x9E37_79B9u32 ^ (cd.ch as u32).wrapping_mul(7919);
+            let mut rnd = || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed as f32 / u32::MAX as f32 };
+            let pts: Vec<[f32; 2]> = (0..NPTS).map(|_| [rnd(), rnd()]).collect();
+            let trail = [mk_tex(&self.device, w, h, FMT, true), mk_tex(&self.device, w, h, FMT, true)];
+            Self::pass(enc, &trail[0].view, &self.p_bl, None);
+            Self::pass(enc, &trail[1].view, &self.p_bl, None);
+            let vbuf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (NPTS * 8) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            self.parts.insert(cd.ch, Parts { pts, trail, cur: 0, last_t: cd.t, vbuf, res: (w, h) });
+        }
+        let p = self.parts.get_mut(&cd.ch).unwrap();
+        let dt = (cd.t - p.last_t).clamp(0.0, 0.1);
+        p.last_t = cd.t;
+        let t = cd.t;
+        for q in p.pts.iter_mut() {
+            let a = (q[0] * 7.0 + t * 0.5).sin() * 2.2 + (q[1] * 6.0 - t * 0.35).cos() * 2.2;
+            q[0] = (q[0] + a.cos() * dt * 0.06 + 1.0) % 1.0;
+            q[1] = (q[1] + a.sin() * dt * 0.06 + 1.0) % 1.0;
+        }
+        self.queue.write_buffer(&p.vbuf, 0, bytemuck::cast_slice(&p.pts));
+        let cur = p.cur;
+        // scia: il frame di prima con il 10% di nero sopra (fillStyle rgba(0,0,0,.1))
+        let u = self.ubuf(&[0.0, 0.1, 0.0, 0.0]);
+        let bg = self.bind(&self.parts[&cd.ch].trail[cur].view, &self.black.view, u);
+        Self::pass(enc, &self.parts[&cd.ch].trail[1 - cur].view, &self.p_bl, Some(&bg));
+        let col = hsl(cd.hue as f64, 0.9, 0.65);
+        let sz = (2.5 * h as f32 / 720.0).max(1.5);
+        let u = self.ubuf(&[col[0], col[1], col[2], 1.0, sz / w as f32, sz / h as f32, 0.0, 0.0]);
+        let bg = self.bind(&self.dummy.0.view, &self.dummy.1.view, u);
+        {
+            let p = &self.parts[&cd.ch];
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &p.trail[1 - cur].view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            rp.set_pipeline(&self.p_pts);
+            rp.set_bind_group(0, &bg, &[]);
+            rp.set_vertex_buffer(0, p.vbuf.slice(..));
+            rp.draw(0..4, 0..NPTS as u32);
+        }
+        self.parts.get_mut(&cd.ch).unwrap().cur = 1 - cur;
     }
 
     fn ubuf(&mut self, data: &[f32]) -> usize {
@@ -657,6 +769,7 @@ impl Comp {
 
         // canali
         for cd in &sc.chans {
+            if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
             let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
@@ -674,6 +787,11 @@ impl Comp {
             let u = self.ubuf(&data);
             let (a, b) = match (cd.gk, self.nv12.get(cd.ch).and_then(|x| x.as_ref())) {
                 (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
+                (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
+                (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {
+                    Some((t, ..)) => (&t.view, &self.dummy.1.view),
+                    None => (&self.black.view, &self.dummy.1.view),
+                },
                 _ => (&self.dummy.0.view, &self.dummy.1.view),
             };
             let bg = self.bind(a, b, u);

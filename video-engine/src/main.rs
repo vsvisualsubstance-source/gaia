@@ -110,7 +110,9 @@ struct App {
     pv_want: HashMap<String, (f64, u32)>, // anteprime chieste: chiave -> (al secondo, larghezza)
     pv_until: Instant,                     // valgono fino a qui (le interfacce le richiedono ogni secondo)
     pv_last: HashMap<String, Instant>,
-    jpeg_tx: mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,              // monitor delle uscite assente: finestre normali finche' non torna
+    jpeg_tx: mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,
+    canvas_tx: mpsc::SyncSender<(usize, Vec<u8>)>,           // WebP della Regia da decodificare
+    canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
     monitor: String,
     ws_rx: Receiver<ws::In>,
@@ -212,6 +214,11 @@ impl App {
     }
 
     fn command(&mut self, m: ws::In) {
+        if let Some(b) = m.bin {
+            // [b'C'][canale][WebP]: immagine di un canale disegnato dalla Regia (testo)
+            if b.len() > 2 && b[0] == b'C' { let _ = self.canvas_tx.try_send((b[1] as usize, b[2..].to_vec())); }
+            return;
+        }
         let v: Value = match serde_json::from_str(&m.text) {
             Ok(v) => v,
             Err(e) => {
@@ -337,6 +344,9 @@ impl App {
         self.sec.redraws += 1;
 
         while let Ok(m) = self.ws_rx.try_recv() { self.command(m); }
+        while let Ok((ch, w, h, rgba)) = self.canvas_rx.try_recv() {
+            if self.engine.canvas_ready(ch) { if let Some(c) = self.comp.as_mut() { c.upload_canvas(ch, w, h, &rgba); } }
+        }
         while let Ok((ch, serial, r)) = self.load_rx.try_recv() {
             if let Some(s) = self.engine.loaded(ch, serial, r) { self.line(&s); }
         }
@@ -581,6 +591,20 @@ fn main() -> anyhow::Result<()> {
     // anteprime: JPEG in un thread a parte, poi a chi le ha chieste. Messaggio binario:
     // [lunghezza della chiave][chiave][JPEG]
     let (jpeg_tx, jpeg_rx) = mpsc::sync_channel::<(String, u32, u32, Vec<u8>)>(6);
+    // immagini della Regia (WebP con trasparenza): decodifica fuori dal thread di render
+    let (canvas_tx, canvas_in) = mpsc::sync_channel::<(usize, Vec<u8>)>(4);
+    let (canvas_out, canvas_rx) = mpsc::channel::<(usize, u32, u32, Vec<u8>)>();
+    std::thread::Builder::new().name("immagini regia".into()).spawn(move || {
+        for (ch, webp) in canvas_in {
+            let Ok(mut d) = image_webp::WebPDecoder::new(std::io::Cursor::new(&webp[..])) else { continue };
+            let (w, h) = d.dimensions();
+            let Some(n) = d.output_buffer_size() else { continue };
+            let mut buf = vec![0u8; n];
+            if d.read_image(&mut buf).is_err() { continue; }
+            let rgba = if d.has_alpha() { buf } else { buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
+            if canvas_out.send((ch, w, h, rgba)).is_err() { break; }
+        }
+    })?;
     {
         let clients = clients.clone();
         std::thread::Builder::new().name("anteprime".into()).spawn(move || {
@@ -598,7 +622,7 @@ fn main() -> anyhow::Result<()> {
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,

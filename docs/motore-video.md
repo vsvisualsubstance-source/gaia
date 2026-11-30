@@ -125,9 +125,14 @@ maglia del mapping (omografia + griglia Catmull-Rom, `mapping.rs`). Una finestra
 - **Video:** solo i file della cartella video (`m:<percorso>`). Il motore segue la posizione del
   video nella Regia e si riallinea oltre 0,4 s.
 - **Generatori sulla GPU:** black, solid, testcard (senza la scritta), bars, gradient, plasma,
-  tunnel, grid, noise, strobe.
-- **Non ancora nel motore** (sull'uscita restano neri, la Regia lo dice): particelle, testo, webcam,
-  NDI, file importati da fuori dalla cartella video.
+  tunnel, grid, noise, strobe, particles (700 punti nel campo di flusso della Regia, scie che
+  sfumano del 10% a ogni frame).
+- **Testo:** lo disegna la Regia, con i suoi font e le sue animazioni, e lo manda al motore come
+  WebP con la trasparenza (messaggio binario `[67][canale][WebP]`, sorgente `canvas:text`): fino a
+  30 al secondo se è animato, solo quando cambia (e ogni 2 s) se è fermo. Se la Regia si chiude
+  resta l'ultima immagine.
+- **Non ancora nel motore** (sull'uscita restano neri, la Regia lo dice): webcam, NDI, file importati
+  da fuori dalla cartella video.
 - Se la Regia si chiude il motore tiene l'ultimo stato; lo salva su disco e lo riprende dopo un riavvio.
 - Monitor che manca: finestra normale (mai a schermo intero sul monitor della regia) e nuovo tentativo
   ogni 5 s; quando torna, schermo intero.
@@ -144,7 +149,7 @@ per frame scende da 4,8 a 1,4 ms (prova del 30/11). Senza anteprime da 1,5 s tor
 browser. I video li decodifica ancora anche il browser, perché la loro posizione fa da tempo per
 scaletta e timeline. Con il motore la registrazione della Regia registra le anteprime (640 px).
 
-**Da fare:** particelle e testo, webcam e NDI, griglia del mapping sull'uscita (tasto G),
+**Da fare:** webcam e NDI, griglia del mapping sull'uscita (tasto G),
 registrazione dal motore, tempo dei video senza il video del browser.
 
 ## Modello (ripreso da Regia)

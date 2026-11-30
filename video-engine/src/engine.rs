@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 pub const MAXCH: usize = 16;
 
 /// generatori disegnati dalla GPU (comp.rs, shader `gen`): stessi nomi della Regia web
-pub const GENS: [&str; 10] = ["black", "solid", "testcard", "bars", "gradient", "plasma", "tunnel", "grid", "noise", "strobe"];
+pub const GENS: [&str; 11] = ["black", "solid", "testcard", "bars", "gradient", "plasma", "tunnel", "grid", "noise", "strobe", "particles"];
+/// codice per il compositore di una sorgente "canvas:<nome>": immagini disegnate dalla Regia (testo)
+pub const GK_CANVAS: u32 = 12;
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
     "color-dodge", "color-burn", "hard-light", "soft-light", "hue", "saturation", "color", "luminosity"];
@@ -85,7 +87,7 @@ pub struct Scene {
     pub res: (u32, u32),
 }
 
-fn hsl(h: f64, s: f64, l: f64) -> [f32; 3] {
+pub fn hsl(h: f64, s: f64, l: f64) -> [f32; 3] {
     let h = (h / 360.0).rem_euclid(1.0);
     let f = |n: f64| {
         let k = (n + h * 12.0) % 12.0;
@@ -135,6 +137,7 @@ pub enum Kind {
     Empty,
     Gen(u32), // 1 + indice in GENS
     File,
+    Canvas, // immagini mandate dalla Regia (testo): src "canvas:<nome>"
     Unsupported,
 }
 
@@ -272,6 +275,14 @@ impl Engine {
 
     pub fn is_live(&self) -> bool { self.live.is_some() }
 
+    /// e' arrivata un'immagine della Regia per il canale `i` (sorgente "canvas:...")
+    pub fn canvas_ready(&mut self, i: usize) -> bool {
+        match self.chans.get_mut(i) {
+            Some(c) if c.kind() == Kind::Canvas => { c.has_frame = true; true }
+            _ => false,
+        }
+    }
+
     /// percorso di un file della scaletta: "m:<relativo>" nella cartella video, oppure assoluto
     pub fn resolve(&self, src: &str) -> Result<PathBuf, String> {
         if let Some(rel) = src.strip_prefix("m:") {
@@ -318,6 +329,7 @@ impl Engine {
             "" => Kind::Empty,
             "test" => Kind::Gen(3),
             s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
+            s if s.starts_with("canvas:") => Kind::Canvas,
             s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
             _ => Kind::Unsupported,
         };
@@ -614,6 +626,7 @@ impl Engine {
         for (i, c) in self.chans.iter().enumerate() {
             let gk = match c.kind() {
                 Kind::File if c.has_frame => 0,
+                Kind::Canvas if c.has_frame => GK_CANVAS,
                 Kind::Gen(g) => g,
                 _ => continue,
             };
@@ -713,6 +726,7 @@ impl Engine {
         match c.kind() {
             Kind::Empty => "vuoto".into(),
             Kind::Unsupported => "non supportato dal motore".into(),
+            Kind::Canvas if !c.has_frame => "aspetto le immagini dalla Regia".into(),
             Kind::File if c.player.as_ref().is_some_and(|p| p.ended()) && !c.cfg.looping => "finito".into(),
             _ => if c.paused { "in pausa".into() } else { "pronto".into() },
         }

@@ -23,6 +23,7 @@ impl Reply {
 
 pub struct In {
     pub text: String,
+    pub bin: Option<Vec<u8>>, // messaggio binario (immagini del testo dalla Regia)
     pub reply: Reply,
 }
 
@@ -78,12 +79,15 @@ fn client(stream: TcpStream, tx: Sender<In>, clients: Clients) {
     }
     println!("collegato: {peer}");
     // il primo stato lo chiede il client stesso: cosi' arriva subito
-    let _ = tx.send(In { text: r#"{"cmd":"state"}"#.into(), reply: Reply(otx.clone()) });
+    let _ = tx.send(In { text: r#"{"cmd":"state"}"#.into(), bin: None, reply: Reply(otx.clone()) });
     loop {
         match ws.read() {
             Ok(Message::Text(t)) => {
                 if t.contains("\"preview\"") { wants_bin = true; }
-                if tx.send(In { text: t.to_string(), reply: Reply(otx.clone()) }).is_err() { break; }
+                if tx.send(In { text: t.to_string(), bin: None, reply: Reply(otx.clone()) }).is_err() { break; }
+            }
+            Ok(Message::Binary(b)) => {
+                if tx.send(In { text: String::new(), bin: Some(b.to_vec()), reply: Reply(otx.clone()) }).is_err() { break; }
             }
             Ok(Message::Close(_)) => break,
             Ok(_) => {}

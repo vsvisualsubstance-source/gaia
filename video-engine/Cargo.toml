@@ -10,6 +10,7 @@ gstreamer = "0.25.4"
 gstreamer-app = "0.25.2"
 gstreamer-video = "0.25.4"
 if-addrs = "0.15.0"
+image-webp = "0.2.4"
 jpeg-encoder = "0.7.1"
 pollster = "1.0.3"
 rumqttc = { version = "0.25.1", default-features = false }
