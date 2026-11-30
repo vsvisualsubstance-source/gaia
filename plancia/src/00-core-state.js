@@ -10,7 +10,74 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const bootstrap=window.__PLANCIA_SHARED__||{state:{layout:null,projects:[],projectData:{}},revision:0};
 let sharedState=bootstrap.state||{layout:null,projects:[],projectData:{}},sharedRevision=bootstrap.revision||0;
 let serverHasLayout=!!sharedState.layout,applyingSharedState=false,sharedSaveTimer=0,clientRevision=0,sharedDirty=false;
-let sharedBaseline=JSON.stringify(sharedState);
+// Salvataggio a pezzi (30/11): lo stato condiviso e' sui 18 MB (tutti i progetti, scene laser
+// da MB). Prima ogni save() lo trasformava tutto in testo due volte, lo scriveva nel browser e lo
+// mandava intero al bridge, che lo rimandava intero agli altri tablet: la UI si bloccava a ogni
+// modifica. Ora lo stato e' diviso in parti (ogni chiave del layout, l'elenco progetti, ogni
+// progetto): save() segna solo cosa e' cambiato, dopo SHARED_DEBOUNCE ms si confrontano quelle
+// parti con l'ultima versione salvata e si manda al bridge solo la differenza (shared_patch).
+const SHARED_DEBOUNCE=200,LOCAL_CACHE_DELAY=2000;
+let sharedAckRev=0,sharedFull=false,sharedBase=new Map(),sharedTouched={layout:false,projects:false,data:new Set()},localCacheTimer=0;
+const partStr=v=>v===undefined?undefined:JSON.stringify(v);
+function rebuildSharedBase(){
+  sharedBase=new Map();const st=sharedState;
+  for(const[k,v]of Object.entries(st.layout||{}))sharedBase.set('L:'+k,partStr(v));
+  sharedBase.set('projects',partStr(st.projects||[]));
+  for(const[id,v]of Object.entries(st.projectData||{}))sharedBase.set('P:'+id,partStr(v));
+  sharedTouched={layout:false,projects:false,data:new Set()};
+}
+rebuildSharedBase();
+// I dati dei progetti non aperti arrivano dopo l'apertura (30/11): la pagina parte con layout,
+// elenco e progetto aperto, poi chiede gli altri al bridge, compressi. Fino ad allora
+// store.get di un progetto non caricato da' null: chi ne ha bisogno aspetta whenProjData().
+let projDataComplete=!sharedState.partial,projDataJob=null,projDataWaiters=[];
+delete sharedState.partial;
+if(!projDataComplete)setTimeout(loadProjectData,800);   // dopo il primo disegno della pagina
+function whenProjData(){return projDataComplete?Promise.resolve():new Promise(r=>{projDataWaiters.push(r);loadProjectData()})}
+function loadProjectData(){
+  if(projDataComplete||projDataJob)return projDataJob;
+  projDataJob=fetch('/api/shared/project-data',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(j=>{
+    const st=sharedState,ids=new Set((st.projects||[]).map(p=>p?.id));
+    // quelli gia' qui sono aggiornati (progetto aperto, patch arrivate nel frattempo): non si toccano
+    for(const[id,v]of Object.entries(j.projectData||{}))if(ids.has(id)&&!(id in st.projectData)){st.projectData[id]=v;sharedBase.set('P:'+id,partStr(v))}
+    projDataComplete=true;projDataJob=null;scheduleLocalCache(null);
+    projDataWaiters.splice(0).forEach(f=>f());
+  }).catch(e=>{projDataJob=null;console.info('Plancia: progetti non caricati, riprovo',e.message);setTimeout(loadProjectData,3000)});
+  return projDataJob;
+}
+// differenza tra lo stato e l'ultima versione salvata, solo nelle parti toccate (all = tutte)
+function sharedDiff(all){
+  const t=sharedTouched,st=sharedState,patch={},base=new Map();
+  const cmp=(key,val,put,del)=>{const s=partStr(val);if(s===sharedBase.get(key))return;base.set(key,s);if(s===undefined)del();else put(s)};
+  if(all||t.layout){const lay=st.layout||{},keys=new Set([...Object.keys(lay)]);
+    for(const k of sharedBase.keys())if(k.startsWith('L:'))keys.add(k.slice(2));
+    for(const k of keys)cmp('L:'+k,lay[k],()=>{(patch.layout=patch.layout||{set:{},del:[]}).set[k]=lay[k]},()=>{(patch.layout=patch.layout||{set:{},del:[]}).del.push(k)})}
+  if(all||t.projects)cmp('projects',st.projects||[],()=>{patch.projects=st.projects||[]},()=>{});
+  const ids=new Set(all?[...Object.keys(st.projectData||{}),...[...sharedBase.keys()].filter(k=>k.startsWith('P:')).map(k=>k.slice(2))]:t.data);
+  for(const id of ids)cmp('P:'+id,st.projectData?.[id],()=>{(patch.projectData=patch.projectData||{set:{},del:[]}).set[id]=st.projectData[id]},()=>{(patch.projectData=patch.projectData||{set:{},del:[]}).del.push(id)});
+  return{patch,base,empty:!Object.keys(patch).length};
+}
+// copia nel browser: tutta dopo uno stato intero, se no solo layout/elenco/progetti toccati
+let localTouched={layout:false,projects:false,data:new Set()};   // null = tutto
+// save() all'avvio segna il layout come toccato anche se non cambia: prima di mandare lo stato
+// intero al collegamento si guarda se c'e' davvero qualcosa di diverso
+// una patch gia' partita ma non ancora confermata conta come modifica: lo stato del hello e' piu' vecchio
+let sharedSentRev=0;
+// connessione caduta con un salvataggio non confermato: puo' essersi perso, al prossimo giro tutto lo stato
+function sharedConnectionLost(){if(sharedSentRev>sharedAckRev){sharedFull=true;sharedDirty=true;sharedSentRev=sharedAckRev}}
+function sharedReallyDirty(){if(!sharedDirty)return false;if(sharedFull||sharedSentRev>sharedAckRev||!sharedDiff(false).empty)return true;sharedDirty=false;sharedTouched={layout:false,projects:false,data:new Set()};return false}
+function scheduleLocalCache(parts){
+  if(!parts)localTouched=null;
+  else if(localTouched){if(parts.layout)localTouched.layout=true;if(parts.projects)localTouched.projects=true;for(const id of parts.data||[])localTouched.data.add(id)}
+  clearTimeout(localCacheTimer);localCacheTimer=setTimeout(()=>{const t=localTouched;localTouched={layout:false,projects:false,data:new Set()};
+    try{t?cacheSharedPartsLocally(t):cacheSharedLocally()}catch(e){console.info('Plancia: copia locale non aggiornata',e.message)}},LOCAL_CACHE_DELAY);
+}
+function cacheSharedPartsLocally(t){
+  const PK='plancia.project.',data=sharedState.projectData||{};
+  if(t.layout)localStorage.setItem(KEY,JSON.stringify(sharedState.layout));
+  if(t.projects)localStorage.setItem('plancia.projects.v1',JSON.stringify(sharedState.projects||[]));
+  for(const id of t.data){if(id in data){try{localStorage.setItem(PK+id,JSON.stringify(data[id]))}catch{localStorage.removeItem(PK+id)}}else localStorage.removeItem(PK+id)}
+}
 function saveStatus(text,ok=false){
   const button=$('#saveStatus');
   if(!button)return;
@@ -28,18 +95,27 @@ function importLocalProjects(){
   }
 }
 function sharedStateChanged(){
-  const current=JSON.stringify(sharedState);
-  if(current===sharedBaseline)return;
-  sharedDirty=true;clientRevision++;
+  sharedDirty=true;clientRevision++;scheduleLocalCache({layout:sharedTouched.layout,projects:sharedTouched.projects,data:[...sharedTouched.data]});
   saveStatus(ws&&ws.readyState===1?'Salvataggio layout…':'Layout in attesa del server');
   clearTimeout(sharedSaveTimer);
-  sharedSaveTimer=setTimeout(sendSharedState,200);
+  sharedSaveTimer=setTimeout(sendSharedState,SHARED_DEBOUNCE);
 }
-function sendSharedState(){
+// manda le parti cambiate; full = tutto lo stato (bridge appena ricollegato con modifiche offline)
+function sendSharedState(full){
   if(!sharedDirty)return;
-  if(!ws||ws.readyState!==1){saveStatus('Offline · layout in copia locale');return}
   clearTimeout(sharedSaveTimer);
-  ws.send(JSON.stringify({type:'shared_state',state:sharedState,clientRevision}));
+  if(!ws||ws.readyState!==1){saveStatus('Offline · layout in copia locale');return}
+  if(full===true||sharedFull||!serverHasLayout){
+    sharedFull=false;
+    ws.send(JSON.stringify({type:'shared_state',state:sharedState,clientRevision}));
+    sharedSentRev=clientRevision;rebuildSharedBase();saveStatus('Salvataggio layout…');return;
+  }
+  const d=sharedDiff(false);
+  sharedTouched={layout:false,projects:false,data:new Set()};
+  if(d.empty){sharedDirty=false;saveStatus('Layout salvato · OPS',true);return}
+  for(const[k,v]of d.base)if(v===undefined)sharedBase.delete(k);else sharedBase.set(k,v);
+  ws.send(JSON.stringify({type:'shared_patch',patch:d.patch,clientRevision}));
+  sharedSentRev=clientRevision;
   saveStatus('Salvataggio layout…');
 }
 // Copia nel browser dello stato del server (serve solo offline). Il browser tiene ~5 MB e lo
@@ -49,7 +125,8 @@ function sendSharedState(){
 function cacheSharedLocally(){
   const PK='plancia.project.',data=sharedState.projectData||{};
   const projectKeys=()=>Object.keys(localStorage).filter(k=>k.startsWith(PK));
-  for(const k of projectKeys())if(!(k.slice(PK.length) in data))localStorage.removeItem(k);
+  const listed=new Set((sharedState.projects||[]).map(p=>p?.id));
+  for(const k of projectKeys())if(!listed.has(k.slice(PK.length)))localStorage.removeItem(k);
   const head=()=>{localStorage.setItem(KEY,JSON.stringify(sharedState.layout));localStorage.setItem('plancia.projects.v1',JSON.stringify(sharedState.projects||[]))};
   try{head()}catch{for(const k of projectKeys())localStorage.removeItem(k);head()}
   let left=0;
@@ -60,14 +137,12 @@ function cacheSharedLocally(){
 }
 function acceptSharedState(state,revision){
   if(!state||!state.layout)return false;
-  sharedState=JSON.parse(JSON.stringify(state));
+  const partial=!!state.partial;delete state.partial;
+  sharedState=state;   // appena letto dal messaggio: nessun altro lo tiene, niente copia
+  if(partial){projDataComplete=false;setTimeout(loadProjectData,500)}
   sharedRevision=revision;serverHasLayout=true;sharedDirty=false;
   clearTimeout(sharedSaveTimer);
-  sharedBaseline=JSON.stringify(sharedState);
-  applyingSharedState=true;
-  try{cacheSharedLocally()}
-  catch(error){showError(`Cache locale non aggiornata: ${error.message}`)}
-  finally{applyingSharedState=false}
+  rebuildSharedBase();scheduleLocalCache(null);
   L=sharedState.layout;pi=Math.min(pi,L.pages.length-1);selId=null;
   render();initShow();
   if($('#pList'))renderProjList();
@@ -84,23 +159,36 @@ const store={
     return localGet(key);
   },
   set(key,value){
-    try{localStorage.setItem(key,JSON.stringify(value))}catch{}
     const projectKey='plancia.project.';
     if(key===KEY){
       if(!serverHasLayout)importLocalProjects();
-      sharedState.layout=value;
+      sharedState.layout=value;sharedTouched.layout=true;
     }else if(key==='plancia.projects.v1'){
       if(!serverHasLayout)importLocalProjects();
-      sharedState.projects=value;
+      sharedState.projects=value;sharedTouched.projects=true;
       const projectIds=new Set(value.map(project=>project?.id).filter(id=>typeof id==='string'));
-      for(const id of Object.keys(sharedState.projectData))if(!projectIds.has(id))delete sharedState.projectData[id];
+      for(const id of Object.keys(sharedState.projectData))if(!projectIds.has(id)){delete sharedState.projectData[id];sharedTouched.data.add(id)}
     }else if(key.startsWith(projectKey)){
       if(!serverHasLayout)importLocalProjects();
-      sharedState.projectData[key.slice(projectKey.length)]=value;
-    }else return;
+      const id=key.slice(projectKey.length);sharedState.projectData[id]=value;sharedTouched.data.add(id);
+    }else{try{localStorage.setItem(key,JSON.stringify(value))}catch{}return}
     if(!applyingSharedState)sharedStateChanged();
   }
 };
+// patch dal bridge (modifica di un altro tablet): applicata parte per parte
+function applySharedPatch(patch,revision){
+  if(!patch||!sharedState.layout)return false;
+  const st=sharedState;let layout=false;
+  if(patch.layout){layout=true;for(const k of patch.layout.del||[]){delete st.layout[k];sharedBase.delete('L:'+k)}
+    for(const[k,v]of Object.entries(patch.layout.set||{})){st.layout[k]=v;sharedBase.set('L:'+k,partStr(v))}}
+  if(patch.projects){st.projects=patch.projects;sharedBase.set('projects',partStr(patch.projects))}
+  if(patch.projectData){for(const id of patch.projectData.del||[]){delete st.projectData[id];sharedBase.delete('P:'+id)}
+    for(const[id,v]of Object.entries(patch.projectData.set||{})){st.projectData[id]=v;sharedBase.set('P:'+id,partStr(v))}}
+  sharedRevision=revision;scheduleLocalCache({layout:!!patch.layout,projects:!!patch.projects,data:[...(patch.projectData?.del||[]),...Object.keys(patch.projectData?.set||{})]});
+  if(layout){L=st.layout;pi=Math.min(pi,L.pages.length-1);if(selId&&!L.pages.some(p=>p.widgets.some(w=>w.id===selId)))selId=null;render();initShow()}
+  if((patch.projects||patch.projectData)&&$('#pList'))renderProjList();
+  return true;
+}
 const hsv2rgb=(h,s,v=1)=>{const f=n=>{const k=(n+h*6)%6;return v-v*s*Math.max(0,Math.min(k,4-k,1))};return[f(5),f(3),f(1)]};
 const rgb2hsv=(r,g,b)=>{const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;if(d){if(mx===r)h=((g-b)/d)%6;else if(mx===g)h=(b-r)/d+2;else h=(r-g)/d+4;h/=6;if(h<0)h+=1}return[h,mx?d/mx:0,mx]};
 const hex=c=>'#'+c.map(v=>Math.round(clamp(v)*255).toString(16).padStart(2,'0')).join('');

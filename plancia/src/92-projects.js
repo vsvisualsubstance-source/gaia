@@ -6,12 +6,17 @@
 // importa, nuovo da modello).
 // confronto senza i valori dei controlli (fader, pulsanti) ne' i campi di servizio
 const projCompareJson=x=>JSON.stringify(x,(k,v)=>k==='value'||k==='_synced'||k==='_projectId'||k==='_projectName'?undefined:v);
-let _projSnapCache={id:null,json:null,ref:null};
+let _projSnapCache={id:null,json:null,ref:null},_projDirtyCache={};
 function projDirty(){
   if(!L._projectId)return false;
   const snap=store.get('plancia.project.'+L._projectId);if(!snap)return false;
   if(_projSnapCache.id!==L._projectId||_projSnapCache.ref!==snap)_projSnapCache={id:L._projectId,ref:snap,json:projCompareJson(snap)};
-  return projCompareJson(L)!==_projSnapCache.json;
+  // il layout e' sui MB: lo si ritrasforma in testo solo se e' cambiato da allora (30/11:
+  // prima ogni 2 s, un blocco periodico della UI sui tablet)
+  const k=`${clientRevision}:${sharedRevision}`,c=_projDirtyCache;
+  if(c.L===L&&c.k===k&&c.json===_projSnapCache.json)return c.v;
+  const v=projCompareJson(L)!==_projSnapCache.json;
+  _projDirtyCache={L,k,json:_projSnapCache.json,v};return v;
 }
 function updateProjChip(){
   const b=$('#projBtn');if(!b)return;
@@ -66,10 +71,10 @@ function openProjects(){
       </section>
       <div class="row"><button class="btn primary" id="prWizard">✨ Nuovo progetto guidato</button><button class="btn" id="prAnalyze" title="Cosa c'è nel palco di questo progetto, pagine suggerite e Regia su misura">🔍 Analisi del palco</button></div>
       <h4>I tuoi progetti</h4>
-      <div class="md-list">${list.length?list.map(p=>{const snap=store.get('plancia.project.'+p.id);return`<div class="md-row${p.id===L._projectId?' pr-on':''}">
-        <b>${esc(p.name)}</b><span class="hint">${p.id===L._projectId?'<b>aperto</b> · ':''}${esc(projDate(p.updated))} · ${esc(projMeta(snap))}</span>
-        <button class="btn sm" data-open="${p.id}"${p.id===L._projectId?' disabled':''}>Apri</button><button class="btn sm ghost" data-dup="${p.id}" title="Crea una copia">Duplica</button>
-        <button class="btn sm ghost" data-exp="${p.id}" title="Scarica il progetto come file .json">⤓</button><button class="btn sm danger" data-del="${p.id}">Elimina</button></div>`}).join(''):'<p class="hint">Nessun progetto salvato.</p>'}</div>
+      <div class="md-list">${list.length?list.map(p=>{const snap=store.get('plancia.project.'+p.id),off=snap?'':' disabled';return`<div class="md-row${p.id===L._projectId?' pr-on':''}">
+        <b>${esc(p.name)}</b><span class="hint">${p.id===L._projectId?'<b>aperto</b> · ':''}${esc(projDate(p.updated))} · ${snap?esc(projMeta(snap)):projDataComplete?'senza dati':'carico…'}</span>
+        <button class="btn sm" data-open="${p.id}"${p.id===L._projectId?' disabled':off}>Apri</button><button class="btn sm ghost" data-dup="${p.id}" title="Crea una copia"${off}>Duplica</button>
+        <button class="btn sm ghost" data-exp="${p.id}" title="Scarica il progetto come file .json"${off}>⤓</button><button class="btn sm danger" data-del="${p.id}">Elimina</button></div>`}).join(''):'<p class="hint">Nessun progetto salvato.</p>'}</div>
       <div class="row"><button class="btn ghost" id="prImport">⤒ Importa da file…</button></div>
       <h4>Nuovo da modello</h4>
       <div class="md-list">${PROJECT_TEMPLATES.map(t=>`<div class="md-row"><b>🧩 ${esc(t.name)}</b><span class="hint"></span><button class="btn sm" data-tpl="${t.tid}">Crea</button></div>`).join('')}</div>
@@ -101,6 +106,8 @@ function openProjects(){
       projDelete(b.dataset.del);paint();updateProjChip()}});
   };
   paint();
+  // progetti non ancora arrivati dal bridge (30/11): righe senza dati e pulsanti spenti finche' non ci sono
+  if(!projDataComplete)whenProjData().then(()=>{if(s.querySelector('.pr-sheet'))paint()});
 }
 $('#projBtn').onclick=openProjects;
 setInterval(updateProjChip,2000);updateProjChip();

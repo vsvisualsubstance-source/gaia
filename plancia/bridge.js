@@ -10,6 +10,7 @@
 
 const http = require('http');
 const fs = require('fs');
+const zlib = require('zlib');
 const path = require('path');
 const os = require('os');
 const dgram = require('dgram');
@@ -68,29 +69,82 @@ let sharedState = loadedState.state;
 let sharedRevision = loadedState.revision;
 let persistedState = loadedState.state;
 let persistedRevision = loadedState.revision;
-let stateWriteQueue = Promise.resolve();
 const encodeForScript = value => JSON.stringify(value)
   .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
   .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-function saveSharedState(state, ws, clientRevision) {
-  sharedState = JSON.parse(JSON.stringify(state));
-  const revision = ++sharedRevision;
-  const stateSnapshot = sharedState;
-  const snapshot = JSON.stringify({ revision, state: stateSnapshot });
-  stateWriteQueue = stateWriteQueue.catch(() => {}).then(async () => {
+// Stato per la pagina e per hello: layout ed elenco progetti (30/11).
+// Gli altri progetti (decine di MB con le scene laser) la pagina li chiede dopo, compressi,
+// a /api/shared/project-data: l'apertura della Plancia non aspetta piu' tutti i progetti.
+function publicSharedState(state = sharedState) {
+  // nemmeno la copia salvata del progetto aperto: e' quasi uguale al layout, arriva con gli altri
+  return { layout: state.layout, projects: state.projects, projectData: {}, partial: true };
+}
+// progetti che non sono piu' nell'elenco: via anche i loro dati
+function pruneProjectData(state) {
+  const ids = new Set((state.projects || []).map(p => p && p.id).filter(Boolean));
+  for (const id of Object.keys(state.projectData || {})) if (!ids.has(id)) delete state.projectData[id];
+}
+let projectDataGz = { revision: -1, buf: null };
+function projectDataGzip() {
+  if (projectDataGz.revision !== sharedRevision)
+    projectDataGz = { revision: sharedRevision, buf: zlib.gzipSync(JSON.stringify({ revision: sharedRevision, projectData: sharedState.projectData || {} }), { level: 3 }) };
+  return projectDataGz.buf;
+}
+// Scrittura di state.json: una alla volta e solo l'ultima versione. Con lo stato sui 18 MB una
+// raffica di modifiche dai tablet non deve diventare una raffica di file interi (30/11).
+let stateWriting = false, stateWritePending = null;
+function persistSharedState(ack) {
+  if (stateWritePending) { if (ack) stateWritePending.acks.push(ack); return; }
+  stateWritePending = { acks: ack ? [ack] : [] };
+  if (!stateWriting) setTimeout(writeSharedStateNow, 150);
+}
+async function writeSharedStateNow() {
+  if (stateWriting || !stateWritePending) return;
+  stateWriting = true;
+  const job = stateWritePending; stateWritePending = null;
+  const revision = sharedRevision, snapshot = JSON.stringify({ revision, state: sharedState });
+  try {
     await fs.promises.mkdir(path.dirname(STATE_FILE), { recursive: true });
     const tempFile = `${STATE_FILE}.${process.pid}.tmp`;
     await fs.promises.writeFile(tempFile, snapshot, 'utf8');
     await fs.promises.rename(tempFile, STATE_FILE);
-  }).then(() => {
-    persistedState = stateSnapshot;
     persistedRevision = revision;
-    if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_saved', revision, clientRevision }));
-    broadcast({ type: 'shared_update', state: stateSnapshot, revision }, ws);
-  }).catch(error => {
+    for (const { ws, clientRevision, revision: r } of job.acks)
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_saved', revision: r, clientRevision }));
+  } catch (error) {
     console.error(`Plancia state save failed (${STATE_FILE}):`, error.message);
-    if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_error', message: `Salvataggio condiviso fallito: ${error.message}` }));
-  });
+    for (const { ws } of job.acks)
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_error', message: `Salvataggio condiviso fallito: ${error.message}` }));
+  } finally {
+    stateWriting = false;
+    if (stateWritePending) setTimeout(writeSharedStateNow, 150);
+  }
+}
+// stato intero da un tablet (primo salvataggio, ritorno dopo modifiche offline)
+function saveSharedState(state, ws, clientRevision) {
+  // la pagina puo' avere solo una parte dei progetti (quelli caricati): gli altri restano quelli del bridge
+  state.projectData = { ...(sharedState.projectData || {}), ...(state.projectData || {}) };
+  pruneProjectData(state);
+  sharedState = state; persistedState = sharedState;   // appena letto dal messaggio: nessun altro lo tiene
+  const revision = ++sharedRevision;
+  broadcast({ type: 'shared_update', state: publicSharedState(), revision }, ws);
+  persistSharedState({ ws, clientRevision, revision });
+}
+// solo le parti cambiate: chiavi del layout, elenco progetti, singoli progetti
+function validSharedPatch(p) {
+  const part = x => x === undefined || (x && typeof x === 'object' && x.set && typeof x.set === 'object' && !Array.isArray(x.set) && (x.del === undefined || Array.isArray(x.del)));
+  return p && typeof p === 'object' && part(p.layout) && part(p.projectData) && (p.projects === undefined || Array.isArray(p.projects));
+}
+function applySharedPatch(patch, ws, clientRevision) {
+  const st = sharedState;
+  if (!st.layout && patch.layout) st.layout = {};
+  if (patch.layout) { for (const k of patch.layout.del || []) delete st.layout[k]; Object.assign(st.layout, patch.layout.set); }
+  if (patch.projects) { st.projects = patch.projects; pruneProjectData(st); }
+  if (patch.projectData) { for (const id of patch.projectData.del || []) delete st.projectData[id]; Object.assign(st.projectData, patch.projectData.set); }
+  persistedState = st;
+  const revision = ++sharedRevision;
+  broadcast({ type: 'shared_patch', patch, revision }, ws);
+  persistSharedState({ ws, clientRevision, revision });
 }
 const routeOf = (address, channel) => {
   if (address.startsWith('/gaia/')) return gaiaOsc;
@@ -190,24 +244,35 @@ function openMidiOut() {
 openMidiOut();
 
 /* ---------- server ---------- */
+// pagina e app.js compressi quando il browser li accetta (30/11): sul Wi-Fi dei tablet sono MB
+function sendMaybeGzip(req, res, contentType, body) {
+  const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  res.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : {}) });
+  res.end(gz ? zlib.gzipSync(body, { level: 3 }) : body);
+}
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url.startsWith('/index.html') || req.url.startsWith('/?')) {
     fs.promises.readFile(path.join(__dirname, 'index.html'), 'utf8').then(html => {
-      const bootstrap = `window.__PLANCIA_SHARED__=${encodeForScript({ state: persistedState, revision: persistedRevision })};`;
+      const bootstrap = `window.__PLANCIA_SHARED__=${encodeForScript({ state: publicSharedState(), revision: sharedRevision })};`;
       const scriptTag = '<script>';
       const scriptIndex = html.indexOf(scriptTag);
       if (scriptIndex < 0) throw new Error('Plancia bootstrap script tag not found.');
       const page = `${html.slice(0, scriptIndex + scriptTag.length)}${bootstrap}${html.slice(scriptIndex + scriptTag.length)}`;
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(page);
+      sendMaybeGzip(req, res, 'text/html; charset=utf-8', page);
     }).catch(error => {
       console.error('Plancia page load failed:', error.message);
       res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('Plancia page could not be loaded.');
     });
+  } else if (req.url.split('?')[0] === '/api/shared/project-data' && req.method === 'GET') {
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    const body = gz ? projectDataGzip() : JSON.stringify({ revision: sharedRevision, projectData: sharedState.projectData || {} });
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip' } : {}) });
+    res.end(body);
   } else if (STATIC_ASSETS[req.url.split('?')[0]]) {
     const asset = STATIC_ASSETS[req.url.split('?')[0]];
     fs.promises.readFile(path.join(__dirname, asset.file)).then(content => {
+      if (/^text\/|javascript|json|svg/.test(asset.contentType) && content.length > 20000) return sendMaybeGzip(req, res, asset.contentType, content);
       res.writeHead(200, { 'content-type': asset.contentType, 'cache-control': 'no-store' });
       res.end(content);
     }).catch(error => {
@@ -449,7 +514,7 @@ server.on('upgrade', (req, sock, head) => {
 });
 const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
-const hello = () => JSON.stringify({ type: 'hello', target, targetResolved: defaultTarget(), dmxMaster: dmxMaster.id(), gaia: gaiaOsc, channels: [...oscChannels].map(([id, endpoint]) => ({ id, ...endpoint })), listen: OSC_IN, midi: midiOut ? midiOut.name || true : false, sharedState: persistedState, sharedRevision: persistedRevision });
+const hello = (rev) => JSON.stringify({ type: 'hello', target, targetResolved: defaultTarget(), dmxMaster: dmxMaster.id(), gaia: gaiaOsc, channels: [...oscChannels].map(([id, endpoint]) => ({ id, ...endpoint })), listen: OSC_IN, midi: midiOut ? midiOut.name || true : false, ...(rev === sharedRevision ? {} : { sharedState: publicSharedState() }), sharedRevision });
 const broadcast = (msg, except) => {
   const s = JSON.stringify(msg);
   for (const c of wss.clients) if (c !== except && c.readyState === 1) c.send(s);
@@ -546,8 +611,10 @@ function devicesMsg() {
     outputs: midiOutList, out: devCfg.midi.out, outActive: midiOutName } };
 }
 
-wss.on('connection', ws => {
-  ws.send(hello());
+wss.on('connection', (ws, req) => {
+  // la pagina dice quale revisione ha gia' (dall'HTML): se e' l'ultima, niente stato nel hello
+  const rev = +new URL(req.url, 'http://x').searchParams.get('rev');
+  ws.send(hello(Number.isSafeInteger(rev) && rev > 0 ? rev : null));
   ws.send(JSON.stringify({ type: 'midi_ports', inputs: midiPorts.ports() }));
   audioLib.playlists().then(playlists => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'audio_playlists', playlists })); });
   ws.send(JSON.stringify({ type: 'audio_auto', state: audioAuto.state() }));
@@ -561,6 +628,13 @@ wss.on('connection', ws => {
         return;
       }
       saveSharedState(m.state, ws, m.clientRevision);
+    } else if (m.type === 'shared_patch') {
+      if (!validSharedPatch(m.patch) || !Number.isSafeInteger(m.clientRevision) || m.clientRevision < 0 ||
+          (m.patch.layout && !sharedState.layout && !Array.isArray(m.patch.layout.set.pages))) {
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_error', message: 'Modifica del layout condiviso non valida.' }));
+        return;
+      }
+      applySharedPatch(m.patch, ws, m.clientRevision);
     } else if (m.type === 'video_cue_table_send') {
       videoTimeline?.sendTable();
     } else if (m.type === 'head_motion') {

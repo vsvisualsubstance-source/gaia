@@ -50,7 +50,7 @@ function openSheet(){
       <p class="note">Salva, apri, rinomina, duplica, esporta e importa i progetti, o creane uno da un modello. Anche dal nome del progetto in alto.</p>
     </section>
     <section><h3 style="font-size:14px">Layout</h3>
-      <textarea id="sJson" spellcheck="false"></textarea>
+      <textarea id="sJson" spellcheck="false" placeholder="Incolla qui un layout JSON e premi Applica JSON. Copia mette il layout attuale negli appunti."></textarea>
       <div class="row"><button class="btn" id="sCopy">Copia</button><button class="btn" id="sLoad">Applica JSON</button></div>
       <p class="note" id="sMsg">Il layout corrente si salva automaticamente sul server OPS e si condivide tra i browser connessi. Lo snapshot di un progetto si aggiorna solo con “Aggiorna”. Copia il JSON per spostare il layout fuori da OPS o nel repo.</p>
     </section></div>`;
@@ -101,7 +101,8 @@ function openSheet(){
     oscChannelsDraft.push({id:'osc-'+uid(),name:'',family:'custom',instance:'',host:'',port:''});
     renderOscChannels();
   };
-  $('#sJson').value=JSON.stringify(L,null,1);
+  // il layout NON va nella casella all'apertura: con le scene laser sono circa 10 MB e il menu
+  // ci metteva secondi ad aprirsi (30/11). Si riempie solo con Copia, se gli appunti non vanno.
   bindMidiSettings(s);
   $('#sDevices').onclick=()=>{closeSheet();openDevices()};
   $('#sClose').onclick=closeSheet; s.onpointerdown=e=>{if(e.target===s)closeSheet()};
@@ -126,8 +127,8 @@ function openSheet(){
     save();store.set(CKEY,C);connect();closeSheet();
   };
   const msg=t=>$('#sMsg').textContent=t;
-  $('#sCopy').onclick=()=>{const ta=$('#sJson');const fb=()=>{ta.select();msg('Testo selezionato: copialo con Ctrl/Cmd+C.')};
-    if(navigator.clipboard)navigator.clipboard.writeText(ta.value).then(()=>msg('Layout copiato negli appunti.'),fb);else fb()};
+  $('#sCopy').onclick=()=>{const ta=$('#sJson'),text=JSON.stringify(L,null,1);const fb=()=>{ta.value=text;ta.select();msg('Testo selezionato: copialo con Ctrl/Cmd+C.')};
+    if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>msg('Layout copiato negli appunti.'),fb);else fb()};
   $('#sLoad').onclick=()=>{try{const j=JSON.parse($('#sJson').value);if(!Array.isArray(j.pages)||!j.pages.length)throw 0;L=j;if(!L.fixtures)L.fixtures=defaultFixtures(L.rig);ensureStageData(L);pi=0;selId=null;save();render();initShow();msg('Layout applicato.')}catch{msg('JSON non valido: serve un oggetto con un elenco "pages".')}};
   $('#pOpen').onclick=openProjects;
 }

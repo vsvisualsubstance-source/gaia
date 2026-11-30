@@ -10,9 +10,11 @@ function status(){
 function connect(){
   clearTimeout(retry); if(ws){ws.onclose=null;try{ws.close()}catch{}} ws=null; hello=null; status();
   if(!C.url){saveStatus('Bridge non configurato');return}
-  try{ws=new WebSocket(C.url)}catch{retry=setTimeout(connect,4000);return}
+  // rev = revisione dello stato che la pagina ha gia': se e' l'ultima il bridge non lo rimanda nel hello
+  const wsUrl=()=>{try{const u=new URL(C.url);if(serverHasLayout&&sharedRevision>0&&!sharedDirty)u.searchParams.set('rev',sharedRevision);return u.href}catch{return C.url}};
+  try{ws=new WebSocket(wsUrl())}catch{retry=setTimeout(connect,4000);return}
   ws.onopen=()=>{status();ws.send(JSON.stringify(bridgeCfg()))};
-  ws.onclose=()=>{ws=null;status();saveStatus(sharedDirty?'Offline · layout in copia locale':'Server OPS non connesso');retry=setTimeout(connect,3000)};
+  ws.onclose=()=>{ws=null;sharedConnectionLost();status();saveStatus(sharedDirty?'Offline · layout in copia locale':'Server OPS non connesso');retry=setTimeout(connect,3000)};
   ws.onerror=()=>{};
   ws.onmessage=ev=>{let m;try{m=JSON.parse(ev.data)}catch{return}
   if(m.type==='laser'){G.laserSt=m.state||null;return} // stato della timeline laser dal bridge
@@ -38,26 +40,34 @@ function connect(){
   if(m.type==='devices'||m.type==='audio_devices'||m.type==='audio_devices_set'){devicesFromBridge(m);return}  // finestra Controller MIDI e schede audio (97-devices.js)
     if(m.type==='hello'){
       hello=m;status();
-      if(m.sharedState?.layout){
-        if(!sharedDirty)acceptSharedState(m.sharedState,m.sharedRevision);
-        else sendSharedState();
-      }else if(sharedDirty)sendSharedState();
+      // uno stato piu' vecchio di quello che la pagina ha gia' (hello di una seconda connessione
+      // partito prima del nostro ultimo salvataggio) non si accetta: riporterebbe indietro il layout
+      if(m.sharedState?.layout&&((m.sharedRevision||0)<sharedRevision||sharedSentRev>sharedAckRev)){if(sharedFull||(sharedDirty&&!sharedDiff(false).empty))sendSharedState()}
+      else if(m.sharedState?.layout){
+        if(!sharedReallyDirty())acceptSharedState(m.sharedState,m.sharedRevision);
+        else sendSharedState(true);   // modifiche fatte offline: tutto lo stato, come prima
+      }else if(sharedReallyDirty())sendSharedState(true);
       else saveStatus('Server pronto',true);
       return
     }
     if(m.type==='shared_saved'){
       sharedRevision=Math.max(sharedRevision,m.revision||0);
+      sharedAckRev=Math.max(sharedAckRev,m.clientRevision||0);
       if(m.revision>=sharedRevision&&m.clientRevision===clientRevision){
-        sharedBaseline=JSON.stringify(sharedState);sharedDirty=false;serverHasLayout=true;
+        sharedDirty=false;serverHasLayout=true;
         saveStatus('Layout salvato · OPS',true);
-      }else if(sharedDirty)sendSharedState();
+      }
       return
     }
     if(m.type==='shared_update'){
       if(m.revision>sharedRevision)acceptSharedState(m.state,m.revision);
       return
     }
-    if(m.type==='shared_error'){saveStatus('Errore salvataggio layout');showError(m.message||'Salvataggio condiviso fallito.');return}
+    if(m.type==='shared_patch'){
+      if(m.revision>sharedRevision)applySharedPatch(m.patch,m.revision);
+      return
+    }
+    if(m.type==='shared_error'){sharedFull=true;sharedDirty=true;saveStatus('Errore salvataggio layout');showError(m.message||'Salvataggio condiviso fallito.');return}
     if(m.type==='error'){showError(m.message||'Errore nel bridge OSC.');return}
     if(m.type==='osc')receive(m);
   };

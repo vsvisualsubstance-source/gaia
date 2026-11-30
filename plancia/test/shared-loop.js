@@ -16,7 +16,7 @@ const TD = require('./fixtures/td-dmx-win.json');
   const p = await startPlancia({ hooks: true });
   try {
     await p.ev(`(()=>{window.__shared=0;const s=WebSocket.prototype.send;
-      WebSocket.prototype.send=function(d){try{if(JSON.parse(d).type==='shared_state')window.__shared++}catch{}return s.call(this,d)};
+      WebSocket.prototype.send=function(d){try{if(/^shared_(state|patch)$/.test(JSON.parse(d).type))window.__shared++}catch{}return s.call(this,d)};
       const T=window.__planciaTest;T.G.ok=true;   // come collegata a MQTT (nessun client: niente viene pubblicato)
       for(const[t,m]of Object.entries(${JSON.stringify(TD)}))T.gIn(t,JSON.parse(JSON.stringify(m)));return 1})()`);
     await sleep(1500);

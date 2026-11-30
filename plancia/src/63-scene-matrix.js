@@ -103,7 +103,8 @@ function setlistOnScene(param,value,isNew){
   if(param!=='show_scene_rename')return;
   const fix=d=>{if(!Array.isArray(d?.sceneSetlist)||!d.sceneSetlist.includes(value.name))return false;d.sceneSetlist=d.sceneSetlist.map(x=>x===value.name?value.to:x);return true};
   if(fix(L))save();
-  for(const p of projList()){const snap=store.get('plancia.project.'+p.id);if(fix(snap))store.set('plancia.project.'+p.id,snap)}
+  // anche i progetti non ancora arrivati dal bridge: si aspetta che ci siano
+  whenProjData().then(()=>{for(const p of projList()){const snap=store.get('plancia.project.'+p.id);if(fix(snap))store.set('plancia.project.'+p.id,snap)}});
 }
 function openSceneSetlist(draft){
   const all=tdScenes(),byId=new Map(all.map(x=>[x.id,x]));
