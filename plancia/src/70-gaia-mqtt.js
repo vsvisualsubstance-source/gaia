@@ -317,7 +317,14 @@ function paintTdEnum(el,w){
 }
 
 /* ---------- topic MQTT ascoltati da Gaia, dai device TD e da DMX Master ---------- */
-onMqtt('gaia/device/+/status',(p,seg,obj)=>{if(obj){const old=tdParamsBefore(seg[2]);p._seen=Date.now();G.devices[seg[2]]=p;
+// gaia_client 1.4.1 (30/11): last_error e' {context, message, ts}. Il resto della Plancia lo
+// confronta e lo mostra come testo: qui diventa "messaggio (contesto)", uguale finche' non cambia ts
+const lastErrorText=e=>e&&typeof e==='object'?`${e.message||JSON.stringify(e)} (${[e.context,e.ts?new Date(e.ts).toLocaleTimeString('it-IT'):''].filter(Boolean).join(', ')})`:e;   // l'ora distingue due errori uguali
+onMqtt('gaia/device/+/status',(p,seg,obj)=>{if(obj){const old=tdParamsBefore(seg[2]);p._seen=Date.now();
+  if(p.last_error&&typeof p.last_error==='object'){const prev=G.devices[seg[2]]?._errTs,e=p.last_error;p._errTs=e.ts;
+    // stesso errore ripubblicato: stessa stringa di prima (chi aspetta un errore NUOVO non lo scambia per nuovo)
+    p.last_error=prev===e.ts?G.devices[seg[2]].last_error:lastErrorText(e)}
+  G.devices[seg[2]]=p;
   mergeTdState(seg[2]);tdParamsChanged(seg[2],old)}});
 // struttura su topic retained con rev (nota TD 47): si fonde nei params del device
 for(const name of TD_STATE_TOPICS)onMqtt('gaia/devices/+/'+name,(p,seg,obj)=>{

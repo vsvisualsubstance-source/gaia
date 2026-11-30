@@ -67,6 +67,14 @@ async function replacePatchInTD(){
 Le fixture che ora sono in TD e non nella Pianta vengono tolte.`))return;
   const ids=new Set(list.map(f=>f.id));
   try{
+    // prima i gruppi che DMX Master non ha (30/11, progetto guidato: un gruppo per luce):
+    // senza, TD rifiuta tutta la patch ("gruppo sconosciuto" / "profilo non esiste per ...")
+    const tdList=tdParams().dmx_groups,have=new Set((tdList||[]).map(g=>g.group));
+    const missing=[...new Set(list.map(f=>f.group).filter(Boolean))].filter(g=>!have.has(g));
+    if(missing.length&&Array.isArray(tdList)){
+      showInfo(`Creo in DMX Master i gruppi ${missing.join(', ')}…`);
+      await tdSceneCommand('dmx_groups',groupsToSend(groupsOf(),tdList,[...GROUPS_DELETED]),()=>{const now=new Set((tdParams().dmx_groups||[]).map(g=>g.group));return missing.every(g=>now.has(g))},12000);
+    }
     await tdSceneCommand('dmx_fixtures',list,()=>{const td=(tdParams().dmx_fixtures||[]).filter(x=>x.uid);return td.length===list.length&&td.every(x=>ids.has(x.uid))},12000);
     for(const f of L.fixtures)if(ids.has(f.id))f._synced=true;
     save();closeSheet();showInfo(`Patch di DMX Master sostituita: ${list.length} fixture.`);

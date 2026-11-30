@@ -96,7 +96,11 @@ function groupFixtureCount(g){
 function groupOptionsHtml(current){
   const list=groupsOf(),cur=normGroupName(current,list);
   const opts=list.map(g=>`<option value="${esc(g.group)}"${g.group===cur?' selected':''}>${esc(groupLabel(g.group))}</option>`);
-  if(cur&&!list.some(g=>g.group===cur))opts.push(`<option value="${esc(cur)}" selected>${esc(cur)} (non nella lista gruppi)</option>`);
+  // anche i gruppi che DMX Master ha gia' e il progetto no (30/11: un progetto guidato con
+  // un gruppo per luce non offriva haze, blinder, ledbar)
+  const mine=new Set(list.map(g=>g.group)),td=groupsFromTD(tdParams().dmx_groups).filter(g=>!mine.has(g.group));
+  if(td.length)opts.push(`<optgroup label="In DMX Master">${td.map(g=>`<option value="${esc(g.group)}"${g.group===cur?' selected':''}>${esc(g.label||g.group)}</option>`).join('')}</optgroup>`);
+  if(cur&&!mine.has(cur)&&!td.some(g=>g.group===cur))opts.push(`<option value="${esc(cur)}" selected>${esc(cur)} (non nella lista gruppi)</option>`);
   return opts.join('');
 }
 const GROUPS_DELETED=new Set(); // eliminati a mano nell'editor aperto
