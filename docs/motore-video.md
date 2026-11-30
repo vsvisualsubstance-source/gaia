@@ -140,6 +140,7 @@ Fatti nella fase 1 (`video-engine/src/engine.rs`):
 | `{cmd:"model.set", model:{channels, cues, sb, master}}` | modello; ogni parte è facoltativa. `channels` è un array di canali (1-16) con i campi di `ch.set`: un campo che manca non cambia |
 | `{cmd:"model.get"}` | risponde `{type:"model", model}` |
 | `{cmd:"ch.set", ch, src?, fader?, fade?, bus?, fit?, loop?, speed?, color?, sync?, t?, in?}` | parametri di un canale; `fade` = secondi della dissolvenza del fader; `sync:"clock"` aggancia il canale all'orologio dello show (`pos = clock - t + in`) |
+| clip a tempo: `ch.set` con `sync:"clock", t, d, fi?, fo?, op?, in?` | timeline: il canale si accende da solo da `t` a `t+d` secondi dell'orologio dello show, entra in `fi` e sfuma in `fo`; regge play, pausa e salti della Plancia. Prova del 30/11: 3 video a 0, 8 e 16 s con 2 s di dissolvenza, comandati dal play della Plancia |
 | `{cmd:"ch.load", ch, src, start?, loop?, ...}` | carica una sorgente da capo (o da `start`); il file si apre in un thread, la dissolvenza parte quando è pronto |
 | `{cmd:"master", v, fade?}` / `{cmd:"blackout", on?}` | master con dissolvenza; nero subito (senza `on` inverte) |
 | `{cmd:"cue.go", i?}` | lancia il cue in standby, o il cue `i` |

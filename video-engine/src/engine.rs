@@ -32,11 +32,17 @@ pub struct ChanCfg {
     pub sync: Sync,
     pub t: f64,
     pub inn: f64,
+    /// clip a tempo (timeline, solo con sync clock): visibile da t a t+d, entra in fi e sfuma in fo,
+    /// opacita' op. d = 0: niente clip, il fader si comanda a mano
+    pub d: f64,
+    pub fi: f64,
+    pub fo: f64,
+    pub op: f64,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
-        Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0 }
+        Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0 }
     }
 }
 
@@ -74,10 +80,12 @@ pub struct Chan {
     pub skipped: u64,
     pub new_frames: u64,
     pending_start: f64,
+    clip_on: bool, // clip a tempo dentro la sua finestra (con 1 s di anticipo per preparare il primo frame)
 }
 
 impl Chan {
     fn kind(&self) -> Kind { self.kind.unwrap_or(Kind::Empty) }
+    fn is_clip(&self) -> bool { self.cfg.sync == Sync::Clock && self.cfg.d > 0.0 }
     fn visible_target(&self) -> bool { self.cfg.fader > 0.01 || self.fade.is_some_and(|f| f.to > 0.0) }
 }
 
@@ -277,6 +285,10 @@ impl Engine {
         if let Some(s) = v["sync"].as_str() { c.cfg.sync = if s == "clock" { Sync::Clock } else { Sync::Free }; }
         if let Some(t) = v["t"].as_f64() { c.cfg.t = t; }
         if let Some(t) = v["in"].as_f64() { c.cfg.inn = t.max(0.0); }
+        if let Some(x) = v["d"].as_f64() { c.cfg.d = x.max(0.0); }
+        if let Some(x) = v["fi"].as_f64() { c.cfg.fi = x.max(0.0); }
+        if let Some(x) = v["fo"].as_f64() { c.cfg.fo = x.max(0.0); }
+        if let Some(x) = v["op"].as_f64() { c.cfg.op = clampf(x, 0.0, 1.0); }
         if let Some(src) = v["src"].as_str() {
             if src != c.cfg.src || c.error.is_some() {
                 let looping = c.cfg.looping;
@@ -417,6 +429,17 @@ impl Engine {
                 Sync::Free => if !c.paused && !c.loading { c.time += dt * c.cfg.speed; },
                 Sync::Clock => c.time = clock.0 - c.cfg.t + c.cfg.inn,
             }
+            if c.is_clip() {
+                // inviluppo del clip dal tempo dello show: regge seek, pausa e loop dell'orologio
+                let (rel, d) = (clock.0 - c.cfg.t, c.cfg.d);
+                let mut f = if rel < 0.0 || rel > d { 0.0 } else { c.cfg.op };
+                if c.cfg.fi > 0.0 { f *= (rel / c.cfg.fi).clamp(0.0, 1.0); }
+                if c.cfg.fo > 0.0 { f *= ((d - rel) / c.cfg.fo).clamp(0.0, 1.0); }
+                c.cfg.fader = f;
+                c.fade = None;
+                c.clip_on = rel >= -1.0 && rel <= d;
+                if !c.clip_on { c.has_frame = false; } // fuori finestra: il frame vecchio non si mostra piu'
+            }
         }
         if let Some(f) = self.master_fade {
             let k = (now - f.t0) / f.d;
@@ -461,10 +484,15 @@ impl Engine {
         let playing_clock = self.clock_playing;
         for (i, c) in self.chans.iter_mut().enumerate() {
             let Some(p) = &c.player else { continue };
-            if c.cfg.sync == Sync::Clock && c.time < 0.0 { continue; }
-            // canale spento: niente frame (la coda si riempie e il decoder si ferma); quando torna
-            // visibile il player fa un seek al tempo giusto
-            if c.has_frame && !c.visible_target() { continue; }
+            if c.is_clip() {
+                // clip a tempo: frame solo nella sua finestra (dal secondo prima, con il primo frame)
+                if !c.clip_on { continue; }
+            } else {
+                if c.cfg.sync == Sync::Clock && c.time < 0.0 { continue; }
+                // canale spento: niente frame (la coda si riempie e il decoder si ferma); quando torna
+                // visibile il player fa un seek al tempo giusto
+                if c.has_frame && !c.visible_target() { continue; }
+            }
             let (f, sk) = p.frame_for(c.time.max(0.0), c.current);
             c.skipped += sk;
             skipped += sk;
@@ -517,6 +545,7 @@ impl Engine {
     fn status(c: &Chan) -> String {
         if let Some(e) = &c.error { return format!("errore: {e}"); }
         if c.loading { return "carico".into(); }
+        if c.is_clip() && !c.clip_on { return format!("fuori dal suo tempo ({:.0}-{:.0} s)", c.cfg.t, c.cfg.t + c.cfg.d); }
         match c.kind() {
             Kind::Empty => "vuoto".into(),
             Kind::Unsupported => "non supportato dal motore".into(),
@@ -537,6 +566,7 @@ impl Engine {
                 "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
                 "decoder": p.map(|p| p.decoder.clone()), "skipped": c.skipped,
+                "clip": if c.is_clip() { json!({ "t": c.cfg.t, "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op }) } else { Value::Null },
             })
         }).collect();
         let live = self.live.as_ref().map(|l| {
@@ -558,6 +588,7 @@ impl Engine {
             "src": c.cfg.src, "fader": c.cfg.fader, "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
             "color": format!("#{:02x}{:02x}{:02x}", (c.cfg.color[0] * 255.0) as u8, (c.cfg.color[1] * 255.0) as u8, (c.cfg.color[2] * 255.0) as u8),
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
+            "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
@@ -670,6 +701,20 @@ mod tests {
         assert!(Engine::status(&e.chans[0]).starts_with("errore"));
         assert!(e.handle(&json!({ "cmd": "ch.load", "ch": 1, "src": "m:../fuori.mp4" })).unwrap().is_empty());
         assert!(e.chans[1].error.is_some());
+    }
+
+    #[test]
+    fn clip_a_tempo_segue_l_orologio() {
+        let mut e = Engine::new(PathBuf::from("C:/video"), 2);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "testcard", "sync": "clock", "t": 10, "d": 8, "fi": 2, "fo": 2, "op": 0.8 })).unwrap();
+        let at = |e: &mut Engine, pos: f64| { e.tick(0.0, 0.0, (pos, true)); e.chans[0].cfg.fader };
+        assert_eq!(at(&mut e, 5.0), 0.0);
+        assert!((at(&mut e, 11.0) - 0.4).abs() < 1e-9); // a meta' dell'entrata
+        assert!((at(&mut e, 14.0) - 0.8).abs() < 1e-9);
+        assert!((at(&mut e, 17.0) - 0.4).abs() < 1e-9); // a meta' dell'uscita
+        assert_eq!(at(&mut e, 19.0), 0.0);
+        assert_eq!(at(&mut e, 12.0), 0.8); // seek indietro: si ricalcola
+        assert!((e.chans[0].time - 2.0).abs() < 1e-9);
     }
 
     #[test]

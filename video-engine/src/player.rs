@@ -162,8 +162,11 @@ impl Player {
         // senza loop il tempo oltre la fine resta sull'ultimo frame
         let t = if s.looping { t } else { t.min(self.duration) };
         // tempo indietro rispetto a quello che c'e' (seek all'indietro): ricomincia da t
+        // anche un file finito senza nessun frame a schermo (aperto oltre la fine, poi l'orologio e'
+        // tornato indietro): senza questo restava fermo e nero
         let behind = s.queue.front().map(|f| f.t > t + 2.0 / self.fps).unwrap_or(false)
-            || current.map(|c| c > t + 2.0 / self.fps).unwrap_or(false);
+            || current.map(|c| c > t + 2.0 / self.fps).unwrap_or(false)
+            || (s.ended && current.is_none() && s.queue.is_empty() && t + 2.0 / self.fps < self.duration);
         // tempo molto avanti (seek in avanti, ritorno dopo una pausa lunga); non oltre la fine senza loop
         let ahead = !s.ended
             && (s.queue.back().map(|f| t > f.t + 0.5).unwrap_or(false)
