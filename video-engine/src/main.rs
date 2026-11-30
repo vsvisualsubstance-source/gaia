@@ -178,7 +178,11 @@ impl App {
         for l in loads {
             let tx = self.load_tx.clone();
             let _ = std::thread::Builder::new().name("apertura".into()).spawn(move || {
-                let r = player::Player::open(&l.path, l.looping, l.start);
+                let r = if l.live {
+                    player::LiveSrc::parse(&l.path).ok_or_else(|| anyhow::anyhow!("sorgente sconosciuta")).and_then(player::Player::open_live)
+                } else {
+                    player::Player::open(&l.path, l.looping, l.start)
+                };
                 let _ = tx.send((l.ch, l.serial, r));
             });
         }

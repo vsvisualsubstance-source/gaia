@@ -957,7 +957,7 @@ function delClip(i,k){const r=RT[i],c=r.bin[k];if(!c)return;if(r.media===c.el){i
   c.el.removeAttribute('src');URL.revokeObjectURL(c.url);r.bin.splice(k,1);if(S.sel===i)buildInsp()}
 async function startCam(i,dev){const r=RT[i];try{const st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...(dev?{deviceId:{exact:dev}}:{})},audio:false});
   stopCam(r);if(r.media&&r.mtype==='video')r.media.pause();const v=document.createElement('video');v.srcObject=st;v.muted=true;v.playsInline=true;await v.play();
-  r.media=v;r.stream=st;r.mtype='webcam';r.camDev=dev||'';r.mname=dev?srcLabel('cam:'+dev):'Webcam';S.ch[i].src='webcam';dirty();if(S.sel===i)buildInsp()}catch(e){toast(dev?'Ingresso video non disponibile: è collegato e libero?':'Webcam non disponibile')}}
+  r.media=v;r.stream=st;r.mtype='webcam';r.camDev=dev||'';r.camLabel=(st.getVideoTracks()[0]||{}).label||'';r.mname=dev?srcLabel('cam:'+dev):'Webcam';S.ch[i].src='webcam';dirty();if(S.sel===i)buildInsp()}catch(e){toast(dev?'Ingresso video non disponibile: è collegato e libero?':'Webcam non disponibile')}}
 function onSrc(i,v){const r=RT[i];if(GEN[v]){const was=S.ch[i].src;S.ch[i].src=v;r.scr={};if(v==='text')r.time=0;if(S.sel===i&&(v==='text')!==(was==='text'))setTimeout(buildInsp);if(r.mtype==='video'&&r.media)r.media.pause();dirty();return}
   if(v==='webcam'){startCam(i);return}
   if(v==='lib'){openLib();return}if(v==='ndi'){ndiPick(i);return}
@@ -1038,7 +1038,7 @@ function ndiPick(i){const m=modal(`NDI · CH${i+1}`,`<div class="rgbar"><input i
 function ndiRender(i){const el=$('#ndiList');if(!el)return;el.textContent='Cerco le sorgenti NDI…';
   ndiList().then(l=>{el.innerHTML=l.length?l.map(n=>`<div class="lbr"><span class="lbn">${esc(n)}</span><button class="btn sm" data-act="ndigo" data-rel="${esc(n)}">In CH${i+1}</button></div>`).join(''):'<p class="hint">Nessuna sorgente NDI in rete.</p>'},
     e=>{el.innerHTML=`<p class="hint">Gateway NDI non raggiungibile su ${esc(ndiBase())} (${esc(e.message||e)}). Gira su OPS come GAIA-OPS-VideoGateway.</p>`})}
-async function startNdi(i,name){const r=RT[i];if(r.ndiP||(r.ndiFail&&r.ndiFail.name===name&&performance.now()-r.ndiFail.at<8000))return;r.ndiP=true;let pc=null;
+async function startNdi(i,name){const r=RT[i];r.ndiName=name;if(r.ndiP||(r.ndiFail&&r.ndiFail.name===name&&performance.now()-r.ndiFail.at<8000))return;r.ndiP=true;let pc=null;
   try{pc=new RTCPeerConnection();pc.addTransceiver('video',{direction:'recvonly'});
     const got=new Promise(res=>{pc.ontrack=e=>res(e.streams[0]||new MediaStream([e.track]))});
     await pc.setLocalDescription(await pc.createOffer());
@@ -1098,6 +1098,8 @@ function engMonOpts(){const st=ENG.st,def=st?monName(st.default_monitor):'';
   return `<option value="">— nessuno —</option><option value="*">predefinito${def?' ('+esc(def)+')':''}</option>`+((st&&st.monitors)||[]).map(m=>`<option value="${esc(m.name)}">${esc(monName(m.name))} ${m.w}×${m.h}</option>`).join('')}
 function engSrc(i){const c=S.ch[i],r=RT[i];if(EGENS.has(c.src))return c.src;
   if(c.src==='text')return 'canvas:text';
+  if(c.src==='webcam')return 'cam:'+(r.camLabel||'');
+  if(c.src==='ndi')return r.ndiName?'ndi:'+r.ndiName:'x:ndi';
   if((c.src==='video'||c.src==='image')&&r.mname)return LIB.files.some(f=>f.rel===r.mname)?'m:'+r.mname:'x:file';
   return 'x:'+c.src}
 function engModel(){return {res:S.res,trans:S.trans,transBlend:S.transBlend,
@@ -1110,6 +1112,9 @@ function engSend(o){const ws=ENG.ws;if(!ws||ws.readyState!==1||ws.bufferedAmount
 function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   const m=engModel(),js=JSON.stringify(m);if(js!==ENG.last&&engSend({cmd:'regia.model',...m}))ENG.last=js;
   engSend({cmd:'regia.frame',...engFrame()});
+  /* webcam: su Windows di solito la usa un programma alla volta. Con il motore collegato la Regia la
+     rilascia (il nome resta in camLabel) e la apre il motore; spegnendo "Uscite dal motore" la riprende. */
+  if(ENG.st)RT.forEach((r,i)=>{if(S.ch[i].src==='webcam'&&r.stream){r.stream.getTracks().forEach(t=>t.stop());r.stream=null}});
   const now=performance.now();
   if(now-ENG.pvAt>1000){ENG.pvAt=now;const want={pgm:[15,640]};if(monA.offsetParent){want.A=[6,320];want.B=[6,320]}
     S.ch.forEach((_,i)=>{const th=document.getElementById('th'+i);if(th&&th.offsetParent)want['c'+i]=[6,240]});engSend({cmd:'preview',want})}
@@ -1136,7 +1141,8 @@ function engStatus(){const b=$('#btnEng'),el=$('#engSt');if(!b||!el)return;b.cla
 function engToggle(){S.eng.on=!S.eng.on;dirty();ENG.warned.clear();
   if(S.eng.on){[...OUT.keys()].forEach(closeOut);S.outputs.forEach((o,k)=>{if(o.emon===undefined)o.emon=k===0?'*':''});engConnect();ENG.last='';engSend({cmd:'blackout',on:false});
     toast(onBridge?'Uscite dal motore video nativo: scegli il monitor di ogni uscita':'Il motore si raggiunge solo aprendo la Regia dalla Plancia')}
-  else{engSend({cmd:'blackout',on:true});toast('Motore a nero: ora le uscite si aprono nel browser')}
+  else{engSend({cmd:'blackout',on:true});toast('Motore a nero: ora le uscite si aprono nel browser');
+    S.ch.forEach((c,i)=>{const r=RT[i];if(c.src==='webcam'&&!r.stream)startCam(i,r.camDev||undefined)})}
   buildOuts();engStatus()}
 /* finestra nascosta o ridotta: requestAnimationFrame si ferma, ma il motore deve continuare a ricevere
    dissolvenze e scaletta. Il launcher della Regia (tools/regia-chrome.js) toglie il rallentamento dei timer. */

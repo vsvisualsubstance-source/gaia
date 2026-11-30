@@ -138,6 +138,7 @@ pub enum Kind {
     Gen(u32), // 1 + indice in GENS
     File,
     Canvas, // immagini mandate dalla Regia (testo): src "canvas:<nome>"
+    Live,   // webcam (cam:<nome>), NDI (ndi:<nome>), prova (live:test)
     Unsupported,
 }
 
@@ -165,6 +166,7 @@ pub struct Chan {
     pub skipped: u64,
     pub new_frames: u64,
     pending_start: f64,
+    retry_at: Option<f64>, // sorgente dal vivo in errore: si riapre a quest'ora (tempo del motore)
     clip_on: bool, // clip a tempo dentro la sua finestra (con 1 s di anticipo per preparare il primo frame)
 }
 
@@ -208,6 +210,7 @@ pub struct Load {
     pub path: String,
     pub looping: bool,
     pub start: f64,
+    pub live: bool, // path e' la sorgente dal vivo (cam:, ndi:, live:test)
 }
 
 
@@ -330,16 +333,22 @@ impl Engine {
             "test" => Kind::Gen(3),
             s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
             s if s.starts_with("canvas:") => Kind::Canvas,
+            s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
             s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
             _ => Kind::Unsupported,
         };
         c.kind = Some(kind);
+        c.retry_at = None;
+        if kind == Kind::Live {
+            c.loading = true;
+            return Some(Load { ch: i, serial: c.serial, path: src.to_string(), looping: false, start: 0.0, live: true });
+        }
         if kind != Kind::File { return None; }
         match path {
             Ok(p) => {
                 c.loading = true;
                 c.pending_start = start;
-                Some(Load { ch: i, serial: c.serial, path: p.to_string_lossy().into_owned(), looping, start })
+                Some(Load { ch: i, serial: c.serial, path: p.to_string_lossy().into_owned(), looping, start, live: false })
             }
             Err(e) => {
                 c.error = Some(e);
@@ -363,6 +372,7 @@ impl Engine {
             }
             Err(e) => {
                 c.error = Some(e.to_string());
+                if c.kind() == Kind::Live { c.retry_at = Some(self.now + 3.0); }
                 Some(format!("CH{} errore: {} ({e})", ch + 1, c.cfg.src))
             }
         }
@@ -547,6 +557,24 @@ impl Engine {
             if k >= 1.0 { self.master = f.to; self.master_fade = None; } else { self.master = f.from + (f.to - f.from) * ease(k.max(0.0)); }
         }
         // fine del cue in onda (showTick della Regia)
+        // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
+        for i in 0..self.chans.len() {
+            let c = &mut self.chans[i];
+            if c.kind() != Kind::Live { continue; }
+            if let Some(e) = c.player.as_ref().and_then(|p| p.live_error()) {
+                c.player = None;
+                c.has_frame = false;
+                c.error = Some(e);
+                c.retry_at = Some(now + 3.0);
+            }
+            if c.retry_at.is_some_and(|t| now >= t) && !c.loading {
+                c.retry_at = None;
+                c.error = None;
+                c.serial += 1;
+                c.loading = true;
+                loads.push(Load { ch: i, serial: c.serial, path: c.cfg.src.clone(), looping: false, start: 0.0, live: true });
+            }
+        }
         self.clock_playing = clock.1;
         let Some((cue, ch, paused)) = self.live.as_ref().map(|l| (l.cue, l.ch, l.paused)) else { return loads };
         let Some(q) = self.cues.get(cue).cloned() else { self.live = None; return loads };
@@ -625,7 +653,7 @@ impl Engine {
         let mut chans = Vec::new();
         for (i, c) in self.chans.iter().enumerate() {
             let gk = match c.kind() {
-                Kind::File if c.has_frame => 0,
+                Kind::File | Kind::Live if c.has_frame => 0,
                 Kind::Canvas if c.has_frame => GK_CANVAS,
                 Kind::Gen(g) => g,
                 _ => continue,
@@ -720,8 +748,9 @@ impl Engine {
     }
 
     fn status(c: &Chan) -> String {
-        if let Some(e) = &c.error { return format!("errore: {e}"); }
-        if c.loading { return "carico".into(); }
+        if let Some(e) = &c.error { return if c.retry_at.is_some() { format!("errore: {e} (riprovo)") } else { format!("errore: {e}") }; }
+        if c.loading { return if c.kind() == Kind::Live { "collego".into() } else { "carico".into() }; }
+        if c.kind() == Kind::Live { return "dal vivo".into(); }
         if c.is_clip() && !c.clip_on { return format!("fuori dal suo tempo ({:.0}-{:.0} s)", c.cfg.t, c.cfg.t + c.cfg.d); }
         match c.kind() {
             Kind::Empty => "vuoto".into(),
@@ -918,6 +947,21 @@ mod tests {
         assert_eq!(at(&mut e, 19.0), 0.0);
         assert_eq!(at(&mut e, 12.0), 0.8); // seek indietro: si ricalcola
         assert!((e.chans[0].time - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dal_vivo_riprova() {
+        let mut e = Engine::new(PathBuf::from("C:/video"), 2);
+        let l = e.handle(&json!({ "cmd": "ch.load", "ch": 1, "src": "ndi:PC73 (Uscita)", "fader": 1 })).unwrap();
+        assert!(l.len() == 1 && l[0].live && l[0].path == "ndi:PC73 (Uscita)");
+        assert_eq!(Engine::status(&e.chans[1]), "collego");
+        e.tick(1.0, 0.016, (0.0, false));
+        e.loaded(1, l[0].serial, Err(anyhow::anyhow!("nessuna immagine in 15 s")));
+        assert!(Engine::status(&e.chans[1]).contains("riprovo"));
+        assert!(e.tick(2.0, 0.016, (0.0, false)).is_empty());
+        let again = e.tick(4.1, 0.016, (0.0, false));
+        assert!(again.len() == 1 && again[0].live && again[0].serial > l[0].serial);
+        assert!(e.scene(&[]).chans.is_empty()); // finche' non arriva un frame non si disegna
     }
 
     #[test]

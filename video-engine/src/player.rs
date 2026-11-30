@@ -33,6 +33,7 @@ struct Shared {
     looping: bool,
     ended: bool, // senza loop: fine del file raggiunta
     stop: bool,  // il player e' stato chiuso: il thread esce
+    err: Option<String>, // sorgente dal vivo caduta (webcam staccata, NDI sparito)
     decoded: u64,
     seeks: u64,
     eos_loops: u64,
@@ -46,6 +47,33 @@ pub struct Player {
     pub width: u32,
     pub height: u32,
     still: Mutex<Option<Frame>>,
+    pub live: bool, // webcam, NDI: niente tempo ne' seek, si mostra l'ultimo frame arrivato
+}
+
+/// sorgenti dal vivo
+pub enum LiveSrc {
+    /// webcam o scheda di acquisizione: parte del nome (vuoto = la prima)
+    Cam(String),
+    /// sorgente NDI: nome completo ("MACCHINA (Sorgente)")
+    Ndi(String),
+    /// prova: generatore dal vivo di GStreamer
+    Test,
+}
+
+impl LiveSrc {
+    pub fn parse(src: &str) -> Option<Self> {
+        if let Some(n) = src.strip_prefix("cam:") { return Some(Self::Cam(n.to_string())); }
+        if let Some(n) = src.strip_prefix("ndi:") { return Some(Self::Ndi(n.to_string())); }
+        if src == "live:test" { return Some(Self::Test); }
+        None
+    }
+}
+
+/// nome di una webcam senza la parte "(vid:pid)" che aggiunge il browser
+fn cam_key(s: &str) -> String {
+    let s = s.trim();
+    let s = match s.rfind(" (") { Some(i) if s.ends_with(')') => &s[..i], _ => s };
+    s.to_lowercase()
 }
 
 const QUEUE: usize = 6;
@@ -57,6 +85,65 @@ pub fn is_image(path: &str) -> bool {
 }
 
 impl Player {
+    /// Apre una sorgente dal vivo e aspetta il primo frame (bloccante: fuori dal thread di render).
+    pub fn open_live(src: LiveSrc) -> anyhow::Result<Self> {
+        gst::init()?;
+        let pipeline = gst::Pipeline::new();
+        let (srcel, decoder): (gst::Element, String) = match &src {
+            LiveSrc::Cam(name) => {
+                let mon = gst::DeviceMonitor::new();
+                mon.add_filter(Some("Video/Source"), None);
+                mon.start()?;
+                let devs = mon.devices();
+                mon.stop();
+                let want = cam_key(name);
+                let dev = devs.iter().find(|d| { let k = cam_key(&d.display_name()); want.is_empty() || k.contains(&want) || want.contains(&k) })
+                    .ok_or_else(|| anyhow!(if devs.is_empty() { "nessuna webcam collegata".to_string() } else { format!("webcam \"{name}\" non trovata") }))?;
+                let label = dev.display_name().to_string();
+                (dev.create_element(None)?, label)
+            }
+            LiveSrc::Ndi(name) => {
+                // l'audio NDI va in un fakesink che non aspetta di prepararsi (async=false): senza
+                // audio dalla sorgente, un sink normale bloccherebbe tutta la pipeline
+                let n = name.replace('"', "\\\"");
+                let b = gst::parse::bin_from_description(&format!("ndisrc ndi-name=\"{n}\" ! ndisrcdemux name=d d.video ! queue max-size-buffers=2 leaky=downstream d.audio ! queue ! fakesink sync=false async=false"), true)?;
+                (b.upcast(), format!("NDI {name}"))
+            }
+            LiveSrc::Test => (gst::parse::bin_from_description("videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=720,framerate=30/1 ! queue", true)?.upcast(), "prova dal vivo".into()),
+        };
+        let rest = gst::parse::bin_from_description("videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=2 drop=true", true)?;
+        pipeline.add_many([&srcel, rest.upcast_ref()])?;
+        srcel.link(&rest)?;
+        let sink = rest.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
+        pipeline.set_state(gst::State::Playing)?;
+        let bus = pipeline.bus().context("bus")?;
+        // il primo frame: per NDI ci vuole qualche secondo (ricerca della sorgente in rete)
+        let started = std::time::Instant::now();
+        let first = loop {
+            if let Some(s) = sink.try_pull_sample(gst::ClockTime::from_mseconds(100)) { break s; }
+            if let Some(m) = bus.pop_filtered(&[gst::MessageType::Error]) {
+                let _ = pipeline.set_state(gst::State::Null);
+                if let gst::MessageView::Error(e) = m.view() { return Err(anyhow!("{}", e.error())); }
+            }
+            if started.elapsed().as_secs() >= 15 {
+                let _ = pipeline.set_state(gst::State::Null);
+                return Err(anyhow!("nessuna immagine in 15 s"));
+            }
+        };
+        let caps = first.caps().context("caps")?.to_owned();
+        let info = gst_video::VideoInfo::from_caps(&caps)?;
+        let fps = if info.fps().denom() > 0 && info.fps().numer() > 0 { info.fps().numer() as f64 / info.fps().denom() as f64 } else { 30.0 };
+        let (width, height) = (info.width(), info.height());
+        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        if let Some(f) = first.buffer_owned().and_then(|b| to_frame(b, &info, 1.0)) { shared.0.lock().unwrap().queue.push_back(f); }
+        let sh = shared.clone();
+        std::thread::Builder::new().name("dal vivo".into()).spawn(move || live_loop(pipeline, sink, bus, sh))?;
+        Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(None), live: true })
+    }
+
+    /// sorgente dal vivo caduta: il motore la riapre
+    pub fn live_error(&self) -> Option<String> { self.shared.0.lock().unwrap().err.clone() }
+
     /// Apre il file e prepara il primo frame (bloccante: va chiamata fuori dal thread di render).
     /// `start`: tempo del canale da cui parte (secondi, oltre la durata = giri del loop).
     pub fn open(path: &str, looping: bool, start: f64) -> anyhow::Result<Self> {
@@ -115,7 +202,7 @@ impl Player {
             let f = sample.buffer_owned().and_then(|b| to_frame(b, &info, 0.0)).context("immagine non leggibile")?;
             let _ = pipeline.set_state(gst::State::Null);
             let shared = Arc::new((Mutex::new(Shared { ended: true, ..Default::default() }), Condvar::new()));
-            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)) });
+            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)), live: false });
         }
 
         let duration = pipeline.query_duration::<gst::ClockTime>().map(|d| d.seconds_f64()).filter(|d| *d > 0.0).context("durata del file")?;
@@ -129,7 +216,7 @@ impl Player {
         pipeline.set_state(gst::State::Playing)?;
         let sh = shared.clone();
         std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, lap, sh))?;
-        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None) })
+        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), live: false })
     }
 
     pub fn set_looping(&self, on: bool) {
@@ -146,7 +233,7 @@ impl Player {
     }
 
     pub fn is_still(&self) -> bool {
-        self.duration == 0.0
+        self.duration == 0.0 && !self.live
     }
 
     /// Frame da mostrare all'istante `t` (srotolato). Toglie dalla coda quelli superati.
@@ -154,6 +241,10 @@ impl Player {
     pub fn frame_for(&self, t: f64, current: Option<f64>) -> (Option<Frame>, u64) {
         if self.is_still() {
             return (if current.is_none() { self.still.lock().unwrap().take() } else { None }, 0);
+        }
+        if self.live {
+            // dal vivo: c'e' solo l'ultimo frame arrivato (il tempo del canale non conta)
+            return (self.shared.0.lock().unwrap().queue.pop_front(), 0);
         }
         let half = 0.5 / self.fps;
         let (lock, cv) = &*self.shared;
@@ -224,6 +315,36 @@ fn to_frame(buffer: gst::Buffer, info: &gst_video::VideoInfo, t: f64) -> Option<
     let y = frame.plane_data(0).ok()?[..(ys * h) as usize].to_vec();
     let uv = frame.plane_data(1).ok()?[..(uvs * h.div_ceil(2)) as usize].to_vec();
     Some(Frame { t, width: w, height: h, y, y_stride: ys, uv, uv_stride: uvs })
+}
+
+fn live_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, bus: gst::Bus, shared: Arc<(Mutex<Shared>, Condvar)>) {
+    let (lock, _) = &*shared;
+    let mut n = 1.0;
+    loop {
+        if lock.lock().unwrap().stop { break; }
+        match sink.try_pull_sample(gst::ClockTime::from_mseconds(100)) {
+            Some(sample) => {
+                let Some(caps) = sample.caps() else { continue };
+                let Ok(info) = gst_video::VideoInfo::from_caps(caps) else { continue };
+                n += 1.0;
+                let Some(f) = sample.buffer_owned().and_then(|b| to_frame(b, &info, n)) else { continue };
+                let mut s = lock.lock().unwrap();
+                s.queue.clear(); // solo l'ultimo: niente ritardo che si accumula
+                s.queue.push_back(f);
+                s.decoded += 1;
+            }
+            None => {
+                let err = if sink.is_eos() { Some("la sorgente si e' fermata".to_string()) } else {
+                    bus.pop_filtered(&[gst::MessageType::Error]).and_then(|m| match m.view() { gst::MessageView::Error(e) => Some(e.error().to_string()), _ => None })
+                };
+                if let Some(e) = err {
+                    lock.lock().unwrap().err = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+    let _ = pipeline.set_state(gst::State::Null);
 }
 
 fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video::VideoInfo, duration: f64, mut lap: f64, shared: Arc<(Mutex<Shared>, Condvar)>) {

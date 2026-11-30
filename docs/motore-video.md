@@ -131,8 +131,18 @@ maglia del mapping (omografia + griglia Catmull-Rom, `mapping.rs`). Una finestra
   WebP con la trasparenza (messaggio binario `[67][canale][WebP]`, sorgente `canvas:text`): fino a
   30 al secondo se è animato, solo quando cambia (e ogni 2 s) se è fermo. Se la Regia si chiude
   resta l'ultima immagine.
-- **Non ancora nel motore** (sull'uscita restano neri, la Regia lo dice): webcam, NDI, file importati
-  da fuori dalla cartella video.
+- **Webcam e schede di acquisizione** (`cam:<nome>`): il motore le apre con GStreamer (Media
+  Foundation) cercando il dispositivo per nome; nome vuoto = la prima. Su Windows una webcam di solito
+  la usa un programma alla volta: con il motore collegato la Regia rilascia la sua e la riprende
+  spegnendo "Uscite dal motore".
+- **NDI** (`ndi:<MACCHINA (Sorgente)>`): `ndisrc` di GStreamer con il runtime NDI 6, direttamente,
+  senza il gateway WebRTC; l'audio NDI si scarta.
+- **Sorgenti dal vivo:** solo l'ultimo frame arrivato (niente ritardo che si accumula). Se cadono
+  (webcam staccata, NDI sparito) il canale va in "errore (riprovo)" e il motore le riapre ogni 3 s.
+  Prova del 30/11 sulla touring: mittente NDI di prova con `ndisink`, fermato e riacceso, il canale
+  è tornato da solo; uscita a 60 Hz senza ritardi.
+- **Non ancora nel motore** (sull'uscita restano neri, la Regia lo dice): file importati da fuori
+  dalla cartella video.
 - Se la Regia si chiude il motore tiene l'ultimo stato; lo salva su disco e lo riprende dopo un riavvio.
 - Monitor che manca: finestra normale (mai a schermo intero sul monitor della regia) e nuovo tentativo
   ogni 5 s; quando torna, schermo intero.
@@ -149,7 +159,7 @@ per frame scende da 4,8 a 1,4 ms (prova del 30/11). Senza anteprime da 1,5 s tor
 browser. I video li decodifica ancora anche il browser, perché la loro posizione fa da tempo per
 scaletta e timeline. Con il motore la registrazione della Regia registra le anteprime (640 px).
 
-**Da fare:** webcam e NDI, griglia del mapping sull'uscita (tasto G),
+**Da fare:** provare webcam e NDI con i dispositivi veri (sulla touring il 30/11 non ce n'erano), griglia del mapping sull'uscita (tasto G),
 registrazione dal motore, tempo dei video senza il video del browser.
 
 ## Modello (ripreso da Regia)
