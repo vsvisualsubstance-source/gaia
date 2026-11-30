@@ -25,6 +25,8 @@ function devMidiIn(m){DEV.lastMsg[m.port]=Date.now();if(DEV.open){const el=docum
 // "asio:X|Main (Y" -> [principale, riserva]
 const devSplit=v=>{const p=String(v||'').split('|').map(x=>x.trim()).filter(Boolean);return [p[0]||'',p.slice(1).join('|')]};
 // il motore sceglie per parte del nome: "Main (Traktor Kontrol Z1" vale per la scheda col nome intero
+// cavo virtuale verso DMX Master (VB-Cable, VoiceMeeter...): la copia per le luci deve andare li'
+const devIsVirtual=n=>/cable|vb-audio|voicemeeter|virtual/i.test(String(n||''));
 const devMatch=(list,cur)=>!cur?'':(list.find(d=>d.name===cur)||list.find(d=>d.name.toLowerCase().includes(cur.toLowerCase()))||{name:cur}).name;
 function devOpts(list,cur,{none='',noneLabel='Nessuna',auto}={}){
   const names=list.map(d=>d.name);cur=devMatch(list,cur);let o=auto?`<option value="">${esc(auto)}</option>`:`<option value="${none}">${esc(noneLabel)}</option>`;
@@ -58,7 +60,7 @@ function renderDevices(){
       <label>Riserva del master <em>se la prima non c'è</em><select id="devM2">${devOpts(list,m2,{noneLabel:'Nessuna'})}</select></label>
       <label>Cuffia separata <em>con la Z1 in ASIO è sui canali 3-4, qui Nessuna va bene</em><select id="devCue">${devOpts(list.filter(d=>d.kind==='windows'),DEV.cur.cue_device||'')}</select></label>
       <label>Copia per le luci <em>cavo virtuale verso DMX Master, es. CABLE Input</em><select id="devTap">${devOpts(list.filter(d=>d.kind==='windows'),DEV.cur.tap_device||'')}</select></label>
-    </div><div class="row"><button class="btn primary" id="devApply">Applica schede</button></div>
+    </div>${DEV.cur.tap_device&&!devIsVirtual(DEV.cur.tap_device)?`<p class="note warn">⚠ La copia per le luci va su "${esc(DEV.cur.tap_device)}", che non è un cavo virtuale: DMX Master ascolta CABLE Output e le luci non sentono la musica.</p>`:!DEV.cur.tap_device?'<p class="note warn">⚠ Nessuna copia per le luci: DMX Master non riceve la musica dal motore.</p>':''}<div class="row"><button class="btn primary" id="devApply">Applica schede</button></div>
     <p class="note">Il motore chiude e riapre le uscite: il suono si ferma per un attimo, i deck restano dove sono. La scelta resta salvata nel motore.</p>`;
   }else h+=`<p class="note">${st?'Leggo le schede dal motore…':'Le schede si scelgono quando il motore audio è acceso.'}</p>`;
   h+=`</section>`;
@@ -74,7 +76,9 @@ function renderDevices(){
     const cue=$('#devCue').value||null,tap=$('#devTap').value||null;
     const L=DEV.audio,W=L.filter(d=>d.kind==='windows'),[c1,c2]=devSplit(DEV.cur.device),same=[device===([devMatch(L,c1),devMatch(L,c2)].filter(Boolean).join('|')||null),cue===(devMatch(W,DEV.cur.cue_device)||null),tap===(devMatch(W,DEV.cur.tap_device)||null)];
     if(same.every(Boolean)){showError('Schede già così.');return}
-    if(!await uiConfirm('Cambiare le schede del motore audio? Il suono si ferma per un attimo.',{ok:'Applica'}))return;
+    // 30/11: la copia per le luci era finita sulla Z1 senza che nessuno se ne accorgesse
+    const warnTap=tap&&!devIsVirtual(tap)?`\n\nAttenzione: la copia per le luci va su "${tap}", non su un cavo virtuale (CABLE Input). DMX Master non sentirà la musica.`:!tap?'\n\nAttenzione: senza copia per le luci DMX Master non sente la musica.':'';
+    if(!await uiConfirm('Cambiare le schede del motore audio? Il suono si ferma per un attimo.'+warnTap,{ok:'Applica'}))return;
     emit({type:'audio',cmd:'out.set',device,cue_device:cue,tap_device:tap});
     setTimeout(devAsk,2500);
   };
