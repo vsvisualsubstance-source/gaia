@@ -317,6 +317,40 @@ struct U { col: vec4<f32>, sz: vec4<f32> };
 @fragment fn fs_pts(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(u.col.rgb, 1.0); }
 "#;
 
+const SH_NV12: &str = r#"
+// registrazione: RGB -> NV12 BT.709 a range limitato (come i video H.264 normali)
+@fragment fn fs_y(i: VOut) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
+    return vec4<f32>(16.0 / 255.0 + dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)) * 219.0 / 255.0, 0.0, 0.0, 1.0);
+}
+@fragment fn fs_uv(i: VOut) -> @location(0) vec4<f32> {
+    // texture a meta' risoluzione: il campionamento lineare al centro fa la media dei 2x2 pixel
+    let c = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
+    let y = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return vec4<f32>(128.0 / 255.0 + (c.b - y) / 1.8556 * 224.0 / 255.0, 128.0 / 255.0 + (c.r - y) / 1.5748 * 224.0 / 255.0, 0.0, 1.0);
+}
+"#;
+
+/// richiesta di un frame da registrare: sorgente (pgm, A, B, c<n>, o<id uscita>), dimensioni, tempo
+pub struct RecReq {
+    pub src: String,
+    pub w: u32,
+    pub h: u32,
+    pub pts: f64,
+}
+
+/// texture e buffer della registrazione; slot: (buffer, stato 0 libero/1 in lettura/2 pronto, pts)
+struct RecGpu {
+    w: u32,
+    h: u32,
+    src: Tex,
+    y: Tex,
+    uv: Tex,
+    ybpr: u32,
+    uvbpr: u32,
+    slots: Vec<(wgpu::Buffer, Arc<AtomicU8>, f64)>,
+}
+
 /// particelle di un canale (GEN.particles della Regia): 700 punti che seguono un campo di flusso,
 /// scie che sfumano del 10% a ogni frame
 struct Parts {
@@ -443,6 +477,11 @@ pub struct Comp {
     p_bl: wgpu::RenderPipeline,
     p_tr: wgpu::RenderPipeline,
     p_pts: wgpu::RenderPipeline,
+    p_y: wgpu::RenderPipeline,
+    p_uv: wgpu::RenderPipeline,
+    rec: Option<RecGpu>,
+    rec_ready: Vec<(Vec<u8>, f64)>,
+    pub rec_drops: u64,
     parts: HashMap<usize, Parts>,
     canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
@@ -530,6 +569,20 @@ impl Comp {
         let p_tr = full(&module("transizione", SH_TR), "fs_tr");
         let out_shader = module("uscita", SH_OUT);
         let m_pts = module("particelle", SH_PTS);
+        let m_nv = module("nv12", SH_NV12);
+        let nv = |fs: &str, fmt: wgpu::TextureFormat| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &m_nv, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: &m_nv, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(fmt.into())] }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let p_y = nv("fs_y", wgpu::TextureFormat::R8Unorm);
+        let p_uv = nv("fs_uv", wgpu::TextureFormat::Rg8Unorm);
         let p_pts = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("particelle"),
             layout: Some(&pl),
@@ -554,7 +607,7 @@ impl Comp {
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_pts, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_pts, p_y, p_uv, rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name,
         };
         c.add_surface(window, surface, id, mon);
@@ -738,6 +791,23 @@ impl Comp {
     /// anteprime rilette dalla GPU dall'ultima chiamata: (chiave, larghezza, altezza, RGBA)
     pub fn take_previews(&mut self) -> Vec<(String, u32, u32, Vec<u8>)> { std::mem::take(&mut self.pv_ready) }
 
+    /// frame registrati riletti dalla GPU: (NV12 w*h*3/2, pts), in ordine di tempo
+    pub fn take_rec(&mut self) -> Vec<(Vec<u8>, f64)> {
+        let mut v = std::mem::take(&mut self.rec_ready);
+        v.sort_by(|a, b| a.1.total_cmp(&b.1));
+        v
+    }
+
+    /// texture di una sorgente: pgm, A, B, c<n> (canale), altrimenti nero
+    fn src_view(&self, src: &str, a_fin: usize, b_fin: usize, p_fin: usize) -> &wgpu::TextureView {
+        match src {
+            "A" => &self.bus[a_fin].view,
+            "B" => &self.bus[b_fin].view,
+            s if s.starts_with('c') => s[1..].parse::<usize>().ok().and_then(|n| self.chan.get(n)).and_then(|t| t.as_ref()).map(|t| &t.view).unwrap_or(&self.black.view),
+            _ => &self.bus[p_fin].view,
+        }
+    }
+
     /// raccoglie le anteprime gia' copiate (lettura asincrona: non aspetta mai la GPU)
     fn collect_previews(&mut self) {
         let _ = self.device.poll(wgpu::PollType::Poll);
@@ -752,9 +822,25 @@ impl Comp {
             pv.buf.unmap();
             pv.state.store(0, Ordering::Release);
         }
+        if let Some(r) = &self.rec {
+            for (buf, st, pts) in &r.slots {
+                if st.load(Ordering::Acquire) != 2 { continue; }
+                if let Ok(view) = buf.get_mapped_range(..) {
+                    let (w, h) = (r.w as usize, r.h as usize);
+                    let mut nv = Vec::with_capacity(w * h * 3 / 2);
+                    for row in 0..h { let o = row * r.ybpr as usize; nv.extend_from_slice(&view[o..o + w]); }
+                    let base = r.ybpr as usize * h;
+                    for row in 0..h / 2 { let o = base + row * r.uvbpr as usize; nv.extend_from_slice(&view[o..o + w]); }
+                    drop(view);
+                    self.rec_ready.push((nv, *pts));
+                }
+                buf.unmap();
+                st.store(0, Ordering::Release);
+            }
+        }
     }
 
-    pub fn render(&mut self, sc: &Scene, outs: &[OutCfg], pv_want: &[(String, u32)]) -> bool {
+    pub fn render(&mut self, sc: &Scene, outs: &[OutCfg], pv_want: &[(String, u32)], rec: Option<&RecReq>) -> bool {
         self.collect_previews();
         self.upos = 0;
         self.frame_no += 1;
@@ -859,8 +945,87 @@ impl Comp {
             copied.push(key.clone());
         }
 
-        // uscite
         let default_out = OutCfg { id: 0, name: String::new(), src: "pgm".into(), crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, mon: "*".into(), map: Map::default() };
+
+        // registrazione: sorgente alla risoluzione del file -> NV12 sulla GPU -> copia in un buffer
+        // libero (3 al massimo, letti ai frame dopo). Nessun buffer libero: il frame si perde.
+        let mut rec_slot = None;
+        if let Some(rq) = rec {
+            let (rw, rh) = (rq.w.max(2) & !1, rq.h.max(2) & !1);
+            if self.rec.as_ref().is_none_or(|r| r.w != rw || r.h != rh) {
+                let cp = |w: u32, h: u32, fmt| {
+                    let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2, format: fmt, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+                    });
+                    let view = tex.create_view(&Default::default());
+                    Tex { tex, view }
+                };
+                let al = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                self.rec = Some(RecGpu { w: rw, h: rh, src: mk_tex(&self.device, rw, rh, FMT, true), y: cp(rw, rh, wgpu::TextureFormat::R8Unorm),
+                    uv: cp(rw / 2, rh / 2, wgpu::TextureFormat::Rg8Unorm), ybpr: rw.div_ceil(al) * al, uvbpr: rw.div_ceil(al) * al, slots: Vec::new() });
+            }
+            let r = self.rec.as_mut().unwrap();
+            let size = (r.ybpr * r.h + r.uvbpr * (r.h / 2)) as u64;
+            let k = match r.slots.iter().position(|s| s.1.load(Ordering::Acquire) == 0) {
+                Some(k) => Some(k),
+                None if r.slots.len() < 3 => {
+                    let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                    r.slots.push((buf, Arc::new(AtomicU8::new(0)), 0.0));
+                    Some(r.slots.len() - 1)
+                }
+                None => None,
+            };
+            match k {
+                None => self.rec_drops += 1,
+                Some(k) => {
+                    if let Some(id) = rq.src.strip_prefix('o').and_then(|n| n.parse::<i64>().ok()) {
+                        // un'uscita come esce: ritaglio, bordi, specchio, luminosita' e mapping
+                        let o = outs.iter().find(|o| o.id == id).cloned().unwrap_or_else(|| default_out.clone());
+                        self.out_pipeline(FMT);
+                        let v = o.map.mesh();
+                        let vb = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                        self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&v));
+                        let u = self.ubuf(&[o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
+                                            if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0]);
+                        let bg = self.bind(self.src_view(&o.src, a_fin, b_fin, p_fin), &self.dummy.1.view, u);
+                        let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: None,
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &self.rec.as_ref().unwrap().src.view, resolve_target: None, depth_slice: None,
+                                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                            })],
+                            ..Default::default()
+                        });
+                        p.set_pipeline(&self.p_out[&FMT]);
+                        p.set_bind_group(0, &bg, &[]);
+                        p.set_vertex_buffer(0, vb.slice(..));
+                        p.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                        p.draw_indexed(0..self.icount, 0, 0..1);
+                    } else {
+                        let u = self.ubuf(&[0.0, 1.0, 0.0, 0.0]);
+                        let bg = self.bind(&self.black.view, self.src_view(&rq.src, a_fin, b_fin, p_fin), u);
+                        Self::pass(&mut enc, &self.rec.as_ref().unwrap().src.view, &self.p_bl, Some(&bg));
+                    }
+                    let u = self.ubuf(&[0.0; 4]);
+                    let r = self.rec.as_ref().unwrap();
+                    let bg = self.bind(&r.src.view, &self.dummy.1.view, u);
+                    Self::pass(&mut enc, &r.y.view, &self.p_y, Some(&bg));
+                    Self::pass(&mut enc, &r.uv.view, &self.p_uv, Some(&bg));
+                    let buf = &r.slots[k].0;
+                    enc.copy_texture_to_buffer(r.y.tex.as_image_copy(),
+                        wgpu::TexelCopyBufferInfo { buffer: buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(r.ybpr), rows_per_image: Some(r.h) } },
+                        wgpu::Extent3d { width: r.w, height: r.h, depth_or_array_layers: 1 });
+                    enc.copy_texture_to_buffer(r.uv.tex.as_image_copy(),
+                        wgpu::TexelCopyBufferInfo { buffer: buf, layout: wgpu::TexelCopyBufferLayout { offset: (r.ybpr * r.h) as u64, bytes_per_row: Some(r.uvbpr), rows_per_image: Some(r.h / 2) } },
+                        wgpu::Extent3d { width: r.w / 2, height: r.h / 2, depth_or_array_layers: 1 });
+                    self.rec.as_mut().unwrap().slots[k].2 = rq.pts;
+                    rec_slot = Some(k);
+                }
+            }
+        }
+
+        // uscite
         let mut frames = Vec::new();
         for k in 0..self.wins.len() {
             let o = outs.iter().find(|o| o.id == self.wins[k].id).unwrap_or(&default_out).clone();
@@ -888,13 +1053,7 @@ impl Comp {
             let data = [o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
                         if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0];
             let u = self.ubuf(&data);
-            let src = match o.src.as_str() {
-                "A" => &self.bus[a_fin].view,
-                "B" => &self.bus[b_fin].view,
-                s if s.starts_with('c') => s[1..].parse::<usize>().ok().and_then(|n| self.chan.get(n)).and_then(|t| t.as_ref()).map(|t| &t.view).unwrap_or(&self.black.view),
-                _ => &self.bus[p_fin].view,
-            };
-            let bg = self.bind(src, &self.dummy.1.view, u);
+            let bg = self.bind(self.src_view(&o.src, a_fin, b_fin, p_fin), &self.dummy.1.view, u);
             let view = frame.texture.create_view(&Default::default());
             {
                 let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -921,6 +1080,12 @@ impl Comp {
             pv.state.store(1, Ordering::Release);
             let st = pv.state.clone();
             pv.buf.map_async(wgpu::MapMode::Read, .., move |r| st.store(if r.is_ok() { 2 } else { 0 }, Ordering::Release));
+        }
+        if let (Some(k), Some(r)) = (rec_slot, self.rec.as_ref()) {
+            let (buf, st, _) = &r.slots[k];
+            st.store(1, Ordering::Release);
+            let st = st.clone();
+            buf.map_async(wgpu::MapMode::Read, .., move |res| st.store(if res.is_ok() { 2 } else { 0 }, Ordering::Release));
         }
         let drawn = !frames.is_empty();
         for (k, f) in frames {

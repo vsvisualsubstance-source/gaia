@@ -1125,7 +1125,8 @@ function engConnect(){if(!onBridge||ENG.ws)return;let ws;try{ws=new WebSocket(`$
   ws.onmessage=e=>{if(e.data instanceof ArrayBuffer){const u=new Uint8Array(e.data),n=u[0],key=new TextDecoder().decode(u.subarray(1,1+n));
       createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(b=>{const o=ENG.img[key];if(o&&o.close)o.close();ENG.img[key]=b;ENG.ver[key]=(ENG.ver[key]||0)+1;ENG.imgAt=performance.now()}).catch(()=>{});return}
     let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){ENG.st=m;const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
-    else if(m.type==='error')toast('Motore video: '+m.error)};
+    else if(m.type==='error'){toast('Motore video: '+m.error);if(m.cmd==='rec.start'&&REC.eng){REC.active=false;REC.eng=false;for(const id of ['recSrc','recFmt'])$('#'+id).disabled=false}}
+    else if(m.type==='ok'&&m.cmd==='rec.start')REC.file=m.file};
   ws.onclose=()=>{ENG.ws=null;ENG.st=null;if(S.eng.on)setTimeout(engConnect,2000)}}
 /* con le anteprime del motore la Regia non compone piu' niente da sola: programma, bus e canali
    sono le immagini del motore (le miniature delle uscite e l'editor del mapping partono dal programma).
@@ -1333,7 +1334,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
     case 'loop':{const m=RT[i].media;if(m&&m.play){m.loop=!m.loop;el.classList.toggle('hot',m.loop)}break}
     case 'fxreset':RT[i].hph=0;for(const k in FXDEF)tween(`ch.${i}.fx.${k}`,FXDEF[k],.3);break;
     case 'audio':AU.on?stopAudio():startAudio();break;
-    case 'vrec':REC.active?stopRec():startRec();break;
+    case 'vrec':(REC.active||(S.eng.on&&ENG.st&&ENG.st.rec&&ENG.st.rec.on))?stopRec():startRec();break;
     case 'pzone':cycleZone(el.closest('.pnl').dataset.pnl);break;
     case 'pcol':toggleCol(el.closest('.pnl').dataset.pnl);break;
     case 'phide':setVis(el.closest('.pnl').dataset.pnl,false);break;
@@ -1610,7 +1611,11 @@ function buildRecUI(){$('#recFmt').innerHTML=RFMT.map(([m,l])=>`<option value="$
   $('#recSrc').innerHTML=src.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');if(!src.some(x=>x[0]===S.recCfg.src))S.recCfg.src='pgm';
   $('#recDiskWrap').hidden=!('showSaveFilePicker' in window)}
 const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`};
-async function startRec(){if(REC.active)return;const c=S.recCfg;if(!window.MediaRecorder||!c.fmt){toast('Registrazione non supportata da questo browser');return}
+async function startRec(){if(REC.active)return;const c=S.recCfg;
+  if(S.eng.on&&ENG.st){REC.eng=true;REC.active=true;REC.waitDone=false;REC.link='';REC.audioWarned=false;REC.t0=performance.now();REC.size=0;REC.file='';
+    engSend({cmd:'rec.start',src:c.src,fps:c.fps,br:c.br,audio:!!c.audio,name:`regia_${stamp()}`});
+    for(const id of ['recSrc','recFmt'])$('#'+id).disabled=true;toast('Registrazione dal motore: MP4 H.264 nella cartella video, registrazioni/');return}
+  if(!window.MediaRecorder||!c.fmt){toast('Registrazione non supportata da questo browser');return}
   const ext=c.fmt.includes('mp4')?'mp4':'webm',name=`regia_${stamp()}.${ext}`;REC.writable=null;
   if(c.disk&&window.showSaveFilePicker){try{const h=await showSaveFilePicker({suggestedName:name,types:[{description:'Video',accept:{[c.fmt.split(';')[0]]:['.'+ext]}}]});REC.writable=await h.createWritable()}
     catch(e){if(e.name==='AbortError')return;toast('Scrittura su disco non disponibile: registro in memoria')}}
@@ -1630,16 +1635,26 @@ async function startRec(){if(REC.active)return;const c=S.recCfg;if(!window.Media
   rec.start(1000);REC.rec=rec;REC.t0=performance.now();REC.active=true;
   for(const id of ['recSrc','recFmt'])$('#'+id).disabled=true;toast('Registrazione avviata'+(REC.writable?' su disco':''))}
 function cleanupRec(){REC.vtracks.forEach(t=>t.stop());REC.vtracks=[];if(REC.dest){try{AU.src&&AU.src.disconnect(REC.dest)}catch(e){}REC.dest=null}}
-function stopRec(){if(REC.active&&REC.rec&&REC.rec.state!=='inactive')REC.rec.stop()}
+function stopRec(){const er=ENG.st&&ENG.st.rec;
+  if(!REC.active&&S.eng.on&&er&&er.on){engSend({cmd:'rec.stop'});REC.eng=true;REC.file=er.file;REC.waitDone=true;toast('Fermo la registrazione del motore…');return}
+  if(REC.active&&REC.eng){engSend({cmd:'rec.stop'});REC.active=false;REC.waitDone=true;for(const id of ['recSrc','recFmt'])$('#'+id).disabled=false;toast('Chiudo il file della registrazione…');return}
+  if(REC.active&&REC.rec&&REC.rec.state!=='inactive')REC.rec.stop()}
+/* registrazione del motore: stato, fine del file, errori */
+function engRecTick(){const r=ENG.st&&ENG.st.rec;if(!REC.eng||!r||!REC.file||r.file!==REC.file)return; /* solo lo stato del nostro file, non di quello prima */
+  if(r.audio_error&&!REC.audioWarned){REC.audioWarned=true;toast('Registrazione: l’audio di Windows si è fermato ('+r.audio_error+'), continuo con il solo video')}
+  if(REC.active&&r.error){REC.active=false;REC.eng=false;for(const id of ['recSrc','recFmt'])$('#'+id).disabled=false;toast('Registrazione dal motore fermata: '+r.error);return}
+  if(REC.waitDone&&r.done){REC.waitDone=false;REC.eng=false;REC.link=r.file;toast(`Registrazione salvata: ${r.file} · ${fmtT(r.secs||0)} · ${r.mb} MB${r.dropped?` · ${r.dropped} frame persi`:''}`);libLoad(true)}}
 async function finishRec(){REC.active=false;cleanupRec();for(const id of ['recSrc','recFmt'])$('#'+id).disabled=false;
   const dur=fmtT((performance.now()-REC.t0)/1000),mb=(REC.size/1048576).toFixed(1)+' MB';
   try{if(REC.writable){await REC.wq;await REC.writable.close();REC.writable=null;toast(`Registrazione salvata su disco · ${dur} · ${mb}`)}
     else{const blob=new Blob(REC.chunks,{type:REC.mime.split(';')[0]});REC.chunks=[];const u=URL.createObjectURL(blob),a=document.createElement('a');
       a.href=u;a.download=REC.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),120000);REC.last=blob;toast(`Registrazione scaricata: ${REC.name} · ${dur} · ${mb}`)}}
   catch(e){toast('Salvataggio non riuscito: '+(e.message||e))}}
-function recTick(){if(REC.active&&REC.out&&REC.R){const o=S.outputs.find(x=>x.id===REC.out.id);if(o)renderWarp(REC.R,o,REC.cv.width,REC.cv.height)}
-  const on=REC.active;$('#recBox').classList.toggle('on',on);$('#recTag').hidden=!on;const b=$('#btnVRec');b.classList.toggle('hot',on);b.textContent=on?'■ STOP':'● REC';
-  const t=on?`● ${fmtT((performance.now()-REC.t0)/1000)} · ${(REC.size/1048576).toFixed(1)} MB`:'';const ri=$('#recInfo');if(ri.textContent!==t)ri.textContent=t;if(on)$('#recTag').textContent='● REC '+fmtT((performance.now()-REC.t0)/1000)}
+function recTick(){engRecTick();if(REC.active&&REC.out&&REC.R){const o=S.outputs.find(x=>x.id===REC.out.id);if(o)renderWarp(REC.R,o,REC.cv.width,REC.cv.height)}
+  const on=REC.active,er=REC.eng&&ENG.st&&ENG.st.rec;
+  if(!on&&REC.link){const ri=$('#recInfo'),h=`<a href="/media/video/${esc(REC.link)}" download>⬇ ${esc(REC.link.split('/').pop())}</a>`;if(ri.innerHTML!==h)ri.innerHTML=h}$('#recBox').classList.toggle('on',on);$('#recTag').hidden=!on;const b=$('#btnVRec');b.classList.toggle('hot',on);b.textContent=on?'■ STOP':'● REC';
+  const t=on?(er?`● motore ${fmtT(er.secs||0)} · ${er.mb} MB${er.dropped?` · ${er.dropped} persi`:''}`:`● ${fmtT((performance.now()-REC.t0)/1000)} · ${(REC.size/1048576).toFixed(1)} MB`):(REC.waitDone?'chiudo il file…':'');
+  const ri=$('#recInfo');if((on||REC.waitDone||!REC.link)&&ri.textContent!==t)ri.textContent=t;if(on)$('#recTag').textContent='● REC '+fmtT((performance.now()-REC.t0)/1000)}
 
 /* ---------- timeline ---------- */
 const TLH=150,TLR=26,ROWH={clip:46,auto:64,cue:30};

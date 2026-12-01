@@ -17,6 +17,7 @@
 mod clock;
 mod engine;
 mod player;
+mod rec;
 mod comp;
 mod mapping;
 mod ws;
@@ -111,7 +112,11 @@ struct App {
     pv_until: Instant,                     // valgono fino a qui (le interfacce le richiedono ogni secondo)
     pv_last: HashMap<String, Instant>,
     jpeg_tx: mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,
-    canvas_tx: mpsc::SyncSender<(usize, Vec<u8>)>,           // WebP della Regia da decodificare
+    canvas_tx: mpsc::SyncSender<(usize, Vec<u8>)>,
+    recorder: Option<rec::Recorder>, // registrazione in corso (o in chiusura)
+    rec_stopping: bool,
+    rec_next: Instant,               // prossimo frame da registrare
+    rec_last: Option<rec::Info>,     // ultima registrazione finita (per lo stato)           // WebP della Regia da decodificare
     canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
     monitor: String,
@@ -210,6 +215,7 @@ impl App {
             "err_ms": if e.0 > 0 { Some((e.1 / e.0 as f64 * 100.0).round() / 100.0) } else { None },
         });
         s["uptime"] = json!(self.started.elapsed().as_secs());
+        s["rec"] = self.rec_state();
         s["monitors"] = json!(self.monitors.iter().map(|(n, w, h)| json!({ "name": n, "w": w, "h": h })).collect::<Vec<_>>());
         s["default_monitor"] = json!(self.o.monitor);
         s["res"] = json!(format!("{}x{}", self.engine.res.0, self.engine.res.1));
@@ -247,6 +253,21 @@ impl App {
             self.pv_until = Instant::now() + Duration::from_secs(3);
             return;
         }
+        if cmd == "rec.start" {
+            let r = self.rec_start(&v);
+            let _ = m.reply.send(match r {
+                Ok(file) => json!({ "type": "ok", "cmd": cmd, "file": file }),
+                Err(e) => { self.line(&format!("registrazione: {e}")); json!({ "type": "error", "cmd": cmd, "error": e.to_string() }) }
+            }.to_string());
+            self.last_state = Instant::now() - Duration::from_secs(1);
+            return;
+        }
+        if cmd == "rec.stop" {
+            if let Some(r) = &self.recorder { if !self.rec_stopping { r.stop(); self.rec_stopping = true; self.line("registrazione: fermo, chiudo il file"); } }
+            let _ = m.reply.send(json!({ "type": "ok", "cmd": cmd }).to_string());
+            self.last_state = Instant::now() - Duration::from_secs(1);
+            return;
+        }
         if cmd == "model.get" {
             let _ = m.reply.send(json!({ "type": "model", "model": self.engine.model() }).to_string());
             return;
@@ -266,6 +287,43 @@ impl App {
                 let _ = m.reply.send(json!({ "type": "error", "cmd": cmd, "id": v["id"], "error": e }).to_string());
             }
         }
+    }
+
+    /// {cmd:"rec.start", src: pgm|A|B|c<n>|o<id uscita>, fps, br (Mbit/s), audio, name}
+    fn rec_start(&mut self, v: &Value) -> anyhow::Result<String> {
+        if self.recorder.is_some() { anyhow::bail!("c'e' gia' una registrazione in corso"); }
+        let src = v["src"].as_str().unwrap_or("pgm").to_string();
+        let fps = v["fps"].as_f64().unwrap_or(30.0).clamp(1.0, 60.0).round() as u32;
+        let br = v["br"].as_f64().unwrap_or(16.0);
+        let audio = v["audio"].as_bool().unwrap_or(false);
+        let name = v["name"].as_str().unwrap_or("regia");
+        // dimensioni: un'uscita come la sua finestra (al massimo 3840), il resto come la scena
+        let (mut w, mut h) = self.engine.res;
+        if let Some(id) = src.strip_prefix('o').and_then(|n| n.parse::<i64>().ok()) {
+            if let Some((ww, wh)) = self.comp.as_ref().and_then(|c| c.wins.iter().find(|x| x.id == id)).map(|x| x.size()) { (w, h) = (ww, wh); }
+            if w > 3840 { h = (h as u64 * 3840 / w as u64) as u32; w = 3840; }
+        }
+        let (w, h) = (w.max(2) & !1, h.max(2) & !1);
+        let dir = self.o.video_dir.join("registrazioni");
+        let r = rec::Recorder::start(dir, name, &src, w, h, fps, br, audio)?;
+        let i = r.info.lock().unwrap().clone();
+        let s = format!("registrazione: {} | {src} {w}x{h} {fps} fps {br} Mbit/s | {}{}", i.file, i.encoder, if i.audio { " | audio di Windows" } else { "" });
+        self.line(&s);
+        self.rec_next = Instant::now();
+        self.recorder = Some(r);
+        self.rec_stopping = false;
+        Ok(format!("registrazioni/{}", i.file))
+    }
+
+    fn rec_state(&self) -> Value {
+        let (i, on, secs) = match (&self.recorder, &self.rec_last) {
+            (Some(r), _) => (r.info.lock().unwrap().clone(), !self.rec_stopping, r.started.elapsed().as_secs_f64()),
+            (None, Some(l)) => (l.clone(), false, 0.0),
+            _ => return Value::Null,
+        };
+        let mb = std::fs::metadata(&i.path).map(|m| m.len() as f64 / 1048576.0).unwrap_or(0.0);
+        json!({ "on": on, "closing": self.rec_stopping, "done": i.done, "file": format!("registrazioni/{}", i.file), "secs": (secs * 10.0).round() / 10.0,
+                "frames": i.frames, "dropped": i.dropped, "mb": (mb * 10.0).round() / 10.0, "encoder": i.encoder, "audio": i.audio, "audio_error": i.audio_error, "error": i.error })
     }
 
     fn save(&mut self) {
@@ -385,7 +443,37 @@ impl App {
         self.win.new_frames += new_frames;
         self.sec.skipped += skipped;
         let scene = self.engine.scene(&used);
-        let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv), None => false };
+        // registrazione: un frame ogni 1/fps; se il giro e' rimasto indietro si riparte da adesso
+        let mut rq = None;
+        if let (Some(r), false) = (&self.recorder, self.rec_stopping) {
+            if now_i >= self.rec_next {
+                let fd = Duration::from_secs_f64(1.0 / r.fps.max(1) as f64);
+                self.rec_next += fd;
+                if self.rec_next < now_i { self.rec_next = now_i + fd; }
+                rq = Some(comp::RecReq { src: r.src.clone(), w: r.w, h: r.h, pts: now_i.duration_since(r.started).as_secs_f64() });
+            }
+        }
+        let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv, rq.as_ref()), None => false };
+        if let (Some(c), Some(r)) = (self.comp.as_mut(), &self.recorder) {
+            for (data, pts) in c.take_rec() { r.push(data, pts); }
+            let d = std::mem::take(&mut c.rec_drops);
+            if d > 0 { r.info.lock().unwrap().dropped += d; }
+        }
+        // registrazione chiusa (o caduta per un errore dell'encoder)
+        if let Some(r) = &self.recorder {
+            let i = r.info.lock().unwrap().clone();
+            if i.done || (i.error.is_some() && !self.rec_stopping) {
+                if !i.done { r.stop(); self.rec_stopping = true; }
+                else {
+                    let mb = std::fs::metadata(&i.path).map(|m| m.len() as f64 / 1048576.0).unwrap_or(0.0);
+                    let s = format!("registrazione chiusa: {} | {} frame, {} persi | {:.1} MB{}", i.file, i.frames, i.dropped, mb, i.error.as_ref().map(|e| format!(" | errore: {e}")).unwrap_or_default()) + &i.audio_error.as_ref().map(|e| format!(" | audio caduto: {e}")).unwrap_or_default();
+                    self.line(&s);
+                    self.rec_last = Some(i);
+                    self.recorder = None;
+                    self.rec_stopping = false;
+                }
+            }
+        }
         if let Some(c) = self.comp.as_mut() {
             for p in c.take_previews() { let _ = self.jpeg_tx.try_send(p); } // coda piena: si salta, ne arriva un'altra
         }
@@ -526,6 +614,12 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // registrazione in corso: si chiude il file (al massimo 8 s) prima di uscire
+        if let Some(r) = self.recorder.take() {
+            r.stop();
+            let t = Instant::now();
+            while !r.info.lock().unwrap().done && t.elapsed().as_secs() < 9 { std::thread::sleep(Duration::from_millis(50)); }
+        }
         self.report(false);
         self.report(true);
         if self.engine.dirty { self.save(); }
@@ -626,7 +720,8 @@ fn main() -> anyhow::Result<()> {
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
+        recorder: None, rec_stopping: false, rec_next: now, rec_last: None, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,

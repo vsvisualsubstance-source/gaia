@@ -156,7 +156,7 @@ binari `[lunghezza chiave][chiave][JPEG]`, solo ai client che le hanno chieste; 
 solo l'ultima per chiave. Con le anteprime la Regia non compone più niente da sola (programma, bus,
 miniature dei canali, uscite ed editor del mapping partono dalle immagini del motore): il suo lavoro
 per frame scende da 4,8 a 1,4 ms (prova del 30/11). Senza anteprime da 1,5 s torna a comporre nel
-browser. Con il motore la registrazione della Regia registra le anteprime (640 px).
+browser. 
 
 **Tempo dei video senza il browser.** Con le immagini dal motore l'elemento `<video>` della Regia
 resta in pausa (il browser non decodifica più) e sopra ci va un orologio con la stessa interfaccia:
@@ -167,10 +167,22 @@ motore smettono di arrivare, il video vero riparte dalla stessa posizione. Prova
 Regia vera: 0 frame decodificati dal browser in 2 s (98 con il motore spento), scarto tra Regia e
 motore 0,03 s, salto a 12 s seguito.
 
-**Da fare:** provare webcam e NDI con i dispositivi veri (sulla touring il 30/11 non ce n'erano), griglia del mapping sull'uscita (tasto G),
-registrazione dal motore.
+**Registrazione dal motore** (`video-engine/src/rec.rs`). Con le uscite sul motore il pannello
+Registrazione della Regia registra dal motore: `{cmd:"rec.start", src, fps, br, audio, name}` e
+`{cmd:"rec.stop"}`, stato in `state.rec`. Sorgente: programma, bus A/B, un canale o un'uscita come
+esce (ritaglio, bordi, mapping; alla risoluzione della sua finestra, al massimo 3840). La GPU
+converte in NV12 e i frame si rileggono da 3 buffer senza fermare il disegno (encoder lento: si
+perde un frame, il motore va avanti). Encoder H.264 hardware (`amfh264enc` sulla touring, poi
+NVIDIA, Intel, Media Foundation, `x264enc`), MP4 frammentato (leggibile anche se il motore cade),
+in `media/video/registrazioni/`: si scarica dal link nel pannello e si rimette su un canale. Un nome
+che c'è già diventa `_2`, `_3`... Audio facoltativo: quello che suona la scheda predefinita di
+Windows (loopback), mescolato a un silenzio continuo (in silenzio il loopback non manda dati e il
+muxer si fermerebbe), senza usarne l'orologio; se la cattura audio cade la registrazione continua
+con il video. Alla chiusura del motore il file si chiude. Prova dell'1/12 dalla Regia: programma
+1280×720 e uscita mappata 1440×810 a 30 fps con audio, file completi; 30 s senza frame persi.
 
-## Modello (ripreso da Regia)
+**Da fare:** provare webcam e NDI con i dispositivi veri (sulla touring il 30/11 non ce n'erano), griglia del mapping sull'uscita (tasto G).
+## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):
   - sorgente: `file` (percorso in `VIDEO_DIR`), `ndi` (nome), `capture` (dispositivo),
