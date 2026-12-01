@@ -410,7 +410,7 @@ struct U { a: vec4<f32> };
 "#;
 
 const SH_OUT: &str = r#"
-// crop: x, y, w, h | feather: sinistra, destra, alto, basso | misc: specchio, luminosita', nero
+// crop: x, y, w, h | feather: sinistra, destra, alto, basso | misc: specchio, luminosita', nero, griglia
 struct U { crop: vec4<f32>, feather: vec4<f32>, misc: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
 struct VI { @location(0) pos: vec4<f32>, @location(1) uv: vec2<f32> };
@@ -429,7 +429,40 @@ fn rp(x: f32, w: f32) -> f32 {
     if (u.misc.x > 0.5) { uu.x = 1.0 - uu.x; }
     let c = textureSampleLevel(t0, smp, u.crop.xy + uu * u.crop.zw, 0.0).rgb;
     let a = rp(i.uv.x, u.feather.x) * rp(1.0 - i.uv.x, u.feather.y) * rp(i.uv.y, u.feather.z) * rp(1.0 - i.uv.y, u.feather.w);
-    return vec4<f32>(c * a * u.misc.y * (1.0 - u.misc.z), 1.0);
+    var col = c * a * u.misc.y * (1.0 - u.misc.z);
+    // griglia del mapping (8 divisioni come la Regia): linee nelle coordinate della maglia, quindi
+    // seguono prospettiva e deformazioni; spessore di circa 1 pixel sullo schermo
+    let gu = i.uv * 8.0;
+    let gd = abs(fract(gu + vec2<f32>(0.5)) - vec2<f32>(0.5)) / max(fwidth(gu), vec2<f32>(1e-5));
+    let line = 1.0 - clamp(min(gd.x, gd.y) - 0.5, 0.0, 1.0);
+    if (u.misc.w > 0.5) { col = mix(col, vec3<f32>(1.0, 0.69, 0.125), 0.7 * line); }
+    return vec4<f32>(col, 1.0);
+}
+"#;
+
+const SH_HND: &str = r#"
+// punti del mapping: cerchi in pixel dello schermo. px: larghezza, altezza, raggio
+struct U { px: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+struct HO { @builtin(position) pos: vec4<f32>, @location(0) q: vec2<f32>, @location(1) sel: f32 };
+@vertex fn vs_h(@builtin(vertex_index) vi: u32, @location(0) p: vec2<f32>, @location(1) sel: f32) -> HO {
+    let c = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u)) * 2.0 - 1.0;
+    let r = u.px.z * select(1.0, 1.5, sel > 0.5) + 2.0;
+    let off = c * r / u.px.xy * 2.0;
+    var o: HO;
+    o.pos = vec4<f32>(p.x * 2.0 - 1.0 + off.x, 1.0 - p.y * 2.0 - off.y, 0.0, 1.0);
+    o.q = c * r;
+    o.sel = sel;
+    return o;
+}
+@fragment fn fs_h(i: HO) -> @location(0) vec4<f32> {
+    let r = u.px.z * select(1.0, 1.5, i.sel > 0.5);
+    let d = length(i.q);
+    let ring = clamp(1.5 - abs(d - (r - 1.0)), 0.0, 1.0);
+    let inside = clamp(r - d, 0.0, 1.0);
+    let orange = vec3<f32>(1.0, 0.69, 0.125);
+    let fill = select(vec4<f32>(0.0, 0.0, 0.0, 0.6), vec4<f32>(orange, 1.0), i.sel > 0.5);
+    return vec4<f32>(mix(fill.rgb, orange, ring), max(fill.a * inside, ring));
 }
 "#;
 
@@ -485,6 +518,8 @@ pub struct Comp {
     parts: HashMap<usize, Parts>,
     canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
+    hnd_shader: wgpu::ShaderModule,
+    p_hnd: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     p_out: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     ibuf: wgpu::Buffer,
     icount: u32,
@@ -570,6 +605,7 @@ impl Comp {
         let out_shader = module("uscita", SH_OUT);
         let m_pts = module("particelle", SH_PTS);
         let m_nv = module("nv12", SH_NV12);
+        let hnd_shader = module("punti", SH_HND);
         let nv = |fs: &str, fmt: wgpu::TextureFormat| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(fs),
             layout: Some(&pl),
@@ -607,7 +643,7 @@ impl Comp {
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_pts, p_y, p_uv, rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_pts, p_y, p_uv, hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name,
         };
         c.add_surface(window, surface, id, mon);
@@ -759,6 +795,32 @@ impl Comp {
             p.set_bind_group(0, bg, &[]);
             p.draw(0..3, 0..1);
         }
+    }
+
+    fn hnd_pipeline(&mut self, fmt: wgpu::TextureFormat) {
+        if self.p_hnd.contains_key(&fmt) { return; }
+        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("punti"),
+            layout: Some(&self.pl),
+            vertex: wgpu::VertexState {
+                module: &self.hnd_shader,
+                entry_point: Some("vs_h"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32] })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.hnd_shader,
+                entry_point: Some("fs_h"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: fmt, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.p_hnd.insert(fmt, p);
     }
 
     fn out_pipeline(&mut self, fmt: wgpu::TextureFormat) {
@@ -945,7 +1007,7 @@ impl Comp {
             copied.push(key.clone());
         }
 
-        let default_out = OutCfg { id: 0, name: String::new(), src: "pgm".into(), crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, mon: "*".into(), map: Map::default() };
+        let default_out = OutCfg { id: 0, name: String::new(), src: "pgm".into(), crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, mon: "*".into(), map: Map::default(), show: false, mesh: false, sel: 0 };
 
         // registrazione: sorgente alla risoluzione del file -> NV12 sulla GPU -> copia in un buffer
         // libero (3 al massimo, letti ai frame dopo). Nessun buffer libero: il frame si perde.
@@ -987,7 +1049,7 @@ impl Comp {
                         let vb = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
                         self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&v));
                         let u = self.ubuf(&[o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
-                                            if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0]);
+                                            if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0]); // la registrazione non ha la griglia
                         let bg = self.bind(self.src_view(&o.src, a_fin, b_fin, p_fin), &self.dummy.1.view, u);
                         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: None,
@@ -1051,8 +1113,19 @@ impl Comp {
                 }
             };
             let data = [o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
-                        if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0];
+                        if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, if o.show { 1.0 } else { 0.0 }];
             let u = self.ubuf(&data);
+            // punti da regolare (solo con la griglia accesa)
+            let hnd = if o.show {
+                self.hnd_pipeline(fmt);
+                let (ww, wh) = self.wins[k].size();
+                let inst: Vec<f32> = o.map.handles(o.mesh).iter().enumerate().flat_map(|(i, p)| [p[0] as f32, p[1] as f32, if i == o.sel { 1.0 } else { 0.0 }]).collect();
+                let vb = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (inst.len() * 4).max(12) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&inst));
+                let hu = self.ubuf(&[ww as f32, wh as f32, 6.0 * (wh as f32 / 1080.0).max(1.0), 0.0]);
+                Some((vb, (inst.len() / 3) as u32, hu))
+            } else { None };
+            let hbg = hnd.as_ref().map(|h| self.bind(&self.dummy.0.view, &self.dummy.1.view, h.2));
             let bg = self.bind(self.src_view(&o.src, a_fin, b_fin, p_fin), &self.dummy.1.view, u);
             let view = frame.texture.create_view(&Default::default());
             {
@@ -1071,6 +1144,12 @@ impl Comp {
                 p.set_vertex_buffer(0, self.wins[k].vbuf.as_ref().unwrap().slice(..));
                 p.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
                 p.draw_indexed(0..self.icount, 0, 0..1);
+                if let (Some((vb, n, _)), Some(hbg)) = (&hnd, &hbg) {
+                    p.set_pipeline(&self.p_hnd[&fmt]);
+                    p.set_bind_group(0, hbg, &[]);
+                    p.set_vertex_buffer(0, vb.slice(..));
+                    p.draw(0..4, 0..*n);
+                }
             }
             frames.push((k, frame));
         }

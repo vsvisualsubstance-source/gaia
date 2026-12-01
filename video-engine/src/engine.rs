@@ -60,6 +60,9 @@ pub struct OutCfg {
     pub bri: f32,
     pub mon: String, // monitor del motore: "*" = quello di --monitor, "" = nessuno
     pub map: Map,
+    pub show: bool, // griglia e punti del mapping sull'uscita (tasto G, Identifica)
+    pub mesh: bool, // modo mesh (punti della griglia) invece del corner pin
+    pub sel: usize, // punto selezionato nell'editor della Regia
 }
 
 /// un canale da disegnare in questo frame
@@ -683,6 +686,7 @@ impl Engine {
                     crop: [f("x", 0.0) / 100.0, f("y", 0.0) / 100.0, f("w", 100.0) / 100.0, f("h", 100.0) / 100.0],
                     feather: [f("fl", 0.0) / 100.0, f("fr", 0.0) / 100.0, f("ft", 0.0) / 100.0, f("fb", 0.0) / 100.0],
                     mirror: o["mirror"].as_bool().unwrap_or(false), bri: f("bri", 1.0), mon: o["mon"].as_str().unwrap_or("").into(), map: Map::from_json(&o["map"]),
+                    show: o["show"].as_bool().unwrap_or(false), mesh: o["mode"].as_str() == Some("mesh"), sel: o["sel"].as_u64().unwrap_or(0) as usize,
                 }
             }).collect();
             let key = |o: &Vec<OutCfg>| o.iter().map(|x| format!("{}|{}", x.id, x.mon)).collect::<Vec<_>>().join(",");

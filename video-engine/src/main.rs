@@ -19,6 +19,7 @@ mod engine;
 mod player;
 mod rec;
 mod comp;
+mod devices;
 mod mapping;
 mod ws;
 
@@ -116,7 +117,8 @@ struct App {
     recorder: Option<rec::Recorder>, // registrazione in corso (o in chiusura)
     rec_stopping: bool,
     rec_next: Instant,               // prossimo frame da registrare
-    rec_last: Option<rec::Info>,     // ultima registrazione finita (per lo stato)           // WebP della Regia da decodificare
+    rec_last: Option<rec::Info>,     // ultima registrazione finita (per lo stato)
+    sources: devices::Shared,        // sorgenti NDI e webcam trovate           // WebP della Regia da decodificare
     canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
     monitor: String,
@@ -182,9 +184,13 @@ impl App {
     fn spawn_loads(&mut self, loads: Vec<engine::Load>) {
         for l in loads {
             let tx = self.load_tx.clone();
+            // NDI: indirizzo dalla ricerca, se c'e'
+            let url = l.path.strip_prefix("ndi:").and_then(|n| self.sources.lock().unwrap().ndi.iter().find(|x| x.0 == n).map(|x| x.1.clone()));
             let _ = std::thread::Builder::new().name("apertura".into()).spawn(move || {
                 let r = if l.live {
-                    player::LiveSrc::parse(&l.path).ok_or_else(|| anyhow::anyhow!("sorgente sconosciuta")).and_then(player::Player::open_live)
+                    player::LiveSrc::parse(&l.path).ok_or_else(|| anyhow::anyhow!("sorgente sconosciuta"))
+                        .map(|s| match s { player::LiveSrc::Ndi(n, _) => player::LiveSrc::Ndi(n, url), o => o })
+                        .and_then(player::Player::open_live)
                 } else {
                     player::Player::open(&l.path, l.looping, l.start)
                 };
@@ -216,6 +222,10 @@ impl App {
         });
         s["uptime"] = json!(self.started.elapsed().as_secs());
         s["rec"] = self.rec_state();
+        {
+            let src = self.sources.lock().unwrap();
+            s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams });
+        }
         s["monitors"] = json!(self.monitors.iter().map(|(n, w, h)| json!({ "name": n, "w": w, "h": h })).collect::<Vec<_>>());
         s["default_monitor"] = json!(self.o.monitor);
         s["res"] = json!(format!("{}x{}", self.engine.res.0, self.engine.res.1));
@@ -680,6 +690,12 @@ fn mqtt_publisher(id: &str) -> rumqttc::Client {
 
 fn main() -> anyhow::Result<()> {
     let o = opts()?;
+    // NDI: indirizzi in cui cercare le sorgenti (--ndi-ips o GAIA_NDI_IPS), prima di ogni thread
+    let ndi_ips = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--ndi-ips").map(|w| w[1].clone()).or_else(|| std::env::var("GAIA_NDI_IPS").ok());
+    if let Some(ips) = &ndi_ips {
+        let dir = o.state.parent().map(|p| p.join("ndi")).unwrap_or_else(|| PathBuf::from("ndi"));
+        if let Err(e) = devices::ndi_config(&dir, ips) { eprintln!("configurazione NDI: {e}"); }
+    }
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&o.log)?;
     let free = o.free;
     let clock = clock::ShowClock::start(47810, std::net::Ipv4Addr::new(239, 255, 42, 99), free)?;
@@ -721,7 +737,7 @@ fn main() -> anyhow::Result<()> {
     let now = Instant::now();
     let mut app = App {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
-        recorder: None, rec_stopping: false, rec_next: now, rec_last: None, monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,
@@ -729,6 +745,7 @@ fn main() -> anyhow::Result<()> {
     app.line(&format!("--- gaia-video {} | ws://{addr} | id {} | cartella video {}", env!("CARGO_PKG_VERSION"), app.o.id, app.o.video_dir.display()));
     let pr = high_priority();
     app.line(&pr);
+    if let Some(ips) = &ndi_ips { app.line(&format!("NDI: cerco le sorgenti anche in {ips}")); }
 
     if let Some(f) = app.o.file.clone() {
         // prova della fase 0: canale 1 agganciato all'orologio (o locale con --free), in loop

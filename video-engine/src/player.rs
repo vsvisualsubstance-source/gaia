@@ -54,8 +54,8 @@ pub struct Player {
 pub enum LiveSrc {
     /// webcam o scheda di acquisizione: parte del nome (vuoto = la prima)
     Cam(String),
-    /// sorgente NDI: nome completo ("MACCHINA (Sorgente)")
-    Ndi(String),
+    /// sorgente NDI: nome completo ("MACCHINA (Sorgente)") e, se si conosce, indirizzo "ip:porta"
+    Ndi(String, Option<String>),
     /// prova: generatore dal vivo di GStreamer
     Test,
 }
@@ -63,7 +63,7 @@ pub enum LiveSrc {
 impl LiveSrc {
     pub fn parse(src: &str) -> Option<Self> {
         if let Some(n) = src.strip_prefix("cam:") { return Some(Self::Cam(n.to_string())); }
-        if let Some(n) = src.strip_prefix("ndi:") { return Some(Self::Ndi(n.to_string())); }
+        if let Some(n) = src.strip_prefix("ndi:") { return Some(Self::Ndi(n.to_string(), None)); }
         if src == "live:test" { return Some(Self::Test); }
         None
     }
@@ -102,11 +102,19 @@ impl Player {
                 let label = dev.display_name().to_string();
                 (dev.create_element(None)?, label)
             }
-            LiveSrc::Ndi(name) => {
+            LiveSrc::Ndi(name, url) => {
                 // l'audio NDI va in un fakesink che non aspetta di prepararsi (async=false): senza
                 // audio dalla sorgente, un sink normale bloccherebbe tutta la pipeline
                 let n = name.replace('"', "\\\"");
-                let b = gst::parse::bin_from_description(&format!("ndisrc ndi-name=\"{n}\" ! ndisrcdemux name=d d.video ! queue max-size-buffers=2 leaky=downstream d.audio ! queue ! fakesink sync=false async=false"), true)?;
+                // "ip:porta" al posto del nome: collegamento diretto; con il nome si aggiunge l'indirizzo
+                // trovato dalla ricerca (devices.rs), cosi' non si aspetta la ricerca NDI
+                let is_addr = name.contains(':') && !name.contains('(');
+                let target = match (is_addr, url) {
+                    (true, _) => format!("url-address=\"{n}\""),
+                    (false, Some(u)) if !u.is_empty() => format!("ndi-name=\"{n}\" url-address=\"{u}\""),
+                    _ => format!("ndi-name=\"{n}\""),
+                };
+                let b = gst::parse::bin_from_description(&format!("ndisrc {target} ! ndisrcdemux name=d d.video ! queue max-size-buffers=2 leaky=downstream d.audio ! queue ! fakesink sync=false async=false"), true)?;
                 (b.upcast(), format!("NDI {name}"))
             }
             LiveSrc::Test => (gst::parse::bin_from_description("videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=720,framerate=30/1 ! queue", true)?.upcast(), "prova dal vivo".into()),

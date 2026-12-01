@@ -1036,9 +1036,15 @@ function ndiList(){return fetch(ndiBase()+'/api/sources',{cache:'no-store'}).the
 function ndiPick(i){const m=modal(`NDI · CH${i+1}`,`<div class="rgbar"><input id="ndiUrl" value="${esc(S.ndiUrl)}" placeholder="${esc(ndiBase())}" aria-label="Indirizzo del gateway NDI"><button class="btn sm" data-act="ndiref">Aggiorna</button></div><div id="ndiList" class="hint">Cerco le sorgenti NDI…</div>`);
   m.dataset.k='ndi';m.dataset.ch=i;$('#ndiUrl').addEventListener('change',e=>{S.ndiUrl=e.target.value.trim();dirty();ndiRender(i)});ndiRender(i)}
 function ndiRender(i){const el=$('#ndiList');if(!el)return;el.textContent='Cerco le sorgenti NDI…';
+  /* con le uscite sul motore: le sorgenti le cerca il motore (--ndi-ips), insieme a quelle del gateway */
+  const engN=S.eng.on&&ENG.st&&ENG.st.sources?ENG.st.sources.ndi.map(x=>x.name):null;
+  if(engN){ndiList().catch(()=>[]).then(g=>{const l=[...new Set([...engN,...g])];el.innerHTML=l.length?l.map(n=>`<div class="lbr"><span class="lbn">${esc(n)}</span><button class="btn sm" data-act="ndigo" data-rel="${esc(n)}">In CH${i+1}</button></div>`).join(''):'<p class="hint">Nessuna sorgente NDI trovata dal motore. Sulla macchina del motore: --ndi-ips con gli indirizzi dei PC NDI.</p>'});return}
   ndiList().then(l=>{el.innerHTML=l.length?l.map(n=>`<div class="lbr"><span class="lbn">${esc(n)}</span><button class="btn sm" data-act="ndigo" data-rel="${esc(n)}">In CH${i+1}</button></div>`).join(''):'<p class="hint">Nessuna sorgente NDI in rete.</p>'},
     e=>{el.innerHTML=`<p class="hint">Gateway NDI non raggiungibile su ${esc(ndiBase())} (${esc(e.message||e)}). Gira su OPS come GAIA-OPS-VideoGateway.</p>`})}
-async function startNdi(i,name){const r=RT[i];r.ndiName=name;if(r.ndiP||(r.ndiFail&&r.ndiFail.name===name&&performance.now()-r.ndiFail.at<8000))return;r.ndiP=true;let pc=null;
+async function startNdi(i,name){const r=RT[i];r.ndiName=name;
+  if(S.eng.on&&ENG.st){/* la sorgente la apre il motore: niente WebRTC nel browser */
+    stopCam(r);if(r.media&&r.mtype==='video')r.media.pause();r.media=null;r.mtype='ndi';r.mname='NDI '+name;r.ndiFail=null;S.ch[i].src='ndi';S.ch[i].ndi=name;dirty();if(S.sel===i)buildInsp();return}
+  if(r.ndiP||(r.ndiFail&&r.ndiFail.name===name&&performance.now()-r.ndiFail.at<8000))return;r.ndiP=true;let pc=null;
   try{pc=new RTCPeerConnection();pc.addTransceiver('video',{direction:'recvonly'});
     const got=new Promise(res=>{pc.ontrack=e=>res(e.streams[0]||new MediaStream([e.track]))});
     await pc.setLocalDescription(await pc.createOffer());
@@ -1099,11 +1105,12 @@ function engMonOpts(){const st=ENG.st,def=st?monName(st.default_monitor):'';
 function engSrc(i){const c=S.ch[i],r=RT[i];if(EGENS.has(c.src))return c.src;
   if(c.src==='text')return 'canvas:text';
   if(c.src==='webcam')return 'cam:'+(r.camLabel||'');
-  if(c.src==='ndi')return r.ndiName?'ndi:'+r.ndiName:'x:ndi';
+  if(c.src==='ndi'){const n=r.ndiName||c.ndi;return n?'ndi:'+n:'x:ndi'}
   if((c.src==='video'||c.src==='image')&&r.mname)return LIB.files.some(f=>f.rel===r.mname)?'m:'+r.mname:'x:file';
   return 'x:'+c.src}
 function engModel(){return {res:S.res,trans:S.trans,transBlend:S.transBlend,
-  outputs:S.outputs.map((o,k)=>({id:o.id,name:o.name,src:o.src,x:o.x,y:o.y,w:o.w,h:o.h,fl:o.fl,fr:o.fr,ft:o.ft,fb:o.fb,mirror:!!o.mirror,bri:o.bri,mon:o.emon??(k===0?'*':''),map:{corners:o.map.corners,n:o.map.n,off:o.map.off}})),
+  outputs:S.outputs.map((o,k)=>({id:o.id,name:o.name,src:o.src,x:o.x,y:o.y,w:o.w,h:o.h,fl:o.fl,fr:o.fr,ft:o.ft,fb:o.fb,mirror:!!o.mirror,bri:o.bri,mon:o.emon??(k===0?'*':''),map:{corners:o.map.corners,n:o.map.n,off:o.map.off},
+    show:!!o.map.show||performance.now()<identUntil,mode:o.map.mode,sel:SELH.get(o.id)??0})),
   ch:S.ch.map((c,i)=>({src:engSrc(i),ab:c.ab,blend:c.blend,fit:c.fit,loop:!(RT[i].mtype==='video'&&RT[i].media&&!RT[i].media.loop)}))}}
 function engFrame(){const q=x=>Math.round(x*1e4)/1e4;
   return {xf:q(S.xf),master:q(S.master),ch:S.ch.map((c,i)=>{const r=RT[i],e=r.eff,f=c.fx,m=r.media,v=c.src==='video'&&r.mtype==='video'&&m;

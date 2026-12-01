@@ -141,6 +141,15 @@ maglia del mapping (omografia + griglia Catmull-Rom, `mapping.rs`). Una finestra
   (webcam staccata, NDI sparito) il canale va in "errore (riprovo)" e il motore le riapre ogni 3 s.
   Prova del 30/11 sulla touring: mittente NDI di prova con `ndisink`, fermato e riacceso, il canale
   è tornato da solo; uscita a 60 Hz senza ritardi.
+- **Ricerca NDI e webcam** (`devices.rs`): il motore cerca di continuo e mette le sorgenti nello stato
+  (`sources.ndi`: nome e indirizzo); con le uscite sul motore il selettore NDI della Regia mostra queste
+  e la scelta va al motore (niente WebRTC nel browser). L'NDI si apre con nome e indirizzo insieme,
+  senza aspettare la ricerca; `ndi:ip:porta` va diretto. Sulla touring la ricerca da sola non trova il
+  .73 (troppe interfacce di rete): `--ndi-ips 192.168.1.73` (o `GAIA_NDI_IPS`) la fa cercare anche lì,
+  con un file di configurazione NDI solo per il motore (`NDI_CONFIG_DIR`, in `video-engine/cache/ndi`).
+- **Prova dell'1/12 con i dispositivi veri:** webcam Logitech C920 trovata dal nome del browser, 1080p30
+  in circa 1 s; dal .73 trovate PatchDeck, previewA e previewB, PatchDeck aperta in circa 1 s a 720p30;
+  uscita a 60 Hz senza ritardi.
 - **Non ancora nel motore** (sull'uscita restano neri, la Regia lo dice): file importati da fuori
   dalla cartella video.
 - Se la Regia si chiude il motore tiene l'ultimo stato; lo salva su disco e lo riprende dopo un riavvio.
@@ -181,7 +190,13 @@ muxer si fermerebbe), senza usarne l'orologio; se la cattura audio cade la regis
 con il video. Alla chiusura del motore il file si chiude. Prova dell'1/12 dalla Regia: programma
 1280×720 e uscita mappata 1440×810 a 30 fps con audio, file completi; 30 s senza frame persi.
 
-**Da fare:** provare webcam e NDI con i dispositivi veri (sulla touring il 30/11 non ce n'erano), griglia del mapping sull'uscita (tasto G).
+**Griglia del mapping sull'uscita** (tasto G e "Identifica" della Regia): linee a 8 divisioni
+disegnate nelle coordinate della maglia, quindi seguono prospettiva e deformazioni, e i punti da
+regolare (quattro angoli nel corner pin, i punti della griglia nella mesh) con il punto selezionato
+nell'editor più grande e pieno. Non finisce nelle registrazioni.
+
+**Da fare:** NDI con audio (oggi l'audio NDI si scarta), elenco delle webcam nello stato del motore
+(il DeviceMonitor non le riporta insieme alle sorgenti NDI; la Regia usa comunque i nomi del browser).
 ## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):

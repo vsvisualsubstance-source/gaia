@@ -75,6 +75,26 @@ impl Map {
     }
 }
 
+impl Map {
+    /// punti da regolare, in coordinate dell'uscita 0..1 (handles della Regia): i quattro angoli
+    /// nel corner pin, i punti della griglia n x n nella mesh
+    pub fn handles(&self, mesh: bool) -> Vec<[f64; 2]> {
+        if !mesh { return self.corners.to_vec(); }
+        let h = homog(&self.corners);
+        let n = self.n;
+        let mut out = Vec::with_capacity(n * n);
+        for j in 0..n {
+            for i in 0..n {
+                let d = self.off[j * n + i];
+                let (s, t) = (i as f64 / (n - 1) as f64 + d[0], j as f64 / (n - 1) as f64 + d[1]);
+                let w = h[6] * s + h[7] * t + h[8];
+                out.push([(h[0] * s + h[1] * t + h[2]) / w, (h[3] * s + h[4] * t + h[5]) / w]);
+            }
+        }
+        out
+    }
+}
+
 /// indici dei triangoli della maglia (uguali per tutte le uscite)
 pub fn indices() -> Vec<u16> {
     let n = (TESS + 1) as u16;
@@ -128,5 +148,10 @@ mod tests {
         let (x, y, w) = (v2[i] / v2[i + 3], v2[i + 1] / v2[i + 3], 1.0);
         assert!((x - (2.0 * 0.8 - w)).abs() < 1e-5 && (y - (w - 2.0 * 0.1)).abs() < 1e-5, "{x} {y}");
         assert_eq!(indices().len(), TESS * TESS * 6);
+        // punti da regolare: corner pin = gli angoli; mesh senza spostamenti = griglia regolare
+        assert_eq!(m2.handles(false)[1], [0.8, 0.1]);
+        let hm = Map::default().handles(true);
+        assert_eq!(hm.len(), 16);
+        assert!((hm[5][0] - 1.0 / 3.0).abs() < 1e-9 && (hm[5][1] - 1.0 / 3.0).abs() < 1e-9);
     }
 }
