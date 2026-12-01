@@ -40,6 +40,8 @@ pub struct ServeOpts {
     pub vban_in: Option<String>,
     /// all'avvio luci dalla rete invece che dalla Console
     pub lights_net: bool,
+    /// striscia VIDEO (audio NDI dal motore video): "NOME[:porta]", "off" = niente
+    pub video_in: String,
     /// orologio dello show (clock.rs): nome del master e broker MQTT
     pub clock: Option<String>,
     pub clock_broker: String,
@@ -85,6 +87,8 @@ fn mix_vals(v: &Value) -> MixVals {
         master: n("master"),
         cue_mix: n("cue_mix"),
         cue_level: n("cue_level"),
+        line: n("line"),
+        line_on: v.get("line_on").and_then(Value::as_bool),
     }
 }
 
@@ -781,7 +785,7 @@ fn null_clock(engine: Arc<Mutex<Engine>>, run: Arc<AtomicBool>, vban: Option<cra
     });
 }
 
-fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputInfo>, tap: &Option<OutputInfo>, vban: &Option<OutputInfo>, net: Option<&crate::vban::Queue>, vin: Option<&crate::vban_in::Shared>) -> String {
+fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputInfo>, tap: &Option<OutputInfo>, vban: &Option<OutputInfo>, net: Option<&crate::vban::Queue>, vin: Option<&crate::vban_in::Shared>, video_in: Option<&crate::vban_in::Shared>) -> String {
     let input = vin.map(|i| {
         let st = i.status(Instant::now());
         let name = if i.filter.is_empty() { "*".to_string() } else { i.filter.clone() };
@@ -790,12 +794,18 @@ fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputI
             "level": (st.level * 1000.0).round() / 1000.0, "lost": st.lost, "underruns": st.underruns,
             "source": if st.net { "net" } else { "console" }, "using": if st.net && st.fresh { "net" } else { "console" }})
     });
+    let video = video_in.map(|i| {
+        let st = i.status(Instant::now());
+        json!({"kind": "vban", "role": "video_in", "device": format!("VBAN \"{}\" :{}", i.filter, i.port),
+            "ok": st.fresh, "from": st.from.map(|a| a.ip().to_string()), "stream": st.name, "rate": st.rate,
+            "level": (st.level * 1000.0).round() / 1000.0, "lost": st.lost, "underruns": st.underruns})
+    });
     let [da, db] = s.decks;
     let [ma, mb] = s.mix;
     json!({
         "type": "audio_state", "t": s.t, "master": s.master,
         "decks": {"A": da, "B": db},
-        "mix": {"A": ma, "B": mb, "xfader": s.xfader, "master": s.master_level, "cue_mix": s.cue_mix, "cue_level": s.cue_level},
+        "mix": {"A": ma, "B": mb, "xfader": s.xfader, "master": s.master_level, "cue_mix": s.cue_mix, "cue_level": s.cue_level, "line": s.line},
         "meters": {"master": s.master_meter, "master_l": s.master_l, "master_r": s.master_r, "limiter_db": s.limiter_db, "headphones": s.headphones_meter},
         "headphones": s.headphones,
         "outputs": std::iter::once(json!({"kind": if out.ok { "wasapi" } else { "none" }, "role": "master", "device": out.device, "rate": out.rate, "ok": out.ok, "error": out.error}))
@@ -804,7 +814,7 @@ fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputI
             .chain(vban.iter().map(|c| json!({"kind": "vban", "role": "network", "device": c.device, "rate": c.rate, "ok": c.ok, "error": c.error,
                 "on": net.map(|q| q.is_on()).unwrap_or(false), "level": net.map(|q| (q.take_peak() * 1000.0).round() / 1000.0).unwrap_or(0.0)})))
             .collect::<Vec<_>>(),
-        "inputs": input.into_iter().collect::<Vec<_>>(),
+        "inputs": input.into_iter().chain(video).collect::<Vec<_>>(),
     })
     .to_string()
 }
@@ -838,6 +848,24 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
                     eprintln!("{e}");
                     None
                 }
+            }
+        }
+    };
+    // striscia VIDEO: audio delle sorgenti NDI dal motore video (video-engine/src/audio.rs)
+    let video_in: Option<crate::vban_in::Shared> = if o.video_in == "off" { None } else {
+        let (name, port) = crate::vban_in::parse_spec(&o.video_in)?;
+        let i = crate::vban_in::Input::new(&name, port, true);
+        match crate::vban_in::start(i.clone()) {
+            Ok(()) => {
+                println!("rete: striscia VIDEO dal flusso VBAN \"{name}\" sulla porta {port}");
+                if let Ok(mut e) = engine.lock() {
+                    e.set_line(i.clone());
+                }
+                Some(i)
+            }
+            Err(e) => {
+                eprintln!("striscia VIDEO: {e}");
+                None
             }
         }
     };
@@ -980,7 +1008,7 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
 
     loop {
         match orx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Out::State(s)) => broadcast(&clients, &state_json(s, &info, &cue_info, &tap_info, &vban_info, vban_q.as_ref(), vin.as_ref())),
+            Ok(Out::State(s)) => broadcast(&clients, &state_json(s, &info, &cue_info, &tap_info, &vban_info, vban_q.as_ref(), vin.as_ref(), video_in.as_ref())),
             Ok(Out::SaveCues { id, cue, hot }) => {
                 if let Err(e) = save_cues(&o.cache, &id, cue, &hot) {
                     error_msg(&clients, &format!("punti della traccia non salvati: {e}"));

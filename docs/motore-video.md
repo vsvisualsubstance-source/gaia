@@ -212,11 +212,29 @@ motore, puntato su "DISPLAY2", è finito a schermo intero sul monitor principale
 
 Sulla touring l'1/12: principale = ASUS MB16AMTR (portatile), esterno = "PC Monitor" HDMI 4K.
 
-**Audio NDI (previsto, bassa priorità).** Oggi l'audio NDI si scarta. Piano: il motore video manda
-l'audio della sorgente NDI al motore audio come flusso VBAN su 127.0.0.1 (un flusso per canale, es.
-`NDI-CH2`); il motore audio riceve già VBAN (`--vban-in`), quindi arriva nella Console Audio come
-ingresso di rete, con volume e mix suoi. Coerente con il contratto: l'audio dei video passa dal motore
-audio, non dal motore video. Da verificare: ritardo audio/video e un ingresso VBAN per più flussi.
+**Audio NDI (1/12).** L'audio delle sorgenti NDI passa dal motore audio, come dice il contratto:
+il motore video non suona niente.
+
+- Ogni sorgente NDI con audio ha un ramo `ndisrcdemux` → 48 kHz stereo float → appsink, che riempie
+  una coda (`video-engine/src/audio.rs`).
+- Un thread a orologio (48 kHz di tempo reale) mescola le code a pacchetti di 128 frame e manda il
+  flusso VBAN **"Video"** (float 32) a `127.0.0.1:6981`. Senza sorgenti NDI aperte non manda niente.
+- **L'audio segue l'immagine:** guadagno = fader del canale × peso del bus (A = 1 − crossfader,
+  B = crossfader, T e timeline del motore = pieno) × master video; blackout = muto. Legge
+  quadratica, come i fader della Console.
+- Deriva fra l'orologio della sorgente NDI e quello del PC: quando la coda esce da 40 ± 10 ms si
+  legge un frame in più o in meno per pacchetto.
+- Opzioni: `--audio-out [IP:]PORTA` (default `127.0.0.1:6981`, `off` = l'audio si scarta),
+  `--audio-name NOME`. Stato: `audio` {to, name, packets, feeds, level}.
+- Nel motore audio diventa la striscia **VIDEO** della Console (vedi docs/console-audio.md).
+
+Provato sulla touring con una sorgente NDI di prova con un tono a 440 Hz (0,3):
+- nella striscia arriva 0,3 e sul master 0,173 (0,3 × 0,8² × 0,9), senza pacchetti persi;
+- fader 0,5 → 0,043; blackout e fader 0 → silenzio.
+
+Ritardo aggiunto all'audio: circa 80 ms (due code da 40 ms), da controllare a occhio con una
+sorgente vera. Una ghost pad automatica agganciava l'ingresso della coda audio e l'audio NDI non si
+collegava ("Delayed linking failed"): ora c'è solo la ghost pad del video, creata a mano.
 
 **Meno lavoro per frame (1/12).** I frame decodificati non si copiano più in memoria del motore:
 il buffer di GStreamer resta mappato e si carica sulla GPU direttamente da lì. Lo scaricamento dalla
@@ -402,5 +420,5 @@ riserva.
 ## Aperto
 
 - Interfaccia nativa: Qt/QML o Slint. Si decide con la Console Audio, il primo pilota.
-- Audio dei video: per ora niente; se servirà, passerà dal motore audio (canale o VBAN), non dal
+- Audio dei file video: per ora niente (l'audio NDI c'è, vedi sopra); se servirà, passerà dal motore audio (canale o VBAN), non dal
   motore video.

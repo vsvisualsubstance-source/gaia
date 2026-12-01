@@ -13,6 +13,8 @@
 //!       --vban-in NOME[:P] ingresso VBAN (es. "Controller", "*" = qualsiasi; porta 6980) come
 //!                        sorgente delle luci al posto della Console (comando lights.source)
 //!       --lights-net       all'avvio luci dalla rete (se viva; muta = Console)
+//!       --video-in NOME[:P] striscia VIDEO della Console: audio delle sorgenti NDI dal motore video
+//!                        in VBAN (default "Video:6981"; "off" = niente striscia)
 //!       --clock ID         fa da master dell'orologio dello show (clock.rs) con questo nome
 //!       --clock-broker H:P broker MQTT dell'orologio (default 127.0.0.1:11883)
 //!       --clock-topic T    prefisso dei topic (default gaia/show/clock; altro solo per le prove)
@@ -88,6 +90,7 @@ struct Opts {
     vban: Option<String>,
     vban_name: String,
     vban_in: Option<String>,
+    video_in: String,
     lights_net: bool,
     clock: Option<String>,
     clock_broker: String,
@@ -110,6 +113,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         vban: None,
         vban_name: "Gaia".into(),
         vban_in: None,
+        video_in: "Video:6981".into(),
         lights_net: false,
         clock: None,
         clock_broker: "127.0.0.1:11883".into(),
@@ -132,6 +136,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--vban-name" => o.vban_name = it.next().ok_or("--vban-name senza nome")?.chars().take(16).collect(),
             "--vban-in" => o.vban_in = Some(it.next().ok_or("--vban-in senza nome")?.clone()),
             "--lights-net" => o.lights_net = true,
+            "--video-in" => o.video_in = it.next().ok_or("--video-in senza nome")?.clone(),
             "--clock" => o.clock = Some(it.next().ok_or("--clock senza nome")?.clone()),
             "--clock-broker" => o.clock_broker = it.next().ok_or("--clock-broker HOST:PORTA")?.clone(),
             "--clock-udp" => o.clock_udp = it.next().ok_or("--clock-udp INDIRIZZI|none")?.clone(),
@@ -235,7 +240,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         "analyze" => return analyze(&o),
-        "serve" => serve::serve(serve::ServeOpts { root: o.root, cache: o.cache, port: o.port, device: o.device, no_audio: o.no_audio, cue_device: o.cue_device, tap_device: o.tap_device, vban: o.vban, vban_name: o.vban_name, vban_in: o.vban_in, lights_net: o.lights_net, clock: o.clock, clock_broker: o.clock_broker, clock_topic: o.clock_topic, clock_udp: o.clock_udp }),
+        "serve" => serve::serve(serve::ServeOpts { root: o.root, cache: o.cache, port: o.port, device: o.device, no_audio: o.no_audio, cue_device: o.cue_device, tap_device: o.tap_device, vban: o.vban, vban_name: o.vban_name, vban_in: o.vban_in, video_in: o.video_in, lights_net: o.lights_net, clock: o.clock, clock_broker: o.clock_broker, clock_topic: o.clock_topic, clock_udp: o.clock_udp }),
         "grid" => grid(&o),
         "index" => {
             println!("{}", serde_json::to_string_pretty(&library::index(&o.root, &o.cache)).unwrap_or_default());

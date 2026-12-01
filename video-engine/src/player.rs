@@ -60,6 +60,8 @@ pub struct Player {
     pub height: u32,
     still: Mutex<Option<Frame>>,
     pub live: bool, // webcam, NDI: niente tempo ne' seek, si mostra l'ultimo frame arrivato
+    /// audio NDI verso il motore audio (audio.rs); il motore ci scrive il guadagno
+    pub audio: Option<Arc<crate::audio::Feed>>,
 }
 
 /// sorgenti dal vivo
@@ -101,6 +103,7 @@ impl Player {
     pub fn open_live(src: LiveSrc) -> anyhow::Result<Self> {
         gst::init()?;
         let pipeline = gst::Pipeline::new();
+        let mut feed = None;
         let (srcel, decoder): (gst::Element, String) = match &src {
             LiveSrc::Cam(name) => {
                 let mon = gst::DeviceMonitor::new();
@@ -115,8 +118,9 @@ impl Player {
                 (dev.create_element(None)?, label)
             }
             LiveSrc::Ndi(name, url) => {
-                // l'audio NDI va in un fakesink che non aspetta di prepararsi (async=false): senza
-                // audio dalla sorgente, un sink normale bloccherebbe tutta la pipeline
+                // l'audio NDI va in un sink che non aspetta di prepararsi (async=false): senza audio
+                // dalla sorgente, un sink normale bloccherebbe tutta la pipeline. Con l'invio acceso
+                // (audio.rs) e' un appsink a 48 kHz stereo float che riempie il feed, altrimenti si scarta
                 let n = name.replace('"', "\\\"");
                 // "ip:porta" al posto del nome: collegamento diretto; con il nome si aggiunge l'indirizzo
                 // trovato dalla ricerca (devices.rs), cosi' non si aspetta la ricerca NDI
@@ -126,7 +130,29 @@ impl Player {
                     (false, Some(u)) if !u.is_empty() => format!("ndi-name=\"{n}\" url-address=\"{u}\""),
                     _ => format!("ndi-name=\"{n}\""),
                 };
-                let b = gst::parse::bin_from_description(&format!("ndisrc {target} ! ndisrcdemux name=d d.video ! queue max-size-buffers=2 leaky=downstream d.audio ! queue ! fakesink sync=false async=false"), true)?;
+                feed = crate::audio::new_feed();
+                let asink = if feed.is_some() {
+                    format!("audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate={},channels=2 ! appsink name=asink sync=false async=false max-buffers=50 drop=true", crate::audio::RATE)
+                } else { "fakesink sync=false async=false".to_string() };
+                // ghost pad solo per l'uscita video, a mano: quelle automatiche agganciavano anche
+                // l'ingresso della coda audio (ancora scollegato) e l'audio NDI poi non si collegava
+                let b = gst::parse::bin_from_description(&format!("ndisrc {target} ! ndisrcdemux name=d d.video ! queue name=vq max-size-buffers=2 leaky=downstream d.audio ! queue ! {asink}"), false)?;
+                let vsrc = b.by_name("vq").and_then(|q| q.static_pad("src")).context("coda video")?;
+                b.add_pad(&gst::GhostPad::with_target(&vsrc)?)?;
+                if let (Some(f), Some(a)) = (&feed, b.by_name("asink").and_then(|e| e.downcast::<gst_app::AppSink>().ok())) {
+                    // il callback tiene il feed debole: chiuso il player, il feed esce dal mix
+                    let w = Arc::downgrade(f);
+                    a.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| {
+                        let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        if let (Some(f), Some(buf)) = (w.upgrade(), sample.buffer()) {
+                            if let Ok(m) = buf.map_readable() {
+                                let v: Vec<f32> = m.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                                f.push(&v);
+                            }
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    }).build());
+                }
                 (b.upcast(), format!("NDI {name}"))
             }
             LiveSrc::Test => (gst::parse::bin_from_description("videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=720,framerate=30/1 ! queue", true)?.upcast(), "prova dal vivo".into()),
@@ -158,7 +184,7 @@ impl Player {
         if let Some(f) = first.buffer_owned().and_then(|b| to_frame(b, &info, 1.0)) { shared.0.lock().unwrap().queue.push_back(f); }
         let sh = shared.clone();
         std::thread::Builder::new().name("dal vivo".into()).spawn(move || live_loop(pipeline, sink, bus, sh))?;
-        Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(None), live: true })
+        Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(None), live: true, audio: feed })
     }
 
     /// sorgente dal vivo caduta: il motore la riapre
@@ -225,7 +251,7 @@ impl Player {
             let f = sample.buffer_owned().and_then(|b| to_frame(b, &info, 0.0)).context("immagine non leggibile")?;
             let _ = pipeline.set_state(gst::State::Null);
             let shared = Arc::new((Mutex::new(Shared { ended: true, ..Default::default() }), Condvar::new()));
-            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)), live: false });
+            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)), live: false, audio: None });
         }
 
         let duration = pipeline.query_duration::<gst::ClockTime>().map(|d| d.seconds_f64()).filter(|d| *d > 0.0).context("durata del file")?;
@@ -239,7 +265,7 @@ impl Player {
         pipeline.set_state(gst::State::Playing)?;
         let sh = shared.clone();
         std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, lap, sh))?;
-        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), live: false })
+        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), live: false, audio: None })
     }
 
     pub fn set_looping(&self, on: bool) {

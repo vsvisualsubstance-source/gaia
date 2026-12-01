@@ -96,6 +96,9 @@ pub struct MixVals {
     pub master: Option<f64>,
     pub cue_mix: Option<f64>,
     pub cue_level: Option<f64>,
+    /// striscia VIDEO (audio delle sorgenti NDI dal motore video): fader e acceso/spento
+    pub line: Option<f64>,
+    pub line_on: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -197,6 +200,16 @@ pub struct Snapshot {
     pub master_l: f32,
     pub master_r: f32,
     pub limiter_db: f32,
+    /// striscia VIDEO: None se il motore non ha l'ingresso (--video-in off)
+    pub line: Option<LineState>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct LineState {
+    pub fader: f64,
+    pub on: bool,
+    /// picco prima del fader (si vede che arriva audio anche a fader chiuso)
+    pub meter: f32,
 }
 
 struct Deck {
@@ -392,6 +405,14 @@ pub struct Engine {
     master_pl: f32,
     master_pr: f32,
     next_snapshot: u64,
+    /// striscia VIDEO: audio dal motore video in VBAN (vban_in.rs), nel master dopo i deck,
+    /// fuori dal crossfader; entra anche nella copia per le luci
+    line: Option<crate::vban_in::Shared>,
+    line_fader: f64,
+    line_on: bool,
+    line_g: f32,
+    line_peak: f32,
+    line_buf: Vec<f32>,
     rx: Receiver<Msg>,
     tx: SyncSender<Out>,
 }
@@ -434,6 +455,12 @@ impl Engine {
             master_pl: 0.0,
             master_pr: 0.0,
             next_snapshot: 0,
+            line: None,
+            line_fader: 0.8,
+            line_on: true,
+            line_g: 0.0,
+            line_peak: 0.0,
+            line_buf: Vec::new(),
             rx,
             tx,
         }
@@ -463,6 +490,12 @@ impl Engine {
 
     pub fn tap_ext(&self) -> bool {
         self.tap_ext
+    }
+
+    /// ingresso della striscia VIDEO (all'avvio)
+    pub fn set_line(&mut self, i: crate::vban_in::Shared) {
+        self.line = Some(i);
+        self.line_buf.reserve(32768); // nessuna allocazione nella callback
     }
 
     pub fn set_rate(&mut self, fs: f64) {
@@ -617,6 +650,8 @@ impl Engine {
         if let Some(x) = f(v.master, 0.0, 1.0) { self.master_level = x }
         if let Some(x) = f(v.cue_mix, 0.0, 1.0) { self.cue_mix = x }
         if let Some(x) = f(v.cue_level, 0.0, 1.0) { self.cue_level = x }
+        if let Some(x) = f(v.line, 0.0, 1.0) { self.line_fader = x }
+        if let Some(x) = v.line_on { self.line_on = x }
     }
 
     pub fn command(&mut self, c: Cmd) {
@@ -876,7 +911,9 @@ impl Engine {
             master_l: self.master_pl,
             master_r: self.master_pr,
             limiter_db: 20.0 * self.lim_min.max(1e-4).log10(),
+            line: self.line.as_ref().map(|_| LineState { fader: self.line_fader, on: self.line_on, meter: self.line_peak }),
         };
+        self.line_peak = 0.0;
         for st in &mut self.strips {
             st.peak = 0.0;
         }
@@ -969,6 +1006,12 @@ impl Engine {
         let step: [f64; 2] = std::array::from_fn(|k| (self.decks[k].rate() + pll[k]) / self.fs);
         let scrub_a = 1.0 - (-1.0 / (0.005 * self.fs)).exp();
         let fs = self.fs;
+        // striscia VIDEO: un blocco dalla rete (silenzio se il motore video tace)
+        let line_ok = match &self.line {
+            Some(i) => i.pull(&mut self.line_buf, frames, fs, Instant::now()) && self.line_buf.len() >= frames * 2,
+            None => false,
+        };
+        let target_l = if self.line_on { (self.line_fader * self.line_fader) as f32 } else { 0.0 };
         for f in 0..frames {
             let (mut l, mut r) = (0f32, 0f32);
             let (mut cl, mut cr) = (0f32, 0f32);
@@ -1017,6 +1060,13 @@ impl Engine {
                 b *= st.g;
                 l += a;
                 r += b;
+            }
+            self.line_g += (target_l - self.line_g) * smooth;
+            if line_ok {
+                let (a, b) = (self.line_buf[f * 2], self.line_buf[f * 2 + 1]);
+                self.line_peak = self.line_peak.max(a.abs()).max(b.abs());
+                l += a * self.line_g;
+                r += b * self.line_g;
             }
             if self.tap_ext {
                 self.tap_buf.push(l.clamp(-1.0, 1.0));
@@ -1504,6 +1554,43 @@ mod tests {
         assert!(peak <= 0.978, "picco {peak}");
         e.command(Cmd::Mix(MixVals { xfader: Some(-1.0), ..Default::default() }));
         assert!(e.xgain(1) < 1e-9 && (e.xgain(0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn striscia_video_dalla_rete() {
+        let (mut e, _tx, _o) = engine();
+        let inp = crate::vban_in::Input::new("Video", 6981, true);
+        e.set_line(inp.clone());
+        e.set_tap_ext(true);
+        e.command(Cmd::Mix(MixVals { master: Some(1.0), ..Default::default() }));
+        let from: std::net::SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let mut buf = vec![0f32; 480 * 2];
+        let mut k = 0u32;
+        let mut feed = |inp: &crate::vban_in::Shared, n: usize| {
+            for _ in 0..n {
+                let p = crate::vban::packet("Video", 3, k, &[0.5f32; 512]);
+                inp.feed(&crate::vban_in::parse(&p).unwrap(), from, Instant::now());
+                k += 1;
+            }
+        };
+        // fader 0,8 -> guadagno 0,64; i deck sono vuoti: si sente solo il video
+        for _ in 0..40 {
+            feed(&inp, 2);
+            e.render(&mut buf, 2);
+        }
+        assert!(buf.iter().all(|x| (x - 0.32).abs() < 0.01), "video nel master: {}", buf[0]);
+        assert!(e.tap_buf.iter().all(|x| (x - 0.32).abs() < 0.01), "e nella copia per le luci");
+        let st = e.snapshot();
+        let l = st.line.unwrap();
+        assert!((l.meter - 0.5).abs() < 1e-3 && l.on && l.fader == 0.8);
+        // spenta: silenzio (il meter continua a mostrare che arriva)
+        e.command(Cmd::Mix(MixVals { line_on: Some(false), ..Default::default() }));
+        for _ in 0..40 {
+            feed(&inp, 2);
+            e.render(&mut buf, 2);
+        }
+        assert!(buf.iter().all(|x| x.abs() < 1e-3));
+        assert!(e.snapshot().line.unwrap().meter > 0.4);
     }
 
     #[test]

@@ -689,6 +689,7 @@ impl Engine {
             let k = (now - f.t0) / f.d;
             if k >= 1.0 { self.master = f.to; self.master_fade = None; } else { self.master = f.from + (f.to - f.from) * ease(k.max(0.0)); }
         }
+        self.audio_gains();
         // fine del cue in onda (showTick della Regia)
         // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
         for (i, c) in self.chans.iter_mut().enumerate() { live_retry(c, i, now, &mut loads); }
@@ -722,6 +723,18 @@ impl Engine {
             }
         }
         loads
+    }
+
+    /// audio NDI che segue l'immagine: fader del canale, peso del suo bus (A = 1 - crossfader,
+    /// B = crossfader, T e timeline = pieno), master; blackout = muto
+    fn audio_gains(&self) {
+        let m = if self.blackout { 0.0 } else { self.master.clamp(0.0, 1.0) };
+        let xf = self.xf.clamp(0.0, 1.0);
+        for c in self.chans.iter().chain(self.tl_pool.iter()) {
+            let Some(f) = c.player.as_ref().and_then(|p| p.audio.as_ref()) else { continue };
+            let bus = match c.cfg.bus.as_str() { "A" => 1.0 - xf, "B" => xf, _ => 1.0 };
+            f.set_gain((c.cfg.fader.clamp(0.0, 1.0) * bus * m) as f32);
+        }
     }
 
     /// timeline del motore: apre i clip che servono adesso (dal secondo prima del loro inizio) nei

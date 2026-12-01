@@ -655,6 +655,8 @@ button{cursor:pointer}
 .au-tempo input{flex:1;min-width:60px}
 .au-mixer{gap:8px}
 .au-strips{flex:1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;min-height:0}
+.au-strips.has-line{grid-template-columns:1fr 1fr 1fr auto}
+.au-line[hidden]{display:none}.au-line .au-fadcol{flex:1}.au-line .au-btn.on{border-color:var(--ok);color:var(--ok)}.au-line .au-btn.off{border-color:var(--bad);color:var(--bad)}
 /* colonna: manopole a sinistra in una sola fila, meter e fader a destra a tutta altezza;
    sotto il fader la cuffia (nel master le scritte L R, alte uguali): i meter A, M, B sono alti uguali */
 .au-strip{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0;padding:4px;border:1px solid var(--line);border-radius:6px}

@@ -12,8 +12,11 @@
 //!   --free        orologio locale invece di quello dello show
 //!   --offset S    il video parte quando l'orologio vale S secondi
 //!   --test S      esce dopo S secondi con il riepilogo
+//!   --audio-out [IP:]PORTA  audio delle sorgenti NDI in VBAN al motore audio (default 127.0.0.1:6981,
+//!                 "off" = si scarta); --audio-name NOME del flusso (default "Video"). audio.rs
 //! Esc chiude solo in finestra o nella prova: a schermo intero durante lo show una tastiera non lo ferma.
 
+mod audio;
 mod clock;
 mod engine;
 mod player;
@@ -225,6 +228,10 @@ impl App {
         });
         s["uptime"] = json!(self.started.elapsed().as_secs());
         s["rec"] = self.rec_state();
+        s["audio"] = match audio::status() {
+            Some((to, name, sent, feeds, level)) => json!({ "to": to, "name": name, "packets": sent, "feeds": feeds, "level": (level * 1000.0).round() / 1000.0 }),
+            None => Value::Null,
+        };
         {
             let src = self.sources.lock().unwrap();
             s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams });
@@ -794,6 +801,18 @@ fn main() -> anyhow::Result<()> {
         })?;
     }
     let mqtt = Some(mqtt_publisher(&o.id));
+    // audio NDI verso il motore audio (audio.rs): --audio-out [ip:]porta (default 127.0.0.1:6981,
+    // "off" = si scarta), --audio-name NOME del flusso VBAN (default "Video"). Prima del motore: i
+    // canali NDI riaperti dal modello salvato devono gia' trovare l'invio acceso
+    let arg = |k: &str| std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
+    let aout = arg("--audio-out").unwrap_or_else(|| "127.0.0.1:6981".into());
+    let audio_line = (aout != "off").then(|| {
+        let name = arg("--audio-name").unwrap_or_else(|| "Video".into());
+        match audio::parse_target(&aout).and_then(|t| audio::start(t, &name).map(|_| t)) {
+            Ok(t) => format!("audio NDI: VBAN \"{name}\" verso {t} (motore audio)"),
+            Err(e) => format!("audio NDI spento: {e}"),
+        }
+    });
     let engine = engine::Engine::new(o.video_dir.clone(), 4);
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
@@ -809,6 +828,7 @@ fn main() -> anyhow::Result<()> {
     let pr = high_priority();
     app.line(&pr);
     if let Some(ips) = &ndi_ips { app.line(&format!("NDI: cerco le sorgenti anche in {ips}")); }
+    if let Some(a) = &audio_line { app.line(a); }
 
     if let Some(f) = app.o.file.clone() {
         // prova della fase 0: canale 1 agganciato all'orologio (o locale con --free), in loop

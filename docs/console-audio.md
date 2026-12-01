@@ -237,6 +237,17 @@ OPS e con la touring. A casa la .73 non e' raggiungibile dalla touring (rotta .6
 motore), non piu' il Touch In 8001 dal Controller: in TCP costava ~50 ms a cook (DMX a 13 fps) e riportava a OPS il
 suo stesso mix.
 
+**Striscia VIDEO (1/12).** L'audio delle sorgenti NDI arriva dal motore video come flusso VBAN
+"Video" su `127.0.0.1:6981` (video-engine/src/audio.rs) ed entra nella Console come quarta striscia
+**V**.
+- Ha un fader (default 0,8, legge quadratica) e un pulsante ON/OFF; il meter è prima del fader.
+- Va nel master dopo i deck, fuori dal crossfader, e anche nella copia per le luci.
+- Il motore video lo regola già sull'immagine: si sente il canale che si vede.
+- Motore: `--video-in NOME[:porta]` (default `Video:6981`; `off` = niente striscia). Comando
+  `mix.set` con `values: {line, line_on}`.
+- Stato: `mix.line` {fader, on, meter} e `inputs[]` con `role: video_in`.
+- La Plancia mostra la striscia solo col motore vero che ha l'ingresso.
+
 **Ingresso VBAN per le luci (13/11, nota OPS 62).** Quando l'audio master entra nel Controller (mixer del DJ sul
 PC .73), il Controller lo manda al motore in **VBAN al contrario** e la copia per le luci (VB-Cable -> DMX Master)
 la prende dalla rete invece che dalla Console: tutto il giro audio usa una sola tecnologia, niente Touch In.

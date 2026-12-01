@@ -18,7 +18,7 @@ const auDeck=()=>({track:null,wave:null,overImg:null,pos:0,playing:false,tempo:0
 const AU_ZOOMS=[1,2,4,8,16,32];           // secondi visibili nella forma d'onda del deck
 const auCh=()=>({gain:1,hi:0,mid:0,lo:0,filter:0,fader:1,cue:false,meter:0});
 const AU={tracks:[],playlists:[],libState:'',live:false,liveAt:0,out:null,meterM:0,phones:null,last:0,master:'A',
-  decks:{A:auDeck(),B:auDeck()},mix:{A:auCh(),B:auCh(),xfader:0,master:.9,cue_mix:.5,cue_level:.8},
+  decks:{A:auDeck(),B:auDeck()},mix:{A:auCh(),B:auCh(),xfader:0,master:.9,cue_mix:.5,cue_level:.8,line:.8,line_on:true},
   lib:{q:'',folder:'',sort:'folder',dir:1,target:'A',view:'',lastPl:''}};
 
 /* ----- libreria (dal bridge) ----- */
@@ -61,6 +61,9 @@ function auApplyState(s){
     if(id!==(d.track?.id||null)&&!d.loading){if(!id)Object.assign(d,{track:null,wave:null,overImg:null});else auFetchTrack(k,id)}
     if(s.mix?.[k])Object.assign(AU.mix[k],s.mix[k])}
   for(const f of['xfader','master','cue_mix','cue_level'])if(s.mix?.[f]!=null)AU.mix[f]=s.mix[f];
+  // striscia VIDEO (1/12): audio delle sorgenti NDI dal motore video, in VBAN; c'e' solo se il motore ha l'ingresso
+  const ln=s.mix?.line;AU.line=ln?{fader:+ln.fader,on:!!ln.on,meter:+ln.meter||0,input:(s.inputs||[]).find(o=>o.role==='video_in')||null}:null;
+  if(ln){AU.mix.line=+ln.fader;AU.mix.line_on=!!ln.on}
 }
 
 // cue e hot cue salvati con la traccia (bridge -> <id>.cues.json): li ritrova chi la ricarica
@@ -359,18 +362,26 @@ function auMixerHtml(){
       <div class="au-body"><div class="au-rots">${auRot('master','MASTER',0,1,.9)}${auRot('cue_mix','CUE · MIX',0,1,.5,null,'Cuffia: a sinistra solo i canali con 🎧, a destra solo il master')}${auRot('cue_level','CUE · VOL',0,1,.8,null,'Volume della cuffia')}</div>
       <div class="au-fadcol"><div class="au-fadrow au-mst" title="Uscita master: sinistro e destro"><canvas class="au-meter" data-ch="L"></canvas><canvas class="au-meter" data-ch="R"></canvas></div>
       <div class="au-lr au-hp"><span>L</span><span>R</span></div></div></div></div>
-    ${auStripHtml('B')}</div>
+    ${auStripHtml('B')}
+    <div class="au-strip au-line" hidden title="Audio delle sorgenti NDI dal motore video: segue l'immagine (fader del canale, crossfader A/B, master video)"><b class="au-letter">V</b>
+      <div class="au-fadcol"><div class="au-fadrow"><canvas class="au-meter" data-ch="V"></canvas><input class="au-vfader" type="range" min="0" max="1" step="0.01" value="0.8" data-au-r="mix" data-key="line" title="VIDEO: volume dell'audio NDI"></div>
+      <button class="au-btn au-hp" data-au="lineon" title="VIDEO acceso/spento">ON</button></div></div></div>
     <label class="au-xf"><span>A</span><input type="range" min="-1" max="1" step="0.01" value="0" data-au-r="mix" data-key="xfader" title="Crossfader (doppio tocco: centro)"><span>B</span></label></div>`}
 function auPaintMixer(el){
   const box=el.querySelector('.au-mixer');if(!box)return;
   box.querySelectorAll('.au-meter').forEach(cv=>{const g=auCanvas(cv),W=cv.width,H=cv.height;if(!W)return;
-    const k=cv.dataset.ch,sim=()=>Math.max(AU.mix.A.out||0,AU.mix.B.out||0)*AU.mix.master,v=Math.min(1,k==='L'?(AU.live?AU.meterL:sim()):k==='R'?(AU.live?AU.meterR:sim()):AU.mix[k].meter);
+    const k=cv.dataset.ch,sim=()=>Math.max(AU.mix.A.out||0,AU.mix.B.out||0)*AU.mix.master,v=Math.min(1,k==='L'?(AU.live?AU.meterL:sim()):k==='R'?(AU.live?AU.meterR:sim()):k==='V'?(AU.line?.meter||0):AU.mix[k].meter);
     g.clearRect(0,0,W,H);g.fillStyle='#272c35';g.fillRect(0,0,W,H);
     const h=v*H;const grd=g.createLinearGradient(0,H,0,0);grd.addColorStop(0,'#4fd18b');grd.addColorStop(.75,'#ffb23e');grd.addColorStop(1,'#ff5d5d');
     g.fillStyle=grd;g.fillRect(0,H-h,W,h)});
   box.querySelectorAll('[data-au-r=mix]').forEach(r=>{if(document.activeElement===r||r.parentNode.classList.contains('drag'))return;
     const v=r.dataset.ch?AU.mix[r.dataset.ch][r.dataset.key]:AU.mix[r.dataset.key];if(+r.value!==v)r.value=v});
   auPaintRot(box);
+  // striscia VIDEO: solo col motore vero che ha l'ingresso; ON verde se acceso, rosso se spento
+  const ln=AU.live?AU.line:null,lv=box.querySelector('.au-line');
+  if(lv){lv.hidden=!ln;box.querySelector('.au-strips').classList.toggle('has-line',!!ln);
+    if(ln){const b=lv.querySelector('[data-au=lineon]'),inp=ln.input;b.classList.toggle('on',ln.on);b.classList.toggle('off',!ln.on);b.textContent=ln.on?'ON':'OFF';
+      const t=`Audio delle sorgenti NDI dal motore video (segue l'immagine). ${inp?.ok?`Arriva: ${Math.round(inp.rate/1000)} kHz${inp.lost?`, ${inp.lost} pacchetti persi`:''}`:'Nessun audio NDI in onda adesso'}`;if(lv.title!==t)lv.title=t}}
   // 🎧: senza canali cuffia sull'uscita del motore (scheda a 2 canali) il preascolto non si sente
   const noPh=AU.live&&AU.phones===false;
   box.querySelectorAll('[data-au=chcue]').forEach(b=>{b.classList.toggle('on',AU.mix[b.dataset.ch].cue);b.classList.toggle('na',noPh);
@@ -682,6 +693,7 @@ function auDown(e,el,w){
       if(list.length>=6)auGridEdit(k,'bpm',b)}else showInfo(`TAP: ${list.length} colp${list.length===1?'o':'i'}… continua`)}
   else if(a==='jump')auCmd({cmd:'deck.jump',deck:k,dir:+b.dataset.v});
   else if(a==='seek'){const d=AU.decks[k],r=b.getBoundingClientRect();if(d.track)auCmd({cmd:'deck.seek',deck:k,pos:(e.clientX-r.left)/r.width*d.track.seconds})}
+  else if(a==='lineon')auCmd({cmd:'mix.set',values:{line_on:!AU.mix.line_on}});
   else if(a==='chcue'){const ch=b.dataset.ch;auCmd({cmd:'mix.set',ch,values:{cue:!AU.mix[ch].cue}})}
   else if(a==='load')auLoad(b.dataset.deck,b.dataset.id);
   else if(a==='sort'){const s=b.dataset.k;if(AU.lib.sort===s)AU.lib.dir*=-1;else{AU.lib.sort=s;AU.lib.dir=s==='bpm'||s==='confidence'?-1:1}}
@@ -729,7 +741,7 @@ document.addEventListener('change',e=>{const t=e.target;if(!t.dataset)return;
 });
 // doppio tocco su un controllo: torna al centro (tempo 0, EQ 0, crossfader al centro)
 document.addEventListener('dblclick',e=>{const t=e.target.closest?.('.au-rot')?.querySelector('input')||e.target;if(!t.dataset||t.type!=='range')return;
-  const home={tempo:0,gain:1,hi:0,mid:0,lo:0,filter:0,xfader:0,cue_mix:.5,master:.9,cue_level:.8}[t.dataset.auR==='tempo'?'tempo':t.dataset.key];if(home==null)return;
+  const home={tempo:0,gain:1,hi:0,mid:0,lo:0,filter:0,xfader:0,cue_mix:.5,master:.9,cue_level:.8,line:.8}[t.dataset.auR==='tempo'?'tempo':t.dataset.key];if(home==null)return;
   t.value=home;t.dispatchEvent(new Event('input',{bubbles:true}))});
 
 /* ----- registrazione ----- */
