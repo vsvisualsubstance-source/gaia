@@ -90,9 +90,10 @@ acceso sulla stessa GPU. Log completo in `video-engine/prova-30min.log` (non nel
   `D3DKMTSetProcessSchedulingPriorityClass`): sulla touring Windows le concede tutte e due.
 - Superficie non sRGB: prima i colori del video venivano codificati due volte (immagine slavata).
 - Bridge: proxy `/video-engine` e pagina `/regia/motore` (`plancia/regia/motore.html`, link
-  "Motore →" dalla Regia). La pagina comanda il motore, mostra il suo stato e non decodifica video;
-  "Prendi la scaletta della Regia" copia scaletta e numero di canali della Regia web aperta nello
-  stesso browser.
+  "Stato motore →" dalla Regia). Dall'1/12 è **solo stato e diagnostica**, non manda comandi: uscita
+  (refresh, ritardi, grafico degli ultimi 2 minuti), monitor con nome vero e principale, orologio,
+  canali, sorgenti dal vivo trovate, registrazione, eventi (errori dei canali, monitor cambiati,
+  Regia collegata o persa, motore ripartito, picchi di ritardi). Il motore si comanda dalla Regia.
 - Servizio `video` dell'agente sulla touring (`ops/agent/services.local.json`, spento): schermo
   intero su `DISPLAY2`. Se cade l'agente lo riavvia e il motore riprende dal modello salvato.
 
@@ -217,8 +218,7 @@ l'audio della sorgente NDI al motore audio come flusso VBAN su 127.0.0.1 (un flu
 ingresso di rete, con volume e mix suoi. Coerente con il contratto: l'audio dei video passa dal motore
 audio, non dal motore video. Da verificare: ritardo audio/video e un ingresso VBAN per più flussi.
 
-**Da fare:** audio NDI (sopra), elenco delle webcam nello stato del motore (il DeviceMonitor non le
-riporta insieme alle sorgenti NDI; la Regia usa comunque i nomi del browser).
+**Da fare:** audio NDI (sopra).
 ## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):

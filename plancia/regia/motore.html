@@ -3,256 +3,150 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Regia · Motore</title>
+<title>Stato motore</title>
 <link rel="stylesheet" href="fonts/fonts.css">
 <style>
-/* Comandi del motore video nativo (video-engine/, docs/motore-video.md, fase 1).
-   La pagina non decodifica video: manda comandi al motore (ws /video-engine del bridge) e mostra il suo stato. */
+/* Stato e diagnostica del motore video nativo (video-engine/, docs/motore-video.md). Sola lettura:
+   la pagina non manda comandi, legge lo stato del motore (ws /video-engine del bridge). Il motore
+   si comanda dalla Regia (/regia/, "Uscite dal motore"). */
 :root{
   color-scheme:dark;
   --bg:#0c0e11; --panel:#14171c; --panel2:#1a1e24; --line:#272c34; --fg:#dde1e7; --dim:#7c8592;
-  --acc:#ffb020; --pgm:#ff3b30; --busa:#ff8a3d; --busb:#4aa3ff; --ok:#2fd06b; --warn:#ffcc4d;
+  --acc:#ffb020; --bad:#ff3b30; --ok:#2fd06b; --warn:#ffcc4d; --blue:#4aa3ff;
   --f-label:'Barlow Condensed','Arial Narrow',system-ui,sans-serif;
   --f-mono:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.4 var(--f-mono);padding:0 max(16px,env(safe-area-inset-right,0px)) 28px max(16px,env(safe-area-inset-left,0px))}
-button,input,select{font:inherit;color:inherit}
-:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-h2{font:600 15px/1 var(--f-label);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin:22px 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-h2 .sp{flex:1}
+body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.45 var(--f-mono);padding:0 max(16px,env(safe-area-inset-right,0px)) 28px max(16px,env(safe-area-inset-left,0px))}
 .top{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding-block:12px;border-bottom:1px solid var(--line)}
 .brand{font:700 20px/1 var(--f-label);letter-spacing:.12em}.brand b{color:var(--acc)}
 .brand a{color:var(--dim);font-size:13px;margin-left:10px;text-decoration:none}
 .chip{display:inline-flex;align-items:center;gap:6px;color:var(--dim)}
 .chip i{width:9px;height:9px;border-radius:50%;background:#555}
-.chip.ok i{background:var(--ok)}.chip.bad i{background:var(--pgm)}.chip.warn i{background:var(--warn)}
+.chip.ok i{background:var(--ok)}.chip.bad i{background:var(--bad)}.chip.warn i{background:var(--warn)}
 .chip b{color:var(--fg);font-weight:500}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:6px 12px;font:600 14px/1 var(--f-label);letter-spacing:.1em;cursor:pointer;white-space:nowrap}
-.btn:hover{border-color:#3a414c}.btn.hot{background:var(--acc);border-color:var(--acc);color:#141007}
-.btn.red{border-color:var(--pgm);color:var(--pgm)}.btn.red.hot{background:var(--pgm);color:#fff}
-.btn.sm{padding:4px 8px;font-size:12px}
-.btn:disabled{opacity:.4;cursor:default}
-input[type=number],input[type=text]{background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:4px 6px;width:58px;min-width:0}
-input[type=text]{width:140px}
-select{background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:4px 5px;min-width:0;max-width:100%}
-input[type=range]{accent-color:var(--acc);min-width:0;width:100%}
-.show{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:stretch;margin-top:14px}
-.now,.next{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;min-width:0}
-.now.live{border-color:var(--pgm)}.now.paused{border-color:var(--warn)}
-.lbl{font:600 12px/1 var(--f-label);letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
-.big{font:600 28px/1.1 var(--f-label);letter-spacing:.04em;margin:6px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sub{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar{height:6px;background:var(--panel2);border-radius:3px;margin-top:10px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--pgm)}
-.rem{font:600 18px/1 var(--f-label);letter-spacing:.06em;margin-top:8px}
-.go{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:240px}
-.go .btn{padding:12px}.go .gobtn{grid-column:1/-1;font-size:30px;padding:18px;background:var(--ok);border-color:var(--ok);color:#06140b}
-.mrow{display:flex;align-items:center;gap:8px;grid-column:1/-1;color:var(--dim)}
-.chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
-.ch{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;display:grid;gap:7px;min-width:0}
-.ch.on{border-color:#3d4652}.ch.err{border-color:var(--pgm)}
-.ch header{display:flex;align-items:center;gap:8px}
-.ch header b{font:700 16px/1 var(--f-label);letter-spacing:.08em}
-.ch header .st{flex:1;text-align:right;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ch.err header .st{color:var(--pgm)}
-.ch .row{display:flex;gap:6px;align-items:center;min-width:0}
-.ch .row select{flex:1}
-.ch .info{color:var(--dim);min-height:1.4em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ch .bar{margin-top:0;height:4px}.ch .bar i{background:var(--acc)}
-.fad{display:grid;grid-template-columns:auto minmax(0,1fr) 36px;gap:8px;align-items:center}
+h2{font:600 14px/1 var(--f-label);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin:20px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:0}
+.card h3{font:600 13px/1 var(--f-label);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin:0 0 8px}
+.big{font:600 26px/1.1 var(--f-label);letter-spacing:.03em}
+.big small{font-size:14px;color:var(--dim);margin-left:4px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px;margin:8px 0 0}
+dt{color:var(--dim)}dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.dim{color:var(--dim)}
 .tw{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
-table{border-collapse:collapse;width:100%;min-width:900px}
-th{font:600 12px/1 var(--f-label);letter-spacing:.12em;color:var(--dim);text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);background:var(--panel)}
-td{padding:5px 6px;border-bottom:1px solid #1c2027;vertical-align:middle}
-tr.sb td:first-child{box-shadow:inset 3px 0 var(--acc)}
-tr.live td{background:#2a1514}
-td.n{cursor:pointer;color:var(--dim);width:34px}tr.sb td.n{color:var(--acc)}tr.live td.n{color:var(--pgm)}
-td.src select{width:220px}
-.miss{color:var(--pgm)}
-.hint{color:var(--dim);margin:6px 0}
-#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#222831;border:1px solid var(--line);padding:8px 14px;border-radius:4px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
-#toast.on{opacity:1}
-@media (max-width:640px){.show{grid-template-columns:minmax(0,1fr)}.go{min-width:0}}
+table{border-collapse:collapse;width:100%}
+th{font:600 12px/1 var(--f-label);letter-spacing:.12em;color:var(--dim);text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);background:var(--panel);white-space:nowrap}
+td{padding:5px 8px;border-bottom:1px solid #1c2027;white-space:nowrap}
+td.wrap{white-space:normal;word-break:break-word}
+.bar{display:inline-block;width:60px;height:6px;background:var(--panel2);border-radius:3px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+canvas{width:100%;height:90px;display:block;background:var(--panel2);border-radius:4px;margin-top:6px}
+.legend{display:flex;gap:14px;color:var(--dim);margin-top:4px}.legend i{display:inline-block;width:10px;height:3px;margin-right:5px;vertical-align:middle}
+#ev{max-height:260px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+#ev div{padding:2px 0;border-bottom:1px solid #1c2027}#ev div:last-child{border:0}
+#ev time{color:var(--dim);margin-right:8px}
+.hint{color:var(--dim)}
 </style>
 </head>
 <body>
 <div class="top">
-  <div class="brand">REGIA <b>MOTORE</b><a href="/regia/" title="Regia web: editor completo, anteprime nel browser">← Regia</a></div>
+  <div class="brand">MOTORE <b>STATO</b><a href="/regia/" title="Il motore si comanda dalla Regia (Uscite dal motore)">← Regia</a></div>
   <span class="chip" id="cConn"><i></i><span>collego…</span></span>
-  <span class="chip" id="cOut"><i></i><span>uscita</span></span>
-  <span class="chip" id="cClock"><i></i><span>orologio</span></span>
+  <span class="chip" id="cRegia"><i></i><span>Regia</span></span>
+  <span class="chip" id="cUp"><span></span></span>
 </div>
 
-<div class="show">
-  <div class="now" id="now">
-    <div class="lbl">In onda</div>
-    <div class="big" id="nowName">—</div>
-    <div class="sub" id="nowSub"></div>
-    <div class="bar"><i id="nowBar"></i></div>
-    <div class="rem" id="nowRem"></div>
-    <div class="next" style="margin-top:12px;padding:10px 0 0;border:0;border-top:1px solid var(--line);border-radius:0">
-      <div class="lbl">Prossimo (standby)</div>
-      <div class="big" id="nextName" style="font-size:20px">—</div>
-      <div class="sub" id="nextSub"></div>
-    </div>
-  </div>
-  <div class="go">
-    <button class="btn gobtn" data-act="go" title="Lancia il cue in standby (Spazio)">GO</button>
-    <button class="btn" data-act="back" title="Rilancia il cue prima di quello in onda (PagSu)">⏮ Prec.</button>
-    <button class="btn" data-act="pause" id="bPause" title="Pausa del cue in onda">❚❚ Pausa</button>
-    <button class="btn sm" data-act="sbup" title="Sposta lo standby senza lanciare">▲ Standby</button>
-    <button class="btn sm" data-act="sbdown" title="Sposta lo standby senza lanciare">▼ Standby</button>
-    <button class="btn red" data-act="panic" title="Tutti i canali a zero in 2 s">Tutto a nero</button>
-    <button class="btn red" data-act="blackout" id="bBlack" title="Nero subito su tutte le uscite (B)">Blackout</button>
-    <label class="mrow">Master <input type="range" id="master" min="0" max="1" step="0.01" value="1" aria-label="Master"><span id="masterV">100</span></label>
-  </div>
+<div class="grid">
+  <div class="card"><h3>Uscita</h3><div class="big" id="oFps">—</div><dl id="oDl"></dl></div>
+  <div class="card"><h3>Refresh al secondo e ritardi (2 min)</h3><canvas id="hist" width="600" height="180" aria-label="Grafico refresh e ritardi"></canvas>
+    <div class="legend"><span><i style="background:var(--blue)"></i>refresh/s</span><span><i style="background:var(--bad)"></i>ritardi/s</span><span id="hMax"></span></div></div>
+  <div class="card"><h3>Orologio dello show</h3><div class="big" id="cPos">—</div><dl id="cDl"></dl></div>
+  <div class="card"><h3>Registrazione</h3><div class="big" id="rBig">—</div><dl id="rDl"></dl></div>
 </div>
 
-<h2>Canali <span class="sp"></span>
-  <button class="btn sm" data-act="chadd">+ Canale</button><button class="btn sm" data-act="chdel">− Togli ultimo</button>
-</h2>
-<div class="chs" id="chs"></div>
+<h2>Finestre e monitor</h2>
+<div class="tw"><table><thead><tr><th>Monitor</th><th>Windows</th><th>Codice</th><th>Dimensioni</th><th>Ruolo</th><th>Uscita del motore</th></tr></thead><tbody id="mon"></tbody></table></div>
 
-<h2>Scaletta <span class="sp"></span>
-  <button class="btn sm" data-act="cueadd">+ Cue</button>
-  <button class="btn sm" data-act="import" title="Copia nel motore la scaletta e il numero di canali della Regia web aperta in questo browser">Prendi la scaletta della Regia</button>
-  <button class="btn sm" data-act="lib">Aggiorna cartella video</button>
-</h2>
-<div class="hint" id="libHint"></div>
-<div class="tw"><table>
-  <thead><tr><th>#</th><th>Nome</th><th>Sorgente</th><th>Canale</th><th>Opacità</th><th>Entra (s)</th><th>Spegne altri (s)</th><th>Fine</th><th>Durata (s)</th><th>Sfuma (s)</th><th></th></tr></thead>
-  <tbody id="cues"></tbody>
-</table></div>
-<div id="toast" role="status"></div>
+<h2>Canali</h2>
+<div class="tw"><table><thead><tr><th>CH</th><th>Sorgente</th><th>Stato</th><th>Fader</th><th>Bus</th><th>Posizione</th><th>Formato</th><th>Decoder</th><th>Saltati</th></tr></thead><tbody id="chs"></tbody></table></div>
+
+<h2>Sorgenti dal vivo trovate dal motore</h2>
+<div class="tw"><table><thead><tr><th>Tipo</th><th>Nome</th><th>Indirizzo</th></tr></thead><tbody id="src"></tbody></table></div>
+
+<h2>Eventi</h2>
+<div id="ev"><div class="hint">Gli eventi compaiono da quando la pagina è aperta.</div></div>
 
 <script>
 'use strict';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const GENS=[['black','Nero'],['solid','Colore'],['testcard','Cartello di prova']];
-const ENDS=[['hold','Resta'],['loop','Loop'],['next','Va al prossimo'],['out','Sfuma a nero']];
-const M={ws:null,st:null,model:null,lib:[],libOk:false,libErr:'',chN:-1,saveT:0};
-let toastT=0;function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('on'),3500)}
-const fmtT=s=>{if(!(s>=0))return '0:00';s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const fmtT=s=>{if(!(s>=0))return '0:00';s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+const dev=n=>String(n||'').split('\\').pop();
+const dl=(el,rows)=>{el.innerHTML=rows.filter(Boolean).map(([k,v,c])=>`<dt>${esc(k)}</dt><dd class="${c||''}">${v}</dd>`).join('')};
+const M={ws:null,st:null,prev:null,hist:[],at:0};
 
-/* ---------- collegamento al motore (bridge: /video-engine -> 127.0.0.1:8791) ---------- */
-function send(o){if(M.ws&&M.ws.readyState===1){M.ws.send(JSON.stringify(o));return true}toast('Motore video non collegato');return false}
-function connect(){
-  const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`);M.ws=ws;
-  ws.onopen=()=>{send({cmd:'model.get'});conn()};
-  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}
-    if(m.type==='state'){M.st=m;render()}
-    else if(m.type==='model'){M.model=m.model;renderCues()}
-    else if(m.type==='ok'&&m.cmd==='model.set')send({cmd:'model.get'});
-    else if(m.type==='error')toast(m.error)};
-  ws.onclose=()=>{M.ws=null;M.st=null;conn();render();setTimeout(connect,2000)};
-}
-function conn(){const c=$('#cConn'),on=M.ws&&M.ws.readyState===1;c.className='chip '+(on?'ok':'bad');
-  c.lastElementChild.textContent=on?'motore collegato':'motore video spento o non raggiungibile'}
+/* ---------- collegamento: solo lettura (nessun comando, nessuna anteprima) ---------- */
+function connect(){const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`);M.ws=ws;
+  ws.onopen=()=>{ev('ok','Collegato al motore');conn()};
+  ws.onmessage=e=>{if(typeof e.data!=='string')return;let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type!=='state')return;
+    diff(M.st,m);M.st=m;M.at=performance.now();render()};
+  ws.onclose=()=>{if(M.st)ev('bad','Motore non raggiungibile: il servizio video è spento o riparte');M.ws=null;M.st=null;conn();render();setTimeout(connect,2000)}}
+function conn(){const c=$('#cConn'),on=M.ws&&M.ws.readyState===1;c.className='chip '+(on?'ok':'bad');c.lastElementChild.textContent=on?'motore collegato':'motore non raggiungibile'}
 
-/* ---------- cartella video (stessa della Regia) ---------- */
-function libLoad(){return fetch('/api/video/library',{cache:'no-store'}).then(r=>r.json()).then(j=>{if(!j.ok)throw new Error(j.error||'errore');
-  M.lib=j.files.filter(f=>/^(video|image)/.test(f.type||'')).map(f=>f.rel);M.libOk=true;M.libErr='';M.libDir=j.dir},e=>{M.libOk=false;M.libErr=e.message})
-  .then(()=>{$('#libHint').textContent=M.libOk?`Cartella video: ${M.libDir} · ${M.lib.length} file`:`Cartella video non leggibile: ${M.libErr}`;M.chN=-1;render();renderCues()})}
-function srcLabel(s){if(!s)return '—';const g=GENS.find(x=>x[0]===s);if(g)return g[1];if(s.startsWith('m:'))return s.slice(2).split('/').pop();return s}
-function srcOpts(cur){let h='<option value="">— vuoto —</option><optgroup label="Generatori">'+GENS.map(([v,l])=>`<option value="${v}"${v===cur?' selected':''}>${l}</option>`).join('')+'</optgroup>';
-  const files=M.lib.map(r=>'m:'+r);h+='<optgroup label="Cartella video">'+files.map(v=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(v.slice(2))}</option>`).join('')+'</optgroup>';
-  if(cur&&!GENS.some(g=>g[0]===cur)&&!files.includes(cur))h+=`<option value="${esc(cur)}" selected>${esc(cur.startsWith('m:')?'MANCA: '+cur.slice(2):'non supportato dal motore: '+cur)}</option>`;
-  return h}
-function srcProblem(s){if(!s||GENS.some(g=>g[0]===s))return '';if(s.startsWith('m:'))return M.libOk&&!M.lib.includes(s.slice(2))?'file mancante':'';return 'non supportato dal motore'}
+/* ---------- eventi: cambi di stato confrontati con lo stato prima ---------- */
+const EV=[];
+function ev(cls,txt){EV.unshift({t:new Date(),cls,txt});EV.length=Math.min(EV.length,80);
+  $('#ev').innerHTML=EV.map(e=>`<div class="${e.cls}"><time>${e.t.toLocaleTimeString('it-IT')}</time>${esc(e.txt)}</div>`).join('')}
+function diff(a,b){if(!a)return;
+  if(a.regia!==b.regia)ev(b.regia?'ok':'warn',b.regia?'La Regia comanda il motore':'La Regia non manda più lo stato (chiusa o spenta "Uscite dal motore"): il motore tiene l’ultimo');
+  if(b.uptime<a.uptime)ev('warn','Il motore è ripartito');
+  const ms=x=>(x.monitors||[]).map(m=>`${m.label||m.name}${m.primary?'*':''}@${dev(m.name)}`).join(', ');
+  if(ms(a)!==ms(b))ev('warn','Monitor cambiati: '+ms(b)+' (* = principale)');
+  const ws=x=>((x.out||{}).windows||[]).map(w=>`${w.id}:${w.mon}:${w.res}`).join(', ');
+  if(ws(a)!==ws(b))ev('','Finestre di uscita: '+(ws(b)||'nessuna'));
+  (b.ch||[]).forEach((c,i)=>{const p=(a.ch||[])[i];if(!p||p.status!==c.status||p.src!==c.src){const bad=c.status.startsWith('errore');if(p&&(p.status!==c.status||p.src!==c.src))ev(bad?'bad':'',`CH${i+1} ${c.src||'—'}: ${c.status}`)}});
+  if((b.out||{}).late>5&&!((a.out||{}).late>5))ev('warn',`Ritardi: ${b.out.late} refresh in ritardo nell’ultimo secondo (max ${b.out.gap_max_ms} ms)`);
+  const r=b.rec,pr=a.rec;if(r&&(!pr||pr.file!==r.file||pr.on!==r.on||pr.done!==r.done)){if(r.on)ev('ok','Registrazione: '+r.file);else if(r.done)ev(r.error?'bad':'ok',`Registrazione chiusa: ${r.file} · ${r.mb} MB${r.error?' · errore: '+r.error:''}`)}
+  if(r&&r.audio_error&&!(pr&&pr.audio_error))ev('warn','Registrazione: audio caduto ('+r.audio_error+')');
+  const nd=x=>((x.sources||{}).ndi||[]).map(n=>n.name).join(', ');if(nd(a)!==nd(b))ev('','Sorgenti NDI: '+(nd(b)||'nessuna'))}
 
-/* ---------- canali ---------- */
-function buildChs(n){M.chN=n;$('#chs').innerHTML=Array.from({length:n},(_,i)=>`<div class="ch" data-ch="${i}">
-  <header><b>CH${i+1}</b><select data-k="bus" aria-label="Bus CH${i+1}"><option value="A">A</option><option value="B">B</option><option value="T">T sopra</option></select><span class="st"></span></header>
-  <div class="row"><select data-k="src" aria-label="Sorgente CH${i+1}"></select><input type="color" data-k="color" aria-label="Colore CH${i+1}" hidden></div>
-  <div class="fad"><span class="lbl">Fader</span><input type="range" data-k="fader" min="0" max="1" step="0.01" aria-label="Fader CH${i+1}"><span class="fv"></span></div>
-  <div class="row"><select data-k="fit" aria-label="Adattamento CH${i+1}"><option value="cover">Riempi</option><option value="contain">Intero</option><option value="stretch">Deforma</option></select>
-    <label class="chip"><input type="checkbox" data-k="loop"> loop</label><span class="sp" style="flex:1"></span><button class="btn sm" data-k="restart" title="Riparte da capo">⟲</button></div>
-  <div class="bar"><i></i></div><div class="info"></div></div>`).join('')}
-function renderChs(){const s=M.st;const n=s?s.ch.length:0;if(n!==M.chN)buildChs(n);if(!s)return;
-  const live=s.live?s.live.ch:-1;
-  s.ch.forEach((c,i)=>{const el=$(`.ch[data-ch="${i}"]`);if(!el)return;const err=c.status.startsWith('errore');
-    el.classList.toggle('on',c.fader>0.001);el.classList.toggle('err',err);
-    el.querySelector('.st').textContent=(i===live?'● in onda · ':'')+c.status;
-    const set=(k,v,prop='value')=>{const x=el.querySelector(`[data-k="${k}"]`);if(x&&document.activeElement!==x&&x[prop]!==v)x[prop]=v};
-    const sel=el.querySelector('[data-k="src"]');if(document.activeElement!==sel&&sel.dataset.v!==c.src+'|'+M.lib.length){sel.innerHTML=srcOpts(c.src);sel.dataset.v=c.src+'|'+M.lib.length}
-    set('bus',c.bus);set('fit',c.fit);set('loop',!!c.loop,'checked');set('fader',String(c.fader));
-    el.querySelector('[data-k="color"]').hidden=c.src!=='solid';
-    el.querySelector('.fv').textContent=Math.round(c.fader*100);
-    el.querySelector('.bar i').style.width=c.dur>0?Math.min(100,c.pos/c.dur*100)+'%':'0';
-    el.querySelector('.info').textContent=c.dur!=null?`${fmtT(c.pos)} / ${fmtT(c.dur)} · ${c.size} · ${c.fps} fps · ${c.decoder}${c.skipped?` · saltati ${c.skipped}`:''}`:''})}
-$('#chs').addEventListener('input',e=>{const t=e.target,k=t.dataset.k,el=t.closest('.ch');if(!k||!el)return;const ch=+el.dataset.ch;
-  if(k==='fader'){send({cmd:'ch.set',ch,fader:+t.value});el.querySelector('.fv').textContent=Math.round(t.value*100)}
-  else if(k==='color')send({cmd:'ch.set',ch,color:t.value})});
-$('#chs').addEventListener('change',e=>{const t=e.target,k=t.dataset.k,el=t.closest('.ch');if(!k||!el)return;const ch=+el.dataset.ch;
-  if(k==='src')send({cmd:'ch.load',ch,src:t.value});else if(k==='bus'||k==='fit')send({cmd:'ch.set',ch,[k]:t.value});else if(k==='loop')send({cmd:'ch.set',ch,loop:t.checked})});
-$('#chs').addEventListener('click',e=>{const b=e.target.closest('[data-k="restart"]');if(!b||!M.st)return;const ch=+b.closest('.ch').dataset.ch,c=M.st.ch[ch];if(c&&c.src)send({cmd:'ch.load',ch,src:c.src,start:0})});
+/* ---------- grafico: refresh/s e ritardi/s, un punto al secondo ---------- */
+setInterval(()=>{const s=M.st;M.hist.push(s&&performance.now()-M.at<2000?{f:s.out.fps,l:s.out.late}:null);if(M.hist.length>120)M.hist.shift();drawHist()},1000);
+function drawHist(){const cv=$('#hist'),g=cv.getContext('2d'),W=cv.width,H=cv.height,h=M.hist;g.clearRect(0,0,W,H);
+  const ref=M.st?Math.max(30,M.st.out.refresh||60):60,maxL=Math.max(5,...h.map(p=>p?p.l:0));
+  g.strokeStyle='#272c34';g.lineWidth=1;for(const y of [0.25,0.5,0.75]){g.beginPath();g.moveTo(0,H*y);g.lineTo(W,H*y);g.stroke()}
+  const x=i=>W-(h.length-1-i)*(W/119);
+  const line=(get,max,col)=>{g.strokeStyle=col;g.lineWidth=2;g.beginPath();let on=false;h.forEach((p,i)=>{if(!p){on=false;return}const y=H-4-(get(p)/max)*(H-8);on?g.lineTo(x(i),y):g.moveTo(x(i),y);on=true});g.stroke()};
+  line(p=>p.f,ref*1.1,'#4aa3ff');line(p=>p.l,maxL,'#ff3b30');
+  $('#hMax').textContent=`scala ritardi 0–${maxL}`}
 
-/* ---------- in onda / prossimo ---------- */
-function cueName(i){const q=M.model&&M.model.cues[i];return q?`${i+1} · ${q.name||srcLabel(q.src)}`:'— fine scaletta —'}
-function render(){conn();renderChs();const s=M.st;
-  const oc=$('#cOut'),ck=$('#cClock');
-  if(!s){oc.className='chip';oc.lastElementChild.textContent='uscita';ck.className='chip';ck.lastElementChild.textContent='orologio';}
-  else{const o=s.out;oc.className='chip '+(o.late>2?'warn':'ok');oc.lastElementChild.innerHTML=`<b>${esc(o.monitor||'?')}</b> ${o.res} · ${o.fps}/${Math.round(o.refresh)} Hz · ritardi ${o.late}/s · ${esc(o.gpu||'')}`;
-    const c=s.clock;ck.className='chip '+(c.master?'ok':'warn');ck.lastElementChild.innerHTML=c.master?`orologio <b>${esc(c.master)}</b> via ${c.via} · ${fmtT(c.pos)} ${c.playing?'▶':'❚❚'}${c.err_ms!=null?` · scarto ${c.err_ms} ms`:''}`:'orologio locale (nessun master)'}
-  const now=$('#now'),L=s&&s.live;now.classList.toggle('live',!!L&&!L.paused);now.classList.toggle('paused',!!L&&L.paused);
-  $('#nowName').textContent=L?`${L.i+1} · ${L.name||srcLabel(L.src)}`:'—';
-  $('#nowSub').textContent=L?`${srcLabel(L.src)} · CH${L.ch+1} · ${(ENDS.find(e=>e[0]===L.end)||['',L.end])[1]}${L.held?' · fermo':''}`:'';
-  $('#nowBar').style.width=L&&L.dur>0?Math.min(100,L.el/L.dur*100)+'%':'0';
-  $('#nowRem').textContent=!L?'':(L.paused?'IN PAUSA · ':'')+(L.dur>0&&L.end!=='loop'?`−${fmtT(Math.max(0,L.dur-L.el))} / ${fmtT(L.dur)}`:`${fmtT(L.el)}${L.end==='loop'?' · loop':' · fino al prossimo GO'}`);
-  const sb=s?s.sb:0,nq=M.model&&M.model.cues[sb];$('#nextName').textContent=s?cueName(sb):'—';
-  $('#nextSub').textContent=nq?`${srcLabel(nq.src)} · entra in ${nq.fi??2} s${srcProblem(nq.src)?' · '+srcProblem(nq.src).toUpperCase():''}`:'';
-  $('#bPause').textContent=L&&L.paused?'▶ Riprendi':'❚❚ Pausa';$('#bPause').classList.toggle('hot',!!L&&L.paused);
-  $('#bBlack').classList.toggle('hot',!!s&&s.blackout);
-  const mr=$('#master');if(s&&document.activeElement!==mr){mr.value=s.master;$('#masterV').textContent=Math.round(s.master*100)}
-  document.querySelectorAll('#cues tr').forEach((tr,i)=>{tr.classList.toggle('sb',!!s&&i===s.sb);tr.classList.toggle('live',!!L&&i===L.i)})}
-$('#master').addEventListener('input',e=>{send({cmd:'master',v:+e.target.value});$('#masterV').textContent=Math.round(e.target.value*100)});
-
-/* ---------- scaletta ---------- */
-const CF=[['name','text'],['src','src'],['ch','ch'],['op','num',0,1,.05],['fi','num',0,60,.5],['xo','num',-1,60,.5],['end','end'],['dur','num',0,3600,1],['fo','num',0,60,.5]];
-const CDEF={op:1,fi:2,xo:2,dur:0,fo:2};/* come il motore (engine.rs, Cue::from_json); xo -1 = non spegne gli altri, dur 0 = tutto il file */
-function renderCues(){const tb=$('#cues');if(!M.model){tb.innerHTML='';return}if(tb.contains(document.activeElement))return;
-  const n=M.st?M.st.ch.length:(M.model.channels||[]).length;
-  tb.innerHTML=M.model.cues.map((q,i)=>`<tr data-i="${i}"><td class="n" title="Metti in standby">${i+1}</td>`+CF.map(([k,t,a,b,st])=>{
-    if(t==='text')return `<td><input type="text" data-k="${k}" value="${esc(q[k])}" aria-label="Nome cue ${i+1}"></td>`;
-    if(t==='src'){const p=srcProblem(q.src);return `<td class="src"><select data-k="src" aria-label="Sorgente cue ${i+1}">${srcOpts(q.src)}</select>${p?` <span class="miss">${p}</span>`:''}</td>`}
-    if(t==='ch')return `<td><select data-k="ch" aria-label="Canale cue ${i+1}"><option value="-1">auto</option>${Array.from({length:n},(_,j)=>`<option value="${j}"${q.ch===j?' selected':''}>CH${j+1}</option>`).join('')}</select></td>`;
-    if(t==='end')return `<td><select data-k="end" aria-label="Fine cue ${i+1}">${ENDS.map(([v,l])=>`<option value="${v}"${q.end===v?' selected':''}>${l}</option>`).join('')}</select></td>`;
-    return `<td><input type="number" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${q[k]??CDEF[k]}" aria-label="${k} cue ${i+1}"></td>`}).join('')+
-    `<td style="white-space:nowrap"><button class="btn sm" data-c="fire" title="Lancia questo cue">▶</button> <button class="btn sm" data-c="up" title="Sposta su">↑</button> <button class="btn sm" data-c="del" title="Togli">✕</button></td></tr>`).join('')||'<tr><td colspan="11" class="hint">Scaletta vuota: “+ Cue” oppure “Prendi la scaletta della Regia”.</td></tr>';
-  render()}
-function saveCues(){clearTimeout(M.saveT);M.saveT=setTimeout(()=>send({cmd:'model.set',model:{cues:M.model.cues}}),250)}
-$('#cues').addEventListener('change',e=>{const t=e.target,k=t.dataset.k,tr=t.closest('tr');if(!k||!tr||!M.model)return;const q=M.model.cues[+tr.dataset.i];
-  q[k]=t.type==='number'||k==='ch'?+t.value:t.value;if(k==='src'){t.blur();setTimeout(renderCues)}saveCues()});
-$('#cues').addEventListener('click',e=>{const tr=e.target.closest('tr');if(!tr||!M.model)return;const i=+tr.dataset.i,b=e.target.closest('[data-c]');
-  if(e.target.closest('td.n')){send({cmd:'cue.goto',i});return}
-  if(!b)return;const c=b.dataset.c,cues=M.model.cues;
-  if(c==='fire')send({cmd:'cue.go',i});
-  else if(c==='up'&&i>0){[cues[i-1],cues[i]]=[cues[i],cues[i-1]];renderCues();saveCues()}
-  else if(c==='del'){cues.splice(i,1);renderCues();saveCues()}});
-
-/* ---------- azioni ---------- */
-function importRegia(){let S=null;try{S=JSON.parse(localStorage.getItem('regia4ch.v2'))}catch(_){}
-  const cues=S&&S.show&&Array.isArray(S.show.cues)?S.show.cues:null;if(!cues||!cues.length){toast('Nessuna scaletta della Regia in questo browser: aprila prima da questo indirizzo');return}
-  const bad=cues.filter(q=>srcProblem(q.src)).length;
-  if(!confirm(`Copio nel motore ${cues.length} cue e ${S.ch.length} canali dalla Regia web.${bad?`\n${bad} cue hanno sorgenti che il motore non ha (generatori, webcam, NDI o file mancanti): resteranno neri.`:''}\nLa scaletta attuale del motore viene sostituita.`))return;
-  send({cmd:'model.set',model:{channels:Array.from({length:Math.min(16,Math.max(1,S.ch.length))},()=>({})),cues:cues.map(q=>({...q})),sb:0}})}
-function act(a){const s=M.st;switch(a){
-  case 'go':send({cmd:'cue.go'});break;
-  case 'back':send({cmd:'cue.back'});break;
-  case 'pause':send({cmd:'cue.pause'});break;
-  case 'sbup':if(s)send({cmd:'cue.goto',i:Math.max(0,s.sb-1)});break;
-  case 'sbdown':if(s)send({cmd:'cue.goto',i:s.sb+1});break;
-  case 'panic':send({cmd:'panic',t:2});break;
-  case 'blackout':send({cmd:'blackout'});break;
-  case 'chadd':if(s&&s.ch.length<16)send({cmd:'model.set',model:{channels:[...s.ch.map(()=>({})),{}]}});break;
-  case 'chdel':if(s&&s.ch.length>1&&(!s.live||s.live.ch!==s.ch.length-1||confirm('L\'ultimo canale è in onda: lo tolgo?')))send({cmd:'model.set',model:{channels:s.ch.slice(1).map(()=>({}))}});break;
-  case 'cueadd':if(M.model){M.model.cues.push({name:'',src:M.lib[0]?'m:'+M.lib[0]:'black',ch:-1,bus:'T',fi:2,xo:2,op:1,end:'hold',fo:2,dur:0});renderCues();saveCues()}break;
-  case 'import':importRegia();break;
-  case 'lib':libLoad();break}}
-document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)act(b.dataset.act)});
-document.addEventListener('keydown',e=>{if(e.target.closest('input,select,textarea')||e.ctrlKey||e.metaKey||e.altKey)return;
-  if(e.code==='Space'){e.preventDefault();act('go')}else if(e.key==='PageUp'){e.preventDefault();act('back')}else if(e.key==='b'||e.key==='B')act('blackout')});
-libLoad();connect();
+/* ---------- pagina ---------- */
+function render(){conn();const s=M.st;
+  const cr=$('#cRegia');cr.className='chip '+(s?(s.regia?'ok':'warn'):'');cr.lastElementChild.textContent=s?(s.regia?'comandato dalla Regia':'Regia non collegata (tiene l’ultimo stato)'):'Regia';
+  $('#cUp').firstElementChild.textContent=s?`acceso da ${fmtT(s.uptime)} · ${s.id}`:'';
+  if(!s){for(const id of ['oFps','cPos','rBig'])$('#'+id).textContent='—';for(const id of ['oDl','cDl','rDl'])$('#'+id).innerHTML='';$('#mon').innerHTML=$('#chs').innerHTML=$('#src').innerHTML='';return}
+  const o=s.out,late=o.late>2;
+  $('#oFps').innerHTML=`${o.fps}<small>/ ${Math.round(o.refresh)} Hz</small>`;$('#oFps').className='big '+(late?'warn':'ok');
+  dl($('#oDl'),[['monitor',esc(o.monitor)],['risoluzione',esc(o.res)+' · scena '+esc(s.res)],['ritardi',`${o.late}/s · max ${o.gap_max_ms} ms`,late?'warn':''],
+    ['ritardi totali',o.late_total],['frame saltati',o.skipped_total],['GPU',esc(o.gpu||'—')],['master',Math.round(s.master*100)+'%'+(s.blackout?' · BLACKOUT':''),s.blackout?'bad':'']]);
+  const c=s.clock;$('#cPos').textContent=c.master?fmtT(c.pos)+(c.playing?' ▶':' ❚❚'):'locale';
+  dl($('#cDl'),[['master',c.master?esc(c.master):'nessuno (orologio locale)',c.master?'':'warn'],['via',esc(c.via)],['età stato',c.age_ms!=null?c.age_ms+' ms':'—',c.age_ms>1000?'warn':''],
+    ['scarto video',c.err_ms!=null?c.err_ms+' ms':'— (nessun canale a orologio)']]);
+  const r=s.rec;
+  if(!r){$('#rBig').textContent='—';$('#rDl').innerHTML='<dt>stato</dt><dd class="dim">nessuna registrazione da quando il motore è acceso</dd>'}
+  else{$('#rBig').innerHTML=r.on?`<span class="bad">● ${fmtT(r.secs)}</span>`:(r.closing?'chiudo…':'ferma');
+    dl($('#rDl'),[['file',`<a href="/media/video/${esc(r.file)}" download style="color:var(--blue)">${esc(r.file)}</a>`],['dimensione',r.mb+' MB'],['frame',`${r.frames} · persi ${r.dropped}`,r.dropped>5?'warn':''],
+      ['encoder',esc(r.encoder)],['audio',r.audio?(r.audio_error?'caduto: '+esc(r.audio_error):'Windows (loopback)'):'no',r.audio_error?'warn':''],r.error&&['errore',esc(r.error),'bad']])}
+  const wins=o.windows||[];
+  $('#mon').innerHTML=(s.monitors||[]).map(m=>{const w=wins.filter(x=>(x.mon==='*'?(s.default_monitor==='esterno'?!m.primary:false):(x.mon===m.label||x.mon===m.name))||false);
+    const used=o.monitor===m.name;
+    return `<tr><td>${esc(m.label||'—')}</td><td>${esc(dev(m.name))}</td><td class="dim">${esc(m.code||'')}</td><td>${m.w}×${m.h}</td><td>${m.primary?'principale (desktop)':'esterno'}</td><td class="${used?'ok':'dim'}">${used?'● uscita '+esc(wins.map(x=>x.id).join(', ')):'—'}</td></tr>`}).join('')||'<tr><td colspan="6" class="dim">nessun monitor</td></tr>';
+  $('#chs').innerHTML=(s.ch||[]).map(c=>{const bad=c.status.startsWith('errore');
+    return `<tr><td>${c.i+1}</td><td class="wrap">${esc(c.src||'—')}</td><td class="${bad?'bad':c.status==='vuoto'?'dim':''}">${esc(c.status)}</td>
+      <td><span class="bar"><i style="width:${Math.round(c.fader*100)}%"></i></span> ${Math.round(c.fader*100)}</td><td>${esc(c.bus)}</td>
+      <td>${c.dur?fmtT(c.pos)+' / '+fmtT(c.dur):''}</td><td>${c.size?esc(c.size)+' · '+c.fps+' fps':''}</td><td class="dim">${esc(c.decoder||'')}</td><td class="${c.skipped>100?'warn':''}">${c.skipped||''}</td></tr>`}).join('');
+  const so=s.sources||{};
+  $('#src').innerHTML=[...(so.ndi||[]).map(n=>`<tr><td>NDI</td><td>${esc(n.name)}</td><td>${esc(n.url)}</td></tr>`),...(so.cams||[]).map(n=>`<tr><td>webcam</td><td>${esc(n)}</td><td></td></tr>`)].join('')||'<tr><td colspan="3" class="dim">nessuna (NDI: sulla macchina del motore --ndi-ips con gli indirizzi dei PC)</td></tr>'}
+connect();render();
 </script>
 </body>
 </html>
