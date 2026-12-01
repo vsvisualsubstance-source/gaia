@@ -218,6 +218,22 @@ l'audio della sorgente NDI al motore audio come flusso VBAN su 127.0.0.1 (un flu
 ingresso di rete, con volume e mix suoi. Coerente con il contratto: l'audio dei video passa dal motore
 audio, non dal motore video. Da verificare: ritardo audio/video e un ingresso VBAN per più flussi.
 
+**Meno lavoro per frame (1/12).** I frame decodificati non si copiano più in memoria del motore:
+il buffer di GStreamer resta mappato e si carica sulla GPU direttamente da lì. Lo scaricamento dalla
+GPU usa `d3d12download` (il decoder hardware sulla touring è `d3d12h264dec`), con `d3d11download` come
+riserva (`GAIA_VIDEO_DOWNLOAD` lo sceglie a mano). Misura: dissolvenza a metà tra due video 1080p60
+(uno a 32 Mbit/s), uscita 4K, TouchDesigner acceso, 30 s.
+
+| | CPU del motore | refresh | in ritardo | saltati |
+|---|---|---|---|---|
+| prima | 11,6 % | 59,9/s | 0 | 2-4 |
+| senza copia, `d3d11download` | 5,6 % | 59,9/s | 0 | 4 |
+| senza copia, `d3d12download` | 4,5 % | 59,9/s | 0-1 | 4-6 |
+
+Lo zero copie vero (frame che restano sulla GPU, GStreamer e wgpu sullo stesso dispositivo D3D12) per
+ora non serve: l'uscita era già a regime e la CPU è scesa del 61 %. Da riprendere se la touring va
+in affanno con più video insieme.
+
 **Da fare:** audio NDI (sopra).
 ## Traccia VIDEO MOTORE nella timeline della Plancia (1/12/2026)
 

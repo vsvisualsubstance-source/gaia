@@ -704,8 +704,8 @@ impl Comp {
             self.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(h) },
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
         };
-        put(&ty.tex, &f.y, f.y_stride, f.width, f.height);
-        put(&tuv.tex, &f.uv, f.uv_stride, f.width.div_ceil(2), f.height.div_ceil(2));
+        put(&ty.tex, f.y(), f.y_stride, f.width, f.height);
+        put(&tuv.tex, f.uv(), f.uv_stride, f.width.div_ceil(2), f.height.div_ceil(2));
     }
 
     /// immagine RGBA mandata dalla Regia per il canale `i` (testo)

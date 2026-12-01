@@ -16,14 +16,26 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+/// Un frame NV12. Tiene il buffer di GStreamer mappato in lettura: i piani si caricano sulla GPU
+/// direttamente da li', senza copiarli prima in memoria nostra (1/12: una copia in meno per frame).
 pub struct Frame {
     pub t: f64, // tempo srotolato, secondi
     pub width: u32,
     pub height: u32,
-    pub y: Vec<u8>,
     pub y_stride: u32,
-    pub uv: Vec<u8>,
     pub uv_stride: u32,
+    vf: gst_video::VideoFrame<gst_video::video_frame::Readable>,
+}
+
+impl Frame {
+    pub fn y(&self) -> &[u8] {
+        let n = (self.y_stride * self.height) as usize;
+        self.vf.plane_data(0).map(|d| &d[..n.min(d.len())]).unwrap_or(&[])
+    }
+    pub fn uv(&self) -> &[u8] {
+        let n = (self.uv_stride * self.height.div_ceil(2)) as usize;
+        self.vf.plane_data(1).map(|d| &d[..n.min(d.len())]).unwrap_or(&[])
+    }
 }
 
 #[derive(Default)]
@@ -161,12 +173,15 @@ impl Player {
         }
         let loc = path.replace('\\', "/").replace('"', "\\\"");
         let image = is_image(path);
-        // d3d11download: dal decoder hardware (memoria D3D11) alla memoria normale; con un decoder
-        // software (o un'immagine) passa i buffer cosi' come sono
+        // scaricamento dalla memoria della GPU: d3d12download (il decoder hardware sulla touring e'
+        // d3d12h264dec), d3d11download come riserva; GAIA_VIDEO_DOWNLOAD lo sceglie a mano. Con un
+        // decoder software (o un'immagine) passa i buffer cosi' come sono
+        let dl = std::env::var("GAIA_VIDEO_DOWNLOAD").ok().filter(|e| gst::ElementFactory::find(e).is_some())
+            .unwrap_or_else(|| if gst::ElementFactory::find("d3d12download").is_some() { "d3d12download".into() } else { "d3d11download".into() });
         let desc = if image {
             format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=1 drop=false")
         } else {
-            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! d3d11download ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false")
+            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false")
         };
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().map_err(|_| anyhow!("non e' una pipeline"))?;
         let sink = pipeline.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
@@ -320,9 +335,9 @@ fn to_frame(buffer: gst::Buffer, info: &gst_video::VideoInfo, t: f64) -> Option<
     let (w, h) = (info.width(), info.height());
     let ys = frame.plane_stride()[0] as u32;
     let uvs = frame.plane_stride()[1] as u32;
-    let y = frame.plane_data(0).ok()?[..(ys * h) as usize].to_vec();
-    let uv = frame.plane_data(1).ok()?[..(uvs * h.div_ceil(2)) as usize].to_vec();
-    Some(Frame { t, width: w, height: h, y, y_stride: ys, uv, uv_stride: uvs })
+    // controllo che i piani ci siano tutti, poi il frame tiene il buffer mappato
+    if frame.plane_data(0).ok()?.len() < (ys * h) as usize || frame.plane_data(1).ok()?.len() < (uvs * h.div_ceil(2)) as usize { return None; }
+    Some(Frame { t, width: w, height: h, y_stride: ys, uv_stride: uvs, vf: frame })
 }
 
 fn live_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, bus: gst::Bus, shared: Arc<(Mutex<Shared>, Condvar)>) {
