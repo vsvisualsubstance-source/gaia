@@ -84,6 +84,22 @@ come fa la Console della Plancia nel browser.
   - **cartelle musica in più** (disco USB, altro disco): percorso, poi "Aggiungi e analizza"; Togli
     con conferma (i file non si toccano);
   - **RIAN.** nel pannello GRID di un deck rianalizza quel brano (BPM e griglia da capo).
+- **Barra in alto:**
+  - **LIVE / PLAYLIST / TIMELINE**, cioè chi comanda i deck, come nella Plancia:
+    - LIVE: a mano; se l'autoplay era acceso lo ferma, sfumando il brano in onda;
+    - PLAYLIST: apre il pannello AUTOPLAY, con sorgente (la playlist mostrata o tutta la
+      libreria), in ordine o a caso, dissolvenza (taglio, 4, 8, 12, 20 s), Avvia, Prossimo, Ferma;
+      il testo dice cosa è in onda e cosa viene dopo;
+    - TIMELINE: si accende quando la traccia AUDIO dello show comanda; si accende e si spegne
+      dalla pagina Timeline della Plancia;
+  - **VBAN ON/OFF**: la copia del mix in rete, col livello (`net.vban`);
+  - **LUCI ← CONSOLE/RETE**: la sorgente delle luci (`lights.source`); verde se la rete è viva,
+    rosso se è scelta la rete ma è muta (le luci prendono la Console);
+  - **SCHEDE**: master, cuffia e copia per le luci del motore (`out.list` / `out.set`).
+    "Applica" chiede conferma, perché il suono si ferma un attimo, e avvisa se le luci non vanno
+    su un cavo virtuale.
+  - Stato e messaggi hanno la stessa larghezza: i pulsanti in mezzo non si spostano quando cambia
+    il testo.
 - **Messaggi:** in alto a destra, verdi (si cancellano dopo 6 s) o rossi per gli errori (dopo 8 s).
 - **Barra in alto:** collegamento, scheda d'uscita, ultimo errore del motore (sparisce dopo 8 s).
 
@@ -163,9 +179,14 @@ aggiunti col ＋, spostati con ▼, uno tolto con ×, eliminata con conferma; il
 del bridge è tornato com'era. Il pannello ANALISI mostra la cartella principale (617 di 644
 analizzati); un'analisi vera non l'ho avviata durante la prova.
 
+Barra in alto (1/12): sulla console vera VBAN ON e LUCI ← RETE col livello. Sul motore di prova
+il pannello SCHEDE mostra le schede attuali e l'elenco completo; "Applica" non l'ho premuto,
+perché il motore di prova legge lo stesso `devices.json` del motore vero. L'autoplay non l'ho
+avviato (suonerebbe in sala).
+
 ## Da fare
 
-- modalità LIVE/PLAYLIST/TIMELINE (autoplay), scelta delle uscite, VBAN, sorgente luci;
+- accendere e spegnere la traccia AUDIO della timeline anche da qui (oggi solo dalla Plancia);
 - gamma di BPM per la rianalisi di un brano (es. 60-100), scelta delle cartelle con un elenco
   invece che scrivendo il percorso;
 - tastiera e controller MIDI;

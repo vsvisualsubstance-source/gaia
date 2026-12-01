@@ -99,6 +99,10 @@ struct View {
     meter_r: f32,
     limiter: String,
     line: Option<(f32, bool, f32)>,
+    /// copia del mix in rete: acceso, senza errori, livello
+    net: Option<(bool, bool, f32)>,
+    /// sorgente delle luci: rete scelta, rete in uso (viva), livello
+    lights: Option<(bool, bool, f32)>,
     status: String,
 }
 
@@ -197,6 +201,8 @@ fn view_of(s: &Value, cache: &std::path::Path, loaded: &mut [Option<Cur>; 2], se
             _ => String::new(),
         },
         line: mix["line"].is_object().then(|| (f(&mix["line"]["fader"], 0.8), mix["line"]["on"].as_bool().unwrap_or(true), f(&mix["line"]["meter"], 0.0))),
+        net: s["outputs"].as_array().and_then(|a| a.iter().find(|o| o["role"] == "network")).map(|o| (o["on"].as_bool().unwrap_or(false), o["ok"].as_bool() != Some(false), f(&o["level"], 0.0))),
+        lights: s["inputs"].as_array().and_then(|a| a.iter().find(|o| o["role"] == "lights_in")).map(|o| (o["source"] == "net", o["using"] == "net", f(&o["level"], 0.0))),
         status,
     }
 }
@@ -459,8 +465,94 @@ fn apply(ui: &AppWindow, v: View) {
         ui.set_line_on(on);
         ui.set_line_meter(m);
     }
+    ui.set_has_vban(v.net.is_some());
+    if let Some((on, ok, lv)) = v.net {
+        ui.set_vban_on(on);
+        ui.set_vban_ok(ok);
+        ui.set_vban_level(lv);
+    }
+    ui.set_has_lights(v.lights.is_some());
+    if let Some((net, live, lv)) = v.lights {
+        ui.set_lights_net(net);
+        ui.set_lights_live(live);
+        ui.set_lights_level(lv);
+    }
     ui.set_status(v.status.into());
     ui.set_connected(true);
+}
+
+thread_local! {
+    /// chi comanda i deck: stato dell'autoplay (audio_auto) e timeline AUDIO accesa (audio_tl), dal bridge
+    static MODE: RefCell<(Value, bool)> = const { RefCell::new((Value::Null, false)) };
+    /// schede del motore (audio_devices): elenchi mostrati nelle tendine
+    static DEVS: RefCell<(Vec<String>, Vec<String>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
+const NO_DEVICE: &str = "(nessuna)";
+
+/// modalita' e testo dell'autoplay
+fn mode_refresh(ui: &AppWindow) {
+    MODE.with(|m| {
+        let (a, tl) = &*m.borrow();
+        let active = a["active"].as_bool().unwrap_or(false);
+        ui.set_mode(if *tl { "timeline" } else if active { "playlist" } else { "live" }.into());
+        ui.set_auto_active(active);
+        let t = |x: &Value| x["title"].as_str().map(|t| format!("{t}{}", x["deck"].as_str().map(|d| format!(" ({d})")).unwrap_or_default()));
+        let txt = if active {
+            format!(
+                "Autoplay da {} · {} · dissolvenza {} s{}{}{}{}",
+                a["sourceName"].as_str().unwrap_or("?"),
+                if a["mode"] == "order" { "in ordine" } else { "a caso" },
+                a["fade"].as_f64().unwrap_or(0.0),
+                t(&a["now"]).map(|x| format!(" · in onda: {x}")).unwrap_or_default(),
+                t(&a["next"]).map(|x| format!(" · dopo: {x}")).unwrap_or_default(),
+                if a["waiting"].as_bool() == Some(true) { " · aspetta: comanda la timeline" } else { "" },
+                a["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!(" · {e}")).unwrap_or_default()
+            )
+        } else if *tl {
+            "La traccia AUDIO della timeline dello show comanda i deck: l'autoplay aspetterebbe.".to_string()
+        } else {
+            "Autoplay: suona da solo sui deck A e B, alternandoli, dalla playlist mostrata o da tutta la libreria.".to_string()
+        };
+        ui.set_auto_text(txt.into());
+    });
+}
+
+/// elenco delle schede dal motore (out.list): tendine di master, cuffia e luci
+fn devices_set(ui: &AppWindow, v: &Value) {
+    let names: Vec<String> = v["outputs"].as_array().map(|a| a.iter().filter_map(|o| o["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+    let cur = |k: &str| v["current"][k].as_str().map(String::from);
+    let (dev, cue, tap) = (cur("device"), cur("cue_device"), cur("tap_device"));
+    // la scelta attuale puo' essere una parte di nome o piu' schede di riserva ("a|b"): resta in cima
+    let mut master = names.clone();
+    if let Some(d) = &dev {
+        if !master.contains(d) {
+            master.insert(0, d.clone());
+        }
+    }
+    let mut other = vec![NO_DEVICE.to_string()];
+    for c in [&cue, &tap].into_iter().flatten() {
+        if !names.contains(c) && !other.contains(c) {
+            other.push(c.clone());
+        }
+    }
+    other.extend(names.iter().cloned());
+    let idx = |list: &[String], x: &Option<String>| x.as_ref().and_then(|x| list.iter().position(|n| n == x)).unwrap_or(0) as i32;
+    ui.set_dev_master(ModelRc::new(VecModel::from(master.iter().map(SharedString::from).collect::<Vec<_>>())));
+    ui.set_dev_other(ModelRc::new(VecModel::from(other.iter().map(SharedString::from).collect::<Vec<_>>())));
+    ui.set_dev_master_index(idx(&master, &dev));
+    ui.set_dev_cue_index(idx(&other, &cue));
+    ui.set_dev_tap_index(idx(&other, &tap));
+    ui.set_dev_text(
+        format!(
+            "Adesso: master {} · cuffia {} · luci {}. La copia per le luci va su un cavo virtuale (CABLE Input), se no DMX Master non sente la musica.",
+            dev.as_deref().unwrap_or("predefinita di Windows"),
+            cue.as_deref().unwrap_or("canali 3-4 o nessuna"),
+            tap.as_deref().unwrap_or("nessuna")
+        )
+        .into(),
+    );
+    DEVS.with(|d| *d.borrow_mut() = (master, other));
 }
 
 /// thread del collegamento: riceve lo stato, manda i comandi, si ricollega da solo ogni 2 s
@@ -509,6 +601,9 @@ fn link(url: String, cache: PathBuf, ui: slint::Weak<AppWindow>, rx: Receiver<St
                                                 ui.set_error(SharedString::new());
                                             }
                                         });
+                                    }
+                                    Some("audio_devices") => {
+                                        let _ = ui.upgrade_in_event_loop(move |ui| devices_set(&ui, &v));
                                     }
                                     // griglia corretta e salvata nella cache: la traccia si rilegge
                                     Some("audio_grid") => {
@@ -801,6 +896,10 @@ fn lib_refresh(ui: &AppWindow) {
         ui.set_sort_key(l.sort.clone().into());
         ui.set_sort_up(l.up);
         ui.set_in_playlist(pl.is_some());
+        ui.set_source_name(match &pl {
+            Some(p) => format!("la playlist \"{}\" ({} brani)", p["name"].as_str().unwrap_or("?"), pl_tracks(p).len()).into(),
+            None => format!("tutta la libreria ({} brani)", l.all.len()).into(),
+        });
         ui.set_pl_has_folder(pl.as_ref().is_some_and(|p| p["folder"].as_str().is_some_and(|f| !f.is_empty())));
         ui.set_folder_shown(l.folder.clone().into());
         // viste e destinazioni del +
@@ -978,6 +1077,22 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                                     was_running = running;
                                 }
                                 Some("audio_roots_changed") => fetch_library(&host, &ui),
+                                Some("audio_auto") => {
+                                    let st = v["state"].clone();
+                                    let _ = ui.upgrade_in_event_loop(move |ui| {
+                                        MODE.with(|m| m.borrow_mut().0 = st);
+                                        mode_refresh(&ui);
+                                    });
+                                }
+                                Some("audio_tl") => {
+                                    let on = v["state"]["active"].as_bool().unwrap_or(false);
+                                    if MODE.with(|m| m.borrow().1) != on {
+                                        let _ = ui.upgrade_in_event_loop(move |ui| {
+                                            MODE.with(|m| m.borrow_mut().1 = on);
+                                            mode_refresh(&ui);
+                                        });
+                                    }
+                                }
                                 Some("audio_error") => {
                                     let m = v["message"].as_str().unwrap_or("").to_string();
                                     let _ = ui.upgrade_in_event_loop(move |ui| err(&ui, m));
@@ -1630,6 +1745,78 @@ fn main() -> Result<(), slint::PlatformError> {
             l.send(json!({"type": "audio_roots_set", "roots": roots}));
         })
     });
+    // chi comanda i deck
+    ui.on_mode_set({
+        let w = w.clone();
+        move |m| {
+            let (auto, tl) = MODE.with(|x| (x.borrow().0["active"].as_bool().unwrap_or(false), x.borrow().1));
+            match m.as_str() {
+                "live" if tl => say(&w, "La traccia AUDIO della timeline comanda: spegnila dalla pagina Timeline della Plancia.".into()),
+                "live" if auto => {
+                    LIB.with(|l| l.borrow().send(json!({"type": "audio_auto", "action": "stop"})));
+                    say(&w, "AUDIO LIVE: autoplay fermato (sfuma il brano in onda), la Console a mano.".into());
+                }
+                "live" => say(&w, "La Console è già a mano (LIVE).".into()),
+                "timeline" if tl => say(&w, "La traccia AUDIO della timeline sta già comandando i deck.".into()),
+                "timeline" => say(&w, "La traccia AUDIO si accende dalla pagina Timeline della Plancia.".into()),
+                _ => {}
+            }
+        }
+    });
+    ui.on_auto_start({
+        let w = w.clone();
+        move |order, fade| {
+            let src = LIB.with(|l| {
+                let l = l.borrow();
+                l.send(json!({"type": "audio_auto", "action": "start", "source": l.view, "mode": if order { "order" } else { "shuffle" }, "fade": fade}));
+                l.view.clone()
+            });
+            say(&w, format!("Autoplay avviato da {}.", if src.is_empty() { "tutta la libreria" } else { "la playlist mostrata" }));
+        }
+    });
+    ui.on_auto_next(move || LIB.with(|l| l.borrow().send(json!({"type": "audio_auto", "action": "next"}))));
+    ui.on_auto_stop(move || LIB.with(|l| l.borrow().send(json!({"type": "audio_auto", "action": "stop"}))));
+    // VBAN e luci: comandi al motore
+    ui.on_vban_toggle({
+        let send = send.clone();
+        let w = w.clone();
+        move || {
+            if let Some(ui) = w.upgrade() {
+                send(json!({"cmd": "net.vban", "value": !ui.get_vban_on()}));
+            }
+        }
+    });
+    ui.on_lights_toggle({
+        let send = send.clone();
+        let w = w.clone();
+        move || {
+            if let Some(ui) = w.upgrade() {
+                send(json!({"cmd": "lights.source", "value": if ui.get_lights_net() { "console" } else { "net" }}));
+            }
+        }
+    });
+    ui.on_dev_ask({
+        let send = send.clone();
+        move || send(json!({"cmd": "out.list"}))
+    });
+    ui.on_dev_apply({
+        let send = send.clone();
+        let w = w.clone();
+        move |mi, ci, ti| {
+            let (master, other) = DEVS.with(|d| d.borrow().clone());
+            let pick = |list: &[String], i: i32| list.get(i.max(0) as usize).filter(|n| n.as_str() != NO_DEVICE).cloned();
+            let Some(dev) = pick(&master, mi) else { return };
+            let (cue, tap) = (pick(&other, ci), pick(&other, ti));
+            let warn = match &tap {
+                Some(t) if !t.to_lowercase().contains("cable") => format!(" Attenzione: la copia per le luci va su \"{t}\", non su un cavo virtuale."),
+                None => " Attenzione: senza copia per le luci DMX Master non sente la musica.".into(),
+                _ => String::new(),
+            };
+            send(json!({"cmd": "out.set", "device": dev, "cue_device": cue, "tap_device": tap}));
+            say(&w, format!("Schede del motore cambiate.{warn}"));
+        }
+    });
+    mode_refresh(&ui);
     if bridge != "off" {
         bridge_link(bridge, ui.as_weak(), brx);
     }

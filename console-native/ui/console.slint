@@ -743,7 +743,38 @@ export component AppWindow inherits Window {
     callback root-add(string);
     callback root-remove(string);
     callback reanalyze(string);
-    property <int> panel: 0; // 0 nessuno, 1 playlist, 2 analisi
+    property <int> panel: 0; // 0 nessuno, 1 playlist, 2 analisi, 3 autoplay, 4 schede
+    // chi comanda i deck: live (a mano), playlist (autoplay del bridge), timeline (traccia AUDIO dello show)
+    in property <string> mode: "live";
+    in property <string> auto-text;
+    in property <bool> auto-active;
+    in property <string> source-name;
+    callback mode-set(string);
+    callback auto-start(bool, int);
+    callback auto-next();
+    callback auto-stop();
+    property <bool> auto-order: false;
+    property <int> auto-fade: 8;
+    // copia del mix in rete (VBAN) e sorgente delle luci
+    in property <bool> has-vban;
+    in property <bool> vban-on;
+    in property <bool> vban-ok: true;
+    in property <float> vban-level;
+    in property <bool> has-lights;
+    in property <bool> lights-net;
+    in property <bool> lights-live;
+    in property <float> lights-level;
+    callback vban-toggle();
+    callback lights-toggle();
+    // schede del motore: master, cuffia, copia per le luci
+    in property <[string]> dev-master;
+    in property <[string]> dev-other;
+    in-out property <int> dev-master-index;
+    in-out property <int> dev-cue-index;
+    in-out property <int> dev-tap-index;
+    in property <string> dev-text;
+    callback dev-ask();
+    callback dev-apply(int, int, int);
     in property <[string]> folders;
     in property <string> sort-key: "folder";
     in property <bool> sort-up: true;
@@ -759,17 +790,64 @@ export component AppWindow inherits Window {
         // barra di stato
         HorizontalLayout {
             spacing: 8px;
-            height: 22px;
+            height: 28px;
             Rectangle {
                 width: 10px;
                 height: 10px;
-                y: 6px;
+                y: 9px;
                 border-radius: 5px;
                 background: root.connected ? Theme.ok : Theme.bad;
             }
-            Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            // stato e messaggi hanno la stessa larghezza qualunque sia il testo: i pulsanti in mezzo non si spostano
+            Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+            // chi comanda i deck
+            HorizontalLayout {
+                spacing: 0;
+                for m in [{k: "live", t: "LIVE"}, {k: "playlist", t: "PLAYLIST"}, {k: "timeline", t: "TIMELINE"}]: Btn {
+                    text: m.t;
+                    width: 84px;
+                    min-height: 26px;
+                    font-size: 11px;
+                    on: root.mode == m.k;
+                    on-color: Theme.warn;
+                    clicked => {
+                        if (m.k == "playlist") { root.panel = root.panel == 3 ? 0 : 3; } else { root.mode-set(m.k); }
+                    }
+                }
+            }
+            if root.has-vban: Btn {
+                text: root.vban-on ? "VBAN ON" : "VBAN OFF";
+                width: 84px;
+                min-height: 26px;
+                font-size: 11px;
+                on: root.vban-on;
+                on-color: root.vban-ok ? Theme.ok : Theme.bad;
+                clicked => { root.vban-toggle(); }
+                Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * min(1, root.vban-level); background: Theme.ok; visible: root.vban-on; }
+            }
+            if root.has-lights: Btn {
+                text: root.lights-net ? "LUCI ← RETE" : "LUCI ← CONSOLE";
+                width: 120px;
+                min-height: 26px;
+                font-size: 11px;
+                on: root.lights-net;
+                on-color: root.lights-live ? Theme.ok : Theme.bad;
+                clicked => { root.lights-toggle(); }
+                Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * min(1, root.lights-level); background: Theme.ok; visible: root.lights-net; }
+            }
+            Btn {
+                text: "SCHEDE";
+                width: 74px;
+                min-height: 26px;
+                font-size: 11px;
+                on: root.panel == 4;
+                on-color: Theme.a;
+                clicked => {
+                    if (root.panel == 4) { root.panel = 0; } else { root.panel = 4; root.dev-ask(); }
+                }
+            }
             // errore del motore (rosso) o messaggio (verde), a destra
-            Text { text: root.error != "" ? root.error : root.info; color: root.error != "" ? Theme.bad : Theme.ok; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
+            Text { text: root.error != "" ? root.error : root.info; color: root.error != "" ? Theme.bad : Theme.ok; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; horizontal-alignment: right; }
         }
         // dettaglio dei due deck, lungo e basso, uno sopra l'altro (come nei software DJ)
         row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } scrub(p, dx) => { root.scrub("A", p, dx); } wheel(d, c) => { root.wheel("A", d, c); } }
@@ -1002,6 +1080,53 @@ export component AppWindow inherits Window {
                         height: 32px;
                         path-in := LineEdit { horizontal-stretch: 1; placeholder-text: "Cartella musica in più (es. E:\\Musica)"; }
                         Btn { text: "Aggiungi e analizza"; width: 150px; font-size: 12px; clicked => { root.root-add(path-in.text); path-in.text = ""; } }
+                    }
+                }
+                // pannello AUTOPLAY: suona da solo dalla playlist mostrata o da tutta la libreria (bridge)
+                if root.panel == 3: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: root.auto-text; color: root.auto-active ? Theme.ok : Theme.dim; font-size: 12px; overflow: elide; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        Text { text: "Da: " + root.source-name; color: Theme.fg; font-size: 12px; vertical-alignment: center; width: 220px; overflow: elide; }
+                        Btn { text: "In ordine"; width: 80px; font-size: 12px; on: root.auto-order; on-color: Theme.a; enabled: root.in-playlist; clicked => { root.auto-order = true; } }
+                        Btn { text: "A caso"; width: 70px; font-size: 12px; on: !root.auto-order || !root.in-playlist; on-color: Theme.a; clicked => { root.auto-order = false; } }
+                        Text { text: "dissolvenza"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                        for f in [0, 4, 8, 12, 20]: Btn {
+                            text: f == 0 ? "taglio" : f + " s";
+                            width: 54px;
+                            font-size: 12px;
+                            on: root.auto-fade == f;
+                            on-color: Theme.a;
+                            clicked => { root.auto-fade = f; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if !root.auto-active: Btn { text: "Avvia"; width: 70px; font-size: 12px; on: true; on-color: Theme.ok; enabled: root.bridge-on; clicked => { root.auto-start(root.auto-order && root.in-playlist, root.auto-fade); } }
+                        if root.auto-active: Btn { text: "Prossimo"; width: 80px; font-size: 12px; clicked => { root.auto-next(); } }
+                        if root.auto-active: Btn { text: "Ferma"; width: 70px; font-size: 12px; on: true; on-color: Theme.bad; clicked => { root.auto-stop(); } }
+                    }
+                }
+                // pannello SCHEDE: master, cuffia e copia per le luci del motore audio
+                if root.panel == 4: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: root.dev-text; color: Theme.dim; font-size: 12px; overflow: elide; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        Text { text: "Master"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                        ComboBox { horizontal-stretch: 1; model: root.dev-master; current-index <=> root.dev-master-index; }
+                        Text { text: "Cuffia"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                        ComboBox { horizontal-stretch: 1; model: root.dev-other; current-index <=> root.dev-cue-index; }
+                        Text { text: "Luci"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                        ComboBox { horizontal-stretch: 1; model: root.dev-other; current-index <=> root.dev-tap-index; }
+                        ConfirmBtn {
+                            label: "Applica";
+                            ask: "Il suono si ferma un attimo: ok?";
+                            width: 210px;
+                            font-size: 12px;
+                            confirmed => { root.dev-apply(root.dev-master-index, root.dev-cue-index, root.dev-tap-index); root.panel = 0; }
+                        }
                     }
                 }
                 // intestazione: tocco = ordina per quella colonna (di nuovo = al contrario); in una playlist vale il suo ordine
