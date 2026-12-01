@@ -326,10 +326,9 @@ component Deck inherits Rectangle {
                 Text { text: d.master ? "MASTER" : d.sync ? d.phase : ""; color: d.master ? root.accent : Theme.dim; font-size: 10px; horizontal-alignment: right; }
             }
         }
-        // forma d'onda intera: tocco = salta li'
+        // traccia intera: tocco = salta li'
         wave := Rectangle {
-            min-height: 64px;
-            vertical-stretch: 1;
+            height: 40px;
             background: #111419;
             border-radius: 4px;
             clip: true;
@@ -413,6 +412,50 @@ component Deck inherits Rectangle {
             }
             Text { text: d.tempo-text; color: Theme.fg; font-size: 12px; width: 58px; horizontal-alignment: right; vertical-alignment: center; }
         }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+// dettaglio che scorre (disegnato in Rust a ogni frame): rotella = zoom, pulsanti - / +
+component DetailRow inherits Rectangle {
+    in property <string> letter;
+    in property <color> accent;
+    in property <image> img;
+    in property <string> zoom-text;
+    in property <bool> master;
+    callback zoom(int);
+    out property <length> area-width: area.width;
+    out property <length> area-height: area.height;
+    height: 86px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: master ? accent : Theme.line;
+    background: Theme.panel;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 6px;
+        Text { text: root.letter; color: root.accent; font-size: 22px; font-weight: 800; vertical-alignment: center; width: 20px; horizontal-alignment: center; }
+        area := Rectangle {
+            horizontal-stretch: 1;
+            background: #111419;
+            border-radius: 4px;
+            clip: true;
+            Image { source: root.img; width: parent.width; height: parent.height; image-fit: fill; }
+            TouchArea {
+                scroll-event(e) => {
+                    if (e.delta-y > 0) { root.zoom(1); } else if (e.delta-y < 0) { root.zoom(-1); }
+                    return accept;
+                }
+                double-clicked => { root.zoom(0); }
+            }
+        }
+        VerticalLayout {
+            width: 48px;
+            spacing: 2px;
+            Btn { text: "+"; min-height: 26px; font-size: 16px; clicked => { root.zoom(1); } }
+            Text { text: root.zoom-text; color: Theme.dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+            Btn { text: "−"; min-height: 26px; font-size: 16px; clicked => { root.zoom(-1); } }
+        }
     }
 }
 
@@ -480,6 +523,13 @@ export component AppWindow inherits Window {
     in property <float> line-meter;
     in property <string> line-info;
     in property <[TrackRow]> tracks;
+    in property <image> detail-a;
+    in property <image> detail-b;
+    in property <string> zoom-a;
+    in property <string> zoom-b;
+    out property <length> detail-width: row-a.area-width;
+    out property <length> detail-height: row-a.area-height;
+    callback zoom(string, int);
     in property <string> tracks-info;
 
     callback deck-cmd(string, string, float);
@@ -507,9 +557,12 @@ export component AppWindow inherits Window {
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
             Text { text: root.error; color: Theme.bad; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
         }
+        // dettaglio dei due deck, lungo e basso, uno sopra l'altro (come nei software DJ)
+        row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } }
+        DetailRow { letter: "B"; accent: Theme.b; img: root.detail-b; zoom-text: root.zoom-b; master: root.deck-b.master; zoom(d) => { root.zoom("B", d); } }
         HorizontalLayout {
             spacing: 8px;
-            vertical-stretch: 3;
+            vertical-stretch: 0;
             Deck {
                 horizontal-stretch: 1;
                 letter: "A";
@@ -601,7 +654,8 @@ export component AppWindow inherits Window {
         }
         // libreria: cerca e carica su A o B
         Rectangle {
-            vertical-stretch: 2;
+            vertical-stretch: 1;
+            min-height: 160px;
             border-radius: 8px;
             border-width: 1px;
             border-color: Theme.line;

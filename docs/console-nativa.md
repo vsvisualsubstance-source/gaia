@@ -17,10 +17,18 @@ come fa la Console della Plancia nel browser.
 
 ## Cosa c'è nel pilota
 
+- **Dettaglio dei due deck in alto** (1/12), lungo e basso per tutta la larghezza, A sopra e B sotto:
+  - scorre a 60 fotogrammi al secondo: tra un aggiornamento del motore e l'altro (15 al secondo) la
+    posizione si stima dalla velocità del deck;
+  - tre bande come nella Plancia: basse blu, medie arancio, alte bianche; il già suonato è più scuro;
+  - griglia dei battiti con la battuta più marcata, rossa se il motore la segna come incerta;
+  - cue (triangolo rosso) e hot cue (verdi) in alto, testina al centro col colore del deck;
+  - zoom da 1 a 32 secondi visibili: pulsanti + e −, rotella; doppio clic = 8 s;
+  - bordo colorato sul deck MASTER.
 - **Due deck:**
   - titolo e artista;
   - BPM a tempo attuale e MASTER;
-  - forma d'onda intera: un tocco salta lì; segni del cue (rosso) e degli hot cue (arancio);
+  - striscia della traccia intera: un tocco salta lì; segni del cue (rosso) e degli hot cue (arancio);
   - tempo trascorso e mancante, rosso negli ultimi 30 s;
   - CUE (tenuto premuto, come sui CDJ), PLAY/PAUSA, salti ◀◀ ▶▶, SYNC, MASTER, KEY;
   - 8 hot cue: vuoto = lo fissa qui, pieno = ci salta;
@@ -69,6 +77,18 @@ Compilare: `cargo build --release` in `console-native/`. La prima volta ci vogli
 
 ## Scelte
 
+- **Renderer software di Slint** (predefinito, `SLINT_BACKEND=winit-software`): ridisegna solo le
+  zone che cambiano. Misura dell'1/12 con due deck in onda:
+
+  | renderer | CPU (un core) |
+  |---|---|
+  | software | 22 % |
+  | femtovg (OpenGL, quello di serie) | 33 % |
+  | skia | 35 % |
+
+  Il disegno di un frame di dettaglio costa 0,3 ms: il resto è il lavoro del renderer. Con i deck
+  fermi non si ridisegna niente. `GAIA_CONSOLE_PROF=file` scrive ogni 5 s il tempo medio di disegno.
+
 - **Slint 1.19** (scelta dell'1/12): stesso linguaggio dei motori, un eseguibile unico, niente
   runtime da installare sulle macchine dello show.
 - **Interfaccia in `ui/console.slint`:** componenti fatti per il touch (`Knob`, `VFader`, `HFader`,
@@ -80,7 +100,7 @@ Compilare: `cargo build --release` in `console-native/`. La prima volta ci vogli
 
 ## Da fare
 
-- forma d'onda di dettaglio che scorre, con griglia dei battiti (come la Plancia);
+- trascinare il dettaglio per lo scrub, tacche di fase dell'altro deck (come la Plancia);
 - playlist, modalità LIVE/PLAYLIST/TIMELINE, scelta delle uscite, VBAN, sorgente luci;
 - correzione della griglia, nudge, fase fine;
 - tastiera e controller MIDI;

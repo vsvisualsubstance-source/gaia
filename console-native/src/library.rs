@@ -88,13 +88,166 @@ fn track_of(id: &str, v: &Value) -> Track {
     }
 }
 
-pub fn read(cache: &Path, id: &str) -> Option<(Track, Vec<u8>)> {
+/// dati di una traccia caricata su un deck: forme d'onda e griglia
+pub struct Loaded {
+    pub track: Track,
+    pub overview: Vec<u8>,
+    /// dettaglio: WAVE_RATE punti al secondo, [basse, medie, alte] 0..255
+    pub detail: Vec<u8>,
+    pub first_beat: f64,
+    /// griglia affidabile (bloccata o confidenza >= 0,4, come nel motore)
+    pub grid_ok: bool,
+}
+
+/// punti al secondo del dettaglio (audio-engine/src/analysis.rs, WAVE_RATE)
+pub const WAVE_RATE: f64 = 50.0;
+
+pub fn read(cache: &Path, id: &str) -> Option<Loaded> {
     if !valid_id(id) {
         return None;
     }
     let v: Value = serde_json::from_str(&std::fs::read_to_string(cache.join(format!("{id}.json"))).ok()?).ok()?;
-    let wave = v["wave"]["overview"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0).min(255) as u8).collect()).unwrap_or_default();
-    Some((track_of(id, &v), wave))
+    let overview = v["wave"]["overview"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0).min(255) as u8).collect()).unwrap_or_default();
+    let detail = v["wave"]["detail_b64"].as_str().map(b64).unwrap_or_default();
+    let conf = v["grid"]["confidence"].as_f64().unwrap_or(0.0);
+    let locked = v["locked"].as_bool().unwrap_or(false);
+    Some(Loaded { track: track_of(id, &v), overview, detail, first_beat: v["grid"]["first_beat"].as_f64().unwrap_or(0.0), grid_ok: locked || conf >= 0.4 })
+}
+
+/// base64 standard (quello del motore), caratteri sconosciuti ignorati
+pub fn b64(s: &str) -> Vec<u8> {
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for v in s.bytes().filter_map(val) {
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+/// forma d'onda di dettaglio attorno a `pos` (al centro), `span` secondi su `w` pixel, come la
+/// Plancia: basse blu, medie arancio, alte bianche; a sinistra (gia' suonato) piu' scuro; griglia
+/// dei battiti (battuta piu' chiara, rossa se incerta); cue (rosso) e hot cue (verde) in alto
+pub struct DetailCtx<'a> {
+    pub l: &'a Loaded,
+    pub pos: f64,
+    pub span: f64,
+    pub bpm: f64,
+    pub cue: f64,
+    pub hot: &'a [f64],
+    pub head: [u8; 3],
+}
+
+#[cfg(test)]
+pub fn detail_rgba(c: &DetailCtx, w: usize, h: usize) -> Vec<u8> {
+    let mut px = vec![0u8; w * h * 4];
+    detail_into(c, w, h, &mut px);
+    px
+}
+
+/// come detail_rgba, scrivendo in un buffer RGBA gia' pronto (w * h * 4 byte)
+pub fn detail_into(c: &DetailCtx, w: usize, h: usize, px: &mut [u8]) {
+    let put = |px: &mut [u8], x: usize, y0: usize, y1: usize, rgb: [u8; 3], a: u8| {
+        let px4 = [rgb[0], rgb[1], rgb[2], 255];
+        for y in y0.min(h)..y1.min(h) {
+            let i = (y * w + x) * 4;
+            if a == 255 {
+                px[i..i + 4].copy_from_slice(&px4);
+                continue;
+            }
+            let k = a as u32;
+            for j in 0..3 {
+                px[i + j] = ((px[i + j] as u32 * (255 - k) + rgb[j] as u32 * k) / 255) as u8;
+            }
+            px[i + 3] = 255;
+        }
+    };
+    // fondo
+    for p in px.chunks_exact_mut(4) {
+        p.copy_from_slice(&[17, 20, 25, 255]);
+    }
+    let det = &c.l.detail;
+    let n = det.len() / 3;
+    let t0 = c.pos - c.span / 2.0;
+    let pps = w as f64 / c.span;
+    let mid = h as f32 / 2.0;
+    for x in 0..w {
+        // punti che cadono nella colonna: il massimo, cosi' a zoom largo non si perdono i colpi
+        let ta = t0 + x as f64 / pps;
+        let (ia, ib) = ((ta * WAVE_RATE).floor() as i64, ((ta + 1.0 / pps) * WAVE_RATE).floor() as i64);
+        if ib < 0 || ia >= n as i64 {
+            continue;
+        }
+        let (mut lo, mut me, mut hi) = (0u8, 0u8, 0u8);
+        for i in ia.max(0)..=ib.max(ia).min(n as i64 - 1) {
+            let k = i as usize * 3;
+            lo = lo.max(det[k]);
+            me = me.max(det[k + 1]);
+            hi = hi.max(det[k + 2]);
+        }
+        let played = x < w / 2;
+        let bar = |v: u8, s: f32| { let hh = (v as f32 / 255.0 * mid * s).max(0.5); ((mid - hh).max(0.0) as usize, (mid + hh).ceil() as usize) };
+        let (a, b) = bar(lo, 0.95);
+        put(px, x, a, b, if played { [29, 79, 138] } else { [47, 127, 220] }, 255);
+        let (a, b) = bar(me, 0.7);
+        put(px, x, a, b, if played { [138, 96, 32] } else { [255, 178, 62] }, 255);
+        let (a, b) = bar(hi, 0.45);
+        put(px, x, a, b, if played { [136, 136, 136] } else { [255, 255, 255] }, 255);
+    }
+    // griglia dei battiti
+    if c.bpm > 0.0 {
+        let p = 60.0 / c.bpm;
+        let mut k = ((t0 - c.l.first_beat) / p).ceil() as i64;
+        loop {
+            let t = c.l.first_beat + k as f64 * p;
+            if t > t0 + c.span {
+                break;
+            }
+            let x = ((t - t0) * pps) as i64;
+            if x >= 0 && (x as usize) < w {
+                let bar = k.rem_euclid(4) == 0;
+                let (rgb, a) = if !c.l.grid_ok { ([255, 93, 93], 90) } else if bar { ([255, 255, 255], 190) } else { ([255, 255, 255], 56) };
+                put(px, x as usize, 0, h, rgb, a);
+                if bar && c.l.grid_ok && (x as usize) + 1 < w {
+                    put(px, x as usize + 1, 0, h, rgb, a);
+                }
+            }
+            k += 1;
+        }
+    }
+    // cue e hot cue: triangoli in alto
+    let mark = |px: &mut [u8], t: f64, rgb: [u8; 3]| {
+        let xc = (t - t0) * pps;
+        for dy in 0..9usize {
+            let half = (9 - dy) as f64 * 0.67;
+            let (xa, xb) = ((xc - half).round() as i64, (xc + half).round() as i64);
+            for x in xa.max(0)..=xb.min(w as i64 - 1) {
+                put(px, x as usize, dy, dy + 1, rgb, 255);
+            }
+        }
+    };
+    mark(px, c.cue, [255, 93, 93]);
+    for &t in c.hot {
+        mark(px, t, [79, 209, 139]);
+    }
+    // testina al centro, col colore del deck
+    let xc = w / 2;
+    for x in xc.saturating_sub(1)..(xc + 1).min(w) {
+        put(px, x, 0, h, c.head, 255);
+    }
 }
 
 /// tutte le tracce analizzate, in ordine di cartella e titolo
@@ -169,6 +322,29 @@ mod tests {
         assert!(matches(&t, "beat steve"));
         assert!(!matches(&t, "techno"));
         assert!(valid_id("00c78a5a9b75f547") && !valid_id("devices") && !valid_id("../../x"));
+    }
+
+    #[test]
+    fn base64_del_motore() {
+        assert_eq!(b64("TWFu"), b"Man");
+        assert_eq!(b64("TWE="), b"Ma");
+        assert_eq!(b64("AAEC/w=="), vec![0, 1, 2, 255]);
+    }
+
+    #[test]
+    fn dettaglio_centrato_con_griglia() {
+        // 10 s di dettaglio pieno sulle basse, griglia a 120 bpm da 0
+        let l = Loaded { track: Track::default(), overview: vec![], detail: [255u8, 0, 0].repeat(500), first_beat: 0.0, grid_ok: true };
+        let c = DetailCtx { l: &l, pos: 5.0, span: 4.0, bpm: 120.0, cue: 5.0, hot: &[], head: [1, 2, 3] };
+        let px = detail_rgba(&c, 400, 40);
+        let at = |x: usize, y: usize| { let i = (y * 400 + x) * 4; [px[i], px[i + 1], px[i + 2]] };
+        assert_eq!(at(200, 20), [1, 2, 3], "testina al centro");
+        // fuori dalla riga centrale (dove medie e alte a zero lasciano un filo) e fuori dai battiti (ogni 50 px)
+        assert_eq!(at(320, 10), [47, 127, 220], "basse non ancora suonate");
+        assert_eq!(at(60, 10), [29, 79, 138], "gia' suonato piu' scuro");
+        assert_eq!(at(200, 0), [1, 2, 3]);
+        // battito a 4.5 s: x = (4.5 - 3) * 100 = 150, linea chiara sopra il blu
+        assert_ne!(at(150, 10), [29, 79, 138]);
     }
 
     #[test]
