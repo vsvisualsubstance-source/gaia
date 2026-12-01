@@ -3,7 +3,7 @@
 // Controlli fatti per il touch: manopole e fader si trascinano (relativo, niente salti), doppio
 // tocco = valore di casa. Mentre si trascina si mostra il valore del dito; lasciato, quello del motore.
 
-import { ListView, LineEdit } from "std-widgets.slint";
+import { ListView, LineEdit, ComboBox } from "std-widgets.slint";
 
 export struct DeckView {
     loaded: bool,
@@ -59,6 +59,12 @@ export struct TrackRow {
     bpm: string,
     len: string,
     folder: string,
+    // gia' suonato in questa sessione (bridge della Plancia, almeno 30 s in onda)
+    played: bool,
+    // caricato su un deck: "A", "B", "AB" o ""
+    deck: string,
+    // BPM vicino a quello del master (anche a meta' o al doppio): si mixa senza forzare il tempo
+    near: bool,
 }
 
 global Theme {
@@ -668,6 +674,18 @@ export component AppWindow inherits Window {
     callback mix-set(string, string, float);
     callback load(string, string);
     callback filter(string);
+    callback folder(string);
+    callback sort(string);
+    callback hide-played();
+    callback played-reset();
+    in property <[string]> folders;
+    in property <string> sort-key: "folder";
+    in property <bool> sort-up: true;
+    in property <bool> hide-played-on;
+    in property <int> played-count;
+    in property <bool> bridge-on;
+    in property <string> played-since;
+    property <bool> reset-ask: false;
 
     VerticalLayout {
         padding: 8px;
@@ -795,10 +813,10 @@ export component AppWindow inherits Window {
                 grid-bpm(t) => { root.grid-bpm("B", t); }
             }
         }
-        // libreria: cerca e carica su A o B
+        // libreria: cerca, cartella, ordine, brani suonati; carica su A o B
         Rectangle {
             vertical-stretch: 1;
-            min-height: 160px;
+            min-height: 180px;
             border-radius: 8px;
             border-width: 1px;
             border-color: Theme.line;
@@ -808,29 +826,105 @@ export component AppWindow inherits Window {
                 spacing: 6px;
                 HorizontalLayout {
                     spacing: 8px;
+                    height: 34px;
                     LineEdit {
-                        horizontal-stretch: 1;
+                        horizontal-stretch: 2;
                         placeholder-text: "Cerca titolo, artista o cartella";
                         edited(t) => { root.filter(t); }
                     }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: root.folders;
+                        selected(f) => { root.folder(f); }
+                    }
+                    Btn {
+                        text: "✓ " + root.played-count + (root.hide-played-on ? " nascosti" : " suonati");
+                        width: 120px;
+                        font-size: 12px;
+                        on: root.hide-played-on;
+                        on-color: Theme.warn;
+                        enabled: root.bridge-on;
+                        clicked => { root.hide-played(); }
+                    }
+                    Btn {
+                        text: root.reset-ask ? "Conferma: azzera" : "Nuova sessione";
+                        width: 130px;
+                        font-size: 12px;
+                        on: root.reset-ask;
+                        on-color: Theme.bad;
+                        enabled: root.bridge-on;
+                        clicked => {
+                            if (root.reset-ask) { root.played-reset(); root.reset-ask = false; } else { root.reset-ask = true; ask-timer.running = true; }
+                        }
+                    }
+                    ask-timer := Timer {
+                        interval: 3s;
+                        running: false;
+                        triggered => { root.reset-ask = false; self.running = false; }
+                    }
                     Text { text: root.tracks-info; color: Theme.dim; vertical-alignment: center; }
+                }
+                // intestazione: tocco = ordina per quella colonna (di nuovo = al contrario)
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 24px;
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    Rectangle { width: 2 * 44px + 8px; }
+                    for c in [{k: "title", t: "Titolo", w: 0}, {k: "artist", t: "Artista", w: 0}, {k: "folder", t: "Cartella", w: 0}]: Rectangle {
+                        horizontal-stretch: 1;
+                        Text {
+                            x: 0;
+                            text: c.t + (root.sort-key == c.k ? (root.sort-up ? " ▲" : " ▼") : "");
+                            color: root.sort-key == c.k ? Theme.fg : Theme.dim;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.sort(c.k); } }
+                    }
+                    for c in [{k: "bpm", t: "BPM"}, {k: "seconds", t: "Durata"}]: Rectangle {
+                        width: c.k == "bpm" ? 60px : 50px;
+                        Text {
+                            width: parent.width;
+                            text: (root.sort-key == c.k ? (root.sort-up ? "▲ " : "▼ ") : "") + c.t;
+                            color: root.sort-key == c.k ? Theme.fg : Theme.dim;
+                            font-size: 11px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.sort(c.k); } }
+                    }
                 }
                 ListView {
                     for t in root.tracks: Rectangle {
                         height: 40px;
+                        background: t.deck != "" ? #ffffff0d : transparent;
+                        // brano su un deck: barra col colore del deck
+                        Rectangle {
+                            x: 0;
+                            width: 3px;
+                            visible: t.deck != "";
+                            background: t.deck == "B" ? Theme.b : Theme.a;
+                        }
                         HorizontalLayout {
                             spacing: 8px;
                             padding-left: 4px;
                             padding-right: 4px;
                             Btn { text: "A"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.a; clicked => { root.load("A", t.id); } }
                             Btn { text: "B"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.b; clicked => { root.load("B", t.id); } }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                Text { text: t.title; color: Theme.fg; overflow: elide; }
-                                Text { text: t.artist == "" ? t.folder : t.artist + " · " + t.folder; color: Theme.dim; font-size: 11px; overflow: elide; }
+                            Rectangle {
+                                horizontal-stretch: 3;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: (t.played ? "✓ " : "") + (t.deck != "" ? "[" + t.deck + "] " : "") + t.title;
+                                        color: t.played && t.deck == "" ? Theme.dim : Theme.fg;
+                                        overflow: elide;
+                                    }
+                                    Text { text: t.artist == "" ? t.folder : t.artist + " · " + t.folder; color: Theme.dim; font-size: 11px; overflow: elide; }
+                                }
                             }
-                            Text { text: t.bpm; color: Theme.fg; width: 60px; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: t.bpm; color: t.near ? Theme.ok : (t.played ? Theme.dim : Theme.fg); width: 60px; horizontal-alignment: right; vertical-alignment: center; }
                             Text { text: t.len; color: Theme.dim; width: 50px; horizontal-alignment: right; vertical-alignment: center; }
                         }
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }

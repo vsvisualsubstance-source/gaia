@@ -14,6 +14,8 @@ come fa la Console della Plancia nel browser.
   Plancia. Funziona anche con il bridge spento.
 - **Si può usare insieme alla Plancia:** il motore accetta più client e manda lo stesso stato a tutti.
 - **Si ricollega da solo** ogni 2 s se il motore si riavvia.
+- **Bridge della Plancia** (`ws://127.0.0.1:8080/`, `--bridge URL`, `off` = senza): solo per i
+  brani suonati, poi per le playlist. Il resto non ne ha bisogno.
 
 ## Cosa c'è nel pilota
 
@@ -55,8 +57,16 @@ come fa la Console della Plancia nel browser.
   - **M:** MASTER, CUE·MIX, CUE·VOL, meter L/R, limitatore;
   - **V:** l'audio NDI dal motore video, con fader e ON/OFF; c'è solo se il motore ha l'ingresso;
   - crossfader.
-- **Libreria:** tutte le tracce analizzate, con ricerca per parole (titolo, artista, cartella) e
-  pulsanti per caricare su A o B.
+- **Libreria:**
+  - tutte le tracce analizzate, con ricerca per parole (titolo, artista, cartella);
+  - filtro per cartella e ordine per titolo, artista, cartella, BPM o durata (tocco
+    sull'intestazione; di nuovo = al contrario);
+  - **brani suonati** (dal bridge della Plancia: almeno 30 s in onda), con ✓ e titolo più scuro;
+    "✓ N suonati" li nasconde e li rimostra, "Nuova sessione" li azzera (secondo tocco entro 3 s
+    per confermare). Senza bridge questi due pulsanti restano spenti;
+  - brani caricati con la lettera del deck e una barra del suo colore;
+  - BPM in verde se è vicino a quello del master (entro il 6 %, anche a metà o al doppio);
+  - pulsanti A e B per caricare.
 - **Barra in alto:** collegamento, scheda d'uscita, ultimo errore del motore (sparisce dopo 8 s).
 
 ## Controlli pensati per il touch

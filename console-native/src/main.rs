@@ -40,6 +40,9 @@ fn deck_index(d: &str) -> usize {
 /// stato di un deck pronto per l'interfaccia (passa fra thread: niente tipi di Slint)
 #[derive(Default)]
 struct Deck {
+    /// id della traccia caricata e BPM a tempo attuale (per la libreria: deck e BPM vicini)
+    id: String,
+    bpm_now: f64,
     loaded: bool,
     title: String,
     artist: String,
@@ -138,6 +141,8 @@ fn deck_view(s: &Value, master: bool, cache: &std::path::Path, loaded: &mut Opti
         let secs = l.track.seconds.max(0.001);
         *seconds = secs;
         d.loaded = true;
+        d.id = l.track.id.clone();
+        d.bpm_now = l.track.bpm * rate;
         d.title = l.track.title.clone();
         d.artist = l.track.artist.clone();
         d.grid_ok = l.grid_ok;
@@ -290,8 +295,8 @@ thread_local! {
     /// liste degli hot cue dei deck: sempre le stesse, si cambiano solo i valori. Una lista nuova a
     /// ogni stato ricreava i pulsanti sotto il dito (15 volte al secondo) e la pressione lunga non finiva mai
     static HOT_MODELS: [(Rc<VecModel<bool>>, Rc<VecModel<f32>>); 2] = std::array::from_fn(|_| (Rc::new(VecModel::from(vec![false; 8])), Rc::new(VecModel::from(vec![-1.0f32; 8]))));
-    /// libreria appena letta, consegnata al filtro nel thread dell'interfaccia
-    static LIB: RefCell<Option<Vec<Track>>> = const { RefCell::new(None) };
+    /// libreria e i suoi filtri, nel thread dell'interfaccia
+    static LIB: RefCell<Lib> = RefCell::new(Lib::default());
 }
 
 fn img(px: &[u8], w: usize, h: usize) -> Image {
@@ -368,6 +373,19 @@ fn hot_model(k: usize, hot: &[bool], frac: &[f32]) -> (ModelRc<bool>, ModelRc<f3
 }
 
 fn apply(ui: &AppWindow, v: View) {
+    // libreria: deck caricati e BPM del master (si ricostruisce solo se cambiano)
+    let ids = [v.decks[0].id.clone(), v.decks[1].id.clone()];
+    let mb = v.decks.iter().find(|d| d.master && d.loaded).map(|d| (d.bpm_now * 10.0).round() / 10.0).unwrap_or(0.0);
+    let changed = LIB.with(|l| {
+        let mut l = l.borrow_mut();
+        let c = l.decks != ids || (l.master_bpm - mb).abs() > 0.05;
+        l.decks = ids;
+        l.master_bpm = mb;
+        c
+    });
+    if changed {
+        lib_refresh(ui);
+    }
     let mut ds = v.decks.into_iter();
     for k in 0..2 {
         let d = ds.next().unwrap_or_default();
@@ -539,20 +557,141 @@ fn default_cache() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\gaia\audio-engine\cache"))
 }
 
-fn rows(tracks: &[Track], q: &str) -> Vec<TrackRow> {
-    tracks
-        .iter()
-        .filter(|t| library::matches(t, q))
-        .take(2000)
-        .map(|t| TrackRow {
-            id: t.id.clone().into(),
-            title: t.title.clone().into(),
-            artist: t.artist.clone().into(),
-            bpm: if t.bpm > 0.0 { format!("{:.1}", t.bpm).into() } else { "".into() },
-            len: format!("{}:{:02}", (t.seconds / 60.0) as u64, (t.seconds % 60.0) as u64).into(),
-            folder: t.folder.clone().into(),
+/// libreria: tracce, filtri, ordine e quello che arriva da motore e bridge
+struct Lib {
+    all: Vec<Track>,
+    q: String,
+    /// "" = tutte le cartelle
+    folder: String,
+    sort: String,
+    up: bool,
+    hide_played: bool,
+    played: HashSet<String>,
+    /// tracce sui deck A e B
+    decks: [String; 2],
+    /// BPM a tempo attuale del deck master (0 = nessuno)
+    master_bpm: f64,
+    model: Rc<VecModel<TrackRow>>,
+}
+
+impl Default for Lib {
+    fn default() -> Self {
+        Lib { all: Vec::new(), q: String::new(), folder: String::new(), sort: "folder".into(), up: true, hide_played: false, played: HashSet::new(), decks: Default::default(), master_bpm: 0.0, model: Rc::new(VecModel::default()) }
+    }
+}
+
+const ALL_FOLDERS: &str = "Tutte le cartelle";
+
+/// BPM vicino al master: entro il 6 %, anche a meta' o al doppio
+fn bpm_near(bpm: f64, master: f64) -> bool {
+    bpm > 0.0 && master > 0.0 && [0.5, 1.0, 2.0].iter().any(|f| ((bpm * f) / master - 1.0).abs() <= 0.06)
+}
+
+impl Lib {
+    fn rows(&self) -> Vec<TrackRow> {
+        let mut list: Vec<&Track> = self
+            .all
+            .iter()
+            .filter(|t| (self.folder.is_empty() || t.folder == self.folder) && library::matches(t, &self.q) && !(self.hide_played && self.played.contains(&t.id)))
+            .collect();
+        let key = |t: &Track| -> (f64, String) {
+            match self.sort.as_str() {
+                "bpm" => (t.bpm, String::new()),
+                "seconds" => (t.seconds, String::new()),
+                "artist" => (0.0, format!("{}\u{1}{}", t.artist.to_lowercase(), t.title.to_lowercase())),
+                "title" => (0.0, t.title.to_lowercase()),
+                _ => (0.0, format!("{}\u{1}{}", t.folder.to_lowercase(), t.title.to_lowercase())),
+            }
+        };
+        list.sort_by(|a, b| {
+            let (x, y) = (key(a), key(b));
+            let o = x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal).then(x.1.cmp(&y.1));
+            if self.up { o } else { o.reverse() }
+        });
+        list.into_iter()
+            .take(3000)
+            .map(|t| {
+                let deck: String = LETTERS.iter().zip(&self.decks).filter(|(_, id)| **id == t.id).map(|(l, _)| *l).collect();
+                TrackRow {
+                    id: t.id.clone().into(),
+                    title: t.title.clone().into(),
+                    artist: t.artist.clone().into(),
+                    bpm: if t.bpm > 0.0 { format!("{:.1}", t.bpm).into() } else { "".into() },
+                    len: format!("{}:{:02}", (t.seconds / 60.0) as u64, (t.seconds % 60.0) as u64).into(),
+                    folder: t.folder.clone().into(),
+                    played: self.played.contains(&t.id),
+                    deck: deck.into(),
+                    near: bpm_near(t.bpm, self.master_bpm),
+                }
+            })
+            .collect()
+    }
+}
+
+/// ricostruisce la lista mostrata e le scritte della libreria
+fn lib_refresh(ui: &AppWindow) {
+    LIB.with(|l| {
+        let l = l.borrow();
+        let r = l.rows();
+        let n = r.len();
+        let filtered = !l.q.is_empty() || !l.folder.is_empty() || l.hide_played;
+        ui.set_tracks_info(if l.all.is_empty() { "lettura della libreria...".into() } else if filtered { format!("{n} di {}", l.all.len()).into() } else { format!("{} tracce", l.all.len()).into() });
+        ui.set_played_count(l.all.iter().filter(|t| l.played.contains(&t.id)).count() as i32);
+        ui.set_hide_played_on(l.hide_played);
+        ui.set_sort_key(l.sort.clone().into());
+        ui.set_sort_up(l.up);
+        l.model.set_vec(r);
+    });
+}
+
+/// collegamento al bridge della Plancia: brani suonati (audio_played) e, dopo, playlist. Si
+/// ricollega da solo; senza bridge la console funziona lo stesso (pulsanti dei suonati spenti)
+fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
+    std::thread::Builder::new()
+        .name("bridge".into())
+        .spawn(move || loop {
+            if let Ok((mut ws, _)) = tungstenite::connect(&url) {
+                if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
+                }
+                let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(true));
+                loop {
+                    let mut dead = false;
+                    while let Ok(c) = rx.try_recv() {
+                        if ws.send(tungstenite::Message::text(c)).is_err() {
+                            dead = true;
+                        }
+                    }
+                    if dead {
+                        break;
+                    }
+                    match ws.read() {
+                        Ok(tungstenite::Message::Text(t)) => {
+                            // il bridge manda di tutto (OSC, luci...): qui conta solo audio_played
+                            if !t.as_str().contains("\"audio_played\"") {
+                                continue;
+                            }
+                            let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                            if v["type"] != "audio_played" {
+                                continue;
+                            }
+                            let ids: HashSet<String> = v["state"]["played"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                            let _ = ui.upgrade_in_event_loop(move |ui| {
+                                LIB.with(|l| l.borrow_mut().played = ids);
+                                lib_refresh(&ui);
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(false));
+            while rx.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_secs(3));
         })
-        .collect()
+        .expect("thread bridge");
 }
 
 /// timer col nome: un solo timer per nome, quello vecchio si ferma
@@ -571,6 +710,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
     let url = get("--ws").unwrap_or_else(|| "ws://127.0.0.1:8790".into());
     let cache = get("--cache").map(PathBuf::from).unwrap_or_else(default_cache);
+    // bridge della Plancia (brani suonati, playlist): "off" = senza
+    let bridge = get("--bridge").unwrap_or_else(|| "ws://127.0.0.1:8080/".into());
 
     // renderer software di Slint: ridisegna solo le zone cambiate (le due forme d'onda), meno CPU
     // dei renderer GPU che a 60 fps rifanno tutta la finestra (misura dell'1/12 con due deck in onda:
@@ -864,42 +1005,79 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // libreria: lettura della cache in un thread, poi filtro nel thread dell'interfaccia
-    let all: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(Vec::new()));
-    let model = Rc::new(VecModel::<TrackRow>::default());
-    ui.set_tracks(ModelRc::from(model.clone()));
-    ui.set_tracks_info("lettura della libreria...".into());
+    // libreria: lettura della cache in un thread, poi filtri e ordine nel thread dell'interfaccia
+    ui.set_tracks(ModelRc::from(LIB.with(|l| l.borrow().model.clone())));
+    ui.set_folders(ModelRc::new(VecModel::from(vec![SharedString::from(ALL_FOLDERS)])));
+    lib_refresh(&ui);
     {
         let weak = ui.as_weak();
         let cache = cache.clone();
         std::thread::spawn(move || {
             let list = library::scan(&cache);
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                // il filtro (vuoto) prende la lista e la mostra tutta
-                LIB.with(|l| *l.borrow_mut() = Some(list));
-                ui.invoke_filter(SharedString::new());
+                let mut folders: Vec<String> = list.iter().map(|t| t.folder.clone()).collect::<HashSet<_>>().into_iter().filter(|f| !f.is_empty()).collect();
+                folders.sort_by_key(|f| f.to_lowercase());
+                let mut fm = vec![SharedString::from(ALL_FOLDERS)];
+                fm.extend(folders.into_iter().map(SharedString::from));
+                ui.set_folders(ModelRc::new(VecModel::from(fm)));
+                LIB.with(|l| l.borrow_mut().all = list);
+                lib_refresh(&ui);
             });
         });
     }
+    let lib_cb = |f: Box<dyn Fn(&mut Lib)>| {
+        let weak = ui.as_weak();
+        move || {
+            LIB.with(|l| f(&mut l.borrow_mut()));
+            if let Some(ui) = weak.upgrade() {
+                lib_refresh(&ui);
+            }
+        }
+    };
     ui.on_filter({
-        let all = all.clone();
-        let model = model.clone();
         let weak = ui.as_weak();
         move |q| {
-            if let Some(list) = LIB.with(|l| l.borrow_mut().take()) {
-                *all.borrow_mut() = list;
-            }
-            let r = rows(&all.borrow(), q.as_str());
+            LIB.with(|l| l.borrow_mut().q = q.to_string());
             if let Some(ui) = weak.upgrade() {
-                if !q.is_empty() {
-                    ui.set_tracks_info(format!("{} di {}", r.len(), all.borrow().len()).into());
-                } else if !all.borrow().is_empty() {
-                    ui.set_tracks_info(format!("{} tracce", all.borrow().len()).into());
-                }
+                lib_refresh(&ui);
             }
-            model.set_vec(r);
         }
     });
+    ui.on_folder({
+        let weak = ui.as_weak();
+        move |f| {
+            LIB.with(|l| l.borrow_mut().folder = if f.as_str() == ALL_FOLDERS { String::new() } else { f.to_string() });
+            if let Some(ui) = weak.upgrade() {
+                lib_refresh(&ui);
+            }
+        }
+    });
+    ui.on_sort({
+        let weak = ui.as_weak();
+        move |k| {
+            LIB.with(|l| {
+                let mut l = l.borrow_mut();
+                if l.sort == k.as_str() {
+                    l.up = !l.up;
+                } else {
+                    l.sort = k.to_string();
+                    // numeri dal piu' alto, testi dalla A
+                    l.up = !(k == "bpm" || k == "seconds");
+                }
+            });
+            if let Some(ui) = weak.upgrade() {
+                lib_refresh(&ui);
+            }
+        }
+    });
+    ui.on_hide_played(lib_cb(Box::new(|l: &mut Lib| l.hide_played = !l.hide_played)));
+    let (btx, brx): (Sender<String>, Receiver<String>) = mpsc::channel();
+    ui.on_played_reset(move || {
+        let _ = btx.send(json!({"type": "audio_played_reset"}).to_string());
+    });
+    if bridge != "off" {
+        bridge_link(bridge, ui.as_weak(), brx);
+    }
 
     ui.run()
 }
