@@ -308,16 +308,23 @@ Fatti nella fase 1 (`video-engine/src/engine.rs`):
 |---|---|
 | `{cmd:"model.set", model:{channels, cues, sb, master}}` | modello; ogni parte è facoltativa. `channels` è un array di canali (1-16) con i campi di `ch.set`: un campo che manca non cambia |
 | `{cmd:"model.get"}` | risponde `{type:"model", model}` |
-| `{cmd:"ch.set", ch, src?, fader?, fade?, bus?, fit?, loop?, speed?, color?, sync?, t?, in?}` | parametri di un canale; `fade` = secondi della dissolvenza del fader; `sync:"clock"` aggancia il canale all'orologio dello show (`pos = clock - t + in`) |
+| `{cmd:"ch.set", ch, src?, fader?, fade?, bus?, fit?, loop?, speed?, color?, hue?, blend?, sync?, t?, in?}` | parametri di un canale; `fade` = secondi della dissolvenza del fader; `hue` = tinta dei generatori in gradi (dà anche il colore di `solid`), `blend` = modo di fusione (nomi della Regia web: `screen`, `difference`...); `sync:"clock"` aggancia il canale all'orologio dello show (`pos = clock - t + in`) |
 | clip a tempo: `ch.set` con `sync:"clock", t, d, fi?, fo?, op?, in?` | timeline: il canale si accende da solo da `t` a `t+d` secondi dell'orologio dello show, entra in `fi` e sfuma in `fo`; regge play, pausa e salti della Plancia. Prova del 30/11: 3 video a 0, 8 e 16 s con 2 s di dissolvenza, comandati dal play della Plancia |
 | `{cmd:"ch.load", ch, src, start?, loop?, ...}` | carica una sorgente da capo (o da `start`); il file si apre in un thread, la dissolvenza parte quando è pronto |
 | `{cmd:"master", v, fade?}` / `{cmd:"blackout", on?}` | master con dissolvenza; nero subito (senza `on` inverte) |
+| `{cmd:"xf", v, fade?}` | crossfader A/B (0 = A, 1 = B), con dissolvenza fatta dal motore a ogni frame (1/12, Regia nativa: AUTO e CUT) |
+| `{cmd:"ch.count", n}` | numero dei canali (1-16) |
 | `{cmd:"cue.go", i?}` | lancia il cue in standby, o il cue `i` |
 | `{cmd:"cue.back"}` | rilancia il cue prima di quello in onda |
 | `{cmd:"cue.goto", i}` | sposta lo standby senza lanciare |
 | `{cmd:"cue.pause", on?}` | pausa del cue in onda (tempo del canale e del cue) |
 | `{cmd:"panic", t?}` | tutti i canali a zero in `t` secondi (2 di default), nessun cue in onda |
 | `{cmd:"state"}` | risponde subito con lo stato |
+
+**Stato per il mixer (1/12):** ogni canale ha anche `blend`, `hue` e `fader_to` (dove sta andando la
+dissolvenza del fader, `null` se ferma); `mix` ha `xf`, `xf_to`, `master_to`, `trans` e `tblend`.
+Il modello salvato tiene i valori di adesso anche quando arrivano da comandi singoli, e durante una
+dissolvenza tiene dove sta andando: al riavvio non tornano quelli dell'ultimo `regia.frame`.
 
 Ogni comando risponde `{type:"ok", cmd, id}` o `{type:"error", cmd, id, error}` (`id` è quello del comando, se c'è).
 

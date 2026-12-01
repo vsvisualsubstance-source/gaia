@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $apps = @(
   @{ name = 'Console Audio'; exe = 'console-native\target\release\gaia-console.exe'; ico = 'console-native\ui\icon.ico'; desc = 'Gaia: Console Audio nativa (comanda il motore audio)' },
-  @{ name = 'Regia video'; exe = 'regia-native\target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, uscite e mapping (comanda il motore video)' }
+  @{ name = 'Regia video'; exe = 'regia-native\target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, mixer, uscite e mapping (comanda il motore video)' }
 )
 $sh = New-Object -ComObject WScript.Shell
 foreach ($a in $apps) {

@@ -1,14 +1,50 @@
 # Regia video nativa (`gaia-regia`, Slint)
 
-> 1/12/2026, prima parte: **uscite e mapping** (scelta dell'1/12: prima uscite e mapping, poi canali e
-> mixer, effetti, scene, scaletta, timeline, registrazione). Stessi componenti della Console Audio
-> nativa (`ui-kit/widgets.slint`), stesso motore video della Regia web.
+> 1/12/2026: **uscite e mapping** (prima parte) e **canali e mixer** (seconda parte). Poi effetti,
+> scene, scaletta, timeline, registrazione. Stessi componenti della Console Audio nativa
+> (`ui-kit/widgets.slint`), stesso motore video della Regia web.
 
 ## Cosa è
 
 Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda il motore video
-(`ws://127.0.0.1:8791`), come il pannello "Uscite e mapping" della Regia web
-(`plancia/regia/index.html`).
+(`ws://127.0.0.1:8791`), come la Regia web (`plancia/regia/index.html`). Due viste, scelte in alto:
+**MIXER** (canali e mixer) e **USCITE E MAPPING**.
+
+## Mixer (seconda parte, 1/12)
+
+- **Monitor:** bus A, programma (grande) e bus B, dalle anteprime del motore. Il bordo si accende
+  sul bus che è in onda.
+- **Strisce dei canali** (fino a 16, **+ Canale** / **− Ultimo** con conferma): miniatura, sorgente,
+  misura e posizione del file, bus **A / B / T** (T sta sopra il crossfader), modo di fusione,
+  riempimento (riempi, intera, stirata), fader verticale (doppio tocco = 100 %), **AUTO** (sale o
+  scende nel tempo della transizione; premuto durante la dissolvenza torna indietro), **In loop / Una
+  volta** per i file, **Tinta** per i generatori. "IN ONDA" in rosso quando il canale si vede in
+  programma.
+- **Sorgente:** toccando il nome si apre la scelta: generatori del motore (Plasma, Tunnel, Barre,
+  Particelle, Rumore, Gradiente, Griglia, Test card, Colore, Nero, Strobo), sorgenti dal vivo trovate dal
+  motore (webcam, NDI, prova) e la cartella video, letta dalla Plancia (`/api/video/library`, la stessa
+  lista della Regia web) con la ricerca. Esc chiude.
+- **Mix e transizioni:** transizione (dissolvenza, additiva, dip to black, blend mode con il suo modo,
+  wipe orizzontale e verticale, iris), durata (0-60 s, con i tasti rapidi 0 / 0,5 / 1 / 2 / 4 / 8 s),
+  crossfader A/B, **CUT** e **AUTO**, master con **FTB** (dissolvenza a nero e ritorno). Se il motore
+  è in blackout c'è il pulsante per toglierlo.
+- **Tasti:** Spazio AUTO, Invio CUT, 1-9 AUTO del canale, K FTB.
+- **Come comanda il motore:** comandi singoli (`ch.set` con `fade`, `xf`, `master`, `ch.count`,
+  `regia.model` con la sola transizione). Le dissolvenze le fa il motore a ogni frame (60 al secondo),
+  non la Regia: se la Regia si chiude a metà di un AUTO la dissolvenza arriva in fondo lo stesso.
+  La Regia mostra lo stato che torna dal motore 4 volte al secondo; un controllo toccato qui da meno di
+  un secondo non si fa riportare indietro.
+- **Con la Regia web aperta:** la Regia web manda il mixer al motore a ogni frame e sovrascrive i
+  comandi di qui. La Regia nativa lo dice nel pannello del mix: chiudere la Regia web (o spegnere le
+  sue "Uscite dal motore"). Il motore tiene anche una sola richiesta di anteprime per tutti.
+- **Effetti:** non si toccano ancora qui; quelli impostati dalla Regia web restano.
+- **Serve il motore aggiornato all'1/12** (comandi `xf`, `ch.count`, `hue`, `blend` e stato `mix`).
+- **Prove (1/12, motore di prova sulla porta 8799 col monitor principale):** plasma su CH2 nel bus B,
+  AUTO del canale, AUTO del crossfader (a metà le due sorgenti sovrapposte), wipe orizzontale, file
+  `clip2-palla.mp4` su T con posizione e loop, FTB con K e ritorno, Spazio dopo aver usato un menu,
+  quinto canale. CPU della Regia con tutte le anteprime: 42 % di un core (2,6 % della macchina).
+
+## Uscite e mapping (prima parte)
 
 - **Manda solo le uscite:** `regia.model` con la sola chiave `outputs`, nello stesso formato della
   Regia web (`engModel`). Il motore unisce i messaggi al modello che ha, chiave per chiave, quindi i
@@ -77,17 +113,16 @@ monitor 4K: uscita, mapping e mesh funzionano.
 ## Avvio
 
 ```
-regia-native\target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--finestra]
+regia-native\target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:8080] [--finestra]
 ```
 
-- Parte ingrandita; `--finestra` = misura normale.
+- Parte ingrandita, sulla vista MIXER; `--finestra` = misura normale. `--bridge` = Plancia per la
+  cartella video.
 - Collegamento "Regia video" sul desktop e nel menu Start: `ops/setup/console-shortcut.ps1`.
 - Compilare: `cargo build --release` in `regia-native/`.
 
 ## Da fare
 
-- canali (sorgenti, fader, bus A/B/T) e mixer (crossfader, transizioni, master, FTB) con i
-  monitor del programma e dei bus;
 - effetti, testo, reattività all'audio;
 - scene, scaletta con GO, timeline;
 - registrazione;

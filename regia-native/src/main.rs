@@ -1,5 +1,6 @@
-//! gaia-regia: Regia video nativa (Slint, 1/12/2026; docs/regia-nativa.md). Prima parte: uscite e
-//! mapping, come il pannello "Uscite e mapping" della Regia web.
+//! gaia-regia: Regia video nativa (Slint, 1/12/2026; docs/regia-nativa.md): mixer (canali, bus A/B/T,
+//! crossfader con transizioni, master, monitor del programma e dei bus: mixer.rs, ui/mixer.slint) e
+//! uscite con mapping, come il pannello "Uscite e mapping" della Regia web.
 //!
 //! Comanda il motore video (gaia-video, ws://127.0.0.1:8791) con `regia.model` che contiene solo le
 //! uscite: il motore le unisce al modello che ha (i canali della Regia web restano). Parte dalle
@@ -7,17 +8,23 @@
 //! non si sta toccando niente. L'editor mostra l'anteprima della sorgente dell'uscita (dal motore)
 //! deformata come sull'uscita vera.
 //!
-//!   gaia-regia [--ws ws://127.0.0.1:8791] [--finestra]
+//! Mixer: comandi singoli al motore (ch.set, xf, master, ch.count), che fa anche le dissolvenze.
+//!
+//!   gaia-regia [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:8080] [--finestra]
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod mapping;
+mod mixer;
 mod raster;
 
 use mapping::Map;
 use serde_json::{Value, json};
 use slint::{ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use mixer::Mixer;
+use slint::Model;
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -170,6 +177,23 @@ impl Default for App {
 thread_local! {
     static APP: RefCell<App> = RefCell::new(App::default());
     static TIMERS: RefCell<HashMap<String, slint::Timer>> = RefCell::new(HashMap::new());
+    static MIX: RefCell<Mixer> = RefCell::new(Mixer::default());
+    /// righe dei canali: modello fisso (le righe si cambiano, non si ricreano: un fader sotto il dito resta)
+    static CH_MODEL: Rc<VecModel<ChanRow>> = Rc::new(VecModel::default());
+    static THUMBS: RefCell<HashMap<usize, slint::Image>> = RefCell::new(HashMap::new());
+    static SRC: RefCell<Sources> = RefCell::new(Sources::default());
+}
+
+/// sorgenti da scegliere: dal vivo (stato del motore) e cartella video (bridge della Plancia)
+#[derive(Default)]
+struct Sources {
+    cams: Vec<String>,
+    ndi: Vec<String>,
+    files: Vec<(String, String)>, // rel, tipo
+    dir: String,
+    files_err: String,
+    loaded: Option<Instant>,
+    filter: String,
 }
 
 impl App {
@@ -389,7 +413,19 @@ fn on_state(ui: &AppWindow, v: &Value) {
     );
     ui.set_status(st.into());
     ui.set_connected(true);
+    MIX.with(|m| m.borrow_mut().adopt(v));
+    SRC.with(|s| {
+        let mut s = s.borrow_mut();
+        s.cams = v["sources"]["cams"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        s.ndi = v["sources"]["ndi"].as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+    });
+    if let Some((w, h)) = v["res"].as_str().and_then(|r| r.split_once('x')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) {
+        if w > 0.0 && h > 0.0 {
+            ui.global::<Mix>().set_aspect(w / h);
+        }
+    }
     refresh(ui);
+    mix_refresh(ui);
 }
 
 /// collegamento al motore: stato (JSON) e anteprime (binario: [lunghezza chiave][chiave][JPEG])
@@ -444,7 +480,8 @@ fn link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                             if rgba.len() != w * h * 4 {
                                 continue;
                             }
-                            let _ = ui.upgrade_in_event_loop(move |_| {
+                            let _ = ui.upgrade_in_event_loop(move |ui| {
+                                mix_preview(&ui, &key, w, h, &rgba);
                                 APP.with(|a| {
                                     let mut a = a.borrow_mut();
                                     // si ridisegna solo se e' l'anteprima della sorgente nell'editor
@@ -506,6 +543,355 @@ fn act(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut App)) {
     }
 }
 
+/// righe dei canali e controlli del mix, dallo stato del mixer
+fn mix_refresh(ui: &AppWindow) {
+    let g = ui.global::<Mix>();
+    MIX.with(|m| {
+        let m = m.borrow();
+        let rows: Vec<ChanRow> = THUMBS.with(|t| {
+            let t = t.borrow();
+            m.chans
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ChanRow {
+                    i: i as i32,
+                    src: mixer::src_label(&c.src).into(),
+                    status: c.status.clone().into(),
+                    info: c.info.clone().into(),
+                    bus: c.bus.clone().into(),
+                    blend_index: mixer::index_of(&mixer::BLENDS, &c.blend) as i32,
+                    fit_index: mixer::index_of(&mixer::FITS, &c.fit) as i32,
+                    looping: c.looping,
+                    is_file: mixer::is_file(&c.src),
+                    is_gen: mixer::is_gen(&c.src),
+                    hue: c.hue as f32,
+                    fader: c.fader as f32,
+                    fading: c.fader_to.is_some(),
+                    on_air: m.on_air(i),
+                    bad: c.status.starts_with("errore") || c.src.starts_with("x:") || c.status.starts_with("non supportato"),
+                    thumb: t.get(&i).cloned().unwrap_or_default(),
+                    has_thumb: t.contains_key(&i),
+                })
+                .collect()
+        });
+        CH_MODEL.with(|cm| {
+            while cm.row_count() > rows.len() {
+                cm.remove(cm.row_count() - 1);
+            }
+            for (i, r) in rows.into_iter().enumerate() {
+                if i < cm.row_count() {
+                    if cm.row_data(i).as_ref() != Some(&r) {
+                        cm.set_row_data(i, r);
+                    }
+                } else {
+                    cm.push(r);
+                }
+            }
+        });
+        g.set_trans_index(mixer::index_of(&mixer::TRANS, &m.trans) as i32);
+        g.set_tblend_index(mixer::index_of(&mixer::BLENDS, &m.tblend) as i32);
+        g.set_xf(m.xf as f32);
+        g.set_xf_fading(m.xf_to.is_some());
+        g.set_master(m.master as f32);
+        g.set_master_fading(m.master_to.is_some());
+        g.set_blackout(m.blackout);
+        g.set_web(m.web);
+        g.set_fade_time(m.fade_time as f32);
+    });
+}
+
+/// anteprima arrivata: monitor del mixer o miniatura di un canale
+fn mix_preview(ui: &AppWindow, key: &str, w: usize, h: usize, rgba: &[u8]) {
+    let g = ui.global::<Mix>();
+    let im = || img(rgba.to_vec(), w, h);
+    match key {
+        "pgm" => {
+            g.set_pgm(im());
+            g.set_has_pgm(true);
+        }
+        "A" => {
+            g.set_bus_a(im());
+            g.set_has_a(true);
+        }
+        "B" => {
+            g.set_bus_b(im());
+            g.set_has_b(true);
+        }
+        k => {
+            let Some(i) = k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()) else { return };
+            let image = im();
+            THUMBS.with(|t| t.borrow_mut().insert(i, image.clone()));
+            CH_MODEL.with(|cm| {
+                if let Some(mut r) = cm.row_data(i) {
+                    r.thumb = image;
+                    r.has_thumb = true;
+                    cm.set_row_data(i, r);
+                }
+            });
+        }
+    }
+}
+
+/// elenco delle sorgenti per la scelta di un canale
+fn pick_refresh(ui: &AppWindow) {
+    let g = ui.global::<Mix>();
+    let ch = g.get_pick_ch();
+    let cur = MIX.with(|m| m.borrow().chans.get(ch.max(0) as usize).map(|c| c.src.clone()).unwrap_or_default());
+    g.set_pick_cur(cur.into());
+    let item = |k: &str, l: &str, n: &str| PickItem { key: k.into(), label: l.into(), note: n.into() };
+    g.set_gens(ModelRc::new(VecModel::from(mixer::GENS.iter().map(|(k, l)| item(k, l, "")).collect::<Vec<_>>())));
+    SRC.with(|s| {
+        let s = s.borrow();
+        let mut live: Vec<PickItem> = s.cams.iter().map(|c| item(&format!("cam:{c}"), &format!("Webcam {c}"), "")).collect();
+        live.extend(s.ndi.iter().map(|n| item(&format!("ndi:{n}"), &format!("NDI {n}"), "")));
+        live.push(item("live:test", "Prova dal vivo", "cartello del motore"));
+        g.set_live(ModelRc::new(VecModel::from(live)));
+        let q = s.filter.to_lowercase();
+        let all: Vec<&(String, String)> = s.files.iter().filter(|f| q.is_empty() || f.0.to_lowercase().contains(&q)).collect();
+        let files: Vec<PickItem> = all
+            .iter()
+            .take(400)
+            .map(|(rel, ty)| {
+                let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+                item(&format!("m:{rel}"), name, &format!("{}{}", if ty == "image" { "immagine" } else { "video" }, if dir.is_empty() { String::new() } else { format!(" · {dir}") }))
+            })
+            .collect();
+        let note = if !s.files_err.is_empty() {
+            s.files_err.clone()
+        } else if s.loaded.is_none() {
+            "Leggo la cartella video dalla Plancia...".into()
+        } else if s.files.is_empty() {
+            format!("Cartella vuota: copia video (mp4, webm) e immagini in {}", s.dir)
+        } else {
+            format!("{} · {} file{}", s.dir, all.len(), if all.len() > 400 { " (i primi 400: cerca per restringere)" } else { "" })
+        };
+        g.set_files_note(note.into());
+        g.set_files(ModelRc::new(VecModel::from(files)));
+    });
+}
+
+/// cartella video dal bridge della Plancia (stessa lista della Regia web: /api/video/library)
+fn fetch_files(host: String, ui: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        let r = http_get(&host, "/api/video/library");
+        let _ = ui.upgrade_in_event_loop(move |ui| {
+            SRC.with(|s| {
+                let mut s = s.borrow_mut();
+                s.loaded = Some(Instant::now());
+                match r {
+                    Some(v) if v["ok"].as_bool() == Some(true) => {
+                        s.files = v["files"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(|f| Some((f["rel"].as_str()?.to_string(), f["type"].as_str().unwrap_or("video").to_string()))).collect())
+                            .unwrap_or_default();
+                        s.dir = v["dir"].as_str().unwrap_or("").into();
+                        s.files_err.clear();
+                    }
+                    Some(v) => s.files_err = format!("Cartella video: {}", v["error"].as_str().unwrap_or("errore")),
+                    None => s.files_err = format!("Plancia non raggiungibile ({host}): la cartella video non si può elencare. Generatori e sorgenti dal vivo funzionano lo stesso."),
+                }
+            });
+            pick_refresh(&ui);
+        });
+    });
+}
+
+/// GET http semplice verso il bridge (127.0.0.1): corpo JSON (come la Console Audio)
+fn http_get(host: &str, path: &str) -> Option<Value> {
+    use std::io::{Read, Write};
+    let addr = host.parse().ok()?;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).ok()?;
+    let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+    let mut body = buf[i + 4..].to_vec();
+    if head.contains("transfer-encoding: chunked") {
+        let mut out = Vec::new();
+        let mut p = 0;
+        while let Some(e) = body[p..].windows(2).position(|w| w == b"\r\n") {
+            let n = usize::from_str_radix(String::from_utf8_lossy(&body[p..p + e]).trim(), 16).ok()?;
+            if n == 0 {
+                break;
+            }
+            let a = p + e + 2;
+            out.extend_from_slice(body.get(a..a + n)?);
+            p = a + n + 2;
+        }
+        body = out;
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+/// comando del mixer: aggiorna lo stato qui, lo manda al motore, ridisegna
+fn mix_act(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut Mixer) -> Option<Value>) {
+    let msg = MIX.with(|m| f(&mut m.borrow_mut()));
+    if let Some(v) = msg {
+        APP.with(|a| a.borrow().send(v));
+    }
+    if let Some(ui) = w.upgrade() {
+        mix_refresh(&ui);
+    }
+}
+
+/// callback del mixer (global Mix)
+fn mix_callbacks(ui: &AppWindow, bridge: String) {
+    let g = ui.global::<Mix>();
+    let w = ui.as_weak();
+    g.set_chans(CH_MODEL.with(|cm| ModelRc::from(cm.clone())));
+    g.set_trans_opts(ModelRc::new(VecModel::from(mixer::TRANS.iter().map(|t| SharedString::from(t.1)).collect::<Vec<_>>())));
+    g.set_blend_opts(ModelRc::new(VecModel::from(mixer::BLENDS.iter().map(|t| SharedString::from(t.1)).collect::<Vec<_>>())));
+    g.set_fit_opts(ModelRc::new(VecModel::from(mixer::FITS.iter().map(|t| SharedString::from(t.1)).collect::<Vec<_>>())));
+    g.on_fader({
+        let w = w.clone();
+        move |i, v| mix_act(&w, |m| m.set_fader(i as usize, v as f64))
+    });
+    g.on_auto({
+        let w = w.clone();
+        move |i| mix_act(&w, |m| m.auto_ch(i as usize))
+    });
+    g.on_bus({
+        let w = w.clone();
+        move |i, b| mix_act(&w, |m| m.set_ch(i as usize, "bus", json!(b.as_str())))
+    });
+    g.on_blend({
+        let w = w.clone();
+        move |i, k| {
+            mix_act(&w, |m| m.set_ch(i as usize, "blend", json!(mixer::BLENDS.get(k.max(0) as usize)?.0)));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_fit({
+        let w = w.clone();
+        move |i, k| {
+            mix_act(&w, |m| m.set_ch(i as usize, "fit", json!(mixer::FITS.get(k.max(0) as usize)?.0)));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_toggle_loop({
+        let w = w.clone();
+        move |i| {
+            mix_act(&w, |m| {
+                let l = !m.chans.get(i as usize)?.looping;
+                m.set_ch(i as usize, "loop", json!(l))
+            })
+        }
+    });
+    g.on_hue({
+        let w = w.clone();
+        move |i, v| mix_act(&w, |m| m.set_ch(i as usize, "hue", json!(v.round())))
+    });
+    g.on_open_pick({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            ui.global::<Mix>().set_pick_ch(i);
+            pick_refresh(&ui);
+            // la cartella si rilegge se e' vecchia di 15 s (come la Regia web)
+            if SRC.with(|s| s.borrow().loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(15))) {
+                fetch_files(bridge.clone(), w.clone());
+            }
+        }
+    });
+    g.on_reload_files({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || fetch_files(bridge.clone(), w.clone())
+    });
+    g.on_filter({
+        let w = w.clone();
+        move |t| {
+            SRC.with(|s| s.borrow_mut().filter = t.to_string());
+            if let Some(ui) = w.upgrade() {
+                pick_refresh(&ui);
+            }
+        }
+    });
+    g.on_pick({
+        let w = w.clone();
+        move |i, k| {
+            mix_act(&w, |m| m.set_ch(i as usize, "src", json!(k.as_str())));
+            THUMBS.with(|t| t.borrow_mut().remove(&(i as usize)));
+            if let Some(ui) = w.upgrade() {
+                ui.global::<Mix>().set_pick_ch(-1);
+                mix_refresh(&ui);
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_xf({
+        let w = w.clone();
+        move |v| mix_act(&w, |m| Some(m.set_xf(v as f64)))
+    });
+    g.on_cut({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.cut()))
+    });
+    g.on_auto_x({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.auto_x()))
+    });
+    g.on_set_master({
+        let w = w.clone();
+        move |v| mix_act(&w, |m| Some(m.set_master(v as f64)))
+    });
+    g.on_ftb({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.ftb()))
+    });
+    g.on_set_trans({
+        let w = w.clone();
+        move |t, b| {
+            mix_act(&w, |m| Some(m.set_trans(mixer::TRANS.get(t.max(0) as usize)?.0, mixer::BLENDS.get(b.max(0) as usize)?.0)));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_fade({
+        let w = w.clone();
+        move |v| {
+            mix_act(&w, |m| {
+                m.fade_time = ((v as f64).clamp(0.0, 60.0) * 10.0).round() / 10.0;
+                None
+            })
+        }
+    });
+    g.on_add_ch({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.count(m.chans.len() + 1)))
+    });
+    g.on_del_ch({
+        let w = w.clone();
+        move || {
+            mix_act(&w, |m| Some(m.count(m.chans.len().saturating_sub(1))));
+            THUMBS.with(|t| {
+                let n = MIX.with(|m| m.borrow().chans.len());
+                t.borrow_mut().retain(|k, _| *k < n);
+            });
+        }
+    });
+    g.on_blackout_off({
+        let w = w.clone();
+        move || mix_act(&w, |_| Some(json!({ "cmd": "blackout", "on": false })))
+    });
+    ui.on_mix_key({
+        let w = w.clone();
+        move |k| {
+            if let Ok(n) = k.parse::<usize>() {
+                mix_act(&w, |m| m.auto_ch(n.checked_sub(1)?));
+            }
+        }
+    });
+}
+
 /// Split su n uscite con sovrapposizione (split della Regia web): bordi sfumati nella parte comune,
 /// monitor non principali in ordine
 fn split(a: &mut App, n: usize, ov: f64) {
@@ -531,6 +917,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
     let url = get("--ws").unwrap_or_else(|| "ws://127.0.0.1:8791".into());
+    let bridge = get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into());
     // renderer software: ridisegna solo le zone cambiate (come la Console Audio)
     if std::env::var_os("SLINT_BACKEND").is_none() {
         // SAFETY: all'avvio, prima di ogni altro thread
@@ -542,6 +929,7 @@ fn main() -> Result<(), slint::PlatformError> {
     APP.with(|a| a.borrow_mut().tx = Some(tx));
     link(url, ui.as_weak(), rx);
     let w = ui.as_weak();
+    mix_callbacks(&ui, bridge);
 
     ui.on_add_out({
         let w = w.clone();
@@ -837,17 +1225,43 @@ fn main() -> Result<(), slint::PlatformError> {
             draw_editor(&ui);
         }
     });
+    // anteprime: nel mixer programma, bus e canali; nelle uscite la sorgente dell'uscita nell'editor.
+    // Il motore tiene una sola richiesta per tutti: con la Regia web aperta si alternano
     let pv = slint::Timer::default();
-    pv.start(slint::TimerMode::Repeated, Duration::from_millis(1000), move || {
-        APP.with(|a| {
-            let a = a.borrow();
-            let src = a.sel.and_then(|id| a.out(id)).map(|o| o.src.clone()).unwrap_or_else(|| "pgm".into());
+    pv.start(slint::TimerMode::Repeated, Duration::from_millis(1000), {
+        let w = w.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
             let mut want = serde_json::Map::new();
-            want.insert(src, json!([12, 640]));
-            a.send(json!({"cmd": "preview", "want": want}));
-        })
+            if ui.get_view() == 0 {
+                want.insert("pgm".into(), json!([15, 640]));
+                want.insert("A".into(), json!([8, 400]));
+                want.insert("B".into(), json!([8, 400]));
+                for i in 0..MIX.with(|m| m.borrow().chans.len()) {
+                    want.insert(format!("c{i}"), json!([5, 256]));
+                }
+            }
+            APP.with(|a| {
+                let a = a.borrow();
+                if ui.get_view() == 1 {
+                    let src = a.sel.and_then(|id| a.out(id)).map(|o| o.src.clone()).unwrap_or_else(|| "pgm".into());
+                    want.insert(src, json!([12, 640]));
+                }
+                a.send(json!({"cmd": "preview", "want": want}));
+            })
+        }
     });
 
+    ui.on_view_changed({
+        let w = w.clone();
+        move |_| {
+            if let Some(ui) = w.upgrade() {
+                APP.with(|a| a.borrow_mut().rev += 1);
+                draw_editor(&ui);
+            }
+        }
+    });
+    ui.invoke_focus_mixer();
     if !args.iter().any(|a| a == "--finestra") {
         let w2 = w.clone();
         timer_start("max", slint::TimerMode::SingleShot, 150, move || {

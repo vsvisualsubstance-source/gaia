@@ -1,0 +1,468 @@
+// Regia video nativa, seconda parte (1/12/2026): canali e mixer. Monitor del programma e dei bus
+// (anteprime dal motore), strisce dei canali (sorgente, bus A/B/T, blend, fader, AUTO), crossfader
+// con transizioni, master e FTB. Lo stato e i comandi passano dal global Mix (src/main.rs).
+
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Btn, ConfirmBtn, HFader, VFader } from "../../ui-kit/widgets.slint";
+
+export struct ChanRow {
+    i: int,
+    src: string,
+    status: string,
+    info: string,
+    bus: string,
+    blend-index: int,
+    fit-index: int,
+    looping: bool,
+    is-file: bool,
+    is-gen: bool,
+    hue: float,
+    fader: float,
+    fading: bool,
+    on-air: bool,
+    bad: bool,
+    thumb: image,
+    has-thumb: bool,
+}
+
+export struct PickItem {
+    key: string,
+    label: string,
+    note: string,
+}
+
+export global Mix {
+    in property <[ChanRow]> chans;
+    in property <[string]> trans-opts;
+    in property <[string]> blend-opts;
+    in property <[string]> fit-opts;
+    in property <int> trans-index;
+    in property <int> tblend-index;
+    in property <float> xf;
+    in property <bool> xf-fading;
+    in property <float> master: 1;
+    in property <bool> master-fading;
+    in property <bool> blackout;
+    in property <bool> web;
+    in property <float> fade-time: 2;
+    in property <float> aspect: 1.7778;
+    in property <image> pgm;
+    in property <bool> has-pgm;
+    in property <image> bus-a;
+    in property <bool> has-a;
+    in property <image> bus-b;
+    in property <bool> has-b;
+    // scelta della sorgente di un canale
+    in-out property <int> pick-ch: -1;
+    in property <[PickItem]> gens;
+    in property <[PickItem]> live;
+    in property <[PickItem]> files;
+    in property <string> files-note;
+    in property <string> pick-cur;
+
+    callback fader(int, float);
+    callback auto(int);
+    callback bus(int, string);
+    callback blend(int, int);
+    callback fit(int, int);
+    callback toggle-loop(int);
+    callback hue(int, float);
+    callback pick(int, string);
+    callback open-pick(int);
+    callback filter(string);
+    callback reload-files();
+    callback set-xf(float);
+    callback cut();
+    callback auto-x();
+    callback set-master(float);
+    callback ftb();
+    callback set-trans(int, int);
+    callback set-fade(float);
+    callback add-ch();
+    callback del-ch();
+    callback blackout-off();
+}
+
+// monitor: anteprima dal motore con le proporzioni dell'uscita
+component Monitor inherits Rectangle {
+    in property <string> title;
+    in property <image> img;
+    in property <bool> has;
+    in property <color> accent: Theme.line2;
+    in property <bool> live;
+    border-radius: 6px;
+    background: Theme.panel;
+    border-width: live ? 2px : 1px;
+    border-color: live ? accent : Theme.line;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 6px;
+            Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 2px; background: root.accent; }
+            Text { text: root.title; color: Theme.fg; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        }
+        area := Rectangle {
+            vertical-stretch: 1;
+            Rectangle {
+                width: min(parent.width, parent.height * Mix.aspect);
+                height: self.width / Mix.aspect;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: #000;
+                if root.has: Image { source: root.img; width: parent.width; height: parent.height; image-fit: fill; }
+                if !root.has: Text { text: "nessuna anteprima"; color: Theme.dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+component SmallNum inherits Rectangle {
+    in property <float> value;
+    in property <float> lo: 0;
+    in property <float> hi: 360;
+    in property <float> step: 5;
+    in property <float> home: 0;
+    in property <string> label;
+    in property <string> unit;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    height: 28px;
+    border-radius: 4px;
+    background: ta.pressed ? Theme.line2 : #111419;
+    border-width: 1px;
+    border-color: Theme.line;
+    Text { text: root.label + " " + round(root.shown) + root.unit; color: Theme.fg; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.start = root.value; root.drag = root.value; }
+        }
+        moved => {
+            root.drag = max(root.lo, min(root.hi, root.start + round((self.mouse-x - self.pressed-x) / 3px) * root.step));
+            root.changed(root.drag);
+        }
+        double-clicked => { root.changed(root.home); }
+    }
+}
+
+// striscia di un canale
+component Strip inherits Rectangle {
+    in property <ChanRow> c;
+    width: 172px;
+    border-radius: 6px;
+    background: c.on-air ? #ff5d5d0c : Theme.panel;
+    border-width: c.on-air ? 2px : 1px;
+    border-color: c.on-air ? Theme.bad : Theme.line;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 5px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 4px;
+            Text { text: "CH" + (root.c.i + 1); color: Theme.fg; font-size: 14px; font-weight: 800; vertical-alignment: center; }
+            Text {
+                text: root.c.on-air ? "IN ONDA" : "";
+                color: Theme.bad;
+                font-size: 10px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.c.status;
+                color: root.c.bad ? Theme.bad : Theme.dim;
+                font-size: 10px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 10px;
+            }
+        }
+        Rectangle {
+            height: (root.width - 12px) / Mix.aspect;
+            background: #000;
+            border-radius: 3px;
+            clip: true;
+            if root.c.has-thumb: Image { source: root.c.thumb; width: parent.width; height: parent.height; image-fit: fill; }
+        }
+        // sorgente: tocco = scelta
+        Rectangle {
+            height: 30px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: Theme.line2;
+            background: sta.pressed ? Theme.line2 : #111419;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                Text { text: root.c.src; color: Theme.fg; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+                Text { text: "▾"; color: Theme.dim; vertical-alignment: center; }
+            }
+            sta := TouchArea { clicked => { Mix.open-pick(root.c.i); } }
+        }
+        Text { text: root.c.info; color: Theme.dim; font-size: 10px; height: 13px; overflow: elide; }
+        HorizontalLayout {
+            spacing: 3px;
+            height: 30px;
+            Btn { text: "A"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "A"; on-color: Theme.a; clicked => { Mix.bus(root.c.i, "A"); } }
+            Btn { text: "B"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "B"; on-color: Theme.b; clicked => { Mix.bus(root.c.i, "B"); } }
+            Btn { text: "T"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "T"; on-color: Theme.warn; clicked => { Mix.bus(root.c.i, "T"); } }
+        }
+        ComboBox { height: 30px; model: Mix.blend-opts; current-index: root.c.blend-index; selected => { Mix.blend(root.c.i, self.current-index); } }
+        ComboBox { height: 30px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(root.c.i, self.current-index); } }
+        HorizontalLayout {
+            spacing: 6px;
+            vertical-stretch: 1;
+            VFader { value: root.c.fader; home: 1; changed(v) => { Mix.fader(root.c.i, v); } }
+            VerticalLayout {
+                width: root.width - 12px - 36px - 6px;
+                spacing: 5px;
+                Text { text: round(root.c.fader * 100) + " %"; color: Theme.fg; font-size: 13px; font-weight: 700; horizontal-alignment: center; }
+                Btn {
+                    text: "AUTO";
+                    min-height: 34px;
+                    font-size: 12px;
+                    on: root.c.fading;
+                    on-color: Theme.warn;
+                    clicked => { Mix.auto(root.c.i); }
+                }
+                if root.c.is-file: Btn {
+                    text: root.c.looping ? "In loop" : "Una volta";
+                    min-height: 28px;
+                    font-size: 11px;
+                    on: root.c.looping;
+                    on-color: Theme.a;
+                    clicked => { Mix.toggle-loop(root.c.i); }
+                }
+                if root.c.is-gen: SmallNum { label: "Tinta"; unit: "°"; value: root.c.hue; changed(v) => { Mix.hue(root.c.i, v); } }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}
+
+component Section inherits Text {
+    color: Theme.dim;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+// pannello del mix: transizione, crossfader, master
+component MixPanel inherits Rectangle {
+    width: 300px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 7px;
+        Text { text: "Mix e transizioni"; color: Theme.fg; font-size: 15px; font-weight: 700; }
+        if Mix.web: Rectangle {
+            height: 64px;
+            border-radius: 6px;
+            background: #ff5d5d22;
+            border-width: 1px;
+            border-color: Theme.bad;
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                text: "La Regia web sta mandando il mixer al motore a ogni frame: i comandi di qui vengono sovrascritti. Chiudila.";
+                color: Theme.bad;
+                font-size: 11px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+        if Mix.blackout: Btn { text: "BLACKOUT del motore acceso: TOGLI"; min-height: 36px; font-size: 12px; on: true; on-color: Theme.bad; clicked => { Mix.blackout-off(); } }
+        Section { text: "Transizione"; }
+        ComboBox { height: 32px; model: Mix.trans-opts; current-index: Mix.trans-index; selected => { Mix.set-trans(self.current-index, Mix.tblend-index); } }
+        if Mix.trans-index == 3: ComboBox { height: 32px; model: Mix.blend-opts; current-index: Mix.tblend-index; selected => { Mix.set-trans(Mix.trans-index, self.current-index); } }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 32px;
+            Text { text: "Durata"; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 50px; }
+            Btn { text: "−"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(max(0, Mix.fade-time - 0.5)); } }
+            SmallNum { horizontal-stretch: 1; height: 30px; value: Mix.fade-time; lo: 0; hi: 60; step: 0.1; home: 2; unit: " s"; changed(v) => { Mix.set-fade(v); } }
+            Btn { text: "+"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(min(60, Mix.fade-time + 0.5)); } }
+        }
+        HorizontalLayout {
+            spacing: 3px;
+            height: 28px;
+            for t in [0, 0.5, 1, 2, 4, 8]: Btn {
+                text: t + " s";
+                horizontal-stretch: 1;
+                min-width: 30px;
+                min-height: 26px;
+                font-size: 10px;
+                on: abs(Mix.fade-time - t) < 0.01;
+                on-color: Theme.a;
+                clicked => { Mix.set-fade(t); }
+            }
+        }
+        Section { text: "Crossfader"; }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 40px;
+            Text { text: "A"; color: Theme.a; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
+            HFader { horizontal-stretch: 1; height: 40px; value: Mix.xf; lo: 0; hi: 1; home: 0; centre-mark: true; changed(v) => { Mix.set-xf(v); } }
+            Text { text: "B"; color: Theme.b; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 46px;
+            Btn { text: "CUT"; horizontal-stretch: 1; font-size: 15px; clicked => { Mix.cut(); } }
+            Btn { text: "AUTO"; horizontal-stretch: 1; font-size: 15px; on: Mix.xf-fading; on-color: Theme.warn; clicked => { Mix.auto-x(); } }
+        }
+        Section { text: "Master · " + round(Mix.master * 100) + " %"; }
+        HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } }
+        Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } }
+        Section { text: "Canali: " + Mix.chans.length; }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 34px;
+            Btn { text: "+ Canale"; horizontal-stretch: 1; font-size: 12px; enabled: Mix.chans.length < 16; clicked => { Mix.add-ch(); } }
+            ConfirmBtn { label: "− Ultimo"; ask: "Togli CH" + Mix.chans.length + "?"; horizontal-stretch: 1; font-size: 12px; enabled: Mix.chans.length > 1; confirmed => { Mix.del-ch(); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: "Tasti: Spazio AUTO · Invio CUT · 1-9 AUTO del canale · K FTB";
+            color: Theme.dim;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component PickBtn inherits Rectangle {
+    in property <PickItem> it;
+    in property <bool> cur;
+    callback picked(string);
+    height: 34px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: cur ? Theme.warn : Theme.line2;
+    background: ta.pressed ? Theme.line2 : cur ? #ffb23e18 : #111419;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        Text { text: root.it.label; color: Theme.fg; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+        Text { text: root.it.note; color: Theme.dim; font-size: 10px; vertical-alignment: center; overflow: elide; max-width: 220px; }
+    }
+    ta := TouchArea { clicked => { root.picked(root.it.key); } }
+}
+
+// scelta della sorgente: generatori, dal vivo, cartella video
+component Picker inherits Rectangle {
+    background: #000000a0;
+    TouchArea { clicked => { Mix.pick-ch = -1; } }
+    Rectangle {
+        width: min(parent.width - 40px, 980px);
+        height: min(parent.height - 40px, 760px);
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.line2;
+        background: Theme.bg;
+        TouchArea { }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                height: 34px;
+                Text { text: "Sorgente di CH" + (Mix.pick-ch + 1); color: Theme.fg; font-size: 17px; font-weight: 800; vertical-alignment: center; }
+                Text { text: "ora: " + Mix.pick-cur; color: Theme.dim; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Btn { text: "Vuoto"; width: 80px; font-size: 12px; clicked => { Mix.pick(Mix.pick-ch, ""); } }
+                Btn { text: "Chiudi"; width: 80px; font-size: 12px; clicked => { Mix.pick-ch = -1; } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    width: 300px;
+                    spacing: 5px;
+                    Section { text: "Generatori"; }
+                    for g in Mix.gens: PickBtn { it: g; cur: g.key == Mix.pick-cur; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
+                    Section { text: "Dal vivo (trovate dal motore)"; }
+                    for g in Mix.live: PickBtn { it: g; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
+                    Rectangle { vertical-stretch: 1; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 5px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        Section { text: "Cartella video"; vertical-alignment: center; }
+                        LineEdit { placeholder-text: "cerca…"; horizontal-stretch: 1; edited(t) => { Mix.filter(t); } }
+                        Btn { text: "Aggiorna"; width: 84px; min-height: 30px; font-size: 12px; clicked => { Mix.reload-files(); } }
+                    }
+                    Text { text: Mix.files-note; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 4px;
+                            padding-right: 12px;
+                            for f in Mix.files: PickBtn { it: f; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MixerView inherits Rectangle {
+    callback key(string);
+    public function grab() { fs.focus(); }
+    fs := FocusScope {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        key-pressed(e) => {
+            if (Mix.pick-ch >= 0) {
+                if (e.text == Key.Escape) { Mix.pick-ch = -1; return accept; }
+                return reject;
+            }
+            if (e.text == " ") { Mix.auto-x(); return accept; }
+            if (e.text == Key.Return) { Mix.cut(); return accept; }
+            if (e.text == "k" || e.text == "K") { Mix.ftb(); return accept; }
+            if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") { root.key(e.text); return accept; }
+            return reject;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                // monitor: bus A, programma, bus B
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+                    Monitor { horizontal-stretch: 1; title: "BUS A"; img: Mix.bus-a; has: Mix.has-a; accent: Theme.a; live: Mix.xf < 1; }
+                    Monitor { horizontal-stretch: 2; title: "PROGRAMMA"; img: Mix.pgm; has: Mix.has-pgm; accent: Theme.bad; live: true; }
+                    Monitor { horizontal-stretch: 1; title: "BUS B"; img: Mix.bus-b; has: Mix.has-b; accent: Theme.b; live: Mix.xf > 0; }
+                }
+                // canali
+                Flickable {
+                    height: 500px;
+                    content-width: max(self.width, Mix.chans.length * 178px);
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for c in Mix.chans: Strip { c: c; }
+                    }
+                }
+            }
+            MixPanel { }
+        }
+    }
+    if Mix.pick-ch >= 0: Picker { x: 0; y: 0; width: parent.width; height: parent.height; }
+}

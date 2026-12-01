@@ -1,9 +1,11 @@
-// Regia video nativa (Slint, 1/12/2026), prima parte: uscite e mapping. Comanda il motore video
-// (video-engine, ws://127.0.0.1:8791) come il pannello "Uscite e mapping" della Regia web
+// Regia video nativa (Slint, 1/12/2026): mixer (canali, bus, crossfader, master: ui/mixer.slint) e
+// uscite con mapping. Comanda il motore video (video-engine, ws://127.0.0.1:8791) come la Regia web
 // (plancia/regia/index.html): stesse uscite, stesso mapping, stesso formato.
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
+import { Mix, ChanRow, PickItem, MixerView } from "mixer.slint";
+export { Mix, ChanRow, PickItem }
 
 export struct OutRow {
     id: int,
@@ -99,6 +101,8 @@ export component AppWindow inherits Window {
     in property <string> point-info;
     out property <length> ed-width: ed.width;
     out property <length> ed-height: ed.height;
+    // 0 mixer, 1 uscite e mapping
+    in-out property <int> view: 0;
     property <int> split-n: 2;
     property <float> split-ov: 0;
 
@@ -120,6 +124,9 @@ export component AppWindow inherits Window {
     callback rotate();
     callback num(string, float);
     callback toggle-mirror();
+    callback view-changed(int);
+    callback mix-key(string);
+    public function focus-mixer() { mv.grab(); }
 
     VerticalLayout {
         padding: 8px;
@@ -129,29 +136,34 @@ export component AppWindow inherits Window {
             spacing: 8px;
             height: 30px;
             Rectangle { width: 10px; height: 10px; y: 10px; border-radius: 5px; background: root.connected ? Theme.ok : Theme.bad; }
+            Btn { text: "MIXER"; width: 110px; min-height: 28px; font-size: 13px; on: root.view == 0; on-color: Theme.warn; clicked => { root.view = 0; root.view-changed(0); mv.grab(); } }
+            Btn { text: "USCITE E MAPPING"; width: 170px; min-height: 28px; font-size: 13px; on: root.view == 1; on-color: Theme.warn; clicked => { root.view = 1; root.view-changed(1); } }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
-            Btn { text: "+ Uscita"; width: 84px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.add-out(); } }
-            Text { text: "Split"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
-            for n in [2, 3, 4]: Btn {
-                text: n;
-                width: 32px;
-                min-height: 28px;
-                font-size: 12px;
-                on: root.split-n == n;
-                on-color: Theme.a;
-                clicked => { root.split-n = n; }
+            if root.view == 1: HorizontalLayout {
+                spacing: 8px;
+                Btn { text: "+ Uscita"; width: 84px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.add-out(); } }
+                Text { text: "Split"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                for n in [2, 3, 4]: Btn {
+                    text: n;
+                    width: 32px;
+                    min-height: 28px;
+                    font-size: 12px;
+                    on: root.split-n == n;
+                    on-color: Theme.a;
+                    clicked => { root.split-n = n; }
+                }
+                NumBox { label: "sovr."; width: 170px; value: root.split-ov; step: 0.5; lo: 0; hi: 40; unit: " %"; changed(v) => { root.split-ov = v; } }
+                ConfirmBtn {
+                    label: "Split su " + root.split-n;
+                    ask: "Rifà tutte le uscite?";
+                    width: 150px;
+                    min-height: 28px;
+                    font-size: 12px;
+                    enabled: root.connected;
+                    confirmed => { root.split(root.split-n, root.split-ov); }
+                }
+                Btn { text: "Identifica"; width: 84px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.identify(); } }
             }
-            NumBox { label: "sovr."; width: 170px; value: root.split-ov; step: 0.5; lo: 0; hi: 40; unit: " %"; changed(v) => { root.split-ov = v; } }
-            ConfirmBtn {
-                label: "Split su " + root.split-n;
-                ask: "Rifà tutte le uscite?";
-                width: 150px;
-                min-height: 28px;
-                font-size: 12px;
-                enabled: root.connected;
-                confirmed => { root.split(root.split-n, root.split-ov); }
-            }
-            Btn { text: "Identifica"; width: 84px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.identify(); } }
             Text {
                 text: root.error != "" ? root.error : root.info;
                 color: root.error != "" ? Theme.bad : Theme.ok;
@@ -163,9 +175,23 @@ export component AppWindow inherits Window {
                 horizontal-alignment: right;
             }
         }
-        HorizontalLayout {
+        Rectangle {
+          vertical-stretch: 1;
+          mv := MixerView {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            visible: root.view == 0;
+            key(k) => { root.mix-key(k); }
+          }
+          HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            visible: root.view == 1;
             spacing: 8px;
-            vertical-stretch: 1;
             // elenco delle uscite
             Rectangle {
                 width: 330px;
@@ -331,6 +357,7 @@ export component AppWindow inherits Window {
                     Rectangle { vertical-stretch: 1; }
                 }
             }
+          }
         }
     }
 }

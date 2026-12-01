@@ -415,6 +415,7 @@ pub struct Engine {
     clock_playing: bool,
     // mixer e uscite (dalla Regia web: regia.model / regia.frame)
     pub xf: f64,
+    xf_fade: Option<Fade>, // crossfader in dissolvenza (comando xf con fade: AUTO della Regia nativa)
     pub trans: u32,
     pub tblend: u32,
     pub res: (u32, u32),
@@ -444,7 +445,7 @@ fn hex_color(s: &str) -> Option<[f32; 3]> {
 impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
-            xf: 0.0, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
+            xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
             tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL] };
         e.resize(n);
         e
@@ -511,6 +512,8 @@ impl Engine {
         if let Some(f) = v["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { c.cfg.fit = f.into(); } }
         if let Some(s) = v["speed"].as_f64() { c.cfg.speed = clampf(s, 0.0, 4.0); }
         if let Some(col) = v["color"].as_str().and_then(hex_color) { c.cfg.color = col; }
+        if let Some(h) = v["hue"].as_f64() { c.cfg.hue = h.rem_euclid(360.0); c.cfg.color = hsl(c.cfg.hue, 0.8, 0.5); }
+        if let Some(b) = v["blend"].as_str() { if BLENDS.contains(&b) { c.cfg.blend = code_of(&BLENDS, b); } }
         if let Some(l) = v["loop"].as_bool() {
             c.cfg.looping = l;
             if let Some(p) = &c.player { p.set_looping(l); }
@@ -613,6 +616,17 @@ impl Engine {
                 if d > 0.0 { self.master_fade = Some(Fade { from: self.master, to, t0: self.now, d }); } else { self.master = to; self.master_fade = None; }
             }
             "blackout" => self.blackout = v["on"].as_bool().unwrap_or(!self.blackout),
+            // crossfader A/B, con dissolvenza fatta dal motore (Regia nativa: AUTO e CUT)
+            "xf" => {
+                let to = clampf(v["v"].as_f64().ok_or("manca v")?, 0.0, 1.0);
+                let d = v["fade"].as_f64().unwrap_or(0.0);
+                if d > 0.0 && (to - self.xf).abs() > 1e-6 { self.xf_fade = Some(Fade { from: self.xf, to, t0: self.now, d }); } else { self.xf = to; self.xf_fade = None; }
+            }
+            // quanti canali (Regia nativa: + Canale / - Canale)
+            "ch.count" => {
+                let n = v["n"].as_u64().ok_or("manca n")? as usize;
+                self.resize(n);
+            }
             "cue.go" => {
                 let k = v["i"].as_u64().map(|k| k as usize).unwrap_or(self.sb);
                 self.go(k, &mut loads)?;
@@ -688,6 +702,10 @@ impl Engine {
         if let Some(f) = self.master_fade {
             let k = (now - f.t0) / f.d;
             if k >= 1.0 { self.master = f.to; self.master_fade = None; } else { self.master = f.from + (f.to - f.from) * ease(k.max(0.0)); }
+        }
+        if let Some(f) = self.xf_fade {
+            let k = (now - f.t0) / f.d;
+            if k >= 1.0 { self.xf = f.to; self.xf_fade = None; } else { self.xf = f.from + (f.to - f.from) * ease(k.max(0.0)); }
         }
         self.audio_gains();
         // fine del cue in onda (showTick della Regia)
@@ -844,7 +862,7 @@ impl Engine {
     /// stato veloce della Regia (a ogni frame): crossfader, master, e per canale
     /// [a, zoom, rot, fhue, inv, blur, bri, con, sat, noise, deform, dfreq, t, pos, paused, hue, speed]
     fn regia_frame(&mut self, v: &Value) {
-        if let Some(x) = v["xf"].as_f64() { self.xf = clampf(x, 0.0, 1.0); }
+        if let Some(x) = v["xf"].as_f64() { self.xf = clampf(x, 0.0, 1.0); self.xf_fade = None; }
         if let Some(x) = v["master"].as_f64() { self.master = clampf(x, 0.0, 1.0); self.master_fade = None; }
         if let Some(rows) = v["ch"].as_array() {
             for (i, r) in rows.iter().enumerate().take(self.chans.len()) {
@@ -903,8 +921,9 @@ impl Engine {
             json!({
                 "i": i, "src": c.cfg.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
                 "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
+                "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
-                "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
+                "fader_to": c.fade.map(|f| f.to), "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
                 "decoder": p.map(|p| p.decoder.clone()), "skipped": c.skipped,
                 "clip": if c.is_clip() { json!({ "t": c.cfg.t, "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op }) } else { Value::Null },
@@ -927,6 +946,8 @@ impl Engine {
         }).collect();
         json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "live": live,
                 "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout,
+                "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
+                         "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
                 "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on },
                 // uscite come le ha mandate la Regia (percentuali, mapping): la Regia nativa riparte da qui
                 "outputs": self.regia_model["outputs"].clone(), "regia_res": self.regia_model["res"].clone() })
@@ -935,7 +956,8 @@ impl Engine {
     /// modello da salvare su disco (riparte da qui dopo un riavvio)
     pub fn model(&self) -> Value {
         let ch: Vec<Value> = self.chans.iter().map(|c| json!({
-            "src": c.cfg.src, "fader": c.cfg.fader, "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
+            // in dissolvenza si salva dove sta andando: al riavvio ci si ritrova li'
+            "src": c.cfg.src, "fader": c.fade.map(|f| f.to).unwrap_or(c.cfg.fader), "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
             "color": format!("#{:02x}{:02x}{:02x}", (c.cfg.color[0] * 255.0) as u8, (c.cfg.color[1] * 255.0) as u8, (c.cfg.color[2] * 255.0) as u8),
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
@@ -944,7 +966,25 @@ impl Engine {
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
         let tl: Vec<Value> = self.tl.iter().map(|c| json!({ "t": c.t, "d": c.d, "fi": c.fi, "fo": c.fo, "src": c.src, "in": c.inn, "loop": c.looping, "label": c.label })).collect();
-        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master, "live": live, "regia": { "model": self.regia_model, "frame": self.regia_frame },
+        // stato della Regia con i valori di adesso: canali, fader, crossfader e master possono essere
+        // cambiati anche da comandi singoli (Regia nativa, scaletta), e al riavvio non devono tornare
+        // quelli dell'ultimo regia.model / regia.frame
+        let mut rm = if self.regia_model.is_object() { self.regia_model.clone() } else { json!({}) };
+        rm["ch"] = json!(self.chans.iter().map(|c| json!({ "src": c.cfg.src, "ab": c.cfg.bus, "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"),
+                                                             "fit": c.cfg.fit, "loop": c.cfg.looping })).collect::<Vec<_>>());
+        rm["trans"] = json!(TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"));
+        rm["transBlend"] = json!(BLENDS.get(self.tblend as usize).copied().unwrap_or("difference"));
+        let mut rf = if self.regia_frame.is_object() { self.regia_frame.clone() } else { json!({}) };
+        rf["xf"] = json!(self.xf_fade.map(|f| f.to).unwrap_or(self.xf));
+        rf["master"] = json!(self.master_fade.map(|f| f.to).unwrap_or(self.master));
+        let rows: Vec<Value> = self.chans.iter().enumerate().map(|(i, c)| {
+            let mut r = rf["ch"].get(i).filter(|r| r.is_array()).cloned().unwrap_or_else(|| json!([0, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, null, null, false, c.cfg.hue, c.cfg.speed]));
+            r[0] = json!(c.fade.map(|f| f.to).unwrap_or(c.cfg.fader));
+            if let Some(a) = r.as_array_mut() { if a.len() > 16 { a[12] = Value::Null; a[13] = Value::Null; a[15] = json!(c.cfg.hue); a[16] = json!(c.cfg.speed); } }
+            r
+        }).collect();
+        rf["ch"] = json!(rows);
+        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
                 "tl": { "active": self.tl_active, "clips": tl } })
     }
 
@@ -1077,6 +1117,51 @@ mod tests {
         assert!(e.regia_model.get("cmd").is_none());
         assert_eq!(e.state()["outputs"][0]["mon"], "esterno");
         assert_eq!(e.state()["regia_res"]["w"], 1280);
+    }
+
+    #[test]
+    fn mixer_dalla_regia_nativa() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "regia.frame", "xf": 0.0, "master": 1.0, "ch": [[1, 1.5, 10, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, null, false, 0, 1]] })).unwrap();
+        // crossfader con dissolvenza del motore: a meta' strada a meta' tempo, poi arriva
+        e.handle(&json!({ "cmd": "xf", "v": 1, "fade": 2 })).unwrap();
+        assert_eq!(e.state()["mix"]["xf_to"], 1.0);
+        run(&mut e, 0.0, 1.0);
+        assert!((e.xf - 0.5).abs() < 0.02, "xf {}", e.xf);
+        run(&mut e, 1.0, 2.1);
+        assert_eq!(e.xf, 1.0);
+        assert!(e.state()["mix"]["xf_to"].is_null());
+        // CUT: subito
+        e.handle(&json!({ "cmd": "xf", "v": 0 })).unwrap();
+        assert_eq!(e.xf, 0.0);
+        // canale: sorgente, bus, blend, tinta, fader in dissolvenza
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "src": "plasma", "bus": "B", "blend": "screen", "hue": 400, "fader": 0.8, "fade": 1 })).unwrap();
+        run(&mut e, 2.1, 3.2);
+        let st = e.state();
+        assert_eq!((st["ch"][1]["bus"].as_str(), st["ch"][1]["blend"].as_str(), st["ch"][1]["hue"].as_f64()), (Some("B"), Some("screen"), Some(40.0)));
+        assert!((e.chans[1].cfg.fader - 0.8).abs() < 1e-9);
+        // numero dei canali
+        e.handle(&json!({ "cmd": "ch.count", "n": 6 })).unwrap();
+        assert_eq!(e.chans.len(), 6);
+        e.handle(&json!({ "cmd": "ch.count", "n": 5 })).unwrap();
+        // al riavvio torna tutto come adesso, non come l'ultimo regia.frame (effetti compresi)
+        e.handle(&json!({ "cmd": "xf", "v": 0.25 })).unwrap();
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        assert_eq!(e2.chans.len(), 5);
+        assert!((e2.xf - 0.25).abs() < 1e-9);
+        assert!((e2.chans[1].cfg.fader - 0.8).abs() < 1e-9 && e2.chans[1].cfg.src == "plasma" && e2.chans[1].cfg.bus == "B");
+        assert_eq!(e2.chans[1].cfg.blend, 2);
+        assert!((e2.chans[1].cfg.hue - 40.0).abs() < 1e-9);
+        assert!((e2.chans[0].cfg.fx.zoom - 1.5).abs() < 1e-6);
+        // salvato durante una dissolvenza: si riparte da dove stava andando
+        e.handle(&json!({ "cmd": "master", "v": 0, "fade": 2 })).unwrap();
+        e.handle(&json!({ "cmd": "xf", "v": 1, "fade": 2 })).unwrap();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "fader": 0, "fade": 2 })).unwrap();
+        assert!(e.master > 0.9, "la dissolvenza e' appena partita");
+        let mut e3 = Engine::new(PathBuf::from("C:/video"), 1);
+        e3.restore(&e.model(), 0.0);
+        assert_eq!((e3.master, e3.xf, e3.chans[1].cfg.fader), (0.0, 1.0, 0.0));
     }
 
     #[test]

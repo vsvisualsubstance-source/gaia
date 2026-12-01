@@ -1,0 +1,417 @@
+//! Canali e mixer della Regia nativa (seconda parte, 1/12/2026): lo stato come lo dice il motore,
+//! i comandi da mandargli e le etichette delle sorgenti. Niente interfaccia qui.
+//!
+//! Il motore fa tutto da solo, anche le dissolvenze (a ogni frame): la Regia manda comandi singoli
+//! (`ch.set` con fader e `fade`, `xf`, `master`, `regia.model` per la transizione) e mostra lo stato
+//! che torna 4 volte al secondo. Un controllo toccato qui da meno di un secondo non si fa
+//! riportare indietro dallo stato (arriva in ritardo).
+
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+/// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
+pub const GENS: [(&str, &str); 11] = [
+    ("plasma", "Plasma"),
+    ("tunnel", "Tunnel"),
+    ("bars", "Barre"),
+    ("particles", "Particelle"),
+    ("noise", "Rumore"),
+    ("gradient", "Gradiente"),
+    ("grid", "Griglia"),
+    ("testcard", "Test card"),
+    ("solid", "Colore"),
+    ("black", "Nero"),
+    ("strobe", "Strobo"),
+];
+
+/// transizioni A/B (TRANS della Regia web)
+pub const TRANS: [(&str, &str); 7] = [
+    ("dissolve", "Dissolvenza"),
+    ("add", "Additiva"),
+    ("dip", "Dip to black"),
+    ("blend", "Blend mode"),
+    ("wipeL", "Wipe orizzontale"),
+    ("wipeV", "Wipe verticale"),
+    ("iris", "Iris"),
+];
+
+/// modi di fusione (BLENDS della Regia web)
+pub const BLENDS: [(&str, &str); 17] = [
+    ("source-over", "Normal"),
+    ("lighter", "Add"),
+    ("screen", "Screen"),
+    ("multiply", "Multiply"),
+    ("overlay", "Overlay"),
+    ("difference", "Difference"),
+    ("exclusion", "Exclusion"),
+    ("lighten", "Lighten"),
+    ("darken", "Darken"),
+    ("color-dodge", "Color dodge"),
+    ("color-burn", "Color burn"),
+    ("hard-light", "Hard light"),
+    ("soft-light", "Soft light"),
+    ("hue", "Hue"),
+    ("saturation", "Saturation"),
+    ("color", "Color"),
+    ("luminosity", "Luminosity"),
+];
+
+pub const FITS: [(&str, &str); 3] = [("cover", "Riempi"), ("contain", "Intera"), ("stretch", "Stirata")];
+
+pub const MAXCH: usize = 16;
+const HOLD: Duration = Duration::from_millis(1000);
+
+pub fn index_of(list: &[(&str, &str)], k: &str) -> usize {
+    list.iter().position(|x| x.0 == k).unwrap_or(0)
+}
+
+/// nome leggibile di una sorgente del motore
+pub fn src_label(s: &str) -> String {
+    if s.is_empty() {
+        return "— vuoto —".into();
+    }
+    if let Some(g) = GENS.iter().find(|g| g.0 == s) {
+        return g.1.into();
+    }
+    if let Some(r) = s.strip_prefix("m:") {
+        return r.rsplit('/').next().unwrap_or(r).into();
+    }
+    if let Some(n) = s.strip_prefix("ndi:") {
+        return format!("NDI {n}");
+    }
+    if let Some(n) = s.strip_prefix("cam:") {
+        return if n.is_empty() { "Webcam".into() } else { format!("Webcam {n}") };
+    }
+    match s {
+        "live:test" => "Prova dal vivo".into(),
+        "test" => "Test card".into(),
+        _ if s.starts_with("canvas:") => "Testo (Regia web)".into(),
+        _ if s.starts_with("x:") => format!("non nel motore ({})", &s[2..]),
+        _ => s.rsplit(['/', '\\']).next().unwrap_or(s).into(),
+    }
+}
+
+pub fn is_gen(s: &str) -> bool {
+    GENS.iter().any(|g| g.0 == s)
+}
+
+pub fn is_file(s: &str) -> bool {
+    s.starts_with("m:") || std::path::Path::new(s).is_absolute()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chan {
+    pub src: String,
+    pub status: String,
+    pub bus: String,
+    pub blend: String,
+    pub fit: String,
+    pub looping: bool,
+    pub hue: f64,
+    pub fader: f64,
+    pub fader_to: Option<f64>,
+    pub info: String, // misura e decoder, se e' un file o dal vivo
+}
+
+impl Default for Chan {
+    fn default() -> Self {
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new() }
+    }
+}
+
+pub struct Mixer {
+    pub chans: Vec<Chan>,
+    pub xf: f64,
+    pub xf_to: Option<f64>,
+    pub master: f64,
+    pub master_to: Option<f64>,
+    pub trans: String,
+    pub tblend: String,
+    pub blackout: bool,
+    pub fade_time: f64,
+    /// la Regia web manda i frame al motore (stato "regia"): comanda lei il mixer
+    pub web: bool,
+    pub got_state: bool,
+    touch_ch: Vec<Option<Instant>>,
+    touch_xf: Option<Instant>,
+    touch_master: Option<Instant>,
+    touch_trans: Option<Instant>,
+}
+
+impl Default for Mixer {
+    fn default() -> Self {
+        Mixer {
+            chans: Vec::new(),
+            xf: 0.0,
+            xf_to: None,
+            master: 1.0,
+            master_to: None,
+            trans: "dissolve".into(),
+            tblend: "difference".into(),
+            blackout: false,
+            fade_time: 2.0,
+            web: false,
+            got_state: false,
+            touch_ch: Vec::new(),
+            touch_xf: None,
+            touch_master: None,
+            touch_trans: None,
+        }
+    }
+}
+
+fn fresh(t: Option<Instant>) -> bool {
+    t.is_some_and(|t| t.elapsed() < HOLD)
+}
+
+impl Mixer {
+    /// stato del motore (4 volte al secondo)
+    pub fn adopt(&mut self, v: &Value) {
+        let Some(chs) = v["ch"].as_array() else { return };
+        self.got_state = true;
+        self.chans.resize_with(chs.len(), Chan::default);
+        self.touch_ch.resize(chs.len(), None);
+        for (i, c) in chs.iter().enumerate() {
+            let s = |k: &str, d: &str| c[k].as_str().unwrap_or(d).to_string();
+            let mut info = Vec::new();
+            if let Some(z) = c["size"].as_str() {
+                info.push(z.to_string());
+            }
+            if let (Some(p), Some(d)) = (c["pos"].as_f64(), c["dur"].as_f64()) {
+                if d > 0.0 {
+                    info.push(format!("{} / {}", mmss(p), mmss(d)));
+                }
+            }
+            let ch = &mut self.chans[i];
+            ch.src = s("src", "");
+            ch.status = s("status", "");
+            ch.bus = s("bus", "A");
+            ch.blend = s("blend", "source-over");
+            ch.fit = s("fit", "cover");
+            ch.looping = c["loop"].as_bool().unwrap_or(true);
+            ch.hue = c["hue"].as_f64().unwrap_or(0.0);
+            ch.info = info.join(" · ");
+            if !fresh(self.touch_ch[i]) {
+                ch.fader = c["fader"].as_f64().unwrap_or(0.0);
+                ch.fader_to = c["fader_to"].as_f64();
+            }
+        }
+        let m = &v["mix"];
+        if !fresh(self.touch_xf) {
+            if let Some(x) = m["xf"].as_f64() {
+                self.xf = x;
+            }
+            self.xf_to = m["xf_to"].as_f64();
+        }
+        if !fresh(self.touch_master) {
+            if let Some(x) = v["master"].as_f64() {
+                self.master = x;
+            }
+            self.master_to = m["master_to"].as_f64();
+        }
+        if !fresh(self.touch_trans) {
+            if let Some(t) = m["trans"].as_str() {
+                self.trans = t.into();
+            }
+            if let Some(t) = m["tblend"].as_str() {
+                self.tblend = t.into();
+            }
+        }
+        self.blackout = v["blackout"].as_bool().unwrap_or(false);
+        self.web = v["regia"].as_bool().unwrap_or(false);
+    }
+
+    fn touch(&mut self, i: usize) {
+        if let Some(t) = self.touch_ch.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+    }
+
+    /// il canale si vede in programma (come la Regia web)
+    pub fn on_air(&self, i: usize) -> bool {
+        let Some(c) = self.chans.get(i) else { return false };
+        let lvl = c.fader_to.unwrap_or(0.0).max(c.fader);
+        lvl > 0.001 && self.master > 0.001 && (c.bus == "T" || (c.bus == "A" && self.xf < 1.0) || (c.bus == "B" && self.xf > 0.0))
+    }
+
+    // ---- comandi: aggiornano lo stato qui e tornano il messaggio per il motore ----
+
+    pub fn set_fader(&mut self, i: usize, v: f64) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        c.fader = v.clamp(0.0, 1.0);
+        c.fader_to = None;
+        let f = c.fader;
+        self.touch(i);
+        Some(json!({ "cmd": "ch.set", "ch": i, "fader": (f * 1000.0).round() / 1000.0 }))
+    }
+
+    /// AUTO del canale: dissolvenza a 1 o a 0 nel tempo della transizione; se e' gia' in
+    /// dissolvenza torna indietro
+    pub fn auto_ch(&mut self, i: usize) -> Option<Value> {
+        let ft = self.fade_time;
+        let c = self.chans.get_mut(i)?;
+        let to = match c.fader_to {
+            Some(t) => if t > 0.5 { 0.0 } else { 1.0 },
+            None => if c.fader > 0.5 { 0.0 } else { 1.0 },
+        };
+        c.fader_to = if ft > 0.0 { Some(to) } else { None };
+        if ft <= 0.0 {
+            c.fader = to;
+        }
+        self.touch(i);
+        Some(json!({ "cmd": "ch.set", "ch": i, "fader": to, "fade": ft }))
+    }
+
+    pub fn set_ch(&mut self, i: usize, k: &str, v: Value) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        match k {
+            "bus" => c.bus = v.as_str()?.into(),
+            "blend" => c.blend = v.as_str()?.into(),
+            "fit" => c.fit = v.as_str()?.into(),
+            "loop" => c.looping = v.as_bool()?,
+            "hue" => c.hue = v.as_f64()?,
+            "src" => {
+                c.src = v.as_str()?.into();
+                c.status = "carico".into();
+            }
+            _ => return None,
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, k: v }))
+    }
+
+    pub fn set_xf(&mut self, v: f64) -> Value {
+        self.xf = v.clamp(0.0, 1.0);
+        self.xf_to = None;
+        self.touch_xf = Some(Instant::now());
+        json!({ "cmd": "xf", "v": (self.xf * 1000.0).round() / 1000.0 })
+    }
+
+    /// CUT: il crossfader salta dall'altra parte
+    pub fn cut(&mut self) -> Value {
+        let to = if self.xf_to.unwrap_or(self.xf) < 0.5 { 1.0 } else { 0.0 };
+        self.set_xf(to)
+    }
+
+    /// AUTO: il crossfader va dall'altra parte nel tempo della transizione
+    pub fn auto_x(&mut self) -> Value {
+        let to = match self.xf_to {
+            Some(t) => if t > 0.5 { 0.0 } else { 1.0 },
+            None => if self.xf < 0.5 { 1.0 } else { 0.0 },
+        };
+        self.touch_xf = Some(Instant::now());
+        if self.fade_time > 0.0 {
+            self.xf_to = Some(to);
+        } else {
+            self.xf = to;
+            self.xf_to = None;
+        }
+        json!({ "cmd": "xf", "v": to, "fade": self.fade_time })
+    }
+
+    pub fn set_master(&mut self, v: f64) -> Value {
+        self.master = v.clamp(0.0, 1.0);
+        self.master_to = None;
+        self.touch_master = Some(Instant::now());
+        json!({ "cmd": "master", "v": (self.master * 1000.0).round() / 1000.0 })
+    }
+
+    /// FTB: master a nero (o di nuovo su) nel tempo della transizione
+    pub fn ftb(&mut self) -> Value {
+        let to = match self.master_to {
+            Some(t) => if t > 0.5 { 0.0 } else { 1.0 },
+            None => if self.master > 0.5 { 0.0 } else { 1.0 },
+        };
+        self.touch_master = Some(Instant::now());
+        if self.fade_time > 0.0 {
+            self.master_to = Some(to);
+        } else {
+            self.master = to;
+            self.master_to = None;
+        }
+        json!({ "cmd": "master", "v": to, "fade": self.fade_time })
+    }
+
+    pub fn set_trans(&mut self, t: &str, tb: &str) -> Value {
+        self.trans = t.into();
+        self.tblend = tb.into();
+        self.touch_trans = Some(Instant::now());
+        json!({ "cmd": "regia.model", "trans": t, "transBlend": tb })
+    }
+
+    pub fn count(&mut self, n: usize) -> Value {
+        let n = n.clamp(1, MAXCH);
+        self.chans.resize_with(n, Chan::default);
+        self.touch_ch.resize(n, None);
+        json!({ "cmd": "ch.count", "n": n })
+    }
+}
+
+fn mmss(s: f64) -> String {
+    let s = s.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> Value {
+        json!({ "ch": [
+            { "src": "plasma", "status": "pronto", "bus": "A", "blend": "source-over", "fit": "cover", "loop": true, "hue": 200, "fader": 1.0 },
+            { "src": "m:clip/uno.mp4", "status": "pronto", "bus": "B", "blend": "screen", "fit": "contain", "loop": false, "fader": 0.4, "fader_to": 1.0, "size": "1920x1080", "pos": 65.2, "dur": 130.0 },
+            { "src": "", "status": "vuoto", "bus": "T", "fader": 0 }
+        ], "master": 1.0, "blackout": false, "regia": false, "mix": { "xf": 0.25, "xf_to": null, "trans": "iris", "tblend": "screen" } })
+    }
+
+    #[test]
+    fn etichette() {
+        assert_eq!(src_label("plasma"), "Plasma");
+        assert_eq!(src_label("m:clip/uno.mp4"), "uno.mp4");
+        assert_eq!(src_label("ndi:PC (Out)"), "NDI PC (Out)");
+        assert_eq!(src_label("cam:Logitech"), "Webcam Logitech");
+        assert_eq!(src_label(""), "— vuoto —");
+        assert_eq!(src_label("x:webcam"), "non nel motore (webcam)");
+        assert!(is_gen("solid") && !is_gen("m:a.mp4") && is_file("m:a.mp4"));
+    }
+
+    #[test]
+    fn stato_dal_motore() {
+        let mut m = Mixer::default();
+        m.adopt(&state());
+        assert_eq!(m.chans.len(), 3);
+        assert_eq!((m.chans[1].bus.as_str(), m.chans[1].fit.as_str(), m.chans[1].looping), ("B", "contain", false));
+        assert_eq!(m.chans[1].info, "1920x1080 · 1:05 / 2:10");
+        assert_eq!((m.xf, m.trans.as_str(), m.tblend.as_str()), (0.25, "iris", "screen"));
+        // in onda: CH1 su A (xf < 1), CH2 su B che sta salendo; CH3 a zero no
+        assert!(m.on_air(0) && m.on_air(1) && !m.on_air(2));
+        // un fader toccato qui non torna indietro con lo stato vecchio
+        m.set_fader(0, 0.3).unwrap();
+        m.adopt(&state());
+        assert_eq!(m.chans[0].fader, 0.3);
+    }
+
+    #[test]
+    fn auto_cut_ftb() {
+        let mut m = Mixer::default();
+        m.adopt(&state());
+        // AUTO del canale 2, che sta gia' salendo: torna a zero
+        assert_eq!(m.auto_ch(1).unwrap(), json!({ "cmd": "ch.set", "ch": 1, "fader": 0.0, "fade": 2.0 }));
+        // AUTO del canale 3, a zero: sale
+        assert_eq!(m.auto_ch(2).unwrap()["fader"], 1.0);
+        // crossfader a 0,25: AUTO va su B, di nuovo AUTO torna su A
+        assert_eq!(m.auto_x(), json!({ "cmd": "xf", "v": 1.0, "fade": 2.0 }));
+        assert_eq!(m.auto_x()["v"], 0.0);
+        // CUT dopo un AUTO verso A: va su B subito
+        assert_eq!(m.cut(), json!({ "cmd": "xf", "v": 1.0 }));
+        assert_eq!(m.xf, 1.0);
+        assert_eq!(m.ftb()["v"], 0.0);
+        assert_eq!(m.ftb()["v"], 1.0);
+        // tempo zero: subito, senza dissolvenza in corso
+        m.fade_time = 0.0;
+        m.auto_x();
+        assert_eq!((m.xf, m.xf_to), (0.0, None));
+        assert_eq!(m.count(20)["n"], 16);
+        assert_eq!(m.chans.len(), 16);
+        assert_eq!(m.set_ch(0, "bus", json!("T")).unwrap(), json!({ "cmd": "ch.set", "ch": 0, "bus": "T" }));
+    }
+}
