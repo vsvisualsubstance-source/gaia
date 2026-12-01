@@ -31,8 +31,8 @@ function engineClips(cues) {
   return out;
 }
 
-function startEngineVideoTimeline({ getDoc, broadcast, url = process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:8791', log = console.log }) {
-  let ws = null, lastSent = '', lastBc = '', lastBcAt = 0;
+function startEngineVideoTimeline({ getDoc, broadcast, url = process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:8791', reconnectMs = 2000, sendMs = 500 }) {
+  let ws = null, lastSent = '', lastBc = '', lastBcAt = 0, stopped = false;
   let st = { engine: false, active: false, clips: 0, on: [], sources: { ndi: [], cams: [] } };
 
   const send = () => {
@@ -66,14 +66,18 @@ function startEngineVideoTimeline({ getDoc, broadcast, url = process.env.VIDEO_E
     sock.on('close', () => {
       if (ws === sock) ws = null;
       if (st.engine) { st = { ...st, engine: false, on: [] }; bc(false); }
-      setTimeout(connect, 2000);
+      if (!stopped) setTimeout(connect, reconnectMs);
     });
     sock.on('error', () => { /* close arriva subito dopo */ });
   };
-  setInterval(send, 500);        // la timeline cambia nel layout condiviso: si confronta e si rimanda
-  setInterval(() => bc(true), 5000); // le pagine aperte dopo ricevono lo stato
+  const t1 = setInterval(send, sendMs);       // la timeline cambia nel layout condiviso: si confronta e si rimanda
+  const t2 = setInterval(() => bc(true), 5000); // le pagine aperte dopo ricevono lo stato
   connect();
-  return { state: () => st, clips: () => engineClips((getDoc() || {}).cues) };
+  return {
+    state: () => st,
+    clips: () => engineClips((getDoc() || {}).cues),
+    stop: () => { stopped = true; clearInterval(t1); clearInterval(t2); if (ws) ws.terminate(); },
+  };
 }
 
 module.exports = { startEngineVideoTimeline, engineClips };
