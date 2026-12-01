@@ -827,7 +827,18 @@ impl Engine {
                 }
             }
         }
-        self.regia_model = v.clone();
+        // si unisce al modello salvato chiave per chiave: chi manda solo le uscite (Regia nativa,
+        // 1/12) non cancella i canali della Regia web, e al riavvio si ritrova tutto
+        if !self.regia_model.is_object() {
+            self.regia_model = json!({});
+        }
+        if let (Some(m), Some(o)) = (self.regia_model.as_object_mut(), v.as_object()) {
+            for (k, x) in o {
+                if k != "cmd" {
+                    m.insert(k.clone(), x.clone());
+                }
+            }
+        }
     }
 
     /// stato veloce della Regia (a ogni frame): crossfader, master, e per canale
@@ -916,7 +927,9 @@ impl Engine {
         }).collect();
         json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "live": live,
                 "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout,
-                "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on } })
+                "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on },
+                // uscite come le ha mandate la Regia (percentuali, mapping): la Regia nativa riparte da qui
+                "outputs": self.regia_model["outputs"].clone(), "regia_res": self.regia_model["res"].clone() })
     }
 
     /// modello da salvare su disco (riparte da qui dopo un riavvio)
@@ -1056,6 +1069,14 @@ mod tests {
         e.chans[1].time = 3.2;
         e.handle(&json!({ "cmd": "regia.frame", "ch": [[1], [0.5, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, 3.0, false, 0, 1]] })).unwrap();
         assert!(e.chans[1].time < 3.2 && e.chans[1].time > 3.15);
+        // Regia nativa: manda solo le uscite; i canali della Regia web restano nel modello salvato
+        e.handle(&json!({ "cmd": "regia.model", "outputs": [{ "id": 2, "src": "pgm", "mon": "esterno" }] })).unwrap();
+        assert_eq!(e.outputs.len(), 1);
+        assert_eq!(e.outputs[0].id, 2);
+        assert_eq!(e.regia_model["ch"].as_array().map(|a| a.len()), Some(4));
+        assert!(e.regia_model.get("cmd").is_none());
+        assert_eq!(e.state()["outputs"][0]["mon"], "esterno");
+        assert_eq!(e.state()["regia_res"]["w"], 1280);
     }
 
     #[test]

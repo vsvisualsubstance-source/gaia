@@ -1,0 +1,267 @@
+// Componenti comuni delle interfacce native di Gaia (Console Audio, Regia video): tema scuro e
+// controlli fatti per il touch. Copiati dalla Console Audio (console-native/ui/console.slint) l'1/12;
+// la Console passera' a questo file al prossimo giro.
+
+export global Theme {
+    out property <color> bg: #15181d;
+    out property <color> panel: #1d2128;
+    out property <color> line: #2c323c;
+    out property <color> line2: #3a414d;
+    out property <color> fg: #e8ecf2;
+    out property <color> dim: #8a93a3;
+    out property <color> ok: #4fd18b;
+    out property <color> warn: #ffb23e;
+    out property <color> bad: #ff5d5d;
+    out property <color> a: #3ea6ff;
+    out property <color> b: #ff7a3e;
+}
+
+export component Knob inherits Rectangle {
+    in property <float> value;
+    in property <float> lo: 0;
+    in property <float> hi: 1;
+    in property <float> home: 0;
+    in property <string> label;
+    in property <bool> bipolar: false;
+    in property <color> accent: Theme.warn;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <float> frac: (shown - lo) / (hi - lo);
+    property <float> ang: -135 + 270 * frac;
+    property <float> base: bipolar ? 0 : -135;
+    property <float> a1: min(ang, base);
+    property <float> a2: max(ang, base);
+    width: 50px;
+    height: 58px;
+    Rectangle {
+        y: 0;
+        height: 44px;
+        Path {
+            width: 44px;
+            height: 44px;
+            viewbox-width: 40;
+            viewbox-height: 40;
+            stroke: Theme.line2;
+            stroke-width: 3.5px;
+            MoveTo { x: 20 + 16 * sin(-135deg); y: 20 - 16 * cos(-135deg); }
+            ArcTo { x: 20 + 16 * sin(135deg); y: 20 - 16 * cos(135deg); radius-x: 16; radius-y: 16; large-arc: true; sweep: true; }
+        }
+        if a2 - a1 > 0.5: Path {
+            width: 44px;
+            height: 44px;
+            viewbox-width: 40;
+            viewbox-height: 40;
+            stroke: root.accent;
+            stroke-width: 3.5px;
+            MoveTo { x: 20 + 16 * sin(a1 * 1deg); y: 20 - 16 * cos(a1 * 1deg); }
+            ArcTo { x: 20 + 16 * sin(a2 * 1deg); y: 20 - 16 * cos(a2 * 1deg); radius-x: 16; radius-y: 16; large-arc: a2 - a1 > 180; sweep: true; }
+        }
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: Theme.panel;
+            border-width: 1.5px;
+            border-color: ta.pressed ? root.accent : Theme.line2;
+        }
+        Path {
+            width: 44px;
+            height: 44px;
+            viewbox-width: 40;
+            viewbox-height: 40;
+            stroke: Theme.fg;
+            stroke-width: 2.5px;
+            MoveTo { x: 20; y: 20; }
+            LineTo { x: 20 + 10 * sin(ang * 1deg); y: 20 - 10 * cos(ang * 1deg); }
+        }
+    }
+    Text {
+        y: 45px;
+        text: label;
+        color: Theme.dim;
+        font-size: 10px;
+        horizontal-alignment: center;
+        width: parent.width;
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.value;
+                root.drag = root.value;
+            }
+        }
+        moved => {
+            root.drag = max(root.lo, min(root.hi, root.start - (self.mouse-y - self.pressed-y) / 160px * (root.hi - root.lo)));
+            root.changed(root.drag);
+        }
+        double-clicked => {
+            root.changed(root.home);
+        }
+    }
+}
+
+export component VFader inherits Rectangle {
+    in property <float> value;
+    in property <float> home: 1;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <length> track: self.height - 24px;
+    width: 36px;
+    Rectangle {
+        x: (parent.width - 4px) / 2;
+        y: 12px;
+        width: 4px;
+        height: root.track;
+        background: Theme.line2;
+        border-radius: 2px;
+    }
+    Rectangle {
+        x: 2px;
+        y: 12px + (1 - root.shown) * root.track - 10px;
+        width: parent.width - 4px;
+        height: 20px;
+        border-radius: 3px;
+        background: ta.pressed ? Theme.fg : #c9d0db;
+        Rectangle { height: 2px; width: parent.width - 8px; background: #20242b; }
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.value;
+                root.drag = root.value;
+            }
+        }
+        moved => {
+            root.drag = max(0, min(1, root.start - (self.mouse-y - self.pressed-y) / root.track));
+            root.changed(root.drag);
+        }
+        double-clicked => {
+            root.changed(root.home);
+        }
+    }
+}
+
+export component HFader inherits Rectangle {
+    in property <float> value;
+    in property <float> lo: -1;
+    in property <float> hi: 1;
+    in property <float> home: 0;
+    in property <bool> centre-mark: true;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <length> track: self.width - 40px;
+    height: 34px;
+    Rectangle {
+        x: 20px;
+        y: (parent.height - 4px) / 2;
+        width: root.track;
+        height: 4px;
+        background: Theme.line2;
+        border-radius: 2px;
+    }
+    if centre-mark: Rectangle {
+        x: 20px + root.track / 2 - 1px;
+        y: 4px;
+        width: 2px;
+        height: parent.height - 8px;
+        background: Theme.line;
+    }
+    Rectangle {
+        x: 20px + (root.shown - root.lo) / (root.hi - root.lo) * root.track - 14px;
+        y: 3px;
+        width: 28px;
+        height: parent.height - 6px;
+        border-radius: 3px;
+        background: ta.pressed ? Theme.fg : #c9d0db;
+        Rectangle { width: 2px; height: parent.height - 8px; background: #20242b; }
+    }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.value;
+                root.drag = root.value;
+            }
+        }
+        moved => {
+            root.drag = max(root.lo, min(root.hi, root.start + (self.mouse-x - self.pressed-x) / root.track * (root.hi - root.lo)));
+            root.changed(root.drag);
+        }
+        double-clicked => {
+            root.changed(root.home);
+        }
+    }
+}
+
+export component Meter inherits Rectangle {
+    in property <float> value;
+    width: 10px;
+    border-radius: 2px;
+    background: #272c35;
+    clip: true;
+    // zone fisse: verde fino a 0,7, arancio fino a 0,95, rosso sopra; si accende fin dove arriva il livello
+    property <float> v: max(0, min(1, value));
+    Rectangle { y: parent.height * (1 - min(v, 0.7)); height: parent.height * min(v, 0.7); background: Theme.ok; }
+    if v > 0.7: Rectangle { y: parent.height * (1 - min(v, 0.95)); height: parent.height * (min(v, 0.95) - 0.7); background: Theme.warn; }
+    if v > 0.95: Rectangle { y: parent.height * (1 - v); height: parent.height * (v - 0.95); background: Theme.bad; }
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> on-color: Theme.ok;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    callback clicked;
+    callback down;
+    callback up;
+    min-width: 40px;
+    min-height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: on ? on-color : Theme.line2;
+    background: ta.pressed ? Theme.line2 : on ? on-color.with-alpha(0.18) : Theme.panel;
+    opacity: enabled ? 1 : 0.4;
+    Text {
+        text: root.text;
+        color: root.on ? root.on-color : Theme.fg;
+        font-size: root.font-size;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.down(); }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.up(); }
+        }
+    }
+}
+
+export component ConfirmBtn inherits Btn {
+    in property <string> label;
+    in property <string> ask: "Conferma?";
+    callback confirmed;
+    property <bool> asking: false;
+    text: asking ? ask : label;
+    on: asking;
+    on-color: Theme.bad;
+    clicked => {
+        if (asking) { asking = false; confirmed(); } else { asking = true; tm.running = true; }
+    }
+    tm := Timer {
+        interval: 3s;
+        running: false;
+        triggered => { root.asking = false; self.running = false; }
+    }
+}

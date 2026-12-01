@@ -1,22 +1,30 @@
 <#
-Collegamento della Console Audio nativa (gaia-console, console-native/) sul desktop e nel menu Start
-dell'utente, con la sua icona. Da rifare solo se si sposta il repo.
+Collegamenti delle interfacce native sul desktop e nel menu Start dell'utente (cartella Gaia),
+ciascuno con la sua icona:
+  - Console Audio (console-native/, gaia-console.exe)
+  - Regia video (regia-native/, gaia-regia.exe)
+Da rifare solo se si sposta il repo. Un programma non ancora compilato si salta.
 
   powershell -NoProfile -ExecutionPolicy Bypass -File C:\gaia\ops\setup\console-shortcut.ps1
 #>
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
-$exe = Join-Path $repo 'console-native\target\release\gaia-console.exe'
-$ico = Join-Path $repo 'console-native\ui\icon.ico'
-if (-not (Test-Path $exe)) { throw "Manca $exe : compilare prima (cargo build --release in console-native)." }
+$apps = @(
+  @{ name = 'Console Audio'; exe = 'console-native\target\release\gaia-console.exe'; ico = 'console-native\ui\icon.ico'; desc = 'Gaia: Console Audio nativa (comanda il motore audio)' },
+  @{ name = 'Regia video'; exe = 'regia-native\target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, uscite e mapping (comanda il motore video)' }
+)
 $sh = New-Object -ComObject WScript.Shell
-foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Gaia'))) {
-  New-Item -ItemType Directory -Force $dir | Out-Null
-  $l = $sh.CreateShortcut((Join-Path $dir 'Console Audio.lnk'))
-  $l.TargetPath = $exe
-  $l.WorkingDirectory = Split-Path $exe
-  $l.IconLocation = "$ico,0"
-  $l.Description = 'Gaia: Console Audio nativa (comanda il motore audio)'
-  $l.Save()
-  "Collegamento: $dir\Console Audio.lnk"
+foreach ($a in $apps) {
+  $exe = Join-Path $repo $a.exe
+  if (-not (Test-Path $exe)) { "Manca $exe : compilare prima (cargo build --release). Salto $($a.name)."; continue }
+  foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Gaia'))) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $l = $sh.CreateShortcut((Join-Path $dir "$($a.name).lnk"))
+    $l.TargetPath = $exe
+    $l.WorkingDirectory = Split-Path $exe
+    $l.IconLocation = "$(Join-Path $repo $a.ico),0"
+    $l.Description = $a.desc
+    $l.Save()
+    "Collegamento: $dir\$($a.name).lnk"
+  }
 }

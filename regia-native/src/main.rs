@@ -1,0 +1,854 @@
+//! gaia-regia: Regia video nativa (Slint, 1/12/2026; docs/regia-nativa.md). Prima parte: uscite e
+//! mapping, come il pannello "Uscite e mapping" della Regia web.
+//!
+//! Comanda il motore video (gaia-video, ws://127.0.0.1:8791) con `regia.model` che contiene solo le
+//! uscite: il motore le unisce al modello che ha (i canali della Regia web restano). Parte dalle
+//! uscite in onda (stato del motore, `outputs`). Se un'altra Regia le cambia, le riprende quando qui
+//! non si sta toccando niente. L'editor mostra l'anteprima della sorgente dell'uscita (dal motore)
+//! deformata come sull'uscita vera.
+//!
+//!   gaia-regia [--ws ws://127.0.0.1:8791] [--finestra]
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod mapping;
+mod raster;
+
+use mapping::Map;
+use serde_json::{Value, json};
+use slint::{ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+slint::include_modules!();
+
+/// un'uscita come la manda la Regia web al motore (engModel)
+#[derive(Clone, Debug, PartialEq)]
+struct Out {
+    id: i64,
+    name: String,
+    src: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    fl: f64,
+    fr: f64,
+    ft: f64,
+    fb: f64,
+    mirror: bool,
+    bri: f64,
+    mon: String,
+    map: Map,
+}
+
+impl Out {
+    fn new(id: i64, name: &str, mon: &str) -> Self {
+        Out { id, name: name.into(), src: "pgm".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, fl: 0.0, fr: 0.0, ft: 0.0, fb: 0.0, mirror: false, bri: 1.0, mon: mon.into(), map: Map::default() }
+    }
+
+    fn from_json(v: &Value) -> Self {
+        let f = |k: &str, d: f64| v[k].as_f64().unwrap_or(d);
+        // mapping: corners/n/off in "map", modo e griglia accanto (come engModel) o dentro (come S.outputs)
+        let mut mj = v["map"].clone();
+        if mj.is_object() {
+            for k in ["mode", "show"] {
+                if mj[k].is_null() && !v[k].is_null() {
+                    mj[k] = v[k].clone();
+                }
+            }
+        }
+        Out {
+            id: v["id"].as_i64().unwrap_or(1),
+            name: v["name"].as_str().unwrap_or("Uscita").into(),
+            src: v["src"].as_str().unwrap_or("pgm").into(),
+            x: f("x", 0.0),
+            y: f("y", 0.0),
+            w: f("w", 100.0),
+            h: f("h", 100.0),
+            fl: f("fl", 0.0),
+            fr: f("fr", 0.0),
+            ft: f("ft", 0.0),
+            fb: f("fb", 0.0),
+            mirror: v["mirror"].as_bool().unwrap_or(false),
+            bri: f("bri", 1.0),
+            mon: v["mon"].as_str().or(v["emon"].as_str()).unwrap_or("*").into(),
+            map: Map::from_json(&mj),
+        }
+    }
+
+    /// formato di engModel: map {corners, n, off}, modo, griglia e punto scelto accanto
+    fn to_json(&self, sel: usize, show: bool) -> Value {
+        let r = |x: f64| (x * 1000.0).round() / 1000.0;
+        let m = self.map.to_json();
+        json!({
+            "id": self.id, "name": self.name, "src": self.src,
+            "x": r(self.x), "y": r(self.y), "w": r(self.w), "h": r(self.h),
+            "fl": r(self.fl), "fr": r(self.fr), "ft": r(self.ft), "fb": r(self.fb),
+            "mirror": self.mirror, "bri": r(self.bri), "mon": self.mon,
+            "map": { "corners": m["corners"], "n": m["n"], "off": m["off"] },
+            "show": show || self.map.show, "mode": m["mode"], "sel": sel,
+        })
+    }
+}
+
+/// un monitor del motore (stato, `monitors`)
+#[derive(Clone, Debug)]
+struct Mon {
+    value: String,
+    text: String,
+    w: f64,
+    h: f64,
+    primary: bool,
+}
+
+/// tutto lo stato della Regia, nel thread dell'interfaccia
+struct App {
+    outs: Vec<Out>,
+    /// uscita nell'editor e punto scelto per ciascuna
+    sel: Option<i64>,
+    point: HashMap<i64, usize>,
+    mons: Vec<Mon>,
+    default_mon: String,
+    chans: usize,
+    /// finestre aperte dal motore: id -> "monitor · risoluzione"
+    wins: HashMap<i64, String>,
+    started: bool,
+    /// da mandare al motore; ultimo modello mandato; ultima modifica fatta qui
+    dirty: bool,
+    sent_at: Instant,
+    last_sent: String,
+    touched: Instant,
+    ident_until: Option<Instant>,
+    /// trascinamento nell'editor: punto o tutto (corner pin), posizione di partenza
+    drag: Option<Drag>,
+    /// anteprima della sorgente dell'uscita scelta (chiave, w, h, RGBA)
+    pv: Option<(String, usize, usize, Vec<u8>)>,
+    pv_rev: u64,
+    drawn: Option<(u64, String, usize, usize)>,
+    rev: u64,
+    tx: Option<Sender<String>>,
+}
+
+#[derive(Clone)]
+enum Drag {
+    Point { k: usize, ox: f64, oy: f64 },
+    All { x: f64, y: f64, c: [[f64; 2]; 4] },
+}
+
+impl Default for App {
+    fn default() -> Self {
+        let now = Instant::now();
+        App {
+            outs: Vec::new(),
+            sel: None,
+            point: HashMap::new(),
+            mons: Vec::new(),
+            default_mon: String::new(),
+            chans: 0,
+            wins: HashMap::new(),
+            started: false,
+            dirty: false,
+            sent_at: now,
+            last_sent: String::new(),
+            touched: now - Duration::from_secs(60),
+            ident_until: None,
+            drag: None,
+            pv: None,
+            pv_rev: 0,
+            drawn: None,
+            rev: 0,
+            tx: None,
+        }
+    }
+}
+
+thread_local! {
+    static APP: RefCell<App> = RefCell::new(App::default());
+    static TIMERS: RefCell<HashMap<String, slint::Timer>> = RefCell::new(HashMap::new());
+}
+
+impl App {
+    fn out(&self, id: i64) -> Option<&Out> {
+        self.outs.iter().find(|o| o.id == id)
+    }
+    fn out_mut(&mut self, id: i64) -> Option<&mut Out> {
+        self.outs.iter_mut().find(|o| o.id == id)
+    }
+    fn cur(&mut self) -> Option<&mut Out> {
+        let id = self.sel?;
+        self.out_mut(id)
+    }
+    /// qualcosa e' cambiato qui: si manda al motore e si ridisegna
+    fn changed(&mut self) {
+        self.dirty = true;
+        self.touched = Instant::now();
+        self.rev += 1;
+    }
+    fn send(&self, v: Value) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(v.to_string());
+        }
+    }
+    fn model(&self) -> Value {
+        let ident = self.ident_until.is_some_and(|t| Instant::now() < t);
+        json!({ "cmd": "regia.model", "outputs": self.outs.iter().map(|o| o.to_json(*self.point.get(&o.id).unwrap_or(&0), ident)).collect::<Vec<_>>() })
+    }
+    /// sorgenti: PGM, bus, canali (come la Regia web)
+    fn src_list(&self) -> Vec<(String, String)> {
+        let mut v = vec![("pgm".into(), "PGM (programma)".into()), ("A".into(), "Bus A".into()), ("B".into(), "Bus B".into())];
+        for i in 0..self.chans.max(1) {
+            v.push((format!("c{i}"), format!("CH{}", i + 1)));
+        }
+        v
+    }
+    /// monitor: nessuno, predefinito del motore, poi quelli collegati (engMonOpts)
+    fn mon_list(&self) -> Vec<(String, String)> {
+        let def_on = self.default_on().map(|m| format!(" → {}", m.text.split(" · ").next().unwrap_or(""))).unwrap_or_default();
+        let mut v = vec![("".to_string(), "— nessuno —".to_string()), ("*".to_string(), format!("predefinito ({}{def_on})", if self.default_mon.is_empty() { "?" } else { &self.default_mon }))];
+        v.extend(self.mons.iter().map(|m| (m.value.clone(), m.text.clone())));
+        v
+    }
+    fn default_on(&self) -> Option<&Mon> {
+        if self.default_mon == "esterno" {
+            self.mons.iter().find(|m| !m.primary)
+        } else {
+            self.mons.iter().find(|m| m.value == self.default_mon || m.text.contains(&self.default_mon))
+        }
+    }
+    /// misura del monitor di un'uscita: proporzioni dell'editor e passo delle frecce (1 px vero)
+    fn mon_size(&self, o: &Out) -> (f64, f64) {
+        let m = if o.mon == "*" { self.default_on() } else { self.mons.iter().find(|m| m.value == o.mon) };
+        m.map(|m| (m.w, m.h)).unwrap_or((1920.0, 1080.0))
+    }
+}
+
+fn img(px: Vec<u8>, w: usize, h: usize) -> slint::Image {
+    let mut b = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
+    b.make_mut_bytes().copy_from_slice(&px);
+    slint::Image::from_rgba8(b)
+}
+
+/// elenco, editor e comandi: dallo stato all'interfaccia
+fn refresh(ui: &AppWindow) {
+    APP.with(|a| {
+        let a = a.borrow();
+        let srcs = a.src_list();
+        let mons = a.mon_list();
+        let rows: Vec<OutRow> = a
+            .outs
+            .iter()
+            .map(|o| {
+                let win = a.wins.get(&o.id);
+                OutRow {
+                    id: o.id as i32,
+                    name: o.name.clone().into(),
+                    src_index: srcs.iter().position(|s| s.0 == o.src).unwrap_or(0) as i32,
+                    mon_index: mons.iter().position(|m| m.0 == o.mon).unwrap_or(0) as i32,
+                    status: match win {
+                        Some(w) => w.clone().into(),
+                        None if o.mon.is_empty() => "nessun monitor".into(),
+                        None => "chiusa".into(),
+                    },
+                    open: win.is_some(),
+                    selected: a.sel == Some(o.id),
+                }
+            })
+            .collect();
+        ui.set_outs(ModelRc::new(VecModel::from(rows)));
+        ui.set_src_opts(ModelRc::new(VecModel::from(srcs.into_iter().map(|s| SharedString::from(s.1)).collect::<Vec<_>>())));
+        ui.set_mon_opts(ModelRc::new(VecModel::from(mons.into_iter().map(|m| SharedString::from(m.1)).collect::<Vec<_>>())));
+    });
+    refresh_editor(ui);
+}
+
+fn refresh_editor(ui: &AppWindow) {
+    APP.with(|a| {
+        let a = a.borrow();
+        let Some(o) = a.sel.and_then(|id| a.out(id)) else {
+            ui.set_has_sel(false);
+            return;
+        };
+        let (mw, mh) = a.mon_size(o);
+        ui.set_has_sel(true);
+        ui.set_ed_name(o.name.clone().into());
+        ui.set_aspect((mw / mh) as f32);
+        ui.set_mesh(o.map.mesh);
+        ui.set_mesh_n(o.map.n as i32);
+        ui.set_show_grid(o.map.show);
+        ui.set_cx(o.x as f32);
+        ui.set_cy(o.y as f32);
+        ui.set_cw(o.w as f32);
+        ui.set_ch(o.h as f32);
+        ui.set_fl(o.fl as f32);
+        ui.set_fr(o.fr as f32);
+        ui.set_ft(o.ft as f32);
+        ui.set_fb(o.fb as f32);
+        ui.set_bri(o.bri as f32);
+        ui.set_mirror(o.mirror);
+        let k = *a.point.get(&o.id).unwrap_or(&0);
+        let hs = o.map.handles();
+        let p = hs.get(k).copied().unwrap_or([0.0, 0.0]);
+        ui.set_point_info(
+            format!(
+                "{} · {} · punto {} di {}: {:.0}, {:.0} px su {:.0}×{:.0}",
+                o.name,
+                if o.map.mesh { format!("mesh {}×{}", o.map.n, o.map.n) } else { "corner pin".into() },
+                k + 1,
+                hs.len(),
+                p[0] * mw,
+                p[1] * mh,
+                mw,
+                mh
+            )
+            .into(),
+        );
+    });
+}
+
+/// ridisegna l'editor se e' cambiato il mapping, l'anteprima o la misura
+fn draw_editor(ui: &AppWindow) {
+    let scale = ui.window().scale_factor();
+    let (w, h) = (((ui.get_ed_width() * scale) as usize).clamp(16, 1600), ((ui.get_ed_height() * scale) as usize).clamp(9, 1000));
+    APP.with(|a| {
+        let mut a = a.borrow_mut();
+        let Some(o) = a.sel.and_then(|id| a.out(id)).cloned() else { return };
+        let key = (a.rev ^ (a.pv_rev << 32), o.src.clone(), w, h);
+        if a.drawn.as_ref() == Some(&key) {
+            return;
+        }
+        a.drawn = Some(key);
+        let mut px = vec![0u8; w * h * 4];
+        let look = raster::Look { crop: [o.x / 100.0, o.y / 100.0, o.w / 100.0, o.h / 100.0], feather: [o.fl / 100.0, o.fr / 100.0, o.ft / 100.0, o.fb / 100.0], mirror: o.mirror, bri: o.bri };
+        let src = a.pv.as_ref().filter(|p| p.0 == o.src).map(|p| raster::Img { w: p.1, h: p.2, px: &p.3 });
+        raster::warp(&mut px, w, h, src.as_ref(), &o.map, &look);
+        raster::overlay(&mut px, w, h, &o.map, *a.point.get(&o.id).unwrap_or(&0));
+        ui.set_ed_img(img(px, w, h));
+    });
+}
+
+/// stato del motore: monitor, canali, finestre, uscite in onda
+fn on_state(ui: &AppWindow, v: &Value) {
+    APP.with(|a| {
+        let mut a = a.borrow_mut();
+        let ms = v["monitors"].as_array().cloned().unwrap_or_default();
+        a.mons = ms
+            .iter()
+            .map(|m| {
+                let label = m["label"].as_str().unwrap_or("").to_string();
+                let name = m["name"].as_str().unwrap_or("").to_string();
+                // come la Regia web: il nome vero se e' unico, se no \\.\DISPLAYn
+                let unique = !label.is_empty() && ms.iter().filter(|x| x["label"].as_str() == Some(&label)).count() == 1;
+                let short = name.trim_start_matches("\\\\.\\").to_string();
+                Mon {
+                    value: if unique { label.clone() } else { name.clone() },
+                    text: format!("{} {}×{} · {}{}", if label.is_empty() { &short } else { &label }, m["w"], m["h"], short, if m["primary"].as_bool() == Some(true) { " · principale" } else { "" }),
+                    w: m["w"].as_f64().unwrap_or(1920.0),
+                    h: m["h"].as_f64().unwrap_or(1080.0),
+                    primary: m["primary"].as_bool().unwrap_or(false),
+                }
+            })
+            .collect();
+        a.default_mon = v["default_monitor"].as_str().unwrap_or("").into();
+        a.chans = v["ch"].as_array().map(|c| c.len()).unwrap_or(0);
+        a.wins = v["out"]["windows"]
+            .as_array()
+            .map(|ws| ws.iter().filter_map(|w| Some((w["id"].as_i64()?, format!("aperta · {}", w["res"].as_str().unwrap_or(""))))).collect())
+            .unwrap_or_default();
+        // uscite in onda: all'avvio, e quando le cambia un'altra Regia (qui ferme da 1,5 s)
+        let eng: Vec<Out> = v["outputs"].as_array().map(|o| o.iter().map(Out::from_json).collect()).unwrap_or_default();
+        let theirs = v["outputs"].to_string();
+        if !a.started {
+            a.started = true;
+            a.outs = if eng.is_empty() { vec![Out::new(1, "Proiettore 1", "*")] } else { eng };
+            a.sel = a.outs.first().map(|o| o.id);
+            a.last_sent = theirs;
+            a.rev += 1;
+        } else if !eng.is_empty() && a.drag.is_none() && !a.dirty && a.touched.elapsed() > Duration::from_millis(1500) && theirs != a.last_sent {
+            let mine: Vec<Value> = a.outs.iter().map(|o| o.to_json(*a.point.get(&o.id).unwrap_or(&0), false)).collect();
+            let same = eng.len() == a.outs.len() && eng.iter().zip(&a.outs).all(|(x, y)| x == y);
+            if !same && serde_json::to_string(&mine).ok().as_deref() != Some(theirs.as_str()) {
+                a.outs = eng;
+                if a.sel.is_none_or(|id| a.out(id).is_none()) {
+                    a.sel = a.outs.first().map(|o| o.id);
+                }
+                a.rev += 1;
+            }
+            a.last_sent = theirs;
+        }
+    });
+    let st = format!(
+        "Motore video · {} monitor · uscita {} · {} frame/s",
+        v["monitors"].as_array().map(|m| m.len()).unwrap_or(0),
+        v["out"]["res"].as_str().unwrap_or("?"),
+        v["out"]["fps"].as_f64().map(|f| format!("{f:.0}")).unwrap_or("?".into())
+    );
+    ui.set_status(st.into());
+    ui.set_connected(true);
+    refresh(ui);
+}
+
+/// collegamento al motore: stato (JSON) e anteprime (binario: [lunghezza chiave][chiave][JPEG])
+fn link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
+    std::thread::Builder::new()
+        .name("motore video".into())
+        .spawn(move || loop {
+            if let Ok((mut ws, _)) = tungstenite::connect(&url) {
+                if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(5)));
+                    let _ = s.set_nodelay(true);
+                }
+                let _ = ws.send(tungstenite::Message::text(json!({"cmd": "state"}).to_string()));
+                loop {
+                    let mut dead = false;
+                    while let Ok(c) = rx.try_recv() {
+                        if ws.send(tungstenite::Message::text(c)).is_err() {
+                            dead = true;
+                        }
+                    }
+                    if dead {
+                        break;
+                    }
+                    match ws.read() {
+                        Ok(tungstenite::Message::Text(t)) => {
+                            let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                            match v["type"].as_str() {
+                                Some("state") => {
+                                    let _ = ui.upgrade_in_event_loop(move |ui| on_state(&ui, &v));
+                                }
+                                Some("error") => {
+                                    let m = format!("Motore video: {}", v["error"].as_str().unwrap_or("?"));
+                                    let _ = ui.upgrade_in_event_loop(move |ui| err(&ui, m));
+                                }
+                                _ => {}
+                            }
+                        }
+                        Ok(tungstenite::Message::Binary(b)) => {
+                            let n = *b.first().unwrap_or(&0) as usize;
+                            if b.len() <= 1 + n {
+                                continue;
+                            }
+                            let key = String::from_utf8_lossy(&b[1..1 + n]).to_string();
+                            let mut dec = jpeg_decoder::Decoder::new(&b[1 + n..]);
+                            let (Ok(rgb), Some(info)) = (dec.decode(), dec.info()) else { continue };
+                            let (w, h) = (info.width as usize, info.height as usize);
+                            let rgba: Vec<u8> = match info.pixel_format {
+                                jpeg_decoder::PixelFormat::RGB24 => rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+                                jpeg_decoder::PixelFormat::L8 => rgb.iter().flat_map(|&l| [l, l, l, 255]).collect(),
+                                _ => continue,
+                            };
+                            if rgba.len() != w * h * 4 {
+                                continue;
+                            }
+                            let _ = ui.upgrade_in_event_loop(move |_| {
+                                APP.with(|a| {
+                                    let mut a = a.borrow_mut();
+                                    a.pv = Some((key, w, h, rgba));
+                                    a.pv_rev += 1;
+                                })
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            let _ = ui.upgrade_in_event_loop(|ui| {
+                ui.set_connected(false);
+                ui.set_status("Motore video non collegato: riprovo ogni 2 s".into());
+            });
+            while rx.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_secs(2));
+        })
+        .expect("thread motore video");
+}
+
+fn timer_start(name: &str, mode: slint::TimerMode, ms: u64, f: impl FnMut() + 'static) {
+    let t = slint::Timer::default();
+    t.start(mode, Duration::from_millis(ms), f);
+    TIMERS.with(|m| m.borrow_mut().insert(name.to_string(), t));
+}
+
+fn info(ui: &AppWindow, m: String) {
+    ui.set_info(m.into());
+    let w = ui.as_weak();
+    timer_start("info", slint::TimerMode::SingleShot, 6000, move || {
+        if let Some(ui) = w.upgrade() {
+            ui.set_info(SharedString::new());
+        }
+    });
+}
+
+fn err(ui: &AppWindow, m: String) {
+    ui.set_error(m.into());
+    let w = ui.as_weak();
+    timer_start("err", slint::TimerMode::SingleShot, 8000, move || {
+        if let Some(ui) = w.upgrade() {
+            ui.set_error(SharedString::new());
+        }
+    });
+}
+
+/// comando sullo stato e poi ridisegno
+fn act(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut App)) {
+    APP.with(|a| f(&mut a.borrow_mut()));
+    if let Some(ui) = w.upgrade() {
+        refresh(&ui);
+    }
+}
+
+/// Split su n uscite con sovrapposizione (split della Regia web): bordi sfumati nella parte comune,
+/// monitor non principali in ordine
+fn split(a: &mut App, n: usize, ov: f64) {
+    let w = (100.0 + ov * (n as f64 - 1.0)) / n as f64;
+    let fe = if ov > 0.0 { (ov / w * 100.0 * 100.0).round() / 100.0 } else { 0.0 };
+    let ext: Vec<String> = a.mons.iter().filter(|m| !m.primary).map(|m| m.value.clone()).collect();
+    let first = a.outs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+    a.outs = (0..n)
+        .map(|i| {
+            let mut o = Out::new(first + i as i64, &format!("Proiettore {}", i + 1), ext.get(i).map(String::as_str).unwrap_or(""));
+            o.x = ((i as f64 * (w - ov)) * 1000.0).round() / 1000.0;
+            o.w = (w * 1000.0).round() / 1000.0;
+            o.fl = if i > 0 { fe } else { 0.0 };
+            o.fr = if i < n - 1 { fe } else { 0.0 };
+            o
+        })
+        .collect();
+    a.sel = a.outs.first().map(|o| o.id);
+    a.changed();
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    let args: Vec<String> = std::env::args().collect();
+    let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
+    let url = get("--ws").unwrap_or_else(|| "ws://127.0.0.1:8791".into());
+    // renderer software: ridisegna solo le zone cambiate (come la Console Audio)
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        // SAFETY: all'avvio, prima di ogni altro thread
+        unsafe { std::env::set_var("SLINT_BACKEND", "winit-software") };
+    }
+    let ui = AppWindow::new()?;
+    ui.set_status("Collegamento al motore video...".into());
+    let (tx, rx): (Sender<String>, Receiver<String>) = mpsc::channel();
+    APP.with(|a| a.borrow_mut().tx = Some(tx));
+    link(url, ui.as_weak(), rx);
+    let w = ui.as_weak();
+
+    ui.on_add_out({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                let id = a.outs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+                let n = a.outs.len() + 1;
+                a.outs.push(Out::new(id, &format!("Uscita {n}"), ""));
+                a.sel = Some(id);
+                a.changed();
+            })
+        }
+    });
+    ui.on_del_out({
+        let w = w.clone();
+        move |id| {
+            act(&w, |a| {
+                a.outs.retain(|o| o.id != id as i64);
+                if a.sel == Some(id as i64) {
+                    a.sel = a.outs.first().map(|o| o.id);
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_select({
+        let w = w.clone();
+        move |id| {
+            act(&w, |a| {
+                a.sel = Some(id as i64);
+                a.rev += 1;
+            })
+        }
+    });
+    ui.on_rename(move |id, name| {
+        // niente ridisegno dell'elenco: il campo si sta scrivendo
+        APP.with(|a| {
+            let mut a = a.borrow_mut();
+            if let Some(o) = a.out_mut(id as i64) {
+                o.name = name.chars().take(60).collect();
+            }
+            a.changed();
+        });
+    });
+    ui.on_set_src({
+        let w = w.clone();
+        move |id, i| {
+            act(&w, |a| {
+                let s = a.src_list().get(i.max(0) as usize).map(|s| s.0.clone());
+                if let (Some(s), Some(o)) = (s, a.out_mut(id as i64)) {
+                    o.src = s;
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_set_mon({
+        let w = w.clone();
+        move |id, i| {
+            act(&w, |a| {
+                let m = a.mon_list().get(i.max(0) as usize).map(|m| m.0.clone());
+                if let (Some(m), Some(o)) = (m, a.out_mut(id as i64)) {
+                    o.mon = m;
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_split({
+        let w = w.clone();
+        move |n, ov| {
+            act(&w, |a| split(a, n.clamp(2, 4) as usize, (ov as f64).clamp(0.0, 40.0)));
+            if let Some(ui) = w.upgrade() {
+                info(&ui, format!("Split su {n} uscite{}: scegli i monitor nell'elenco.", if ov > 0.0 { format!(", {ov}% di sovrapposizione con bordi sfumati") } else { String::new() }));
+            }
+        }
+    });
+    ui.on_identify({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                a.ident_until = Some(Instant::now() + Duration::from_secs(3));
+                a.changed();
+            });
+            // dopo 3 s si rimanda senza la griglia
+            let w2 = w.clone();
+            timer_start("ident", slint::TimerMode::SingleShot, 3100, move || act(&w2, |a| a.changed()));
+        }
+    });
+    ui.on_ed_pointer({
+        let w = w.clone();
+        move |kind, x, y| {
+            let (x, y) = (x as f64, y as f64);
+            let (ew, eh) = w.upgrade().map(|u| (u.get_ed_width() as f64, u.get_ed_height() as f64)).unwrap_or((1.0, 1.0));
+            act(&w, |a| {
+                let Some(id) = a.sel else { return };
+                match kind {
+                    0 => {
+                        let Some(o) = a.out(id) else { return };
+                        let hs = o.map.handles();
+                        // punto piu' vicino entro 18 px
+                        let best = hs.iter().enumerate().map(|(k, p)| (k, ((p[0] - x) * ew).powi(2) + ((p[1] - y) * eh).powi(2))).min_by(|a, b| a.1.total_cmp(&b.1));
+                        a.drag = match best {
+                            Some((k, d)) if d < 18.0 * 18.0 => {
+                                a.point.insert(id, k);
+                                a.rev += 1;
+                                Some(Drag::Point { k, ox: hs[k][0] - x, oy: hs[k][1] - y })
+                            }
+                            _ if !o.map.mesh => Some(Drag::All { x, y, c: o.map.corners }),
+                            _ => None,
+                        };
+                    }
+                    1 => {
+                        let Some(d) = a.drag.clone() else { return };
+                        if let Some(o) = a.cur() {
+                            match d {
+                                Drag::Point { k, ox, oy } => o.map.move_handle(k, x + ox, y + oy),
+                                Drag::All { x: x0, y: y0, c } => o.map.corners = c.map(|p| [p[0] + x - x0, p[1] + y - y0]),
+                            }
+                        }
+                        a.changed();
+                    }
+                    _ => a.drag = None,
+                }
+            });
+        }
+    });
+    ui.on_ed_key({
+        let w = w.clone();
+        move |k, shift| {
+            act(&w, |a| {
+                let Some(id) = a.sel else { return };
+                let Some(o) = a.out(id).cloned() else { return };
+                let n = o.map.handles().len();
+                let sel = *a.point.get(&id).unwrap_or(&0);
+                match k.as_str() {
+                    "tab" => {
+                        a.point.insert(id, if shift { (sel + n - 1) % n } else { (sel + 1) % n });
+                        a.rev += 1;
+                    }
+                    "g" => {
+                        if let Some(o) = a.cur() {
+                            o.map.show = !o.map.show;
+                        }
+                        a.changed();
+                    }
+                    d => {
+                        // frecce: 1 pixel del monitor dell'uscita, con Maiusc 10
+                        let (mw, mh) = a.mon_size(&o);
+                        let st = if shift { 10.0 } else { 1.0 };
+                        let (dx, dy) = match d {
+                            "left" => (-st, 0.0),
+                            "right" => (st, 0.0),
+                            "up" => (0.0, -st),
+                            "down" => (0.0, st),
+                            _ => return,
+                        };
+                        let p = o.map.handles()[sel.min(n - 1)];
+                        if let Some(o) = a.cur() {
+                            o.map.move_handle(sel, p[0] + dx / mw, p[1] + dy / mh);
+                        }
+                        a.changed();
+                    }
+                }
+            });
+        }
+    });
+    ui.on_set_mesh({
+        let w = w.clone();
+        move |m| {
+            act(&w, |a| {
+                if let Some(id) = a.sel {
+                    a.point.insert(id, 0);
+                }
+                if let Some(o) = a.cur() {
+                    o.map.mesh = m;
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_set_n({
+        let w = w.clone();
+        move |n| {
+            act(&w, |a| {
+                if let Some(id) = a.sel {
+                    a.point.insert(id, 0);
+                }
+                if let Some(o) = a.cur() {
+                    o.map.set_n(n as usize);
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_toggle_show({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    o.map.show = !o.map.show;
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_reset_corners({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    o.map.reset_corners();
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_reset_mesh({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    o.map.reset_mesh();
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_rotate({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    o.map.rotate180();
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_toggle_mirror({
+        let w = w.clone();
+        move || {
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    o.mirror = !o.mirror;
+                }
+                a.changed();
+            })
+        }
+    });
+    ui.on_num({
+        let w = w.clone();
+        move |k, v| {
+            let v = v as f64;
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    match k.as_str() {
+                        "x" => o.x = v.clamp(0.0, 100.0),
+                        "y" => o.y = v.clamp(0.0, 100.0),
+                        "w" => o.w = v.clamp(0.1, 100.0),
+                        "h" => o.h = v.clamp(0.1, 100.0),
+                        "fl" => o.fl = v.clamp(0.0, 50.0),
+                        "fr" => o.fr = v.clamp(0.0, 50.0),
+                        "ft" => o.ft = v.clamp(0.0, 50.0),
+                        "fb" => o.fb = v.clamp(0.0, 50.0),
+                        "bri" => o.bri = v.clamp(0.0, 1.5),
+                        _ => {}
+                    }
+                }
+                a.changed();
+            })
+        }
+    });
+
+    // ogni 33 ms: modello al motore se cambiato, editor ridisegnato se serve; ogni secondo la
+    // richiesta dell'anteprima della sorgente dell'uscita nell'editor
+    let tick = slint::Timer::default();
+    tick.start(slint::TimerMode::Repeated, Duration::from_millis(33), {
+        let w = w.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            APP.with(|a| {
+                let mut a = a.borrow_mut();
+                if a.dirty && a.started && a.sent_at.elapsed() >= Duration::from_millis(33) {
+                    let m = a.model();
+                    a.send(m.clone());
+                    a.last_sent = m["outputs"].to_string();
+                    a.dirty = false;
+                    a.sent_at = Instant::now();
+                }
+            });
+            refresh_editor(&ui);
+            draw_editor(&ui);
+        }
+    });
+    let pv = slint::Timer::default();
+    pv.start(slint::TimerMode::Repeated, Duration::from_millis(1000), move || {
+        APP.with(|a| {
+            let a = a.borrow();
+            let src = a.sel.and_then(|id| a.out(id)).map(|o| o.src.clone()).unwrap_or_else(|| "pgm".into());
+            let mut want = serde_json::Map::new();
+            want.insert(src, json!([12, 640]));
+            a.send(json!({"cmd": "preview", "want": want}));
+        })
+    });
+
+    if !args.iter().any(|a| a == "--finestra") {
+        let w2 = w.clone();
+        timer_start("max", slint::TimerMode::SingleShot, 150, move || {
+            if let Some(ui) = w2.upgrade() {
+                ui.window().set_maximized(true);
+            }
+        });
+    }
+    ui.run()
+}

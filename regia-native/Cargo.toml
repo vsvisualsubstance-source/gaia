@@ -1,0 +1,16 @@
+[package]
+name = "gaia-regia"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+jpeg-decoder = "0.3"
+serde_json = "1.0.154"
+slint = "1.19.1"
+tungstenite = "0.30"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+opt-level = 3
