@@ -1,0 +1,645 @@
+// Console Audio nativa (pilota Slint, 1/12). Stessa logica della Console della Plancia
+// (plancia/src/52-audio-console.js): comanda il motore audio, non suona niente da sola.
+// Controlli fatti per il touch: manopole e fader si trascinano (relativo, niente salti), doppio
+// tocco = valore di casa. Mentre si trascina si mostra il valore del dito; lasciato, quello del motore.
+
+import { ListView, LineEdit } from "std-widgets.slint";
+
+export struct DeckView {
+    loaded: bool,
+    title: string,
+    artist: string,
+    bpm: string,
+    time: string,
+    remain: string,
+    frac: float,
+    cue-frac: float,
+    playing: bool,
+    sync: bool,
+    master: bool,
+    keylock: bool,
+    tempo: float,
+    tempo-text: string,
+    phase: string,
+    hot: [bool],
+    hot-frac: [float],
+    wave: image,
+    ending: bool,
+}
+
+export struct StripView {
+    gain: float,
+    hi: float,
+    mid: float,
+    lo: float,
+    filter: float,
+    fader: float,
+    cue: bool,
+    meter: float,
+}
+
+export struct TrackRow {
+    id: string,
+    title: string,
+    artist: string,
+    bpm: string,
+    len: string,
+    folder: string,
+}
+
+global Theme {
+    out property <color> bg: #15181d;
+    out property <color> panel: #1d2128;
+    out property <color> line: #2c323c;
+    out property <color> line2: #3a414d;
+    out property <color> fg: #e8ecf2;
+    out property <color> dim: #8a93a3;
+    out property <color> ok: #4fd18b;
+    out property <color> warn: #ffb23e;
+    out property <color> bad: #ff5d5d;
+    out property <color> a: #3ea6ff;
+    out property <color> b: #ff7a3e;
+}
+
+component Knob inherits Rectangle {
+    in property <float> value;
+    in property <float> lo: 0;
+    in property <float> hi: 1;
+    in property <float> home: 0;
+    in property <string> label;
+    in property <bool> bipolar: false;
+    in property <color> accent: Theme.warn;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <float> frac: (shown - lo) / (hi - lo);
+    property <float> ang: -135 + 270 * frac;
+    property <float> base: bipolar ? 0 : -135;
+    property <float> a1: min(ang, base);
+    property <float> a2: max(ang, base);
+    width: 50px;
+    height: 58px;
+    Rectangle {
+        y: 0;
+        height: 44px;
+        Path {
+            width: 44px;
+            height: 44px;
+            viewbox-width: 40;
+            viewbox-height: 40;
+            stroke: Theme.line2;
+            stroke-width: 3.5px;
+            MoveTo { x: 20 + 16 * sin(-135deg); y: 20 - 16 * cos(-135deg); }
+            ArcTo { x: 20 + 16 * sin(135deg); y: 20 - 16 * cos(135deg); radius-x: 16; radius-y: 16; large-arc: true; sweep: true; }
+        }
+        if a2 - a1 > 0.5: Path {
+            width: 44px;
+            height: 44px;
+            viewbox-width: 40;
+            viewbox-height: 40;
+            stroke: root.accent;
+            stroke-width: 3.5px;
+            MoveTo { x: 20 + 16 * sin(a1 * 1deg); y: 20 - 16 * cos(a1 * 1deg); }
+            ArcTo { x: 20 + 16 * sin(a2 * 1deg); y: 20 - 16 * cos(a2 * 1deg); radius-x: 16; radius-y: 16; large-arc: a2 - a1 > 180; sweep: true; }
+        }
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: Theme.panel;
+            border-width: 1.5px;
+            border-color: ta.pressed ? root.accent : Theme.line2;
+        }
+        Path {
+            width: 44px;
+            height: 44px;
+            viewbox-width: 40;
+            viewbox-height: 40;
+            stroke: Theme.fg;
+            stroke-width: 2.5px;
+            MoveTo { x: 20; y: 20; }
+            LineTo { x: 20 + 10 * sin(ang * 1deg); y: 20 - 10 * cos(ang * 1deg); }
+        }
+    }
+    Text {
+        y: 45px;
+        text: label;
+        color: Theme.dim;
+        font-size: 10px;
+        horizontal-alignment: center;
+        width: parent.width;
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.value;
+                root.drag = root.value;
+            }
+        }
+        moved => {
+            root.drag = max(root.lo, min(root.hi, root.start - (self.mouse-y - self.pressed-y) / 160px * (root.hi - root.lo)));
+            root.changed(root.drag);
+        }
+        double-clicked => {
+            root.changed(root.home);
+        }
+    }
+}
+
+// fader verticale 0..1: si trascina il cappello dal punto in cui si tocca (niente salti)
+component VFader inherits Rectangle {
+    in property <float> value;
+    in property <float> home: 1;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <length> track: self.height - 24px;
+    width: 36px;
+    Rectangle {
+        x: (parent.width - 4px) / 2;
+        y: 12px;
+        width: 4px;
+        height: root.track;
+        background: Theme.line2;
+        border-radius: 2px;
+    }
+    Rectangle {
+        x: 2px;
+        y: 12px + (1 - root.shown) * root.track - 10px;
+        width: parent.width - 4px;
+        height: 20px;
+        border-radius: 3px;
+        background: ta.pressed ? Theme.fg : #c9d0db;
+        Rectangle { height: 2px; width: parent.width - 8px; background: #20242b; }
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.value;
+                root.drag = root.value;
+            }
+        }
+        moved => {
+            root.drag = max(0, min(1, root.start - (self.mouse-y - self.pressed-y) / root.track));
+            root.changed(root.drag);
+        }
+        double-clicked => {
+            root.changed(root.home);
+        }
+    }
+}
+
+// fader orizzontale lo..hi (crossfader, tempo)
+component HFader inherits Rectangle {
+    in property <float> value;
+    in property <float> lo: -1;
+    in property <float> hi: 1;
+    in property <float> home: 0;
+    in property <bool> centre-mark: true;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <length> track: self.width - 40px;
+    height: 34px;
+    Rectangle {
+        x: 20px;
+        y: (parent.height - 4px) / 2;
+        width: root.track;
+        height: 4px;
+        background: Theme.line2;
+        border-radius: 2px;
+    }
+    if centre-mark: Rectangle {
+        x: 20px + root.track / 2 - 1px;
+        y: 4px;
+        width: 2px;
+        height: parent.height - 8px;
+        background: Theme.line;
+    }
+    Rectangle {
+        x: 20px + (root.shown - root.lo) / (root.hi - root.lo) * root.track - 14px;
+        y: 3px;
+        width: 28px;
+        height: parent.height - 6px;
+        border-radius: 3px;
+        background: ta.pressed ? Theme.fg : #c9d0db;
+        Rectangle { width: 2px; height: parent.height - 8px; background: #20242b; }
+    }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.value;
+                root.drag = root.value;
+            }
+        }
+        moved => {
+            root.drag = max(root.lo, min(root.hi, root.start + (self.mouse-x - self.pressed-x) / root.track * (root.hi - root.lo)));
+            root.changed(root.drag);
+        }
+        double-clicked => {
+            root.changed(root.home);
+        }
+    }
+}
+
+component Meter inherits Rectangle {
+    in property <float> value;
+    width: 10px;
+    border-radius: 2px;
+    background: #272c35;
+    clip: true;
+    // zone fisse: verde fino a 0,7, arancio fino a 0,95, rosso sopra; si accende fin dove arriva il livello
+    property <float> v: max(0, min(1, value));
+    Rectangle { y: parent.height * (1 - min(v, 0.7)); height: parent.height * min(v, 0.7); background: Theme.ok; }
+    if v > 0.7: Rectangle { y: parent.height * (1 - min(v, 0.95)); height: parent.height * (min(v, 0.95) - 0.7); background: Theme.warn; }
+    if v > 0.95: Rectangle { y: parent.height * (1 - v); height: parent.height * (v - 0.95); background: Theme.bad; }
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> on-color: Theme.ok;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    callback clicked;
+    callback down;
+    callback up;
+    min-width: 40px;
+    min-height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: on ? on-color : Theme.line2;
+    background: ta.pressed ? Theme.line2 : on ? on-color.with-alpha(0.18) : Theme.panel;
+    opacity: enabled ? 1 : 0.4;
+    Text {
+        text: root.text;
+        color: root.on ? root.on-color : Theme.fg;
+        font-size: root.font-size;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.down(); }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.up(); }
+        }
+    }
+}
+
+component Deck inherits Rectangle {
+    in property <string> letter;
+    in property <DeckView> d;
+    in property <color> accent;
+    callback cmd(string, float);
+    callback cue(bool);
+    callback seek(float);
+    callback hotcue(int);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: d.master ? accent : Theme.line;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            height: 48px;
+            Text { text: root.letter; color: root.accent; font-size: 26px; font-weight: 800; vertical-alignment: center; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text { text: d.loaded ? d.title : "— vuoto —"; color: Theme.fg; font-size: 15px; font-weight: 600; overflow: elide; }
+                Text { text: d.artist; color: Theme.dim; font-size: 12px; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text { text: d.bpm; color: Theme.fg; font-size: 20px; font-weight: 700; horizontal-alignment: right; }
+                Text { text: d.master ? "MASTER" : d.sync ? d.phase : ""; color: d.master ? root.accent : Theme.dim; font-size: 10px; horizontal-alignment: right; }
+            }
+        }
+        // forma d'onda intera: tocco = salta li'
+        wave := Rectangle {
+            min-height: 64px;
+            vertical-stretch: 1;
+            background: #111419;
+            border-radius: 4px;
+            clip: true;
+            Image { source: d.wave; width: parent.width; height: parent.height; image-fit: fill; }
+            Rectangle { x: 0; width: parent.width * d.frac; background: #00000066; }
+            for f in d.hot-frac: Rectangle {
+                x: parent.width * f - 1px;
+                width: 2px;
+                visible: f >= 0;
+                background: Theme.warn;
+            }
+            Rectangle { x: parent.width * d.cue-frac - 1px; width: 2px; background: Theme.bad; visible: d.loaded; }
+            Rectangle { x: parent.width * d.frac - 1px; width: 2px; background: Theme.fg; visible: d.loaded; }
+            TouchArea {
+                clicked => { if (d.loaded) { root.seek(self.mouse-x / self.width); } }
+            }
+        }
+        HorizontalLayout {
+            height: 20px;
+            Text { text: d.time; color: Theme.fg; font-size: 14px; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: d.remain; color: d.ending ? Theme.bad : Theme.dim; font-size: 14px; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 46px;
+            Btn {
+                text: "CUE";
+                width: 70px;
+                height: 46px;
+                on-color: Theme.bad;
+                enabled: d.loaded;
+                down => { root.cue(true); }
+                up => { root.cue(false); }
+            }
+            Btn {
+                text: d.playing ? "" : "▶";
+                width: 70px;
+                height: 46px;
+                font-size: 18px;
+                on: d.playing;
+                enabled: d.loaded;
+                clicked => { root.cmd("deck.play", 0); }
+                // pausa disegnata: il carattere ❚❚ manca nel font di sistema
+                if d.playing: HorizontalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    padding-top: 15px;
+                    padding-bottom: 15px;
+                    Rectangle { width: 5px; background: Theme.ok; }
+                    Rectangle { width: 5px; background: Theme.ok; }
+                }
+            }
+            Btn { text: "◀◀"; width: 44px; enabled: d.loaded; clicked => { root.cmd("deck.jump", -1); } }
+            Btn { text: "▶▶"; width: 44px; enabled: d.loaded; clicked => { root.cmd("deck.jump", 1); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: "SYNC"; on: d.sync; on-color: Theme.a; clicked => { root.cmd("deck.sync", 0); } }
+            Btn { text: "MASTER"; on: d.master; on-color: root.accent; clicked => { root.cmd("deck.master", 0); } }
+            Btn { text: "KEY"; on: d.keylock; on-color: Theme.warn; clicked => { root.cmd("deck.keylock", 0); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 40px;
+            for h[i] in d.hot: Btn {
+                text: i + 1;
+                horizontal-stretch: 1;
+                on: h;
+                on-color: Theme.warn;
+                enabled: d.loaded;
+                clicked => { root.hotcue(i); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 34px;
+            Text { text: "TEMPO"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+            HFader {
+                horizontal-stretch: 1;
+                value: d.tempo;
+                changed(v) => { root.cmd("deck.tempo", v); }
+            }
+            Text { text: d.tempo-text; color: Theme.fg; font-size: 12px; width: 58px; horizontal-alignment: right; vertical-alignment: center; }
+        }
+    }
+}
+
+component Strip inherits Rectangle {
+    in property <string> ch;
+    in property <StripView> s;
+    in property <color> accent;
+    callback set(string, float);
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        padding: 4px;
+        spacing: 4px;
+        Text { text: root.ch; color: root.accent; font-size: 16px; font-weight: 800; horizontal-alignment: center; }
+        HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                alignment: space-between;
+                Knob { label: "GAIN"; value: s.gain; hi: 2; home: 1; accent: root.accent; changed(v) => { root.set("gain", v); } }
+                Knob { label: "HI"; value: s.hi; lo: -1; bipolar: true; accent: root.accent; changed(v) => { root.set("hi", v); } }
+                Knob { label: "MID"; value: s.mid; lo: -1; bipolar: true; accent: root.accent; changed(v) => { root.set("mid", v); } }
+                Knob { label: "LOW"; value: s.lo; lo: -1; bipolar: true; accent: root.accent; changed(v) => { root.set("lo", v); } }
+                Knob { label: "FILTRO"; value: s.filter; lo: -1; bipolar: true; accent: root.accent; changed(v) => { root.set("filter", v); } }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 4px;
+                    alignment: center;
+                    Meter { value: s.meter; }
+                    VFader { value: s.fader; changed(v) => { root.set("fader", v); } }
+                }
+                Btn { text: "🎧"; height: 32px; on: s.cue; on-color: Theme.warn; clicked => { root.set("cue", s.cue ? 0 : 1); } }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Gaia · Console Audio";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: Theme.bg;
+    default-font-size: 13px;
+
+    in property <bool> connected;
+    in property <string> status;
+    in property <string> error;
+    in property <DeckView> deck-a;
+    in property <DeckView> deck-b;
+    in property <StripView> strip-a;
+    in property <StripView> strip-b;
+    in property <float> xfader;
+    in property <float> master;
+    in property <float> cue-mix;
+    in property <float> cue-level;
+    in property <float> meter-l;
+    in property <float> meter-r;
+    in property <string> limiter;
+    in property <bool> has-line;
+    in property <float> line-fader;
+    in property <bool> line-on;
+    in property <float> line-meter;
+    in property <string> line-info;
+    in property <[TrackRow]> tracks;
+    in property <string> tracks-info;
+
+    callback deck-cmd(string, string, float);
+    callback deck-cue(string, bool);
+    callback deck-seek(string, float);
+    callback deck-hotcue(string, int);
+    callback mix-set(string, string, float);
+    callback load(string, string);
+    callback filter(string);
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+        // barra di stato
+        HorizontalLayout {
+            spacing: 8px;
+            height: 22px;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                y: 6px;
+                border-radius: 5px;
+                background: root.connected ? Theme.ok : Theme.bad;
+            }
+            Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            Text { text: root.error; color: Theme.bad; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 3;
+            Deck {
+                horizontal-stretch: 1;
+                letter: "A";
+                d: root.deck-a;
+                accent: Theme.a;
+                cmd(c, v) => { root.deck-cmd("A", c, v); }
+                cue(down) => { root.deck-cue("A", down); }
+                seek(f) => { root.deck-seek("A", f); }
+                hotcue(n) => { root.deck-hotcue("A", n); }
+            }
+            // mixer: A · M · B (· V se il motore ha la striscia VIDEO)
+            Rectangle {
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.panel;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 1;
+                        Strip { ch: "A"; s: root.strip-a; accent: Theme.a; set(k, v) => { root.mix-set("A", k, v); } }
+                        Rectangle {
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            VerticalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                Text { text: "M"; color: Theme.fg; font-size: 16px; font-weight: 800; horizontal-alignment: center; }
+                                Knob { label: "MASTER"; value: root.master; home: 0.9; changed(v) => { root.mix-set("", "master", v); } }
+                                Knob { label: "CUE·MIX"; value: root.cue-mix; home: 0.5; changed(v) => { root.mix-set("", "cue_mix", v); } }
+                                Knob { label: "CUE·VOL"; value: root.cue-level; home: 0.8; changed(v) => { root.mix-set("", "cue_level", v); } }
+                                HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    spacing: 4px;
+                                    alignment: center;
+                                    Meter { value: root.meter-l; }
+                                    Meter { value: root.meter-r; }
+                                }
+                                Text { text: root.limiter; color: Theme.dim; font-size: 10px; horizontal-alignment: center; }
+                            }
+                        }
+                        Strip { ch: "B"; s: root.strip-b; accent: Theme.b; set(k, v) => { root.mix-set("B", k, v); } }
+                        if root.has-line: Rectangle {
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            VerticalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                Text { text: "V"; color: Theme.fg; font-size: 16px; font-weight: 800; horizontal-alignment: center; }
+                                HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    spacing: 4px;
+                                    alignment: center;
+                                    Meter { value: root.line-meter; }
+                                    VFader { value: root.line-fader; home: 0.8; changed(v) => { root.mix-set("", "line", v); } }
+                                }
+                                Btn {
+                                    text: root.line-on ? "ON" : "OFF";
+                                    height: 32px;
+                                    on: true;
+                                    on-color: root.line-on ? Theme.ok : Theme.bad;
+                                    clicked => { root.mix-set("", "line_on", root.line-on ? 0 : 1); }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: "A"; color: Theme.a; font-weight: 700; vertical-alignment: center; }
+                        HFader { horizontal-stretch: 1; value: root.xfader; changed(v) => { root.mix-set("", "xfader", v); } }
+                        Text { text: "B"; color: Theme.b; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+            Deck {
+                horizontal-stretch: 1;
+                letter: "B";
+                d: root.deck-b;
+                accent: Theme.b;
+                cmd(c, v) => { root.deck-cmd("B", c, v); }
+                cue(down) => { root.deck-cue("B", down); }
+                seek(f) => { root.deck-seek("B", f); }
+                hotcue(n) => { root.deck-hotcue("B", n); }
+            }
+        }
+        // libreria: cerca e carica su A o B
+        Rectangle {
+            vertical-stretch: 2;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        placeholder-text: "Cerca titolo, artista o cartella";
+                        edited(t) => { root.filter(t); }
+                    }
+                    Text { text: root.tracks-info; color: Theme.dim; vertical-alignment: center; }
+                }
+                ListView {
+                    for t in root.tracks: Rectangle {
+                        height: 40px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            Btn { text: "A"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.a; clicked => { root.load("A", t.id); } }
+                            Btn { text: "B"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.b; clicked => { root.load("B", t.id); } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: t.title; color: Theme.fg; overflow: elide; }
+                                Text { text: t.artist == "" ? t.folder : t.artist + " · " + t.folder; color: Theme.dim; font-size: 11px; overflow: elide; }
+                            }
+                            Text { text: t.bpm; color: Theme.fg; width: 60px; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: t.len; color: Theme.dim; width: 50px; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    }
+                }
+            }
+        }
+    }
+}
