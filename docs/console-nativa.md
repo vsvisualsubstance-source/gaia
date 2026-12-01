@@ -200,6 +200,18 @@ il pannello SCHEDE mostra le schede attuali e l'elenco completo; "Applica" non l
 perché il motore di prova legge lo stesso `devices.json` del motore vero. L'autoplay non l'ho
 avviato (suonerebbe in sala).
 
+Correzione LIVE ↔ TIMELINE (1/12): il pulsante sembrava non funzionare.
+- **Il difetto:** lo stato della timeline (`audio_tl`) si confrontava, per non ripeterlo, con una
+  variabile del thread dell'interfaccia letta dal thread del bridge, dove valeva sempre "spenta".
+  Quando la timeline si spegneva la console non lo sapeva e restava su TIMELINE; la modifica al
+  bridge invece partiva.
+- **La correzione:** ora l'ultimo valore sta nel thread del bridge.
+- **Conferma visibile:** il primo tocco fa diventare il pulsante rosso con "CONFERMA?" per 3 s,
+  invece del solo messaggio in alto.
+- **Prova:** con un bridge finto (`hello` con la traccia AUDIO, `shared_patch` → `audio_tl`),
+  TIMELINE due volte la accende, LIVE due volte la spegne e la console torna su LIVE. Sul bridge
+  vero ho provato solo una modifica con lo stesso stato, che risponde `shared_saved`.
+
 ## Da fare
 
 - scorciatoie da tastiera;

@@ -762,6 +762,7 @@ export component AppWindow inherits Window {
     property <int> panel: 0; // 0 nessuno, 1 playlist, 2 analisi, 3 autoplay, 4 schede
     // chi comanda i deck: live (a mano), playlist (autoplay del bridge), timeline (traccia AUDIO dello show)
     in property <string> mode: "live";
+    in property <string> mode-ask;
     in property <string> auto-text;
     in property <bool> auto-active;
     in property <string> source-name;
@@ -820,12 +821,13 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 spacing: 0;
                 for m in [{k: "live", t: "LIVE"}, {k: "playlist", t: "PLAYLIST"}, {k: "timeline", t: "TIMELINE"}]: Btn {
-                    text: m.t;
+                    // primo tocco per cambiare LIVE <-> TIMELINE: il pulsante chiede conferma per 3 s
+                    text: root.mode-ask == m.k ? "CONFERMA?" : m.t;
                     width: 84px;
                     min-height: 26px;
                     font-size: 11px;
-                    on: root.mode == m.k;
-                    on-color: Theme.warn;
+                    on: root.mode == m.k || root.mode-ask == m.k;
+                    on-color: root.mode-ask == m.k ? Theme.bad : Theme.warn;
                     clicked => {
                         if (m.k == "playlist") { root.panel = root.panel == 3 ? 0 : 3; } else { root.mode-set(m.k); }
                     }

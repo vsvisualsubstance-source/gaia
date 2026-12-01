@@ -1069,6 +1069,8 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                 let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(true));
                 fetch_library(&host, &ui);
                 let mut was_running = false;
+                // stato della timeline AUDIO gia' passato all'interfaccia (a ogni collegamento si rimanda)
+                let mut tl_last: Option<bool> = None;
                 loop {
                     let mut dead = false;
                     while let Ok(c) = rx.try_recv() {
@@ -1147,8 +1149,11 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                                     });
                                 }
                                 Some("audio_tl") => {
+                                    // (qui siamo nel thread del bridge: MODE sta nel thread dell'interfaccia,
+                                    // l'ultimo valore mandato si tiene in una variabile di questo thread)
                                     let on = v["state"]["active"].as_bool().unwrap_or(false);
-                                    if MODE.with(|m| m.borrow().1) != on {
+                                    if tl_last != Some(on) {
+                                        tl_last = Some(on);
                                         let _ = ui.upgrade_in_event_loop(move |ui| {
                                             MODE.with(|m| m.borrow_mut().1 = on);
                                             mode_refresh(&ui);
@@ -1871,6 +1876,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 if !doc.is_object() {
                     say(&w, "Nella timeline non c'è una traccia AUDIO: si crea dalla pagina Timeline della Plancia.".into());
                     return;
+                }
+                if let Some(ui) = w.upgrade() {
+                    ui.set_mode_ask(if confirmed { SharedString::new() } else { m.clone() });
+                    if !confirmed {
+                        let w2 = w.clone();
+                        timer_start("modeask", slint::TimerMode::SingleShot, 3000, move || {
+                            if let Some(ui) = w2.upgrade() {
+                                ui.set_mode_ask(SharedString::new());
+                            }
+                        });
+                    }
                 }
                 if !confirmed {
                     say(&w, if on {
