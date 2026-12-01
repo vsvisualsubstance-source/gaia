@@ -222,6 +222,10 @@ HEARTBEAT_INTERVAL = 30
 # servizio "enabled" caduto, ritenta a oltranza, notifica Telegram dopo N
 # fallimenti consecutivi (MAI un reboot automatico dell'intera macchina).
 WATCHDOG_INTERVAL    = 30
+# Watchdog veloce (2026-12-01): i servizi con "watchdog_fast": true nel manifest (oggi il motore
+# video della touring, che deve tornare in onda entro pochi secondi) si controllano ogni secondo
+# invece che ogni 30; il giro lento li salta. Vale solo con il watchdog acceso.
+WATCHDOG_FAST_INTERVAL = 1.0
 WATCHDOG_ALERT_AFTER = 5
 
 # Mocap OSC diretto a TD (canale 7, pi/mediapipe/README.md) — stesso
@@ -924,9 +928,12 @@ def _handle_command(cmd: dict):
             save_config(_cfg)
 
     elif action == "disable" and service:
-        _stop_service(service)
+        # prima "spento", poi stop: altrimenti il watchdog veloce (ogni secondo) lo vede acceso e
+        # caduto tra lo stop e il salvataggio, e lo rilancia
         with _cfg_lock:
             _cfg.setdefault("services", {}).setdefault(service, {})["enabled"] = False
+        _stop_service(service)
+        with _cfg_lock:
             if service in CAMERA_CONSUMERS:
                 _sync_camera(_cfg["services"])
         save_config(_cfg)
@@ -1084,6 +1091,8 @@ def _watchdog_loop():
         for key, scfg in services.items():
             if key == "camera":
                 continue  # gestita solo via ref-count (_sync_camera), mai dal watchdog
+            if _SERVICE_DEFS.get(key, {}).get("watchdog_fast"):
+                continue  # ci pensa _watchdog_fast_loop, ogni secondo
             if not scfg.get("enabled"):
                 _watchdog_fail_counts.pop(key, None)
                 _watchdog_alerted.discard(key)
@@ -1106,6 +1115,45 @@ def _watchdog_loop():
                     f"su {_cfg.get('device_id')} — il watchdog continua a ritentare."
                 )
         _publish_status()
+
+
+def _watchdog_fast_loop():
+    """Come _watchdog_loop ma ogni WATCHDOG_FAST_INTERVAL secondi e solo per i servizi con
+    "watchdog_fast" nel manifest. Il controllo costa poco: per un processo lanciato dall'agent e'
+    un poll() del Popen, per uno adottato un psutil sul PID noto."""
+    while _running:
+        time.sleep(WATCHDOG_FAST_INTERVAL)
+        with _cfg_lock:
+            services    = dict(_cfg.get("services", {}))
+            watchdog_on = _cfg.get("watchdog", WATCHDOG_DEFAULT)
+        if not watchdog_on:
+            continue
+        for key, defn in _SERVICE_DEFS.items():
+            if not defn.get("watchdog_fast") or not services.get(key, {}).get("enabled"):
+                continue
+            if _is_running(key):
+                if _watchdog_fail_counts.pop(key, None):
+                    print(f"[Watchdog veloce] {key}: recuperato")
+                    if key in _watchdog_alerted:
+                        _watchdog_alerted.discard(key)
+                        _notify_telegram(f"✅ \"{key}\" di nuovo attivo su {_cfg.get('device_id')}.")
+                continue
+            fails = _watchdog_fail_counts.get(key, 0) + 1
+            _watchdog_fail_counts[key] = fails
+            print(f"[Watchdog veloce] {key}: caduto (fallimento #{fails}), riavvio...")
+            # il processo e' appena risultato morto: niente stop (cercherebbe l'orfano con PowerShell,
+            # 1-2 s) ne' attesa, si rilancia subito
+            with _procs_lock:
+                _procs[key] = None
+            _adopted_pids.pop(key, None)
+            _orphan_check_cache[key] = (False, time.monotonic() + 2.0)
+            _start_service(key)
+            if fails >= WATCHDOG_ALERT_AFTER and key not in _watchdog_alerted:
+                _watchdog_alerted.add(key)
+                _notify_telegram(f"⚠️ \"{key}\" non riparte da {fails} tentativi consecutivi su {_cfg.get('device_id')} — il watchdog continua a ritentare.")
+            # un servizio che non riparte non va rilanciato ogni secondo all'infinito
+            if fails >= 3:
+                time.sleep(min(30, 2 * fails))
 
 
 # ── Apply initial config ──────────────────────────────────────────────
@@ -1235,6 +1283,7 @@ def main():
     # da una costante fissata all'avvio: cosi' watchdog on/off si puo'
     # cambiare via set_config senza un redeploy/restart dell'agent.
     threading.Thread(target=_watchdog_loop, daemon=True).start()
+    threading.Thread(target=_watchdog_fast_loop, daemon=True).start()
 
     last_hb = 0
     while _running:

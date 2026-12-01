@@ -259,19 +259,9 @@ fn src(q: vec2<f32>) -> vec3<f32> {
     }
     let inside = all(q >= vec2<f32>(0.0)) && all(q <= vec2<f32>(1.0));
     var c: vec3<f32>;
-    let blur = u.e.y;
-    if (blur > 0.01) {
-        // blur(px) del CSS, approssimato con 13 campioni su due cerchi
-        let r = vec2<f32>(blur / (u.e.z * ao), blur / u.e.z);
-        c = src(q) * 0.2;
-        for (var k = 0; k < 6; k++) {
-            let a = f32(k) * TAU / 6.0;
-            c += src(q + vec2<f32>(cos(a), sin(a)) * r * 0.9) * 0.08;
-            c += src(q + vec2<f32>(cos(a + 0.52), sin(a + 0.52)) * r * 1.9) * 0.0533;
-        }
-    } else {
-        c = src(q);
-    }
+    // la sorgente si chiama una volta sola: il blur e' un passaggio a parte (SH_BLUR). Chiamarla 13
+    // volte qui duplicava tutti i generatori nello shader e la sua compilazione rallentava l'avvio
+    c = src(q);
     if (nz >= 0.002) {
         let n = hash(floor(i.uv * vec2<f32>(320.0, 180.0)) + seed * vec2<f32>(13.1, 7.7));
         c = mix(c, blendf(4, c, vec3<f32>(n)), min(1.0, nz * 1.2));
@@ -362,6 +352,22 @@ struct Parts {
     res: (u32, u32),
 }
 const NPTS: usize = 700;
+
+const SH_BLUR: &str = r#"
+// blur(px) del CSS sulla texture del canale, approssimato con 13 campioni su due cerchi. a: raggio in uv
+struct U { a: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+@fragment fn fs_blur(i: VOut) -> @location(0) vec4<f32> {
+    let r = u.a.xy;
+    var c = textureSampleLevel(t0, smp, i.uv, 0.0) * 0.2;
+    for (var k = 0; k < 6; k++) {
+        let a = f32(k) * TAU / 6.0;
+        c += textureSampleLevel(t0, smp, i.uv + vec2<f32>(cos(a), sin(a)) * r * 0.9, 0.0) * 0.08;
+        c += textureSampleLevel(t0, smp, i.uv + vec2<f32>(cos(a + 0.52), sin(a + 0.52)) * r * 1.9, 0.0) * 0.0533;
+    }
+    return c;
+}
+"#;
 
 const SH_BL: &str = r#"
 // a: blend mode, opacita'
@@ -509,6 +515,8 @@ pub struct Comp {
     p_ch: wgpu::RenderPipeline,
     p_bl: wgpu::RenderPipeline,
     p_tr: wgpu::RenderPipeline,
+    p_blur: wgpu::RenderPipeline,
+    scratch: Option<Tex>, // canale prima del blur
     p_pts: wgpu::RenderPipeline,
     p_y: wgpu::RenderPipeline,
     p_uv: wgpu::RenderPipeline,
@@ -536,6 +544,7 @@ pub struct Comp {
     pv_ready: Vec<(String, u32, u32, Vec<u8>)>,
     pub wins: Vec<Win>,
     pub adapter_name: String,
+    pub init_ms: (u128, u128), // avvio: dispositivo GPU, shader e pipeline (diagnostica)
 }
 
 fn mk_tex(device: &wgpu::Device, w: u32, h: u32, fmt: wgpu::TextureFormat, target: bool) -> Tex {
@@ -557,6 +566,7 @@ fn mk_tex(device: &wgpu::Device, w: u32, h: u32, fmt: wgpu::TextureFormat, targe
 
 impl Comp {
     pub fn new(window: Arc<Window>, id: i64, mon: &str) -> anyhow::Result<Self> {
+        let t_dev = std::time::Instant::now();
         // Windows: DirectX 12 (il backend nativo, e quello dei decoder D3D di GStreamer); altrove i default
         let backends = std::env::var("GAIA_VIDEO_BACKEND").ok().map(|b| wgpu::Backends::from_comma_list(&b))
             .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY });
@@ -570,6 +580,8 @@ impl Comp {
         }))?;
         let adapter_name = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let dev_ms = t_dev.elapsed().as_millis();
+        let t_pipe = std::time::Instant::now();
 
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -602,6 +614,7 @@ impl Comp {
         let p_ch = full(&module("canale", SH_CH), "fs_ch");
         let p_bl = full(&module("blend", SH_BL), "fs_bl");
         let p_tr = full(&module("transizione", SH_TR), "fs_tr");
+        let p_blur = full(&module("blur", SH_BLUR), "fs_blur");
         let out_shader = module("uscita", SH_OUT);
         let m_pts = module("particelle", SH_PTS);
         let m_nv = module("nv12", SH_NV12);
@@ -643,8 +656,8 @@ impl Comp {
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_pts, p_y, p_uv, hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
-            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, scratch: None, p_pts, p_y, p_uv, hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         };
         c.add_surface(window, surface, id, mon);
         Ok(c)
@@ -911,6 +924,7 @@ impl Comp {
             self.res = (w, h);
             self.bus = (0..6).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
             self.chan.clear();
+            self.scratch = Some(mk_tex(&self.device, w, h, FMT, true));
         }
         let ao = w as f32 / h.max(1) as f32;
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -943,7 +957,15 @@ impl Comp {
                 _ => (&self.dummy.0.view, &self.dummy.1.view),
             };
             let bg = self.bind(a, b, u);
-            Self::pass(&mut enc, &self.chan[cd.ch].as_ref().unwrap().view, &self.p_ch, Some(&bg));
+            if fx.blur > 0.01 {
+                // canale nella texture d'appoggio, poi blur nella texture del canale
+                Self::pass(&mut enc, &self.scratch.as_ref().unwrap().view, &self.p_ch, Some(&bg));
+                let ub = self.ubuf(&[fx.blur / (h as f32 * ao), fx.blur / h as f32, 0.0, 0.0]);
+                let bgb = self.bind(&self.scratch.as_ref().unwrap().view, &self.dummy.1.view, ub);
+                Self::pass(&mut enc, &self.chan[cd.ch].as_ref().unwrap().view, &self.p_blur, Some(&bgb));
+            } else {
+                Self::pass(&mut enc, &self.chan[cd.ch].as_ref().unwrap().view, &self.p_ch, Some(&bg));
+            }
         }
 
         // bus A e B, poi programma

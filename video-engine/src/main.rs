@@ -603,7 +603,8 @@ impl App {
             match self.comp.as_mut() {
                 None => match comp::Comp::new(w, id, &mon) {
                     Ok(c) => {
-                        let s = format!("GPU {} | refresh monitor {:.2} Hz | orologio {}", c.adapter_name, self.refresh, self.clock.master());
+                        let s = format!("GPU {} | refresh monitor {:.2} Hz | orologio {} | avvio {} ms (GPU {} ms, shader {} ms)", c.adapter_name, self.refresh, self.clock.master(),
+                            self.started.elapsed().as_millis(), c.init_ms.0, c.init_ms.1);
                         self.comp = Some(c);
                         self.line(&s);
                     }

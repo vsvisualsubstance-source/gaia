@@ -352,9 +352,20 @@ riserva.
   - **Stato sulla touring (1/12):** servizio `video` dell'agente (`--monitor esterno --ndi-ips
     192.168.1.73`), acceso.
   - **Riavvio automatico:** lo fa il watchdog dell'agente, acceso l'1/12 (prima era spento per
-    tutti i servizi). Controlla ogni 30 s, quindi chiuso a forza il motore è tornato dopo 30 s,
-    più circa 3 s di avvio, sul monitor esterno e con lo stato salvato. Il criterio dei 3 s non è
-    ancora rispettato: serve un controllo più frequente per il solo motore video.
+    tutti i servizi). Per il motore video c'è il **watchdog veloce** (`"watchdog_fast": true` nel
+    manifest): controllo ogni secondo e rilancio immediato, senza lo stop che cercava l'orfano con
+    PowerShell. Gli altri servizi restano a 30 s.
+  - **Avvio del motore da 2,1–2,7 s a 0,7–0,9 s:** il blur è un passaggio separato. Prima lo shader
+    dei canali chiamava la sorgente 13 volte e il compilatore DirectX (FXC) duplicava tutti i
+    generatori: 2 s di compilazione a ogni avvio, ora 0,45 s. DXC sarebbe più veloce, ma vuole la
+    libreria ATL dei Build Tools, assente sulla touring. Il log del motore scrive i tempi di avvio
+    (GPU e shader).
+  - **Misure (1/12, chiusura forzata con il motore in onda):**
+    - comandi di nuovo raggiungibili in 1,9–2,3 s;
+    - uscita a regime (un secondo intero sopra 50 refresh) in 3,1–3,5 s, quindi immagine di nuovo
+      sul monitor in circa 2–2,5 s.
+    - Prima: 33 s.
+  - **Durante il riavvio:** il monitor esterno mostra il desktop di Windows per quei secondi.
 - Un file che manca o non si apre lascia il canale nero e lo dice nello stato; non ferma il motore.
 - Nessuna allocazione o I/O di disco nel thread di render.
 
