@@ -557,6 +557,8 @@ const audioEngine = require('./audio-engine-link').startAudioEngineLink({
 const diag = require('./diag').startDiag({ engineStateAt: () => audioEngine.stateAt() });
 // Timeline AUDIO: brani e playlist sui deck del motore, seguendo l'orologio dello show (layout.audioTimeline)
 const audioTl = require('./audio-timeline').startAudioTimeline({ getDoc: () => persistedState?.layout?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
+// Timeline VIDEO MOTORE: le cue diventano clip a tempo che il motore video esegue da solo (layout.engineVideoTimeline)
+const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ getDoc: () => persistedState?.layout?.engineVideoTimeline, broadcast });
 // Autoplay della Console Audio (audio-auto.js): playlist o libreria, in ordine o a caso, indipendente
 // dalla timeline; se la traccia AUDIO sta guidando i deck (accesa e orologio vivo) aspetta
 const audioAuto = require('./audio-auto').startAudioAuto({ engine: audioEngine, lib: audioLib, broadcast,

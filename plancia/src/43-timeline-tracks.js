@@ -26,6 +26,9 @@ function tlTrackDefs(){
     {id:'video',label:'Video',html:videoLaneHtml,count:()=>videoDoc().cues.length,edit:openVideoCueEditor,
       list:()=>videoDoc().cues,store:cues=>{L.videoTimeline={...videoDoc(),cues}},
       fresh:t=>({time:t,label:'Video',deck:'A',patch:null,show:null,fx:{}}),copy:c=>({...c,fx:{...(c.fx||{})}})},
+    {id:'vmotore',label:'Video motore',html:evLaneHtml,count:()=>evDoc().cues.length,edit:openEngineVideoCueEditor,
+      list:()=>evDoc().cues,store:cues=>{L.engineVideoTimeline={...evDoc(),cues}},
+      fresh:t=>({time:t,label:'',fade:2,src:''}),copy:c=>({...c})},
     {id:'audio',label:'Audio',html:audioLaneHtml,count:()=>audioDoc().cues.length,edit:openAudioCueEditor,
       list:()=>audioDoc().cues,store:cues=>{L.audioTimeline={...audioDoc(),cues}},
       fresh:t=>({time:t,label:'',fade:4,src:{kind:'track',id:''}}),copy:c=>({...c,src:{...(c.src||{})}})},
@@ -56,6 +59,7 @@ function tlTrackRelevant(id){
   const fx=L.fixtures||[],has=t=>fx.some(f=>f.type===t);
   if(id==='laser')return has('laser');
   if(id==='video')return has('wall')||has('projector');
+  if(id==='vmotore')return!!(typeof G==='object'&&G.evTlSt&&G.evTlSt.engine);
   if(id==='audio')return!!(typeof AU==='object'&&AU.live)||(L.pages||[]).some(p=>p.widgets.some(w=>/^audio(deck|mixer|lib)$/.test(w.type)));
   if(id==='heads'||id==='motion')return has('mh');
   return false;

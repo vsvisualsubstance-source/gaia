@@ -24,6 +24,7 @@ const appModules = [
   '51-midi.js',
   '52-audio-console.js',
   '53-audio-timeline.js',
+  '54-engine-video-timeline.js',
   '60-stage-rendering.js',
   '61-stage-fixtures.js',
   '62-dmx-groups.js',

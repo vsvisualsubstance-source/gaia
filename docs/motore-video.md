@@ -219,7 +219,28 @@ ingresso di rete, con volume e mix suoi. Coerente con il contratto: l'audio dei 
 audio, non dal motore video. Da verificare: ritardo audio/video e un ingresso VBAN per più flussi.
 
 **Da fare:** audio NDI (sopra).
-## Modello (ripreso da Regia)
+## Traccia VIDEO MOTORE nella timeline della Plancia (1/12/2026)
+
+Il video dello show si monta nella timeline della Plancia, accanto a luci, laser e audio, e lo esegue
+il **motore da solo** seguendo l'orologio dello show: non serve la Regia aperta, né la pagina della
+Plancia, né il bridge una volta mandato l'elenco.
+
+- **Cue** (`layout.engineVideoTimeline = {active, cues:[{time, label, fade, until?, src, in?, loop?}]}`):
+  all'istante `time` parte `src` (file della cartella video `m:…`, generatore, `ndi:…`, `cam:…`) con
+  una dissolvenza incrociata di `fade` secondi su quella prima; `stop` sfuma a nero; `until` (bordo
+  destro del blocco) la fa finire prima della cue dopo; per i file `in` (punto di partenza) e `loop`.
+- **TIMELINE / LIVE** come le altre tracce: in LIVE la traccia non si vede.
+- **Bridge** (`plancia/engine-video-timeline.js`): trasforma le cue in clip a tempo `{t, d, fi, fo, src,
+  in, loop}` e li manda al motore (`tl.set`) quando cambiano e quando il motore si ricollega; manda
+  alle pagine lo stato (`engine_vtl`: motore collegato, clip in onda, sorgenti NDI e webcam per la
+  scelta della sorgente).
+- **Motore**: un gruppo di 4 canali tutto suo (numeri da 100, separati da quelli della Regia); apre
+  ogni clip un secondo prima, lo chiude finito; un elenco rimandato uguale non riapre i file già
+  aperti. La traccia si disegna **sopra** il mix della Regia. Salvata nel modello del motore: dopo un
+  riavvio riprende da sola.
+- La traccia compare nella timeline quando il motore è collegato (o se ha già delle cue).
+
+## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):
   - sorgente: `file` (percorso in `VIDEO_DIR`), `ndi` (nome), `capture` (dispositivo),

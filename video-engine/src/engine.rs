@@ -20,6 +20,178 @@ pub const MAXCH: usize = 16;
 pub const GENS: [&str; 11] = ["black", "solid", "testcard", "bars", "gradient", "plasma", "tunnel", "grid", "noise", "strobe", "particles"];
 /// codice per il compositore di una sorgente "canvas:<nome>": immagini disegnate dalla Regia (testo)
 pub const GK_CANVAS: u32 = 12;
+
+/// Timeline del motore (traccia "Video motore" della Plancia, comando tl.set): clip che seguono
+/// l'orologio dello show, eseguiti dal motore da solo, anche senza pagine aperte. Hanno un piccolo
+/// gruppo di canali tutto loro (numerati da TL_BASE), separato dai canali della Regia, e si
+/// disegnano sopra il mix della Regia.
+pub const TL_BASE: usize = 100;
+const TL_POOL: usize = 4;
+const TL_PREROLL: f64 = 1.0; // il clip si apre un secondo prima, cosi' il primo frame e' pronto
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TlClip {
+    pub t: f64,
+    pub d: f64,
+    pub fi: f64,
+    pub fo: f64,
+    pub src: String,
+    pub inn: f64,
+    pub looping: bool,
+    pub label: String,
+}
+
+/// percorso di un file: "m:<relativo>" nella cartella video (niente ".."), oppure assoluto
+fn resolve_in(video_dir: &Path, src: &str) -> Result<PathBuf, String> {
+    if let Some(rel) = src.strip_prefix("m:") {
+        if rel.split(['/', '\\']).any(|p| p == "..") { return Err("percorso non valido".into()); }
+        return Ok(video_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
+    }
+    let p = Path::new(src);
+    if p.is_absolute() { Ok(p.to_path_buf()) } else { Err(format!("sorgente sconosciuta: {src}")) }
+}
+
+/// carica una sorgente nel canale `c` (numero `id`); torna la richiesta di apertura se e' un file o dal vivo
+fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, video_dir: &Path) -> Option<Load> {
+    let same_file = c.cfg.src == src && c.kind() == Kind::File && c.error.is_none();
+    let path = resolve_in(video_dir, src);
+    c.cfg.src = src.to_string();
+    c.cfg.looping = looping;
+    c.paused = false;
+    c.error = None;
+    if same_file && (c.player.is_some() || c.loading) {
+        // stesso file: riparte da `start` senza riaprirlo (il player fa il seek)
+        if let Some(p) = &c.player { p.set_looping(looping); }
+        c.time = start;
+        c.current = None;
+        return None;
+    }
+    c.serial += 1;
+    c.player = None;
+    c.has_frame = false;
+    c.current = None;
+    c.time = start;
+    c.loading = false;
+    let kind = match src {
+        "" => Kind::Empty,
+        "test" => Kind::Gen(3),
+        s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
+        s if s.starts_with("canvas:") => Kind::Canvas,
+        s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
+        s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
+        _ => Kind::Unsupported,
+    };
+    c.kind = Some(kind);
+    c.retry_at = None;
+    if kind == Kind::Live {
+        c.loading = true;
+        return Some(Load { ch: id, serial: c.serial, path: src.to_string(), looping: false, start: 0.0, live: true });
+    }
+    if kind != Kind::File { return None; }
+    match path {
+        Ok(p) => {
+            c.loading = true;
+            c.pending_start = start;
+            Some(Load { ch: id, serial: c.serial, path: p.to_string_lossy().into_owned(), looping, start, live: false })
+        }
+        Err(e) => {
+            c.error = Some(e);
+            None
+        }
+    }
+}
+
+/// un passo di un canale: dissolvenza, tempo, inviluppo del clip a tempo
+fn tick_chan(c: &mut Chan, now: f64, dt: f64, clock: (f64, bool)) {
+    if let Some(f) = c.fade {
+        if c.loading {
+            // la dissolvenza parte quando il file e' pronto: niente fade sul nero
+            c.fade = Some(Fade { t0: now, ..f });
+        } else {
+            let k = (now - f.t0) / f.d;
+            if k >= 1.0 { c.cfg.fader = f.to; c.fade = None; } else { c.cfg.fader = f.from + (f.to - f.from) * ease(k.max(0.0)); }
+        }
+    }
+    match c.cfg.sync {
+        Sync::Free => if !c.paused && !c.loading { c.time += dt * c.cfg.speed; },
+        Sync::Clock => c.time = clock.0 - c.cfg.t + c.cfg.inn,
+    }
+    if c.is_clip() {
+        // inviluppo del clip dal tempo dello show: regge seek, pausa e loop dell'orologio
+        let (rel, d) = (clock.0 - c.cfg.t, c.cfg.d);
+        let mut f = if rel < 0.0 || rel > d { 0.0 } else { c.cfg.op };
+        if c.cfg.fi > 0.0 { f *= (rel / c.cfg.fi).clamp(0.0, 1.0); }
+        if c.cfg.fo > 0.0 { f *= ((d - rel) / c.cfg.fo).clamp(0.0, 1.0); }
+        c.cfg.fader = f;
+        c.fade = None;
+        c.clip_on = rel >= -TL_PREROLL && rel <= d;
+        if !c.clip_on { c.has_frame = false; } // fuori finestra: il frame vecchio non si mostra piu'
+    }
+}
+
+/// sorgente dal vivo caduta: si riapre dopo 3 s (webcam ricollegata, NDI tornato)
+fn live_retry(c: &mut Chan, id: usize, now: f64, loads: &mut Vec<Load>) {
+    if c.kind() != Kind::Live { return; }
+    if let Some(e) = c.player.as_ref().and_then(|p| p.live_error()) {
+        c.player = None;
+        c.has_frame = false;
+        c.error = Some(e);
+        c.retry_at = Some(now + 3.0);
+    }
+    if c.retry_at.is_some_and(|t| now >= t) && !c.loading {
+        c.retry_at = None;
+        c.error = None;
+        c.serial += 1;
+        c.loading = true;
+        loads.push(Load { ch: id, serial: c.serial, path: c.cfg.src.clone(), looping: false, start: 0.0, live: true });
+    }
+}
+
+/// frame nuovi di un canale; torna i frame saltati
+fn pull_one(id: usize, c: &mut Chan, extra: &[usize], playing_clock: bool, put: &mut impl FnMut(usize, &Frame), errs: &mut Vec<f64>) -> u64 {
+    let Some(p) = &c.player else { return 0 };
+    if c.is_clip() {
+        // clip a tempo: frame solo nella sua finestra (dal secondo prima, con il primo frame)
+        if !c.clip_on { return 0; }
+    } else {
+        if c.cfg.sync == Sync::Clock && c.time < 0.0 { return 0; }
+        // canale spento: niente frame (la coda si riempie e il decoder si ferma); quando torna
+        // visibile il player fa un seek al tempo giusto
+        if c.has_frame && !c.visible_target() && !extra.contains(&id) { return 0; }
+    }
+    let (f, sk) = p.frame_for(c.time.max(0.0), c.current);
+    c.skipped += sk;
+    if let Some(f) = f {
+        put(id, &f);
+        c.current = Some(f.t);
+        c.has_frame = true;
+        c.new_frames += 1;
+    }
+    if c.cfg.sync == Sync::Clock && playing_clock && !p.is_still() {
+        if let Some(cur) = c.current {
+            let t = if c.cfg.looping { c.time } else { c.time.min(p.duration) };
+            let e = ((t - cur) * 1000.0).abs();
+            if e < 1000.0 { errs.push(e); }
+        }
+    }
+    sk
+}
+
+/// un canale da disegnare (None se non c'e' niente da mostrare)
+fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
+    let gk = match c.kind() {
+        Kind::File | Kind::Live if c.has_frame => 0,
+        Kind::Canvas if c.has_frame => GK_CANVAS,
+        Kind::Gen(g) => g,
+        _ => return None,
+    };
+    let a = c.cfg.fader as f32;
+    if a <= 0.0005 && !used { return None; }
+    let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
+    let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
+    let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx: c.cfg.fx })
+}
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
     "color-dodge", "color-burn", "hard-light", "soft-light", "hue", "saturation", "color", "luminosity"];
@@ -251,6 +423,11 @@ pub struct Engine {
     regia_model: Value,
     regia_frame: Value,
     pub regia_at: Option<f64>, // ultimo frame della Regia (tempo del motore)
+    // timeline del motore (tl.set)
+    pub tl: Vec<TlClip>,
+    pub tl_active: bool,
+    pub tl_pool: Vec<Chan>,
+    tl_slot: Vec<Option<usize>>, // per ogni canale del gruppo: il clip che sta suonando
 }
 
 pub fn clampf(v: f64, a: f64, b: f64) -> f64 { if v.is_nan() { a } else { v.clamp(a, b) } }
@@ -267,7 +444,8 @@ fn hex_color(s: &str) -> Option<[f32; 3]> {
 impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
-            xf: 0.0, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None };
+            xf: 0.0, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
+            tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL] };
         e.resize(n);
         e
     }
@@ -289,16 +467,6 @@ impl Engine {
         }
     }
 
-    /// percorso di un file della scaletta: "m:<relativo>" nella cartella video, oppure assoluto
-    pub fn resolve(&self, src: &str) -> Result<PathBuf, String> {
-        if let Some(rel) = src.strip_prefix("m:") {
-            if rel.split(['/', '\\']).any(|p| p == "..") { return Err("percorso non valido".into()); }
-            return Ok(self.video_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
-        }
-        let p = Path::new(src);
-        if p.is_absolute() { Ok(p.to_path_buf()) } else { Err(format!("sorgente sconosciuta: {src}")) }
-    }
-
     fn fade_to(&mut self, i: usize, to: f64, d: f64) {
         let c = &mut self.chans[i];
         if !(d > 0.0) || (c.cfg.fader - to).abs() < 1e-6 {
@@ -311,63 +479,19 @@ impl Engine {
 
     /// carica una sorgente in un canale; torna la richiesta di apertura se e' un file
     fn load_src(&mut self, i: usize, src: &str, looping: bool, start: f64) -> Option<Load> {
-        let same_file = self.chans[i].cfg.src == src && self.chans[i].kind() == Kind::File && self.chans[i].error.is_none();
-        let path = self.resolve(src);
-        let c = &mut self.chans[i];
-        c.cfg.src = src.to_string();
-        c.cfg.looping = looping;
-        c.paused = false;
-        c.error = None;
-        if same_file && (c.player.is_some() || c.loading) {
-            // stesso file: riparte da `start` senza riaprirlo (il player fa il seek)
-            if let Some(p) = &c.player { p.set_looping(looping); }
-            c.time = start;
-            c.current = None;
-            return None;
-        }
-        c.serial += 1;
-        c.player = None;
-        c.has_frame = false;
-        c.current = None;
-        c.time = start;
-        c.loading = false;
-        let kind = match src {
-            "" => Kind::Empty,
-            "test" => Kind::Gen(3),
-            s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
-            s if s.starts_with("canvas:") => Kind::Canvas,
-            s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
-            s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
-            _ => Kind::Unsupported,
-        };
-        c.kind = Some(kind);
-        c.retry_at = None;
-        if kind == Kind::Live {
-            c.loading = true;
-            return Some(Load { ch: i, serial: c.serial, path: src.to_string(), looping: false, start: 0.0, live: true });
-        }
-        if kind != Kind::File { return None; }
-        match path {
-            Ok(p) => {
-                c.loading = true;
-                c.pending_start = start;
-                Some(Load { ch: i, serial: c.serial, path: p.to_string_lossy().into_owned(), looping, start, live: false })
-            }
-            Err(e) => {
-                c.error = Some(e);
-                None
-            }
-        }
+        let vd = self.video_dir.clone();
+        load_into(&mut self.chans[i], i, src, looping, start, &vd)
     }
 
     /// risultato di un'apertura (dal thread di caricamento)
     pub fn loaded(&mut self, ch: usize, serial: u64, r: anyhow::Result<Player>) -> Option<String> {
-        let c = self.chans.get_mut(ch)?;
+        let name = if ch >= TL_BASE { format!("TL{}", ch - TL_BASE + 1) } else { format!("CH{}", ch + 1) };
+        let c = if ch >= TL_BASE { self.tl_pool.get_mut(ch - TL_BASE)? } else { self.chans.get_mut(ch)? };
         if c.serial != serial { return None; } // superata da un'altra sorgente
         c.loading = false;
         match r {
             Ok(p) => {
-                let s = format!("CH{} pronto: {} ({}, {}x{}, {:.2} fps, {:.2} s)", ch + 1, c.cfg.src, p.decoder, p.width, p.height, p.fps, p.duration);
+                let s = format!("{name} pronto: {} ({}, {}x{}, {:.2} fps, {:.2} s)", c.cfg.src, p.decoder, p.width, p.height, p.fps, p.duration);
                 p.set_looping(c.cfg.looping);
                 c.player = Some(p);
                 c.time = c.pending_start;
@@ -376,7 +500,7 @@ impl Engine {
             Err(e) => {
                 c.error = Some(e.to_string());
                 if c.kind() == Kind::Live { c.retry_at = Some(self.now + 3.0); }
-                Some(format!("CH{} errore: {} ({e})", ch + 1, c.cfg.src))
+                Some(format!("{name} errore: {} ({e})", c.cfg.src))
             }
         }
     }
@@ -514,6 +638,35 @@ impl Engine {
                 self.live = None;
             }
             "regia.model" => self.regia_model(v, &mut loads),
+            "tl.set" => {
+                // {cmd:"tl.set", active, clips:[{t, d, fi, fo, src, in, loop, label}]}
+                if let Some(a) = v["active"].as_bool() { self.tl_active = a; }
+                if let Some(cl) = v["clips"].as_array() {
+                    let f = |c: &Value, k: &str, d: f64| c[k].as_f64().filter(|x| x.is_finite()).unwrap_or(d);
+                    let new: Vec<TlClip> = cl.iter().filter_map(|c| {
+                        let src = c["src"].as_str()?.to_string();
+                        Some(TlClip { t: f(c, "t", 0.0), d: f(c, "d", 0.0).max(0.04), fi: f(c, "fi", 0.0).max(0.0), fo: f(c, "fo", 0.0).max(0.0), src,
+                                      inn: f(c, "in", 0.0).max(0.0), looping: c["loop"].as_bool().unwrap_or(true), label: c["label"].as_str().unwrap_or("").into() })
+                    }).collect();
+                    // i clip gia' aperti restano aperti se sono gli stessi (stessa sorgente, inizio e punto
+                    // nel file): cambiano solo durata e dissolvenze, senza riaprire il file
+                    let mut slot = vec![None; TL_POOL];
+                    for s in 0..TL_POOL {
+                        let Some(k) = self.tl_slot[s] else { continue };
+                        let Some(old) = self.tl.get(k) else { continue };
+                        if let Some(nk) = new.iter().position(|n| n.src == old.src && (n.t - old.t).abs() < 1e-6 && (n.inn - old.inn).abs() < 1e-6 && n.looping == old.looping) {
+                            let c = &mut self.tl_pool[s].cfg;
+                            (c.d, c.fi, c.fo) = (new[nk].d, new[nk].fi, new[nk].fo);
+                            slot[s] = Some(nk);
+                        } else {
+                            self.tl_pool[s] = Chan::default();
+                        }
+                    }
+                    self.tl = new;
+                    self.tl_slot = slot;
+                }
+                if !self.tl_active { for s in 0..TL_POOL { self.tl_pool[s] = Chan::default(); self.tl_slot[s] = None; } }
+            }
             "regia.frame" => {
                 self.regia_frame(v);
                 return Ok(loads); // a ogni frame: non segna il modello da salvare
@@ -529,55 +682,17 @@ impl Engine {
     pub fn tick(&mut self, now: f64, dt: f64, clock: (f64, bool)) -> Vec<Load> {
         self.now = now;
         let mut loads = Vec::new();
-        for c in &mut self.chans {
-            if let Some(f) = c.fade {
-                if c.loading {
-                    // la dissolvenza parte quando il file e' pronto: niente fade sul nero
-                    c.fade = Some(Fade { t0: now, ..f });
-                } else {
-                    let k = (now - f.t0) / f.d;
-                    if k >= 1.0 { c.cfg.fader = f.to; c.fade = None; } else { c.cfg.fader = f.from + (f.to - f.from) * ease(k.max(0.0)); }
-                }
-            }
-            match c.cfg.sync {
-                Sync::Free => if !c.paused && !c.loading { c.time += dt * c.cfg.speed; },
-                Sync::Clock => c.time = clock.0 - c.cfg.t + c.cfg.inn,
-            }
-            if c.is_clip() {
-                // inviluppo del clip dal tempo dello show: regge seek, pausa e loop dell'orologio
-                let (rel, d) = (clock.0 - c.cfg.t, c.cfg.d);
-                let mut f = if rel < 0.0 || rel > d { 0.0 } else { c.cfg.op };
-                if c.cfg.fi > 0.0 { f *= (rel / c.cfg.fi).clamp(0.0, 1.0); }
-                if c.cfg.fo > 0.0 { f *= ((d - rel) / c.cfg.fo).clamp(0.0, 1.0); }
-                c.cfg.fader = f;
-                c.fade = None;
-                c.clip_on = rel >= -1.0 && rel <= d;
-                if !c.clip_on { c.has_frame = false; } // fuori finestra: il frame vecchio non si mostra piu'
-            }
-        }
+        for c in &mut self.chans { tick_chan(c, now, dt, clock); }
+        self.tl_tick(clock.0, &mut loads);
+        for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
         if let Some(f) = self.master_fade {
             let k = (now - f.t0) / f.d;
             if k >= 1.0 { self.master = f.to; self.master_fade = None; } else { self.master = f.from + (f.to - f.from) * ease(k.max(0.0)); }
         }
         // fine del cue in onda (showTick della Regia)
         // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
-        for i in 0..self.chans.len() {
-            let c = &mut self.chans[i];
-            if c.kind() != Kind::Live { continue; }
-            if let Some(e) = c.player.as_ref().and_then(|p| p.live_error()) {
-                c.player = None;
-                c.has_frame = false;
-                c.error = Some(e);
-                c.retry_at = Some(now + 3.0);
-            }
-            if c.retry_at.is_some_and(|t| now >= t) && !c.loading {
-                c.retry_at = None;
-                c.error = None;
-                c.serial += 1;
-                c.loading = true;
-                loads.push(Load { ch: i, serial: c.serial, path: c.cfg.src.clone(), looping: false, start: 0.0, live: true });
-            }
-        }
+        for (i, c) in self.chans.iter_mut().enumerate() { live_retry(c, i, now, &mut loads); }
+        for (k, c) in self.tl_pool.iter_mut().enumerate() { live_retry(c, TL_BASE + k, now, &mut loads); }
         self.clock_playing = clock.1;
         let Some((cue, ch, paused)) = self.live.as_ref().map(|l| (l.cue, l.ch, l.paused)) else { return loads };
         let Some(q) = self.cues.get(cue).cloned() else { self.live = None; return loads };
@@ -609,40 +724,38 @@ impl Engine {
         loads
     }
 
+    /// timeline del motore: apre i clip che servono adesso (dal secondo prima del loro inizio) nei
+    /// canali del gruppo e chiude quelli finiti
+    fn tl_tick(&mut self, pos: f64, loads: &mut Vec<Load>) {
+        let need: Vec<usize> = if self.tl_active {
+            (0..self.tl.len()).filter(|&k| { let c = &self.tl[k]; pos >= c.t - TL_PREROLL && pos <= c.t + c.d }).collect()
+        } else { Vec::new() };
+        for s in 0..TL_POOL {
+            if let Some(k) = self.tl_slot[s] { if !need.contains(&k) { self.tl_slot[s] = None; self.tl_pool[s] = Chan::default(); } }
+        }
+        let vd = self.video_dir.clone();
+        for k in need {
+            if self.tl_slot.contains(&Some(k)) { continue; }
+            let Some(s) = self.tl_slot.iter().position(|x| x.is_none()) else { break };
+            let clip = self.tl[k].clone();
+            self.tl_slot[s] = Some(k);
+            let c = &mut self.tl_pool[s];
+            *c = Chan::default();
+            c.cfg.sync = Sync::Clock;
+            (c.cfg.t, c.cfg.d, c.cfg.fi, c.cfg.fo, c.cfg.op, c.cfg.inn) = (clip.t, clip.d, clip.fi, clip.fo, 1.0, clip.inn);
+            c.cfg.bus = "T".into();
+            if let Some(l) = load_into(c, TL_BASE + s, &clip.src, clip.looping, 0.0, &vd) { loads.push(l); }
+        }
+    }
+
     /// frame nuovi dai player: `put(canale, frame)` li carica in GPU
     /// `extra`: canali che servono anche a fader giu' (anteprime, uscite che mostrano un canale)
     pub fn pull_frames(&mut self, extra: &[usize], mut put: impl FnMut(usize, &Frame)) -> u64 {
         let mut skipped = 0;
         let mut errs: Vec<f64> = Vec::new();
         let playing_clock = self.clock_playing;
-        for (i, c) in self.chans.iter_mut().enumerate() {
-            let Some(p) = &c.player else { continue };
-            if c.is_clip() {
-                // clip a tempo: frame solo nella sua finestra (dal secondo prima, con il primo frame)
-                if !c.clip_on { continue; }
-            } else {
-                if c.cfg.sync == Sync::Clock && c.time < 0.0 { continue; }
-                // canale spento: niente frame (la coda si riempie e il decoder si ferma); quando torna
-                // visibile il player fa un seek al tempo giusto
-                if c.has_frame && !c.visible_target() && !extra.contains(&i) { continue; }
-            }
-            let (f, sk) = p.frame_for(c.time.max(0.0), c.current);
-            c.skipped += sk;
-            skipped += sk;
-            if let Some(f) = f {
-                put(i, &f);
-                c.current = Some(f.t);
-                c.has_frame = true;
-                c.new_frames += 1;
-            }
-            if c.cfg.sync == Sync::Clock && playing_clock && !p.is_still() {
-                if let Some(cur) = c.current {
-                    let t = if c.cfg.looping { c.time } else { c.time.min(p.duration) };
-                    let e = ((t - cur) * 1000.0).abs();
-                    if e < 1000.0 { errs.push(e); }
-                }
-            }
-        }
+        for (i, c) in self.chans.iter_mut().enumerate() { skipped += pull_one(i, c, extra, playing_clock, &mut put, &mut errs); }
+        for (k, c) in self.tl_pool.iter_mut().enumerate() { skipped += pull_one(TL_BASE + k, c, extra, playing_clock, &mut put, &mut errs); }
         for e in errs {
             self.clock_err.0 += 1;
             self.clock_err.1 += e;
@@ -654,20 +767,9 @@ impl Engine {
     /// cosa disegnare in questo frame; `used`: canali che un'uscita mostra da soli (src c<n>)
     pub fn scene(&self, used: &[usize]) -> Scene {
         let mut chans = Vec::new();
-        for (i, c) in self.chans.iter().enumerate() {
-            let gk = match c.kind() {
-                Kind::File | Kind::Live if c.has_frame => 0,
-                Kind::Canvas if c.has_frame => GK_CANVAS,
-                Kind::Gen(g) => g,
-                _ => continue,
-            };
-            let a = c.cfg.fader as f32;
-            if a <= 0.0005 && !used.contains(&i) { continue; }
-            let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
-            let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
-            let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
-            chans.push(ChanDraw { ch: i, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx: c.cfg.fx });
-        }
+        for (i, c) in self.chans.iter().enumerate() { if let Some(d) = draw_of(c, i, used.contains(&i)) { chans.push(d); } }
+        // timeline del motore: sopra il mix della Regia
+        for (k, c) in self.tl_pool.iter().enumerate() { if let Some(d) = draw_of(c, TL_BASE + k, false) { chans.push(d); } }
         Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: self.master as f32, blackout: self.blackout, res: self.res }
     }
 
@@ -793,8 +895,15 @@ impl Engine {
             json!({ "i": l.cue, "ch": l.ch, "name": q.name, "src": q.src, "end": q.end, "el": (el * 10.0).round() / 10.0,
                     "dur": (dur * 10.0).round() / 10.0, "paused": l.paused, "held": l.held })
         });
+        let tl_on: Vec<Value> = (0..TL_POOL).filter_map(|s| {
+            let k = self.tl_slot[s]?;
+            let (c, clip) = (&self.tl_pool[s], self.tl.get(k)?);
+            Some(json!({ "clip": k, "label": clip.label, "src": clip.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
+                         "size": c.player.as_ref().map(|p| format!("{}x{}", p.width, p.height)) }))
+        }).collect();
         json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "live": live,
-                "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout })
+                "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout,
+                "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on } })
     }
 
     /// modello da salvare su disco (riparte da qui dopo un riavvio)
@@ -808,7 +917,9 @@ impl Engine {
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
-        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master, "live": live, "regia": { "model": self.regia_model, "frame": self.regia_frame } })
+        let tl: Vec<Value> = self.tl.iter().map(|c| json!({ "t": c.t, "d": c.d, "fi": c.fi, "fo": c.fo, "src": c.src, "in": c.inn, "loop": c.looping, "label": c.label })).collect();
+        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master, "live": live, "regia": { "model": self.regia_model, "frame": self.regia_frame },
+                "tl": { "active": self.tl_active, "clips": tl } })
     }
 
     /// riprende un modello salvato: canali con la loro posizione, cue in onda senza rifare il GO
@@ -829,6 +940,11 @@ impl Engine {
             let _ = self.handle(&rm).map(|l| loads.extend(l));
         }
         if m["regia"]["frame"].is_object() { self.regia_frame(&m["regia"]["frame"]); self.regia_at = None; }
+        if m["tl"].is_object() {
+            let mut t = m["tl"].clone();
+            t["cmd"] = json!("tl.set");
+            let _ = self.handle(&t).map(|l| loads.extend(l));
+        }
         if let Some(l) = m.get("live").filter(|l| l.is_object()) {
             let (cue, ch) = (l["cue"].as_u64().unwrap_or(0) as usize, l["ch"].as_u64().unwrap_or(0) as usize);
             if cue < self.cues.len() && ch < self.chans.len() {
@@ -960,6 +1076,44 @@ mod tests {
         assert_eq!(at(&mut e, 19.0), 0.0);
         assert_eq!(at(&mut e, 12.0), 0.8); // seek indietro: si ricalcola
         assert!((e.chans[0].time - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn timeline_del_motore() {
+        let mut e = Engine::new(PathBuf::from("C:/video"), 2);
+        // tre clip: plasma 0-12 (dissolve in 2 s nel secondo), file 10-22, testcard 20-...
+        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": [
+            { "t": 0, "d": 12, "fi": 0, "fo": 2, "src": "plasma" },
+            { "t": 10, "d": 12, "fi": 2, "fo": 2, "src": "m:prove/a.mp4", "in": 5 },
+            { "t": 20, "d": 1e6, "fi": 2, "fo": 0, "src": "testcard" }] })).unwrap();
+        let at = |e: &mut Engine, pos: f64| e.tick(pos, 0.0, (pos, true));
+        assert!(at(&mut e, 1.0).is_empty());
+        let sc = e.scene(&[]);
+        assert_eq!(sc.chans.len(), 1);
+        assert_eq!((sc.chans[0].ch, sc.chans[0].gk, sc.chans[0].bus), (TL_BASE, 6, 2));
+        // 9,5 s: il file si apre (un secondo prima) ma non si vede ancora
+        let l = at(&mut e, 9.5);
+        assert!(l.len() == 1 && l[0].ch == TL_BASE + 1 && l[0].path.ends_with("a.mp4"));
+        // 11 s: dissolvenza a meta' tra plasma e file (il file non ha ancora frame: si disegna solo il plasma)
+        at(&mut e, 11.0);
+        assert!((e.tl_pool[0].cfg.fader - 0.5).abs() < 1e-9 && (e.tl_pool[1].cfg.fader - 0.5).abs() < 1e-9);
+        assert!((e.tl_pool[1].time - 6.0).abs() < 1e-9); // punto nel file: 11 - 10 + 5
+        // 13 s: plasma finito e chiuso
+        at(&mut e, 13.0);
+        assert!(e.tl_slot[0].is_none());
+        // stesso elenco rimandato: il file resta aperto (stesso serial)
+        let serial = e.tl_pool[1].serial;
+        let m = e.model();
+        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": m["tl"]["clips"] })).unwrap();
+        assert_eq!(e.tl_pool[1].serial, serial);
+        // spenta: niente piu' clip
+        e.handle(&json!({ "cmd": "tl.set", "active": false })).unwrap();
+        at(&mut e, 21.0);
+        assert!(e.scene(&[]).chans.is_empty());
+        // il modello salvato riprende la timeline
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&m, 0.0);
+        assert!(e2.tl_active && e2.tl.len() == 3);
     }
 
     #[test]
