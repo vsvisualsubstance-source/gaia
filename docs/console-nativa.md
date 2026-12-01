@@ -14,8 +14,10 @@ come fa la Console della Plancia nel browser.
   Plancia. Funziona anche con il bridge spento.
 - **Si può usare insieme alla Plancia:** il motore accetta più client e manda lo stesso stato a tutti.
 - **Si ricollega da solo** ogni 2 s se il motore si riavvia.
-- **Bridge della Plancia** (`ws://127.0.0.1:8080/`, `--bridge URL`, `off` = senza): solo per i
-  brani suonati, poi per le playlist. Il resto non ne ha bisogno.
+- **Bridge della Plancia** (`ws://127.0.0.1:8080/`, `--bridge URL`, `off` = senza): brani
+  suonati, playlist, analisi e cartelle musica. Con il bridge la libreria arriva da
+  `/api/audio/library` (comprende le cartelle musica in più e quelle scollegate); senza, dalla
+  cache del motore. Deck e mixer non ne hanno bisogno.
 
 ## Cosa c'è nel pilota
 
@@ -66,7 +68,23 @@ come fa la Console della Plancia nel browser.
     per confermare). Senza bridge questi due pulsanti restano spenti;
   - brani caricati con la lettera del deck e una barra del suo colore;
   - BPM in verde se è vicino a quello del master (entro il 6 %, anche a metà o al doppio);
-  - pulsanti A e B per caricare.
+  - pulsanti A e B per caricare, ＋ per aggiungere alla playlist scelta.
+- **Playlist** (pulsante PLAYLIST; le stesse della Plancia, salvate dal bridge):
+  - la tendina a sinistra sceglie tutta la libreria o una playlist; una playlist si mostra nel suo
+    ordine, con ▲ ▼ × su ogni brano;
+  - nel pannello: nome, **Nuova** (vuota) o **Dalla cartella** (la cartella del filtro, comprese le
+    sottocartelle, nell'ordine dei file), destinazione del ＋;
+  - sulla playlist mostrata: Rinomina (col nome scritto nel campo), Duplica, Aggiorna (brani nuovi
+    della sua cartella in fondo), Svuota ed Elimina, questi due con conferma.
+- **Analisi** (pulsante ANALISI; la fa il bridge con `gaia-audio analyze`, a priorità bassa):
+  - cartelle musica con quanti brani sono analizzati; **Nuovi** = solo quelli nuovi o cambiati,
+    **Da capo** = tutti (con conferma); **Analizza "cartella"** per quella del filtro;
+  - avanzamento nel pulsante (ANALISI n/tot) e nel pannello, **Ferma**; a fine analisi la libreria
+    si rilegge;
+  - **cartelle musica in più** (disco USB, altro disco): percorso, poi "Aggiungi e analizza"; Togli
+    con conferma (i file non si toccano);
+  - **RIAN.** nel pannello GRID di un deck rianalizza quel brano (BPM e griglia da capo).
+- **Messaggi:** in alto a destra, verdi (si cancellano dopo 6 s) o rossi per gli errori (dopo 8 s).
 - **Barra in alto:** collegamento, scheda d'uscita, ultimo errore del motore (sparisce dopo 8 s).
 
 ## Controlli pensati per il touch
@@ -140,9 +158,16 @@ Bug trovato e corretto: le liste degli hot cue si ricreavano a ogni stato (15 al
 Slint ricreava i pulsanti sotto il dito e la pressione lunga ripartiva sempre. Ora le liste sono
 fisse e cambiano solo i valori.
 
+Playlist (1/12), sul bridge vero con una playlist di prova poi eliminata: creata, due brani
+aggiunti col ＋, spostati con ▼, uno tolto con ×, eliminata con conferma; il file delle playlist
+del bridge è tornato com'era. Il pannello ANALISI mostra la cartella principale (617 di 644
+analizzati); un'analisi vera non l'ho avviata durante la prova.
+
 ## Da fare
 
-- playlist, modalità LIVE/PLAYLIST/TIMELINE, scelta delle uscite, VBAN, sorgente luci;
+- modalità LIVE/PLAYLIST/TIMELINE (autoplay), scelta delle uscite, VBAN, sorgente luci;
+- gamma di BPM per la rianalisi di un brano (es. 60-100), scelta delle cartelle con un elenco
+  invece che scrivendo il percorso;
 - tastiera e controller MIDI;
 - servizio dell'agente o collegamento sul desktop della touring;
 - poi la Regia video con gli stessi componenti.

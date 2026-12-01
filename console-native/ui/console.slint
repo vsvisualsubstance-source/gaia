@@ -65,6 +65,19 @@ export struct TrackRow {
     deck: string,
     // BPM vicino a quello del master (anche a meta' o al doppio): si mixa senza forzare il tempo
     near: bool,
+    // posizione nella playlist mostrata (-1 = vista libreria)
+    pl-index: int,
+    // cartella musica scollegata o brano tolto dalla libreria: non si carica
+    missing: bool,
+}
+
+// cartella musica (principale o in piu', es. disco USB) con quanti brani sono analizzati
+export struct RootRow {
+    name: string,
+    path: string,
+    info: string,
+    online: bool,
+    main: bool,
 }
 
 global Theme {
@@ -367,6 +380,25 @@ component PhaseMeter inherits Rectangle {
     }
 }
 
+// pulsante che chiede conferma: primo tocco = "Conferma?", secondo entro 3 s = azione
+component ConfirmBtn inherits Btn {
+    in property <string> label;
+    in property <string> ask: "Conferma?";
+    callback confirmed;
+    property <bool> asking: false;
+    text: asking ? ask : label;
+    on: asking;
+    on-color: Theme.bad;
+    clicked => {
+        if (asking) { asking = false; confirmed(); } else { asking = true; tm.running = true; }
+    }
+    tm := Timer {
+        interval: 3s;
+        running: false;
+        triggered => { root.asking = false; self.running = false; }
+    }
+}
+
 component Deck inherits Rectangle {
     in property <string> letter;
     in property <DeckView> d;
@@ -382,6 +414,7 @@ component Deck inherits Rectangle {
     callback range-next();
     callback tap();
     callback grid-bpm(string);
+    callback reanalyze();
     property <bool> grid-open: false;
     border-radius: 8px;
     border-width: 1px;
@@ -494,18 +527,19 @@ component Deck inherits Rectangle {
         if root.grid-open: HorizontalLayout {
             spacing: 4px;
             height: 40px;
-            Btn { text: "⌖ 1 QUI"; horizontal-stretch: 2; font-size: 11px; clicked => { root.cmd("grid:anchor", 0); } }
-            Btn { text: "‹5ms"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:move", -0.005); } }
-            Btn { text: "5ms›"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:move", 0.005); } }
-            Btn { text: "÷2"; horizontal-stretch: 1; clicked => { root.cmd("grid:half", 0); } }
-            Btn { text: "×2"; horizontal-stretch: 1; clicked => { root.cmd("grid:double", 0); } }
+            Btn { text: "1 QUI"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:anchor", 0); } }
+            Btn { text: "−5ms"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:move", -0.005); } }
+            Btn { text: "+5ms"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:move", 0.005); } }
+            Btn { text: "÷2"; horizontal-stretch: 1; font-size: 12px; clicked => { root.cmd("grid:half", 0); } }
+            Btn { text: "×2"; horizontal-stretch: 1; font-size: 12px; clicked => { root.cmd("grid:double", 0); } }
             LineEdit {
-                horizontal-stretch: 2;
+                width: 72px;
                 placeholder-text: d.track-bpm;
                 input-type: decimal;
                 accepted(t) => { root.grid-bpm(t); self.text = ""; }
             }
-            Btn { text: "TAP"; horizontal-stretch: 1; clicked => { root.tap(); } }
+            Btn { text: "TAP"; horizontal-stretch: 1; font-size: 11px; clicked => { root.tap(); } }
+            Btn { text: "RIAN."; horizontal-stretch: 1; font-size: 11px; clicked => { root.reanalyze(); } }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -631,6 +665,7 @@ export component AppWindow inherits Window {
     in property <bool> connected;
     in property <string> status;
     in property <string> error;
+    in property <string> info;
     in property <DeckView> deck-a;
     in property <DeckView> deck-b;
     in property <StripView> strip-a;
@@ -678,6 +713,37 @@ export component AppWindow inherits Window {
     callback sort(string);
     callback hide-played();
     callback played-reset();
+    // vista: 0 = tutta la libreria, 1.. = playlist
+    in property <[string]> views;
+    in-out property <int> view-index;
+    callback view(int);
+    in property <bool> in-playlist;
+    in property <bool> pl-has-folder;
+    in-out property <int> target-index;
+    in property <[string]> targets;
+    callback target(int);
+    callback pl-new(string, bool);
+    callback pl-rename(string);
+    callback pl-dup();
+    callback pl-refresh();
+    callback pl-clear();
+    callback pl-delete();
+    callback pl-add(string);
+    callback pl-move(int, int);
+    callback pl-remove(int);
+    // analisi dei brani (bridge della Plancia)
+    in property <string> an-text;
+    in property <float> an-frac;
+    in property <bool> an-running;
+    in property <[RootRow]> roots;
+    in property <string> folder-shown;
+    callback an-start(string, bool);
+    callback an-folder(bool);
+    callback an-stop();
+    callback root-add(string);
+    callback root-remove(string);
+    callback reanalyze(string);
+    property <int> panel: 0; // 0 nessuno, 1 playlist, 2 analisi
     in property <[string]> folders;
     in property <string> sort-key: "folder";
     in property <bool> sort-up: true;
@@ -702,7 +768,8 @@ export component AppWindow inherits Window {
                 background: root.connected ? Theme.ok : Theme.bad;
             }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-            Text { text: root.error; color: Theme.bad; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
+            // errore del motore (rosso) o messaggio (verde), a destra
+            Text { text: root.error != "" ? root.error : root.info; color: root.error != "" ? Theme.bad : Theme.ok; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
         }
         // dettaglio dei due deck, lungo e basso, uno sopra l'altro (come nei software DJ)
         row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } scrub(p, dx) => { root.scrub("A", p, dx); } wheel(d, c) => { root.wheel("A", d, c); } }
@@ -726,6 +793,7 @@ export component AppWindow inherits Window {
                 range-next => { root.range-next("A"); }
                 tap => { root.tap("A"); }
                 grid-bpm(t) => { root.grid-bpm("A", t); }
+                reanalyze => { root.reanalyze("A"); }
             }
             // mixer: A · M · B (· V se il motore ha la striscia VIDEO)
             Rectangle {
@@ -811,12 +879,13 @@ export component AppWindow inherits Window {
                 range-next => { root.range-next("B"); }
                 tap => { root.tap("B"); }
                 grid-bpm(t) => { root.grid-bpm("B", t); }
+                reanalyze => { root.reanalyze("B"); }
             }
         }
-        // libreria: cerca, cartella, ordine, brani suonati; carica su A o B
+        // libreria: vista (libreria o playlist), cerca, cartella, brani suonati, playlist, analisi
         Rectangle {
             vertical-stretch: 1;
-            min-height: 180px;
+            min-height: 200px;
             border-radius: 8px;
             border-width: 1px;
             border-color: Theme.line;
@@ -827,73 +896,145 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     height: 34px;
+                    ComboBox {
+                        width: 220px;
+                        model: root.views;
+                        current-index <=> root.view-index;
+                        selected => { root.view(self.current-index); }
+                    }
                     LineEdit {
                         horizontal-stretch: 2;
                         placeholder-text: "Cerca titolo, artista o cartella";
                         edited(t) => { root.filter(t); }
                     }
-                    ComboBox {
+                    if !root.in-playlist: ComboBox {
                         horizontal-stretch: 1;
                         model: root.folders;
                         selected(f) => { root.folder(f); }
                     }
                     Btn {
                         text: "✓ " + root.played-count + (root.hide-played-on ? " nascosti" : " suonati");
-                        width: 120px;
+                        width: 116px;
                         font-size: 12px;
                         on: root.hide-played-on;
                         on-color: Theme.warn;
                         enabled: root.bridge-on;
                         clicked => { root.hide-played(); }
                     }
-                    Btn {
-                        text: root.reset-ask ? "Conferma: azzera" : "Nuova sessione";
+                    ConfirmBtn {
+                        label: "Nuova sessione";
+                        ask: "Azzera i suonati?";
                         width: 130px;
                         font-size: 12px;
-                        on: root.reset-ask;
-                        on-color: Theme.bad;
                         enabled: root.bridge-on;
-                        clicked => {
-                            if (root.reset-ask) { root.played-reset(); root.reset-ask = false; } else { root.reset-ask = true; ask-timer.running = true; }
-                        }
+                        confirmed => { root.played-reset(); }
                     }
-                    ask-timer := Timer {
-                        interval: 3s;
-                        running: false;
-                        triggered => { root.reset-ask = false; self.running = false; }
+                    Btn {
+                        text: "PLAYLIST";
+                        width: 84px;
+                        font-size: 12px;
+                        on: root.panel == 1;
+                        on-color: Theme.a;
+                        enabled: root.bridge-on;
+                        clicked => { root.panel = root.panel == 1 ? 0 : 1; }
+                    }
+                    Btn {
+                        text: root.an-running ? root.an-text : "ANALISI";
+                        width: root.an-running ? 150px : 84px;
+                        font-size: 12px;
+                        on: root.panel == 2 || root.an-running;
+                        on-color: Theme.ok;
+                        enabled: root.bridge-on;
+                        clicked => { root.panel = root.panel == 2 ? 0 : 2; }
+                        if root.an-running: Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * root.an-frac; background: Theme.ok; }
                     }
                     Text { text: root.tracks-info; color: Theme.dim; vertical-alignment: center; }
                 }
-                // intestazione: tocco = ordina per quella colonna (di nuovo = al contrario)
+                // pannello PLAYLIST: nuova (vuota o dalla cartella), destinazione del +, gestione di quella mostrata
+                if root.panel == 1: HorizontalLayout {
+                    spacing: 6px;
+                    height: 34px;
+                    name-in := LineEdit { width: 200px; placeholder-text: "Nome della playlist"; }
+                    Btn { text: "Nuova"; width: 64px; font-size: 12px; clicked => { root.pl-new(name-in.text, false); name-in.text = ""; } }
+                    Btn {
+                        text: "Dalla cartella";
+                        width: 110px;
+                        font-size: 12px;
+                        enabled: root.folder-shown != "" && !root.in-playlist;
+                        clicked => { root.pl-new(name-in.text, true); name-in.text = ""; }
+                    }
+                    Text { text: "＋ aggiunge a:"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                    ComboBox {
+                        width: 200px;
+                        model: root.targets;
+                        current-index <=> root.target-index;
+                        selected => { root.target(self.current-index); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.in-playlist: Btn { text: "Rinomina"; width: 80px; font-size: 12px; clicked => { root.pl-rename(name-in.text); name-in.text = ""; } }
+                    if root.in-playlist: Btn { text: "Duplica"; width: 72px; font-size: 12px; clicked => { root.pl-dup(); } }
+                    if root.in-playlist && root.pl-has-folder: Btn { text: "Aggiorna"; width: 80px; font-size: 12px; clicked => { root.pl-refresh(); } }
+                    if root.in-playlist: ConfirmBtn { label: "Svuota"; width: 80px; font-size: 12px; confirmed => { root.pl-clear(); } }
+                    if root.in-playlist: ConfirmBtn { label: "Elimina"; width: 80px; font-size: 12px; confirmed => { root.pl-delete(); } }
+                }
+                // pannello ANALISI: cartelle musica con quanti brani sono analizzati, avanzamento, cartelle in piu'
+                if root.panel == 2: VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 30px;
+                        Text { text: root.an-text; color: root.an-running ? Theme.ok : Theme.dim; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        if root.an-running: Btn { text: "Ferma"; width: 70px; font-size: 12px; on: true; on-color: Theme.bad; clicked => { root.an-stop(); } }
+                        if !root.an-running && root.folder-shown != "": Btn { text: "Analizza \"" + root.folder-shown + "\""; width: 220px; font-size: 12px; clicked => { root.an-folder(false); } }
+                    }
+                    for r in root.roots: HorizontalLayout {
+                        spacing: 6px;
+                        height: 30px;
+                        Text { text: r.name; color: r.online ? Theme.fg : Theme.dim; font-size: 12px; vertical-alignment: center; width: 200px; overflow: elide; }
+                        Text { text: r.info; color: r.online ? Theme.dim : Theme.bad; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Btn { text: "Nuovi"; width: 64px; font-size: 12px; enabled: r.online && !root.an-running; clicked => { root.an-start(r.path, false); } }
+                        ConfirmBtn { label: "Da capo"; ask: "Tutto da capo?"; width: 110px; font-size: 12px; enabled: r.online && !root.an-running; confirmed => { root.an-start(r.path, true); } }
+                        if !r.main: ConfirmBtn { label: "Togli"; width: 64px; font-size: 12px; confirmed => { root.root-remove(r.path); } }
+                        if r.main: Rectangle { width: 64px; }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        path-in := LineEdit { horizontal-stretch: 1; placeholder-text: "Cartella musica in più (es. E:\\Musica)"; }
+                        Btn { text: "Aggiungi e analizza"; width: 150px; font-size: 12px; clicked => { root.root-add(path-in.text); path-in.text = ""; } }
+                    }
+                }
+                // intestazione: tocco = ordina per quella colonna (di nuovo = al contrario); in una playlist vale il suo ordine
                 HorizontalLayout {
                     spacing: 8px;
-                    height: 24px;
+                    height: 22px;
                     padding-left: 4px;
                     padding-right: 4px;
-                    Rectangle { width: 2 * 44px + 8px; }
-                    for c in [{k: "title", t: "Titolo", w: 0}, {k: "artist", t: "Artista", w: 0}, {k: "folder", t: "Cartella", w: 0}]: Rectangle {
+                    Rectangle { width: 3 * 44px + 16px; }
+                    for c in [{k: "title", t: "Titolo"}, {k: "artist", t: "Artista"}, {k: "folder", t: "Cartella"}]: Rectangle {
                         horizontal-stretch: 1;
                         Text {
                             x: 0;
-                            text: c.t + (root.sort-key == c.k ? (root.sort-up ? " ▲" : " ▼") : "");
+                            text: root.in-playlist ? "" : c.t + (root.sort-key == c.k ? (root.sort-up ? " ▲" : " ▼") : "");
                             color: root.sort-key == c.k ? Theme.fg : Theme.dim;
                             font-size: 11px;
                             vertical-alignment: center;
                         }
-                        TouchArea { clicked => { root.sort(c.k); } }
+                        TouchArea { enabled: !root.in-playlist; clicked => { root.sort(c.k); } }
                     }
                     for c in [{k: "bpm", t: "BPM"}, {k: "seconds", t: "Durata"}]: Rectangle {
                         width: c.k == "bpm" ? 60px : 50px;
                         Text {
                             width: parent.width;
-                            text: (root.sort-key == c.k ? (root.sort-up ? "▲ " : "▼ ") : "") + c.t;
-                            color: root.sort-key == c.k ? Theme.fg : Theme.dim;
+                            text: root.in-playlist ? c.t : (root.sort-key == c.k ? (root.sort-up ? "▲ " : "▼ ") : "") + c.t;
+                            color: root.sort-key == c.k && !root.in-playlist ? Theme.fg : Theme.dim;
                             font-size: 11px;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
-                        TouchArea { clicked => { root.sort(c.k); } }
+                        TouchArea { enabled: !root.in-playlist; clicked => { root.sort(c.k); } }
                     }
+                    if root.in-playlist: Rectangle { width: 3 * 34px + 8px; }
                 }
                 ListView {
                     for t in root.tracks: Rectangle {
@@ -910,15 +1051,16 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             padding-left: 4px;
                             padding-right: 4px;
-                            Btn { text: "A"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.a; clicked => { root.load("A", t.id); } }
-                            Btn { text: "B"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.b; clicked => { root.load("B", t.id); } }
+                            Btn { text: "A"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.a; enabled: !t.missing; clicked => { root.load("A", t.id); } }
+                            Btn { text: "B"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.b; enabled: !t.missing; clicked => { root.load("B", t.id); } }
+                            Btn { text: "＋"; width: 44px; height: 34px; y: 3px; enabled: root.bridge-on && !t.missing; clicked => { root.pl-add(t.id); } }
                             Rectangle {
                                 horizontal-stretch: 3;
                                 VerticalLayout {
                                     alignment: center;
                                     Text {
                                         text: (t.played ? "✓ " : "") + (t.deck != "" ? "[" + t.deck + "] " : "") + t.title;
-                                        color: t.played && t.deck == "" ? Theme.dim : Theme.fg;
+                                        color: t.missing ? Theme.bad : t.played && t.deck == "" ? Theme.dim : Theme.fg;
                                         overflow: elide;
                                     }
                                     Text { text: t.artist == "" ? t.folder : t.artist + " · " + t.folder; color: Theme.dim; font-size: 11px; overflow: elide; }
@@ -926,6 +1068,9 @@ export component AppWindow inherits Window {
                             }
                             Text { text: t.bpm; color: t.near ? Theme.ok : (t.played ? Theme.dim : Theme.fg); width: 60px; horizontal-alignment: right; vertical-alignment: center; }
                             Text { text: t.len; color: Theme.dim; width: 50px; horizontal-alignment: right; vertical-alignment: center; }
+                            if t.pl-index >= 0: Btn { text: "▲"; width: 34px; height: 34px; y: 3px; font-size: 11px; clicked => { root.pl-move(t.pl-index, -1); } }
+                            if t.pl-index >= 0: Btn { text: "▼"; width: 34px; height: 34px; y: 3px; font-size: 11px; clicked => { root.pl-move(t.pl-index, 1); } }
+                            if t.pl-index >= 0: Btn { text: "×"; width: 34px; height: 34px; y: 3px; font-size: 11px; on-color: Theme.bad; clicked => { root.pl-remove(t.pl-index); } }
                         }
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                     }

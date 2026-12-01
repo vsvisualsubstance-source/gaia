@@ -13,6 +13,10 @@ pub struct Track {
     pub folder: String,
     pub bpm: f64,
     pub seconds: f64,
+    /// percorso del file (relativo alla musica principale, o assoluto per le cartelle in piu')
+    pub path: String,
+    /// cartella musica scollegata (disco USB tolto): il brano non si carica
+    pub offline: bool,
 }
 
 /// id valido: 16 cifre esadecimali (come lo vuole il motore)
@@ -85,7 +89,33 @@ fn track_of(id: &str, v: &Value) -> Track {
         folder: folder.to_string(),
         bpm: v["grid"]["bpm"].as_f64().unwrap_or(0.0),
         seconds: v["seconds"].as_f64().unwrap_or(0.0),
+        path: path.to_string(),
+        offline: false,
     }
+}
+
+/// libreria dal bridge della Plancia (/api/audio/library): titoli gia' puliti, cartelle musica in piu'
+pub fn from_bridge(v: &Value) -> Vec<Track> {
+    v["tracks"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let id = t["id"].as_str()?;
+                    valid_id(id).then(|| Track {
+                        id: id.to_string(),
+                        title: t["title"].as_str().unwrap_or("").to_string(),
+                        artist: t["artist"].as_str().unwrap_or("").to_string(),
+                        folder: t["folder"].as_str().unwrap_or("").to_string(),
+                        bpm: t["bpm"].as_f64().unwrap_or(0.0),
+                        seconds: t["seconds"].as_f64().unwrap_or(0.0),
+                        path: t["path"].as_str().unwrap_or("").to_string(),
+                        offline: t["offline"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// dati di una traccia caricata su un deck: forme d'onda e griglia

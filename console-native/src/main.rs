@@ -557,7 +557,7 @@ fn default_cache() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\gaia\audio-engine\cache"))
 }
 
-/// libreria: tracce, filtri, ordine e quello che arriva da motore e bridge
+/// libreria: tracce, filtri, ordine, playlist e quello che arriva da motore e bridge
 struct Lib {
     all: Vec<Track>,
     q: String,
@@ -572,23 +572,110 @@ struct Lib {
     /// BPM a tempo attuale del deck master (0 = nessuno)
     master_bpm: f64,
     model: Rc<VecModel<TrackRow>>,
+    /// playlist del bridge (come le salva: {id, name, tracks, updated, folder?})
+    playlists: Vec<Value>,
+    /// playlist mostrata ("" = tutta la libreria) e destinazione del +
+    view: String,
+    target: String,
+    /// cartelle musica (/api/audio/roots) e stato dell'analisi (audio_analyze)
+    roots: Vec<Value>,
+    analyze: Value,
+    /// per mandare messaggi al bridge
+    btx: Option<Sender<String>>,
 }
 
 impl Default for Lib {
     fn default() -> Self {
-        Lib { all: Vec::new(), q: String::new(), folder: String::new(), sort: "folder".into(), up: true, hide_played: false, played: HashSet::new(), decks: Default::default(), master_bpm: 0.0, model: Rc::new(VecModel::default()) }
+        Lib {
+            all: Vec::new(),
+            q: String::new(),
+            folder: String::new(),
+            sort: "folder".into(),
+            up: true,
+            hide_played: false,
+            played: HashSet::new(),
+            decks: Default::default(),
+            master_bpm: 0.0,
+            model: Rc::new(VecModel::default()),
+            playlists: Vec::new(),
+            view: String::new(),
+            target: String::new(),
+            roots: Vec::new(),
+            analyze: Value::Null,
+            btx: None,
+        }
     }
 }
 
 const ALL_FOLDERS: &str = "Tutte le cartelle";
+const ALL_TRACKS: &str = "Tutta la libreria";
 
 /// BPM vicino al master: entro il 6 %, anche a meta' o al doppio
 fn bpm_near(bpm: f64, master: f64) -> bool {
     bpm > 0.0 && master > 0.0 && [0.5, 1.0, 2.0].iter().any(|f| ((bpm * f) / master - 1.0).abs() <= 0.06)
 }
 
+fn pl_tracks(p: &Value) -> Vec<String> {
+    p["tracks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// ora in formato ISO (UTC), come le salva la Plancia
+fn iso_now() -> String {
+    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (days, rem) = (s.div_euclid(86400), s.rem_euclid(86400));
+    // giorni dal 1970 -> data (algoritmo di Howard Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem / 3600, (rem / 60) % 60, rem % 60)
+}
+
+fn new_pl_id() -> String {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("pl-{:x}", n ^ (std::process::id() as u128) << 64)
+}
+
 impl Lib {
+    fn playlist(&self, id: &str) -> Option<&Value> {
+        self.playlists.iter().find(|p| p["id"] == id)
+    }
+
+    fn row(&self, t: &Track, pl_index: i32) -> TrackRow {
+        let deck: String = LETTERS.iter().zip(&self.decks).filter(|(_, id)| **id == t.id).map(|(l, _)| *l).collect();
+        TrackRow {
+            id: t.id.clone().into(),
+            title: t.title.clone().into(),
+            artist: t.artist.clone().into(),
+            bpm: if t.bpm > 0.0 { format!("{:.1}", t.bpm).into() } else { "".into() },
+            len: if t.seconds > 0.0 { format!("{}:{:02}", (t.seconds / 60.0) as u64, (t.seconds % 60.0) as u64).into() } else { "".into() },
+            folder: t.folder.clone().into(),
+            played: self.played.contains(&t.id),
+            deck: deck.into(),
+            near: bpm_near(t.bpm, self.master_bpm),
+            pl_index,
+            missing: t.offline,
+        }
+    }
+
     fn rows(&self) -> Vec<TrackRow> {
+        // playlist: nel suo ordine; i brani tolti dalla libreria restano visibili (da togliere)
+        if let Some(p) = self.playlist(&self.view) {
+            let by: HashMap<&str, &Track> = self.all.iter().map(|t| (t.id.as_str(), t)).collect();
+            return pl_tracks(p)
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| {
+                    let t = by.get(id.as_str()).map(|t| (*t).clone()).unwrap_or_else(|| Track { id: id.clone(), title: "(brano non più in libreria)".into(), offline: true, ..Default::default() });
+                    library::matches(&t, &self.q).then(|| self.row(&t, i as i32))
+                })
+                .collect();
+        }
         let mut list: Vec<&Track> = self
             .all
             .iter()
@@ -608,45 +695,233 @@ impl Lib {
             let o = x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal).then(x.1.cmp(&y.1));
             if self.up { o } else { o.reverse() }
         });
-        list.into_iter()
-            .take(3000)
-            .map(|t| {
-                let deck: String = LETTERS.iter().zip(&self.decks).filter(|(_, id)| **id == t.id).map(|(l, _)| *l).collect();
-                TrackRow {
-                    id: t.id.clone().into(),
-                    title: t.title.clone().into(),
-                    artist: t.artist.clone().into(),
-                    bpm: if t.bpm > 0.0 { format!("{:.1}", t.bpm).into() } else { "".into() },
-                    len: format!("{}:{:02}", (t.seconds / 60.0) as u64, (t.seconds % 60.0) as u64).into(),
-                    folder: t.folder.clone().into(),
-                    played: self.played.contains(&t.id),
-                    deck: deck.into(),
-                    near: bpm_near(t.bpm, self.master_bpm),
-                }
-            })
-            .collect()
+        list.into_iter().take(3000).map(|t| self.row(t, -1)).collect()
+    }
+
+    /// brani di una cartella (anche le sottocartelle), nell'ordine dei file (come la Plancia)
+    fn folder_tracks(&self, f: &str) -> Vec<String> {
+        let mut v: Vec<&Track> = self.all.iter().filter(|t| t.folder == f || t.folder.starts_with(&format!("{f}/"))).collect();
+        v.sort_by_key(|t| t.path.to_lowercase());
+        v.into_iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// percorso vero di una cartella della libreria (relativa alla musica principale o gia' assoluta)
+    fn folder_abs(&self, f: &str) -> String {
+        if f.contains(':') || f.starts_with("\\\\") {
+            return f.replace('/', "\\");
+        }
+        let main = self.roots.iter().find(|r| r["main"].as_bool() == Some(true)).and_then(|r| r["path"].as_str()).unwrap_or("");
+        format!("{}\\{}", main.trim_end_matches('\\'), f.replace('/', "\\"))
+    }
+
+    fn send(&self, v: Value) {
+        if let Some(tx) = &self.btx {
+            let _ = tx.send(v.to_string());
+        }
+    }
+
+    /// salva le playlist sul bridge (le rimanda a tutti, Plancia compresa) e le tiene subito qui
+    fn save_playlists(&mut self, list: Vec<Value>) {
+        self.playlists = list;
+        self.send(json!({"type": "audio_playlists_set", "playlists": self.playlists}));
+    }
+
+    /// cambia la playlist `id` con `f`
+    fn edit_playlist(&mut self, id: &str, f: impl FnOnce(&mut Value)) {
+        let mut list = self.playlists.clone();
+        if let Some(p) = list.iter_mut().find(|p| p["id"] == id) {
+            f(p);
+            p["updated"] = json!(iso_now());
+            self.save_playlists(list);
+        }
+    }
+
+    fn analyze_text(&self) -> (String, f32, bool) {
+        let a = &self.analyze;
+        let running = a["running"].as_bool().unwrap_or(false);
+        let n = a["n"].as_u64().unwrap_or(0);
+        let tot = a["tot"].as_u64().unwrap_or(0);
+        let short = |p: &str| p.rsplit(['\\', '/']).next().unwrap_or(p).to_string();
+        let folder = a["file"].as_str().map(String::from).unwrap_or_else(|| short(a["folder"].as_str().unwrap_or("")));
+        if running {
+            let txt = format!(
+                "ANALISI {n}/{} · {}: {} nuovi, {} già fatti{}{}",
+                if tot > 0 { tot.to_string() } else { "…".into() },
+                folder,
+                a["analyzed"].as_u64().unwrap_or(0),
+                a["cached"].as_u64().unwrap_or(0),
+                match a["failed"].as_u64().unwrap_or(0) { 0 => String::new(), f => format!(", {f} errori") },
+                a["last"].as_str().filter(|l| !l.is_empty()).map(|l| format!(" · {l}")).unwrap_or_default()
+            );
+            (txt, if tot > 0 { n as f32 / tot as f32 } else { 0.0 }, true)
+        } else if a["finished"].is_number() {
+            let txt = format!(
+                "Ultima analisi ({}): {} nuovi, {} già fatti, {} errori{}{}",
+                folder,
+                a["analyzed"].as_u64().unwrap_or(0),
+                a["cached"].as_u64().unwrap_or(0),
+                a["failed"].as_u64().unwrap_or(0),
+                if a["stopped"].as_bool() == Some(true) { " · fermata" } else { "" },
+                a["error"].as_str().map(|e| format!(" · {e}")).unwrap_or_default()
+            );
+            (txt, 1.0, false)
+        } else {
+            ("Analisi: BPM, griglia e forma d'onda dei brani nuovi. Scegli una cartella.".into(), 0.0, false)
+        }
     }
 }
 
 /// ricostruisce la lista mostrata e le scritte della libreria
 fn lib_refresh(ui: &AppWindow) {
     LIB.with(|l| {
-        let l = l.borrow();
+        let mut l = l.borrow_mut();
+        // playlist sparita (eliminata da un'altra pagina): si torna alla libreria
+        if !l.view.is_empty() && l.playlist(&l.view.clone()).is_none() {
+            l.view.clear();
+        }
+        if !l.target.is_empty() && l.playlist(&l.target.clone()).is_none() {
+            l.target.clear();
+        }
+        // senza scelta, il + aggiunge alla prima playlist (quella che la tendina mostra)
+        if l.target.is_empty() {
+            l.target = l.playlists.first().and_then(|p| p["id"].as_str()).unwrap_or("").to_string();
+        }
         let r = l.rows();
         let n = r.len();
+        let pl = l.playlist(&l.view).cloned();
         let filtered = !l.q.is_empty() || !l.folder.is_empty() || l.hide_played;
-        ui.set_tracks_info(if l.all.is_empty() { "lettura della libreria...".into() } else if filtered { format!("{n} di {}", l.all.len()).into() } else { format!("{} tracce", l.all.len()).into() });
+        ui.set_tracks_info(match &pl {
+            Some(p) => format!("{} brani", pl_tracks(p).len()).into(),
+            None if l.all.is_empty() => "lettura della libreria...".into(),
+            None if filtered => format!("{n} di {}", l.all.len()).into(),
+            None => format!("{} tracce", l.all.len()).into(),
+        });
         ui.set_played_count(l.all.iter().filter(|t| l.played.contains(&t.id)).count() as i32);
         ui.set_hide_played_on(l.hide_played);
         ui.set_sort_key(l.sort.clone().into());
         ui.set_sort_up(l.up);
+        ui.set_in_playlist(pl.is_some());
+        ui.set_pl_has_folder(pl.as_ref().is_some_and(|p| p["folder"].as_str().is_some_and(|f| !f.is_empty())));
+        ui.set_folder_shown(l.folder.clone().into());
+        // viste e destinazioni del +
+        let mut views = vec![SharedString::from(ALL_TRACKS)];
+        views.extend(l.playlists.iter().map(|p| SharedString::from(format!("{} ({})", p["name"].as_str().unwrap_or("?"), pl_tracks(p).len()))));
+        let vi = l.playlists.iter().position(|p| p["id"] == l.view.as_str()).map(|i| i as i32 + 1).unwrap_or(0);
+        // elenchi delle tendine: si rifanno solo se cambiano (rifarli chiude una tendina aperta)
+        let changed = |k: usize, v: &[SharedString]| SHOWN.with(|s| {
+            let mut s = s.borrow_mut();
+            let v: Vec<String> = v.iter().map(|x| x.to_string()).collect();
+            if s[k] != v { s[k] = v; true } else { false }
+        });
+        if changed(0, &views) {
+            ui.set_views(ModelRc::new(VecModel::from(views)));
+        }
+        if ui.get_view_index() != vi {
+            ui.set_view_index(vi);
+        }
+        let mut targets: Vec<SharedString> = l.playlists.iter().map(|p| SharedString::from(p["name"].as_str().unwrap_or("?"))).collect();
+        if targets.is_empty() {
+            targets.push("(nessuna playlist)".into());
+        }
+        if changed(1, &targets) {
+            ui.set_targets(ModelRc::new(VecModel::from(targets)));
+        }
+        ui.set_target_index(l.playlists.iter().position(|p| p["id"] == l.target.as_str()).map(|i| i as i32).unwrap_or(0));
+        // analisi e cartelle musica
+        let (t, f, run) = l.analyze_text();
+        ui.set_an_text(t.into());
+        ui.set_an_frac(f);
+        ui.set_an_running(run);
+        let roots: Vec<RootRow> = l
+            .roots
+            .iter()
+            .map(|r| {
+                let online = r["online"].as_bool().unwrap_or(false);
+                RootRow {
+                    name: r["name"].as_str().unwrap_or("?").into(),
+                    path: r["path"].as_str().unwrap_or("").into(),
+                    info: if online { format!("{} di {} analizzati · {}", r["analyzed"].as_u64().unwrap_or(0), r["files"].as_u64().unwrap_or(0), r["path"].as_str().unwrap_or("")).into() } else { format!("non collegata · {}", r["path"].as_str().unwrap_or("")).into() },
+                    online,
+                    main: r["main"].as_bool().unwrap_or(false),
+                }
+            })
+            .collect();
+        let rs: Vec<SharedString> = roots.iter().map(|r| format!("{}|{}|{}", r.name, r.info, r.online).into()).collect();
+        if changed(2, &rs) {
+            ui.set_roots(ModelRc::new(VecModel::from(roots)));
+        }
         l.model.set_vec(r);
     });
 }
 
-/// collegamento al bridge della Plancia: brani suonati (audio_played) e, dopo, playlist. Si
-/// ricollega da solo; senza bridge la console funziona lo stesso (pulsanti dei suonati spenti)
+/// GET http semplice verso il bridge (127.0.0.1): corpo JSON
+fn http_get(host: &str, path: &str) -> Option<Value> {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(host).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).ok()?;
+    let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+    let mut body = buf[i + 4..].to_vec();
+    if head.contains("transfer-encoding: chunked") {
+        // corpo a pezzi: "<lunghezza esadecimale>\r\n<dati>\r\n" ... "0\r\n\r\n"
+        let mut out = Vec::new();
+        let mut p = 0;
+        while let Some(e) = body[p..].windows(2).position(|w| w == b"\r\n") {
+            let n = usize::from_str_radix(String::from_utf8_lossy(&body[p..p + e]).trim(), 16).ok()?;
+            if n == 0 {
+                break;
+            }
+            let a = p + e + 2;
+            out.extend_from_slice(body.get(a..a + n)?);
+            p = a + n + 2;
+        }
+        body = out;
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+/// libreria e cartelle musica dal bridge (dopo il collegamento, un'analisi o un cambio di cartelle)
+fn fetch_library(host: &str, ui: &slint::Weak<AppWindow>) {
+    let lib = http_get(host, "/api/audio/library").map(|v| library::from_bridge(&v)).filter(|l| !l.is_empty());
+    let roots = http_get(host, "/api/audio/roots").and_then(|v| v["roots"].as_array().cloned());
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        LIB.with(|l| {
+            let mut l = l.borrow_mut();
+            if let Some(list) = lib {
+                l.all = list;
+            }
+            if let Some(r) = roots {
+                l.roots = r;
+            }
+        });
+        set_folders(&ui);
+        lib_refresh(&ui);
+    });
+}
+
+thread_local! {
+    /// ultimi elenchi mostrati nelle tendine (viste, destinazioni) e nelle cartelle musica
+    static SHOWN: RefCell<[Vec<String>; 3]> = RefCell::new(Default::default());
+}
+
+fn set_folders(ui: &AppWindow) {
+    LIB.with(|l| {
+        let l = l.borrow();
+        let mut folders: Vec<String> = l.all.iter().map(|t| t.folder.clone()).collect::<HashSet<_>>().into_iter().filter(|f| !f.is_empty()).collect();
+        folders.sort_by_key(|f| f.to_lowercase());
+        let mut fm = vec![SharedString::from(ALL_FOLDERS)];
+        fm.extend(folders.into_iter().map(SharedString::from));
+        ui.set_folders(ModelRc::new(VecModel::from(fm)));
+    });
+}
+
+/// collegamento al bridge della Plancia: brani suonati, playlist, analisi, cartelle musica. Si
+/// ricollega da solo; senza bridge la console funziona lo stesso (libreria dalla cache del motore)
 fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
+    let host = url.trim_start_matches("ws://").split('/').next().unwrap_or("127.0.0.1:8080").to_string();
     std::thread::Builder::new()
         .name("bridge".into())
         .spawn(move || loop {
@@ -655,6 +930,8 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                     let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
                 }
                 let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(true));
+                fetch_library(&host, &ui);
+                let mut was_running = false;
                 loop {
                     let mut dead = false;
                     while let Ok(c) = rx.try_recv() {
@@ -667,19 +944,46 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                     }
                     match ws.read() {
                         Ok(tungstenite::Message::Text(t)) => {
-                            // il bridge manda di tutto (OSC, luci...): qui conta solo audio_played
-                            if !t.as_str().contains("\"audio_played\"") {
+                            // il bridge manda di tutto (OSC, luci...): qui contano solo i messaggi audio
+                            if !t.as_str().contains("\"audio_") {
                                 continue;
                             }
                             let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
-                            if v["type"] != "audio_played" {
-                                continue;
+                            match v["type"].as_str() {
+                                Some("audio_played") => {
+                                    let ids: HashSet<String> = v["state"]["played"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                                    let _ = ui.upgrade_in_event_loop(move |ui| {
+                                        LIB.with(|l| l.borrow_mut().played = ids);
+                                        lib_refresh(&ui);
+                                    });
+                                }
+                                Some("audio_playlists") => {
+                                    let list = v["playlists"].as_array().cloned().unwrap_or_default();
+                                    let _ = ui.upgrade_in_event_loop(move |ui| {
+                                        LIB.with(|l| l.borrow_mut().playlists = list);
+                                        lib_refresh(&ui);
+                                    });
+                                }
+                                Some("audio_analyze") => {
+                                    let st = v["state"].clone();
+                                    let running = st["running"].as_bool().unwrap_or(false);
+                                    let _ = ui.upgrade_in_event_loop(move |ui| {
+                                        LIB.with(|l| l.borrow_mut().analyze = st);
+                                        lib_refresh(&ui);
+                                    });
+                                    // analisi finita: brani nuovi in libreria
+                                    if was_running && !running {
+                                        fetch_library(&host, &ui);
+                                    }
+                                    was_running = running;
+                                }
+                                Some("audio_roots_changed") => fetch_library(&host, &ui),
+                                Some("audio_error") => {
+                                    let m = v["message"].as_str().unwrap_or("").to_string();
+                                    let _ = ui.upgrade_in_event_loop(move |ui| err(&ui, m));
+                                }
+                                _ => {}
                             }
-                            let ids: HashSet<String> = v["state"]["played"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-                            let _ = ui.upgrade_in_event_loop(move |ui| {
-                                LIB.with(|l| l.borrow_mut().played = ids);
-                                lib_refresh(&ui);
-                            });
                         }
                         Ok(_) => {}
                         Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
@@ -692,6 +996,28 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
             std::thread::sleep(Duration::from_secs(3));
         })
         .expect("thread bridge");
+}
+
+/// messaggio informativo (verde) nella barra in alto: sparisce dopo 6 s
+fn info(ui: &AppWindow, m: String) {
+    ui.set_info(m.into());
+    let w = ui.as_weak();
+    timer_start("info", slint::TimerMode::SingleShot, 6000, move || {
+        if let Some(ui) = w.upgrade() {
+            ui.set_info(SharedString::new());
+        }
+    });
+}
+
+/// errore (rosso) nella barra in alto: sparisce dopo 8 s
+fn err(ui: &AppWindow, m: String) {
+    ui.set_error(m.into());
+    let w = ui.as_weak();
+    timer_start("err", slint::TimerMode::SingleShot, 8000, move || {
+        if let Some(ui) = w.upgrade() {
+            ui.set_error(SharedString::new());
+        }
+    });
 }
 
 /// timer col nome: un solo timer per nome, quello vecchio si ferma
@@ -936,7 +1262,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 None => format!("TAP: {n} colp{}... continua", if n == 1 { "o" } else { "i" }),
             };
             if let Some(ui) = weak.upgrade() {
-                ui.set_error(msg.into());
+                info(&ui, msg);
             }
         }
     });
@@ -948,7 +1274,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(b) if b > 20.0 && b < 400.0 => send(json!({"cmd": "grid.edit", "deck": d.as_str(), "op": "bpm", "value": b})),
                 _ => {
                     if let Some(ui) = weak.upgrade() {
-                        ui.set_error("BPM tra 20 e 400.".into());
+                        err(&ui, "BPM tra 20 e 400.".into());
                     }
                 }
             }
@@ -1005,7 +1331,8 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // libreria: lettura della cache in un thread, poi filtri e ordine nel thread dell'interfaccia
+    // libreria: dalla cache del motore subito, poi (se c'e') dal bridge, che conosce anche le
+    // cartelle musica in piu'. Filtri e ordine nel thread dell'interfaccia
     ui.set_tracks(ModelRc::from(LIB.with(|l| l.borrow().model.clone())));
     ui.set_folders(ModelRc::new(VecModel::from(vec![SharedString::from(ALL_FOLDERS)])));
     lib_refresh(&ui);
@@ -1015,48 +1342,43 @@ fn main() -> Result<(), slint::PlatformError> {
         std::thread::spawn(move || {
             let list = library::scan(&cache);
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                let mut folders: Vec<String> = list.iter().map(|t| t.folder.clone()).collect::<HashSet<_>>().into_iter().filter(|f| !f.is_empty()).collect();
-                folders.sort_by_key(|f| f.to_lowercase());
-                let mut fm = vec![SharedString::from(ALL_FOLDERS)];
-                fm.extend(folders.into_iter().map(SharedString::from));
-                ui.set_folders(ModelRc::new(VecModel::from(fm)));
-                LIB.with(|l| l.borrow_mut().all = list);
+                LIB.with(|l| {
+                    let mut l = l.borrow_mut();
+                    // il bridge puo' essere arrivato prima: la sua lista vale di piu'
+                    if l.all.is_empty() {
+                        l.all = list;
+                    }
+                });
+                set_folders(&ui);
                 lib_refresh(&ui);
             });
         });
     }
-    let lib_cb = |f: Box<dyn Fn(&mut Lib)>| {
-        let weak = ui.as_weak();
-        move || {
-            LIB.with(|l| f(&mut l.borrow_mut()));
-            if let Some(ui) = weak.upgrade() {
-                lib_refresh(&ui);
-            }
+    // comando sulla libreria e poi ridisegno
+    fn lib_do(weak: &slint::Weak<AppWindow>, f: impl FnOnce(&mut Lib)) {
+        LIB.with(|l| f(&mut l.borrow_mut()));
+        if let Some(ui) = weak.upgrade() {
+            lib_refresh(&ui);
         }
-    };
+    }
+    fn say(weak: &slint::Weak<AppWindow>, m: String) {
+        if let Some(ui) = weak.upgrade() {
+            info(&ui, m);
+        }
+    }
+    let w = ui.as_weak();
     ui.on_filter({
-        let weak = ui.as_weak();
-        move |q| {
-            LIB.with(|l| l.borrow_mut().q = q.to_string());
-            if let Some(ui) = weak.upgrade() {
-                lib_refresh(&ui);
-            }
-        }
+        let w = w.clone();
+        move |q| lib_do(&w, |l| l.q = q.to_string())
     });
     ui.on_folder({
-        let weak = ui.as_weak();
-        move |f| {
-            LIB.with(|l| l.borrow_mut().folder = if f.as_str() == ALL_FOLDERS { String::new() } else { f.to_string() });
-            if let Some(ui) = weak.upgrade() {
-                lib_refresh(&ui);
-            }
-        }
+        let w = w.clone();
+        move |f| lib_do(&w, |l| l.folder = if f.as_str() == ALL_FOLDERS { String::new() } else { f.to_string() })
     });
     ui.on_sort({
-        let weak = ui.as_weak();
+        let w = w.clone();
         move |k| {
-            LIB.with(|l| {
-                let mut l = l.borrow_mut();
+            lib_do(&w, |l| {
                 if l.sort == k.as_str() {
                     l.up = !l.up;
                 } else {
@@ -1064,16 +1386,249 @@ fn main() -> Result<(), slint::PlatformError> {
                     // numeri dal piu' alto, testi dalla A
                     l.up = !(k == "bpm" || k == "seconds");
                 }
-            });
-            if let Some(ui) = weak.upgrade() {
-                lib_refresh(&ui);
-            }
+            })
         }
     });
-    ui.on_hide_played(lib_cb(Box::new(|l: &mut Lib| l.hide_played = !l.hide_played)));
+    ui.on_hide_played({
+        let w = w.clone();
+        move || lib_do(&w, |l| l.hide_played = !l.hide_played)
+    });
     let (btx, brx): (Sender<String>, Receiver<String>) = mpsc::channel();
-    ui.on_played_reset(move || {
-        let _ = btx.send(json!({"type": "audio_played_reset"}).to_string());
+    LIB.with(|l| l.borrow_mut().btx = Some(btx));
+    ui.on_played_reset(move || LIB.with(|l| l.borrow().send(json!({"type": "audio_played_reset"}))));
+    // vista: 0 = tutta la libreria, poi le playlist
+    ui.on_view({
+        let w = w.clone();
+        move |i| {
+            lib_do(&w, |l| {
+                l.view = if i <= 0 { String::new() } else { l.playlists.get(i as usize - 1).and_then(|p| p["id"].as_str()).unwrap_or("").to_string() };
+                if !l.view.is_empty() {
+                    l.target = l.view.clone();
+                }
+            })
+        }
+    });
+    ui.on_target({
+        let w = w.clone();
+        move |i| lib_do(&w, |l| l.target = l.playlists.get(i.max(0) as usize).and_then(|p| p["id"].as_str()).unwrap_or("").to_string())
+    });
+    ui.on_pl_new({
+        let w = w.clone();
+        move |name, from_folder| {
+            let mut msg = String::new();
+            lib_do(&w, |l| {
+                let folder = l.folder.clone();
+                if from_folder && folder.is_empty() {
+                    return;
+                }
+                let tracks = if from_folder { l.folder_tracks(&folder) } else { Vec::new() };
+                let name = match name.trim() {
+                    "" if from_folder => folder.rsplit('/').next().unwrap_or(&folder).to_string(),
+                    "" => "Nuova playlist".to_string(),
+                    n => n.chars().take(80).collect(),
+                };
+                let id = new_pl_id();
+                let mut p = json!({"id": id, "name": name, "tracks": tracks, "updated": iso_now()});
+                if from_folder {
+                    p["folder"] = json!(folder);
+                }
+                msg = format!("Playlist \"{name}\" creata{}.", if from_folder { format!(" con {} brani", tracks.len()) } else { String::new() });
+                let mut list = l.playlists.clone();
+                list.push(p);
+                l.save_playlists(list);
+                l.view = id.clone();
+                l.target = id;
+            });
+            say(&w, msg);
+        }
+    });
+    ui.on_pl_rename({
+        let w = w.clone();
+        move |name| {
+            let n: String = name.trim().chars().take(80).collect();
+            if n.is_empty() {
+                say(&w, "Scrivi il nuovo nome nel campo a sinistra, poi Rinomina.".into());
+                return;
+            }
+            lib_do(&w, |l| {
+                let id = l.view.clone();
+                l.edit_playlist(&id, |p| p["name"] = json!(n));
+            })
+        }
+    });
+    ui.on_pl_dup({
+        let w = w.clone();
+        move || {
+            lib_do(&w, |l| {
+                let Some(mut c) = l.playlist(&l.view).cloned() else { return };
+                let id = new_pl_id();
+                c["id"] = json!(id);
+                c["name"] = json!(format!("{} (copia)", c["name"].as_str().unwrap_or("")).chars().take(80).collect::<String>());
+                c["updated"] = json!(iso_now());
+                let mut list = l.playlists.clone();
+                list.push(c);
+                l.save_playlists(list);
+                l.view = id.clone();
+                l.target = id;
+            })
+        }
+    });
+    ui.on_pl_refresh({
+        let w = w.clone();
+        move || {
+            let mut n = 0;
+            lib_do(&w, |l| {
+                let Some(p) = l.playlist(&l.view).cloned() else { return };
+                let f = p["folder"].as_str().unwrap_or("").to_string();
+                let have: HashSet<String> = pl_tracks(&p).into_iter().collect();
+                // brani nuovi della cartella in fondo; quelli gia' presenti restano dove sono
+                let add: Vec<String> = l.folder_tracks(&f).into_iter().filter(|id| !have.contains(id)).collect();
+                n = add.len();
+                if n > 0 {
+                    let id = l.view.clone();
+                    l.edit_playlist(&id, |p| {
+                        let mut t = pl_tracks(p);
+                        t.extend(add);
+                        p["tracks"] = json!(t);
+                    });
+                }
+            });
+            say(&w, if n > 0 { format!("{n} brani nuovi aggiunti dalla cartella.") } else { "Nessun brano nuovo nella cartella.".into() });
+        }
+    });
+    ui.on_pl_clear({
+        let w = w.clone();
+        move || {
+            lib_do(&w, |l| {
+                let id = l.view.clone();
+                l.edit_playlist(&id, |p| p["tracks"] = json!([]));
+            })
+        }
+    });
+    ui.on_pl_delete({
+        let w = w.clone();
+        move || {
+            lib_do(&w, |l| {
+                let id = l.view.clone();
+                let list: Vec<Value> = l.playlists.iter().filter(|p| p["id"] != id.as_str()).cloned().collect();
+                l.save_playlists(list);
+                l.view.clear();
+            })
+        }
+    });
+    ui.on_pl_add({
+        let w = w.clone();
+        move |id| {
+            let mut msg = String::new();
+            lib_do(&w, |l| {
+                let target = l.target.clone();
+                let Some(p) = l.playlist(&target).cloned() else {
+                    msg = "Crea prima una playlist (PLAYLIST → Nuova) o scegline una.".into();
+                    return;
+                };
+                let name = p["name"].as_str().unwrap_or("").to_string();
+                let title = l.all.iter().find(|t| t.id == id.as_str()).map(|t| t.title.clone()).unwrap_or_default();
+                if pl_tracks(&p).iter().any(|x| x == id.as_str()) {
+                    msg = format!("\"{title}\" è già in \"{name}\".");
+                    return;
+                }
+                let n = pl_tracks(&p).len() + 1;
+                l.edit_playlist(&target, |p| {
+                    let mut t = pl_tracks(p);
+                    t.push(id.to_string());
+                    p["tracks"] = json!(t);
+                });
+                msg = format!("\"{title}\" aggiunto a \"{name}\" ({n}).");
+            });
+            say(&w, msg);
+        }
+    });
+    ui.on_pl_move({
+        let w = w.clone();
+        move |i, dir| {
+            lib_do(&w, |l| {
+                let id = l.view.clone();
+                l.edit_playlist(&id, |p| {
+                    let mut t = pl_tracks(p);
+                    let (a, b) = (i as i64, i as i64 + dir as i64);
+                    if a >= 0 && b >= 0 && (a as usize) < t.len() && (b as usize) < t.len() {
+                        t.swap(a as usize, b as usize);
+                        p["tracks"] = json!(t);
+                    }
+                });
+            })
+        }
+    });
+    ui.on_pl_remove({
+        let w = w.clone();
+        move |i| {
+            lib_do(&w, |l| {
+                let id = l.view.clone();
+                l.edit_playlist(&id, |p| {
+                    let mut t = pl_tracks(p);
+                    if (i as usize) < t.len() {
+                        t.remove(i as usize);
+                        p["tracks"] = json!(t);
+                    }
+                });
+            })
+        }
+    });
+    // analisi (bridge: gaia-audio analyze in un processo a parte, a priorita' bassa)
+    ui.on_an_start(move |path, force| LIB.with(|l| l.borrow().send(json!({"type": "audio_analyze", "action": "start", "folder": path.as_str(), "force": force}))));
+    ui.on_an_folder(move |force| {
+        LIB.with(|l| {
+            let l = l.borrow();
+            if !l.folder.is_empty() {
+                l.send(json!({"type": "audio_analyze", "action": "start", "folder": l.folder_abs(&l.folder), "force": force}));
+            }
+        })
+    });
+    ui.on_an_stop(move || LIB.with(|l| l.borrow().send(json!({"type": "audio_analyze", "action": "stop"}))));
+    ui.on_reanalyze({
+        let w = w.clone();
+        move |d| {
+            let k = deck_index(d.as_str());
+            let (id, busy) = LIB.with(|l| {
+                let l = l.borrow();
+                (l.decks[k].clone(), l.analyze["running"].as_bool().unwrap_or(false))
+            });
+            if id.is_empty() {
+                return;
+            }
+            if busy {
+                say(&w, "C'è già un'analisi in corso: aspetta che finisca.".into());
+                return;
+            }
+            LIB.with(|l| l.borrow().send(json!({"type": "audio_analyze", "action": "track", "id": id})));
+            say(&w, format!("Deck {d}: rianalisi del brano avviata (BPM e griglia da capo)."));
+        }
+    });
+    // cartelle musica in piu' (USB, altro disco): si aggiungono e si analizzano subito
+    ui.on_root_add({
+        let w = w.clone();
+        move |path| {
+            let p = path.trim().trim_end_matches('\\').to_string();
+            if p.len() < 3 {
+                say(&w, "Scrivi il percorso della cartella (es. E:\\Musica).".into());
+                return;
+            }
+            LIB.with(|l| {
+                let l = l.borrow();
+                let mut roots: Vec<Value> = l.roots.iter().filter(|r| r["main"].as_bool() != Some(true)).map(|r| json!({"path": r["path"], "name": r["name"]})).collect();
+                let name = p.rsplit('\\').next().unwrap_or(&p).to_string();
+                roots.push(json!({"path": p, "name": name}));
+                l.send(json!({"type": "audio_roots_set", "roots": roots, "analyze": p}));
+            });
+            say(&w, format!("Cartella \"{p}\" aggiunta: analisi avviata."));
+        }
+    });
+    ui.on_root_remove(move |path| {
+        LIB.with(|l| {
+            let l = l.borrow();
+            let roots: Vec<Value> = l.roots.iter().filter(|r| r["main"].as_bool() != Some(true) && r["path"] != path.as_str()).map(|r| json!({"path": r["path"], "name": r["name"]})).collect();
+            l.send(json!({"type": "audio_roots_set", "roots": roots}));
+        })
     });
     if bridge != "off" {
         bridge_link(bridge, ui.as_weak(), brx);
