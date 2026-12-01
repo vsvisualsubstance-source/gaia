@@ -124,8 +124,10 @@ struct App {
     ident_until: Option<Instant>,
     /// trascinamento nell'editor: punto o tutto (corner pin), posizione di partenza
     drag: Option<Drag>,
-    /// anteprima della sorgente dell'uscita scelta (chiave, w, h, RGBA)
-    pv: Option<(String, usize, usize, Vec<u8>)>,
+    /// anteprime arrivate dal motore, una per sorgente (chiave -> w, h, RGBA). Il motore le manda a
+    /// tutti i client: con la Regia web aperta arrivano anche bus e canali, e prima la Regia nativa
+    /// sostituiva la sua con quella di un'altra sorgente (sfarfallio con la scacchiera)
+    pv: HashMap<String, (usize, usize, Vec<u8>)>,
     pv_rev: u64,
     drawn: Option<(u64, String, usize, usize)>,
     rev: u64,
@@ -156,7 +158,7 @@ impl Default for App {
             touched: now - Duration::from_secs(60),
             ident_until: None,
             drag: None,
-            pv: None,
+            pv: HashMap::new(),
             pv_rev: 0,
             drawn: None,
             rev: 0,
@@ -322,7 +324,7 @@ fn draw_editor(ui: &AppWindow) {
         a.drawn = Some(key);
         let mut px = vec![0u8; w * h * 4];
         let look = raster::Look { crop: [o.x / 100.0, o.y / 100.0, o.w / 100.0, o.h / 100.0], feather: [o.fl / 100.0, o.fr / 100.0, o.ft / 100.0, o.fb / 100.0], mirror: o.mirror, bri: o.bri };
-        let src = a.pv.as_ref().filter(|p| p.0 == o.src).map(|p| raster::Img { w: p.1, h: p.2, px: &p.3 });
+        let src = a.pv.get(&o.src).map(|p| raster::Img { w: p.0, h: p.1, px: &p.2 });
         raster::warp(&mut px, w, h, src.as_ref(), &o.map, &look);
         raster::overlay(&mut px, w, h, &o.map, *a.point.get(&o.id).unwrap_or(&0));
         ui.set_ed_img(img(px, w, h));
@@ -445,8 +447,12 @@ fn link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                             let _ = ui.upgrade_in_event_loop(move |_| {
                                 APP.with(|a| {
                                     let mut a = a.borrow_mut();
-                                    a.pv = Some((key, w, h, rgba));
-                                    a.pv_rev += 1;
+                                    // si ridisegna solo se e' l'anteprima della sorgente nell'editor
+                                    let mine = a.sel.and_then(|id| a.out(id)).is_some_and(|o| o.src == key);
+                                    a.pv.insert(key, (w, h, rgba));
+                                    if mine {
+                                        a.pv_rev += 1;
+                                    }
                                 })
                             });
                         }

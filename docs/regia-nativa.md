@@ -68,6 +68,12 @@ Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda 
 - **Attenzione per le prove:** il motore di prova va avviato con `--monitor principale`. Col
   predefinito "esterno" la prima modifica aprirebbe una finestra a tutto schermo sul proiettore.
 
+**Sfarfallio dell'editor (1/12).** Il motore manda le anteprime a tutti i client collegati. Con
+la Regia web aperta arrivano anche bus e canali, e la Regia nativa sostituiva la sua anteprima con
+quella di un'altra sorgente, mostrando la scacchiera a intermittenza. Ora tiene un'anteprima per
+sorgente e ridisegna solo quando arriva quella dell'uscita nell'editor. Provato dall'utente sul
+monitor 4K: uscita, mapping e mesh funzionano.
+
 ## Avvio
 
 ```
