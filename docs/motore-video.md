@@ -195,8 +195,30 @@ disegnate nelle coordinate della maglia, quindi seguono prospettiva e deformazio
 regolare (quattro angoli nel corner pin, i punti della griglia nella mesh) con il punto selezionato
 nell'editor più grande e pieno. Non finisce nelle registrazioni.
 
-**Da fare:** NDI con audio (oggi l'audio NDI si scarta), elenco delle webcam nello stato del motore
-(il DeviceMonitor non le riporta insieme alle sorgenti NDI; la Regia usa comunque i nomi del browser).
+**Scelta del monitor** (`--monitor`, `monitors.rs`). Windows numera gli schermi (`\.\DISPLAY1`,
+`2`...) e la numerazione cambia ricollegando i cavi: l'1/12 l'HDMI è passato da DISPLAY2 a DISPLAY1 e il
+motore, puntato su "DISPLAY2", è finito a schermo intero sul monitor principale della regia. Ora:
+
+- `esterno` (predefinito): il primo monitor che non è il principale; senza monitor esterni finestra
+  normale e nuovo tentativo ogni 5 s, mai a schermo intero sul desktop;
+- `principale`, un numero (ordine di winit), il **nome vero** dall'EDID (es. `PC Monitor`), il
+  codice del monitor (es. `IWB0000`) o `\.\DISPLAYn`. Nome vero e codice non cambiano quando Windows
+  rinumera;
+- ogni 5 s il motore controlla che ogni uscita sia sul monitor giusto: se Windows rinumera, rimette
+  le finestre al loro posto; se il monitor sparisce, finestra normale finché non torna;
+- nello stato `monitors` ha nome vero, codice, dimensioni e principale; nella Regia la scelta del
+  monitor salva il nome vero.
+
+Sulla touring l'1/12: principale = ASUS MB16AMTR (portatile), esterno = "PC Monitor" HDMI 4K.
+
+**Audio NDI (previsto, bassa priorità).** Oggi l'audio NDI si scarta. Piano: il motore video manda
+l'audio della sorgente NDI al motore audio come flusso VBAN su 127.0.0.1 (un flusso per canale, es.
+`NDI-CH2`); il motore audio riceve già VBAN (`--vban-in`), quindi arriva nella Console Audio come
+ingresso di rete, con volume e mix suoi. Coerente con il contratto: l'audio dei video passa dal motore
+audio, non dal motore video. Da verificare: ritardo audio/video e un ingresso VBAN per più flussi.
+
+**Da fare:** audio NDI (sopra), elenco delle webcam nello stato del motore (il DeviceMonitor non le
+riporta insieme alle sorgenti NDI; la Regia usa comunque i nomi del browser).
 ## Modello (ripreso da Regia)
 
 - **Canale** (fino a 8):

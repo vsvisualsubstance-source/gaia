@@ -21,6 +21,7 @@ mod rec;
 mod comp;
 mod devices;
 mod mapping;
+mod monitors;
 mod ws;
 
 use serde_json::{Value, json};
@@ -64,7 +65,8 @@ fn opts() -> anyhow::Result<Opts> {
     let repo = repo_dir().unwrap_or_else(|| PathBuf::from("."));
     let file = get("--file");
     Ok(Opts {
-        monitor: get("--monitor").unwrap_or_else(|| "0".into()),
+        // "esterno" = il primo monitor che non e' il principale: mai a schermo intero sul desktop della regia
+        monitor: get("--monitor").unwrap_or_else(|| "esterno".into()),
         windowed: a.iter().any(|x| x == "--windowed"),
         free: a.iter().any(|x| x == "--free"),
         offset: get("--offset").and_then(|v| v.parse().ok()).unwrap_or(0.0),
@@ -106,7 +108,7 @@ struct App {
     clock: clock::ShowClock,
     engine: engine::Engine,
     comp: Option<comp::Comp>,
-    monitors: Vec<(String, u32, u32)>, // nome, larghezza, altezza
+    monitors: Vec<Value>,             // per lo stato: device, nome vero, codice, dimensioni, principale
     wins_rev: u64,                    // outputs_rev applicato alle finestre
     forced_window: bool,
     pv_want: HashMap<String, (f64, u32)>, // anteprime chieste: chiave -> (al secondo, larghezza)
@@ -226,7 +228,7 @@ impl App {
             let src = self.sources.lock().unwrap();
             s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams });
         }
-        s["monitors"] = json!(self.monitors.iter().map(|(n, w, h)| json!({ "name": n, "w": w, "h": h })).collect::<Vec<_>>());
+        s["monitors"] = json!(self.monitors);
         s["default_monitor"] = json!(self.o.monitor);
         s["res"] = json!(format!("{}x{}", self.engine.res.0, self.engine.res.1));
         s["regia"] = json!(self.engine.regia_at.map(|t| self.started.elapsed().as_secs_f64() - t < 2.0).unwrap_or(false));
@@ -506,18 +508,12 @@ impl App {
         if self.o.windowed || mon.starts_with('~') {
             attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
         } else {
-            // "*" = --monitor; un numero (ordine di winit) o parte del nome (DISPLAY2): l'ordine puo' non essere quello di Windows
             let want = if mon == "*" { self.o.monitor.clone() } else { mon.to_string() };
-            let all: Vec<_> = el.available_monitors().collect();
-            let m = match want.parse::<usize>() {
-                Ok(i) => all.get(i).cloned(),
-                Err(_) => all.iter().find(|m| m.name().unwrap_or_default().to_lowercase().contains(&want.to_lowercase())).cloned(),
-            };
-            let Some(m) = m else {
+            let Some(m) = self.pick_monitor(el, &want) else {
                 self.line(&format!("{title}: monitor \"{want}\" non trovato, uscita non aperta"));
                 return None;
             };
-            self.line(&format!("{title} su {}", m.name().unwrap_or_default()));
+            self.line(&format!("{title} su {} ({want})", self.mon_label(&m)));
             if self.comp.as_ref().is_none_or(|c| c.wins.is_empty()) {
                 self.monitor = m.name().unwrap_or_default();
                 self.refresh = m.refresh_rate_millihertz().map(|r| r as f64 / 1000.0).unwrap_or(60.0);
@@ -527,6 +523,64 @@ impl App {
         let w = Arc::new(el.create_window(attrs).ok()?);
         w.set_cursor_visible(false);
         Some(w)
+    }
+
+    /// monitor scelto: "esterno" (il primo non principale), "principale", un numero (ordine di winit),
+    /// il nome vero (EDID, es. "PC Monitor"), il codice (es. IWB0000) o \\.\DISPLAYn. Il nome vero e
+    /// il codice restano uguali quando Windows rinumera gli schermi; DISPLAYn no.
+    fn pick_monitor(&self, el: &ActiveEventLoop, want: &str) -> Option<winit::monitor::MonitorHandle> {
+        let all: Vec<_> = el.available_monitors().collect();
+        let primary = el.primary_monitor();
+        let is_primary = |m: &winit::monitor::MonitorHandle| primary.as_ref() == Some(m);
+        let lw = want.trim().to_lowercase();
+        match lw.as_str() {
+            "esterno" | "external" => all.iter().find(|m| !is_primary(m)).cloned(),
+            "principale" | "primary" => primary.clone(),
+            _ => {
+                if let Ok(i) = lw.parse::<usize>() { return all.get(i).cloned(); }
+                let info = monitors::list();
+                let dev = |m: &winit::monitor::MonitorHandle| m.name().unwrap_or_default();
+                all.iter().find(|m| info.iter().any(|x| x.device.eq_ignore_ascii_case(&dev(m))
+                        && ((!x.name.is_empty() && x.name.to_lowercase() == lw) || x.code.to_lowercase() == lw))).cloned()
+                    .or_else(|| all.iter().find(|m| info.iter().any(|x| x.device.eq_ignore_ascii_case(&dev(m)) && !x.name.is_empty() && x.name.to_lowercase().contains(&lw))).cloned())
+                    .or_else(|| all.iter().find(|m| dev(m).to_lowercase().contains(&lw)).cloned())
+            }
+        }
+    }
+
+    /// "PC Monitor (\\.\DISPLAY1)"
+    fn mon_label(&self, m: &winit::monitor::MonitorHandle) -> String {
+        let d = m.name().unwrap_or_default();
+        let n = monitors::list().into_iter().find(|x| x.device.eq_ignore_ascii_case(&d)).map(|x| if x.name.is_empty() { x.code } else { x.name }).unwrap_or_default();
+        if n.is_empty() { d } else { format!("{n} ({d})") }
+    }
+
+    /// elenco dei monitor per lo stato (e per la scelta nella Regia)
+    fn scan_monitors(&mut self, el: &ActiveEventLoop) {
+        let info = monitors::list();
+        let primary = el.primary_monitor();
+        self.monitors = el.available_monitors().map(|m| {
+            let d = m.name().unwrap_or_default();
+            let x = info.iter().find(|x| x.device.eq_ignore_ascii_case(&d)).cloned().unwrap_or_default();
+            json!({ "name": d, "label": if x.name.is_empty() { x.code.clone() } else { x.name.clone() }, "code": x.code,
+                    "w": m.size().width, "h": m.size().height, "primary": primary.as_ref() == Some(&m) })
+        }).collect();
+    }
+
+    /// rifa' tutte le finestre (monitor cambiato sotto i piedi): prima le nuove, poi via le vecchie
+    fn rebuild_windows(&mut self, el: &ActiveEventLoop) {
+        let Some(old) = self.comp.as_ref().map(|c| c.wins.len()) else { return };
+        let mut made = 0;
+        for (id, mon) in self.wanted() {
+            let title = self.engine.outputs.iter().find(|o| o.id == id).map(|o| o.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "uscita".into());
+            if let Some(w) = self.make_window(el, &mon, &title) {
+                if self.comp.as_mut().unwrap().add_window(w, id, &mon).is_ok() { made += 1; }
+            }
+        }
+        if made == 0 { return; }
+        let c = self.comp.as_mut().unwrap();
+        for _ in 0..old { c.remove_window(0); }
+        self.wins_rev = self.engine.outputs_rev;
     }
 
     /// apre e chiude le finestre secondo le uscite della Regia
@@ -571,8 +625,10 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.comp.is_some() { return; }
-        self.monitors = el.available_monitors().map(|m| (m.name().unwrap_or_default(), m.size().width, m.size().height)).collect();
-        for (i, (n, w, h)) in self.monitors.clone().iter().enumerate() { self.line(&format!("monitor {i}: {n} {w}x{h}")); }
+        self.scan_monitors(el);
+        for (i, m) in self.monitors.clone().iter().enumerate() {
+            self.line(&format!("monitor {i}: {} {} {}x{}{}", m["name"].as_str().unwrap_or(""), m["label"].as_str().unwrap_or(""), m["w"], m["h"], if m["primary"] == true { " principale" } else { "" }));
+        }
         if self.o.windowed { self.monitor = "finestra".into(); }
         self.sync_windows(el);
         if self.comp.is_none() {
@@ -607,11 +663,32 @@ impl ApplicationHandler for App {
             // monitor collegati o scollegati: elenco aggiornato per la Regia; se mancava quello delle
             // uscite e ora c'e', si torna a schermo intero
             self.last_mon_check = Instant::now();
-            self.monitors = el.available_monitors().map(|m| (m.name().unwrap_or_default(), m.size().width, m.size().height)).collect();
+            self.scan_monitors(el);
+            let dm = self.o.monitor.clone();
+            let resolve = move |m: &str| { let m = m.trim_start_matches('~'); if m == "*" { dm.clone() } else { m.to_string() } };
+            if !self.forced_window && !self.o.windowed {
+                // monitor sparito, o Windows ha rinumerato gli schermi e la finestra non e' piu' su quello giusto
+                let mut gone = false;
+                let mut moved = false;
+                if let Some(c) = self.comp.as_ref() {
+                    for x in &c.wins {
+                        match self.pick_monitor(el, &resolve(&x.mon)) {
+                            None => gone = true,
+                            Some(t) => if x.window.current_monitor().as_ref() != Some(&t) { moved = true; },
+                        }
+                    }
+                }
+                if gone {
+                    self.line("monitor delle uscite scollegato: finestra normale finche' non torna");
+                    self.forced_window = true;
+                    self.engine.outputs_rev += 1;
+                } else if moved {
+                    self.line("i monitor sono cambiati: rimetto le uscite sui monitor giusti");
+                    self.rebuild_windows(el);
+                }
+            }
             if self.forced_window && !self.o.windowed {
-                let names: Vec<String> = self.monitors.iter().map(|m| m.0.to_lowercase()).collect();
-                let has = |want: &str| match want.parse::<usize>() { Ok(i) => i < names.len(), Err(_) => names.iter().any(|n| n.contains(&want.to_lowercase())) };
-                let all_ok = self.wanted().iter().all(|(_, m)| { let m = m.trim_start_matches('~'); has(if m == "*" { &self.o.monitor } else { m }) });
+                let all_ok = self.wanted().iter().all(|(_, m)| self.pick_monitor(el, &resolve(m)).is_some());
                 if all_ok {
                     self.line("monitor delle uscite tornato: schermo intero");
                     self.forced_window = false;

@@ -1100,8 +1100,13 @@ function engStream(i){const ws=ENG.ws;if(!ws||ws.readyState!==1)return;const c=S
   r.raw.toBlob(b=>{if(!b){st.busy=false;return}b.arrayBuffer().then(ab=>{st.busy=false;if(!ENG.ws||ENG.ws.readyState!==1)return;
     const u=new Uint8Array(ab.byteLength+2);u[0]=67;u[1]=i;u.set(new Uint8Array(ab),2);ENG.ws.send(u)},()=>{st.busy=false})},'image/webp',0.92)}
 const monName=n=>String(n||'').split('\\').pop();
-function engMonOpts(){const st=ENG.st,def=st?monName(st.default_monitor):'';
-  return `<option value="">— nessuno —</option><option value="*">predefinito${def?' ('+esc(def)+')':''}</option>`+((st&&st.monitors)||[]).map(m=>`<option value="${esc(m.name)}">${esc(monName(m.name))} ${m.w}×${m.h}</option>`).join('')}
+/* monitor del motore: si salva il nome vero (EDID, es. "PC Monitor"), che resta uguale quando Windows
+   rinumera gli schermi; DISPLAYn solo se due monitor hanno lo stesso nome */
+function engMonOpts(){const st=ENG.st,ms=(st&&st.monitors)||[],def=st?st.default_monitor:'';
+  const val=m=>m.label&&ms.filter(x=>x.label===m.label).length===1?m.label:m.name;
+  const defOn=def==='esterno'?ms.find(m=>!m.primary):ms.find(m=>val(m)===def||m.name===def);
+  return `<option value="">— nessuno —</option><option value="*">predefinito (${esc(def||'?')}${defOn?' → '+esc(defOn.label||monName(defOn.name)):''})</option>`+
+    ms.map(m=>`<option value="${esc(val(m))}">${esc(m.label||monName(m.name))} ${m.w}×${m.h} · ${esc(monName(m.name))}${m.primary?' · principale':''}</option>`).join('')}
 function engSrc(i){const c=S.ch[i],r=RT[i];if(EGENS.has(c.src))return c.src;
   if(c.src==='text')return 'canvas:text';
   if(c.src==='webcam')return 'cam:'+(r.camLabel||'');
