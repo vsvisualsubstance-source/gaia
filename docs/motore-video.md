@@ -365,7 +365,12 @@ riserva.
     - uscita a regime (un secondo intero sopra 50 refresh) in 3,1–3,5 s, quindi immagine di nuovo
       sul monitor in circa 2–2,5 s.
     - Prima: 33 s.
-  - **Durante il riavvio:** il monitor esterno mostra il desktop di Windows per quei secondi.
+  - **Sipario nero** (`gaia-video --curtain --monitor esterno`, `curtain.rs`, servizio dell'agente
+    `video_curtain` con watchdog veloce): finestra nera a schermo intero sul monitor delle uscite,
+    sempre **sotto** le altre. Se il motore cade, al posto del desktop si vede nero. Non apre porte e
+    si ridisegna solo quando serve; segue il monitor se Windows rinumera gli schermi.
+  - **Prova dell'1/12, chiusura forzata con il sipario acceso:** monitor esterno nero da 0,1 a 1,2 s,
+    poi di nuovo l'uscita del motore da 1,4 s.
 - Un file che manca o non si apre lascia il canale nero e lo dice nello stato; non ferma il motore.
 - Nessuna allocazione o I/O di disco nel thread di render.
 

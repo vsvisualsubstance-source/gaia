@@ -114,5 +114,29 @@ mod win {
 #[cfg(windows)]
 pub fn list() -> Vec<MonInfo> { win::list() }
 
+/// monitor scelto: "esterno" (il primo non principale), "principale", un numero (ordine di winit),
+/// il nome vero (EDID, es. "PC Monitor"), il codice (es. IWB0000) o DISPLAYn. Nome vero e codice
+/// restano uguali quando Windows rinumera gli schermi; DISPLAYn no.
+pub fn pick(el: &winit::event_loop::ActiveEventLoop, want: &str) -> Option<winit::monitor::MonitorHandle> {
+    let all: Vec<_> = el.available_monitors().collect();
+    let primary = el.primary_monitor();
+    let is_primary = |m: &winit::monitor::MonitorHandle| primary.as_ref() == Some(m);
+    let lw = want.trim().to_lowercase();
+    match lw.as_str() {
+        "esterno" | "external" => all.iter().find(|m| !is_primary(m)).cloned(),
+        "principale" | "primary" => primary.clone(),
+        _ => {
+            if let Ok(i) = lw.parse::<usize>() { return all.get(i).cloned(); }
+            let info = list();
+            let dev = |m: &winit::monitor::MonitorHandle| m.name().unwrap_or_default();
+            all.iter().find(|m| info.iter().any(|x| x.device.eq_ignore_ascii_case(&dev(m))
+                    && ((!x.name.is_empty() && x.name.to_lowercase() == lw) || x.code.to_lowercase() == lw))).cloned()
+                .or_else(|| all.iter().find(|m| info.iter().any(|x| x.device.eq_ignore_ascii_case(&dev(m)) && !x.name.is_empty() && x.name.to_lowercase().contains(&lw))).cloned())
+                .or_else(|| all.iter().find(|m| dev(m).to_lowercase().contains(&lw)).cloned())
+        }
+    }
+}
+
+
 #[cfg(not(windows))]
 pub fn list() -> Vec<MonInfo> { Vec::new() }

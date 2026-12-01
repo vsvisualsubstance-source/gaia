@@ -19,6 +19,7 @@ mod engine;
 mod player;
 mod rec;
 mod comp;
+mod curtain;
 mod devices;
 mod mapping;
 mod monitors;
@@ -528,25 +529,7 @@ impl App {
     /// monitor scelto: "esterno" (il primo non principale), "principale", un numero (ordine di winit),
     /// il nome vero (EDID, es. "PC Monitor"), il codice (es. IWB0000) o \\.\DISPLAYn. Il nome vero e
     /// il codice restano uguali quando Windows rinumera gli schermi; DISPLAYn no.
-    fn pick_monitor(&self, el: &ActiveEventLoop, want: &str) -> Option<winit::monitor::MonitorHandle> {
-        let all: Vec<_> = el.available_monitors().collect();
-        let primary = el.primary_monitor();
-        let is_primary = |m: &winit::monitor::MonitorHandle| primary.as_ref() == Some(m);
-        let lw = want.trim().to_lowercase();
-        match lw.as_str() {
-            "esterno" | "external" => all.iter().find(|m| !is_primary(m)).cloned(),
-            "principale" | "primary" => primary.clone(),
-            _ => {
-                if let Ok(i) = lw.parse::<usize>() { return all.get(i).cloned(); }
-                let info = monitors::list();
-                let dev = |m: &winit::monitor::MonitorHandle| m.name().unwrap_or_default();
-                all.iter().find(|m| info.iter().any(|x| x.device.eq_ignore_ascii_case(&dev(m))
-                        && ((!x.name.is_empty() && x.name.to_lowercase() == lw) || x.code.to_lowercase() == lw))).cloned()
-                    .or_else(|| all.iter().find(|m| info.iter().any(|x| x.device.eq_ignore_ascii_case(&dev(m)) && !x.name.is_empty() && x.name.to_lowercase().contains(&lw))).cloned())
-                    .or_else(|| all.iter().find(|m| dev(m).to_lowercase().contains(&lw)).cloned())
-            }
-        }
-    }
+    fn pick_monitor(&self, el: &ActiveEventLoop, want: &str) -> Option<winit::monitor::MonitorHandle> { monitors::pick(el, want) }
 
     /// "PC Monitor (\\.\DISPLAY1)"
     fn mon_label(&self, m: &winit::monitor::MonitorHandle) -> String {
@@ -768,6 +751,8 @@ fn mqtt_publisher(id: &str) -> rumqttc::Client {
 
 fn main() -> anyhow::Result<()> {
     let o = opts()?;
+    // --curtain: solo il sipario nero sotto le uscite (curtain.rs), nient'altro
+    if std::env::args().any(|a| a == "--curtain") { return curtain::run(&o.monitor); }
     // NDI: indirizzi in cui cercare le sorgenti (--ndi-ips o GAIA_NDI_IPS), prima di ogni thread
     let ndi_ips = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--ndi-ips").map(|w| w[1].clone()).or_else(|| std::env::var("GAIA_NDI_IPS").ok());
     if let Some(ips) = &ndi_ips {
