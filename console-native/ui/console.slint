@@ -18,13 +18,27 @@ export struct DeckView {
     sync: bool,
     master: bool,
     keylock: bool,
+    snap: bool,
     tempo: float,
     tempo-text: string,
-    phase: string,
+    range-text: string,
+    trim-text: string,
+    trim-on: bool,
+    grid-ok: bool,
+    track-bpm: string,
     hot: [bool],
     hot-frac: [float],
     wave: image,
     ending: bool,
+}
+
+// fase rispetto all'altro deck in onda, aggiornata a ogni frame
+export struct PhaseView {
+    valid: bool,
+    ms: float,
+    beat: int,
+    other-beat: int,
+    playing: bool,
 }
 
 export struct StripView {
@@ -295,14 +309,74 @@ component Btn inherits Rectangle {
     }
 }
 
+// misuratore di fase (come la Plancia): a sinistra i 4 battiti della battuta (rosso se l'altro deck
+// e' su un battito diverso), poi la lancetta dello scarto in ms (scala espansa al centro, tacche a
+// 1 2 5 10 20 40; verde entro 2 ms, ambra entro 8), a destra il valore
+component PhaseMeter inherits Rectangle {
+    in property <PhaseView> ph;
+    in property <color> accent;
+    property <length> bw: 14px;
+    property <length> x0: 4 * (bw + 3px) + 8px;
+    property <length> x1: self.width - 64px;
+    property <length> cx: (x0 + x1) / 2;
+    property <length> half: (x1 - x0) / 2;
+    property <float> a: abs(ph.ms);
+    property <float> sg: ph.ms < 0 ? -1 : 1;
+    property <length> nx: cx + sg * sqrt(min(1, a / 40)) * half;
+    property <color> ncol: a <= 2 ? Theme.ok : a <= 8 ? Theme.warn : Theme.bad;
+    height: 22px;
+    for i in 4: Rectangle {
+        x: i * (root.bw + 3px);
+        y: 2px;
+        width: root.bw;
+        height: parent.height - 4px;
+        border-radius: 2px;
+        background: i != root.ph.beat ? #272c35 : root.ph.playing && root.ph.other-beat >= 0 && root.ph.other-beat != root.ph.beat ? Theme.bad : root.accent;
+    }
+    Rectangle { x: root.cx - 1px; width: 2px; background: Theme.line2; }
+    for v in [1, 2, 5, 10, 20, 40]: Rectangle {
+        x: root.cx + sqrt(v / 40) * root.half;
+        y: parent.height * (v == 2 || v == 10 ? 0.45 : 0.62);
+        width: 1px;
+        height: parent.height * (v == 2 || v == 10 ? 0.55 : 0.38);
+        background: Theme.line2;
+    }
+    for v in [1, 2, 5, 10, 20, 40]: Rectangle {
+        x: root.cx - sqrt(v / 40) * root.half;
+        y: parent.height * (v == 2 || v == 10 ? 0.45 : 0.62);
+        width: 1px;
+        height: parent.height * (v == 2 || v == 10 ? 0.55 : 0.38);
+        background: Theme.line2;
+    }
+    if ph.valid: Rectangle { x: root.nx - 1.5px; width: 3px; background: root.ncol; }
+    Text {
+        x: root.x1 + 6px;
+        width: 58px;
+        text: ph.valid ? (ph.ms > 0 ? "+" : ph.ms < 0 ? "−" : "") + round(abs(ph.ms) * 10) / 10 + " ms" : "fase: —";
+        color: ph.valid ? root.ncol : Theme.dim;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
 component Deck inherits Rectangle {
     in property <string> letter;
     in property <DeckView> d;
+    in property <PhaseView> ph;
     in property <color> accent;
     callback cmd(string, float);
     callback cue(bool);
     callback seek(float);
-    callback hotcue(int);
+    callback hot-down(int);
+    callback hot-up(int);
+    callback nudge(int);
+    callback trim-step(int, bool);
+    callback range-next();
+    callback tap();
+    callback grid-bpm(string);
+    property <bool> grid-open: false;
     border-radius: 8px;
     border-width: 1px;
     border-color: d.master ? accent : Theme.line;
@@ -312,7 +386,7 @@ component Deck inherits Rectangle {
         spacing: 6px;
         HorizontalLayout {
             spacing: 8px;
-            height: 48px;
+            height: 44px;
             Text { text: root.letter; color: root.accent; font-size: 26px; font-weight: 800; vertical-alignment: center; }
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -323,11 +397,16 @@ component Deck inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Text { text: d.bpm; color: Theme.fg; font-size: 20px; font-weight: 700; horizontal-alignment: right; }
-                Text { text: d.master ? "MASTER" : d.sync ? d.phase : ""; color: d.master ? root.accent : Theme.dim; font-size: 10px; horizontal-alignment: right; }
+                Text {
+                    text: d.master ? "MASTER" : (d.loaded && !d.grid-ok ? "griglia incerta" : "");
+                    color: d.master ? root.accent : Theme.warn;
+                    font-size: 10px;
+                    horizontal-alignment: right;
+                }
             }
         }
         // traccia intera: tocco = salta li'
-        wave := Rectangle {
+        Rectangle {
             height: 40px;
             background: #111419;
             border-radius: 4px;
@@ -338,7 +417,7 @@ component Deck inherits Rectangle {
                 x: parent.width * f - 1px;
                 width: 2px;
                 visible: f >= 0;
-                background: Theme.warn;
+                background: Theme.ok;
             }
             Rectangle { x: parent.width * d.cue-frac - 1px; width: 2px; background: Theme.bad; visible: d.loaded; }
             Rectangle { x: parent.width * d.frac - 1px; width: 2px; background: Theme.fg; visible: d.loaded; }
@@ -346,19 +425,24 @@ component Deck inherits Rectangle {
                 clicked => { if (d.loaded) { root.seek(self.mouse-x / self.width); } }
             }
         }
+        PhaseMeter { ph: root.ph; accent: root.accent; }
         HorizontalLayout {
-            height: 20px;
-            Text { text: d.time; color: Theme.fg; font-size: 14px; }
+            spacing: 6px;
+            height: 30px;
+            Text { text: d.time; color: Theme.fg; font-size: 14px; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
-            Text { text: d.remain; color: d.ending ? Theme.bad : Theme.dim; font-size: 14px; }
+            Btn { text: "|◀"; width: 40px; min-height: 30px; enabled: d.loaded; clicked => { root.cmd("deck.jump", -1); } }
+            Btn { text: "▶|"; width: 40px; min-height: 30px; enabled: d.loaded; clicked => { root.cmd("deck.jump", 1); } }
+            Btn { text: "SNAP"; width: 52px; min-height: 30px; font-size: 11px; on: d.snap; on-color: Theme.warn; clicked => { root.cmd("deck.snap", 0); } }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: d.remain; color: d.ending ? Theme.bad : Theme.dim; font-size: 14px; vertical-alignment: center; }
         }
         HorizontalLayout {
             spacing: 6px;
             height: 46px;
             Btn {
                 text: "CUE";
-                width: 70px;
-                height: 46px;
+                width: 64px;
                 on-color: Theme.bad;
                 enabled: d.loaded;
                 down => { root.cue(true); }
@@ -366,8 +450,7 @@ component Deck inherits Rectangle {
             }
             Btn {
                 text: d.playing ? "" : "▶";
-                width: 70px;
-                height: 46px;
+                width: 64px;
                 font-size: 18px;
                 on: d.playing;
                 enabled: d.loaded;
@@ -382,41 +465,70 @@ component Deck inherits Rectangle {
                     Rectangle { width: 5px; background: Theme.ok; }
                 }
             }
-            Btn { text: "◀◀"; width: 44px; enabled: d.loaded; clicked => { root.cmd("deck.jump", -1); } }
-            Btn { text: "▶▶"; width: 44px; enabled: d.loaded; clicked => { root.cmd("deck.jump", 1); } }
             Rectangle { horizontal-stretch: 1; }
             Btn { text: "SYNC"; on: d.sync; on-color: Theme.a; clicked => { root.cmd("deck.sync", 0); } }
             Btn { text: "MASTER"; on: d.master; on-color: root.accent; clicked => { root.cmd("deck.master", 0); } }
             Btn { text: "KEY"; on: d.keylock; on-color: Theme.warn; clicked => { root.cmd("deck.keylock", 0); } }
+            Btn { text: "GRID"; on: root.grid-open; on-color: Theme.warn; enabled: d.loaded; clicked => { root.grid-open = !root.grid-open; } }
         }
-        HorizontalLayout {
+        // 8 hot cue (tocco: salva/salta; tenuto: cancella) oppure, con GRID, la correzione della griglia
+        if !root.grid-open: HorizontalLayout {
             spacing: 4px;
             height: 40px;
             for h[i] in d.hot: Btn {
                 text: i + 1;
                 horizontal-stretch: 1;
                 on: h;
-                on-color: Theme.warn;
+                on-color: Theme.ok;
                 enabled: d.loaded;
-                clicked => { root.hotcue(i); }
+                down => { root.hot-down(i); }
+                up => { root.hot-up(i); }
             }
+        }
+        if root.grid-open: HorizontalLayout {
+            spacing: 4px;
+            height: 40px;
+            Btn { text: "⌖ 1 QUI"; horizontal-stretch: 2; font-size: 11px; clicked => { root.cmd("grid:anchor", 0); } }
+            Btn { text: "‹5ms"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:move", -0.005); } }
+            Btn { text: "5ms›"; horizontal-stretch: 1; font-size: 11px; clicked => { root.cmd("grid:move", 0.005); } }
+            Btn { text: "÷2"; horizontal-stretch: 1; clicked => { root.cmd("grid:half", 0); } }
+            Btn { text: "×2"; horizontal-stretch: 1; clicked => { root.cmd("grid:double", 0); } }
+            LineEdit {
+                horizontal-stretch: 2;
+                placeholder-text: d.track-bpm;
+                input-type: decimal;
+                accepted(t) => { root.grid-bpm(t); self.text = ""; }
+            }
+            Btn { text: "TAP"; horizontal-stretch: 1; clicked => { root.tap(); } }
         }
         HorizontalLayout {
             spacing: 6px;
             height: 34px;
-            Text { text: "TEMPO"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+            Btn { text: "‹‹"; width: 40px; enabled: d.loaded; down => { root.nudge(-1); } up => { root.nudge(0); } }
             HFader {
                 horizontal-stretch: 1;
                 value: d.tempo;
                 changed(v) => { root.cmd("deck.tempo", v); }
             }
+            Btn { text: "››"; width: 40px; enabled: d.loaded; down => { root.nudge(1); } up => { root.nudge(0); } }
             Text { text: d.tempo-text; color: Theme.fg; font-size: 12px; width: 58px; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 34px;
+            Text { text: "FASE"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+            Btn { text: "‹"; width: 40px; down => { root.trim-step(-1, true); } up => { root.trim-step(-1, false); } }
+            Btn { text: d.trim-text; width: 100px; font-size: 12px; on: d.trim-on; on-color: Theme.warn; clicked => { root.cmd("deck.trim", 0); } }
+            Btn { text: "›"; width: 40px; down => { root.trim-step(1, true); } up => { root.trim-step(1, false); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: d.range-text; width: 60px; font-size: 12px; clicked => { root.range-next(); } }
         }
         Rectangle { vertical-stretch: 1; }
     }
 }
 
-// dettaglio che scorre (disegnato in Rust a ogni frame): rotella = zoom, pulsanti - / +
+// dettaglio che scorre (disegnato in Rust a ogni frame): trascina = sposta la traccia sotto la
+// testina (per metterla in battuta), rotella = scorre (deck fermo), Ctrl+rotella = zoom, - / +
 component DetailRow inherits Rectangle {
     in property <string> letter;
     in property <color> accent;
@@ -424,6 +536,8 @@ component DetailRow inherits Rectangle {
     in property <string> zoom-text;
     in property <bool> master;
     callback zoom(int);
+    callback scrub(int, float);
+    callback wheel(int, bool);
     out property <length> area-width: area.width;
     out property <length> area-height: area.height;
     height: 86px;
@@ -442,11 +556,16 @@ component DetailRow inherits Rectangle {
             clip: true;
             Image { source: root.img; width: parent.width; height: parent.height; image-fit: fill; }
             TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { root.scrub(0, 0); }
+                    if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.scrub(2, 0); }
+                }
+                moved => { root.scrub(1, (self.mouse-x - self.pressed-x) / self.width); }
                 scroll-event(e) => {
-                    if (e.delta-y > 0) { root.zoom(1); } else if (e.delta-y < 0) { root.zoom(-1); }
+                    if (e.delta-y != 0) { root.wheel(e.delta-y > 0 ? 1 : -1, e.modifiers.control); }
                     return accept;
                 }
-                double-clicked => { root.zoom(0); }
             }
         }
         VerticalLayout {
@@ -535,7 +654,17 @@ export component AppWindow inherits Window {
     callback deck-cmd(string, string, float);
     callback deck-cue(string, bool);
     callback deck-seek(string, float);
-    callback deck-hotcue(string, int);
+    callback hot-down(string, int);
+    callback hot-up(string, int);
+    callback nudge(string, int);
+    callback trim-step(string, int, bool);
+    callback range-next(string);
+    callback scrub(string, int, float);
+    callback wheel(string, int, bool);
+    callback tap(string);
+    callback grid-bpm(string, string);
+    in property <PhaseView> phase-a;
+    in property <PhaseView> phase-b;
     callback mix-set(string, string, float);
     callback load(string, string);
     callback filter(string);
@@ -558,8 +687,8 @@ export component AppWindow inherits Window {
             Text { text: root.error; color: Theme.bad; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
         }
         // dettaglio dei due deck, lungo e basso, uno sopra l'altro (come nei software DJ)
-        row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } }
-        DetailRow { letter: "B"; accent: Theme.b; img: root.detail-b; zoom-text: root.zoom-b; master: root.deck-b.master; zoom(d) => { root.zoom("B", d); } }
+        row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } scrub(p, dx) => { root.scrub("A", p, dx); } wheel(d, c) => { root.wheel("A", d, c); } }
+        DetailRow { letter: "B"; accent: Theme.b; img: root.detail-b; zoom-text: root.zoom-b; master: root.deck-b.master; zoom(d) => { root.zoom("B", d); } scrub(p, dx) => { root.scrub("B", p, dx); } wheel(d, c) => { root.wheel("B", d, c); } }
         HorizontalLayout {
             spacing: 8px;
             vertical-stretch: 0;
@@ -571,7 +700,14 @@ export component AppWindow inherits Window {
                 cmd(c, v) => { root.deck-cmd("A", c, v); }
                 cue(down) => { root.deck-cue("A", down); }
                 seek(f) => { root.deck-seek("A", f); }
-                hotcue(n) => { root.deck-hotcue("A", n); }
+                ph: root.phase-a;
+                hot-down(n) => { root.hot-down("A", n); }
+                hot-up(n) => { root.hot-up("A", n); }
+                nudge(v) => { root.nudge("A", v); }
+                trim-step(v, down) => { root.trim-step("A", v, down); }
+                range-next => { root.range-next("A"); }
+                tap => { root.tap("A"); }
+                grid-bpm(t) => { root.grid-bpm("A", t); }
             }
             // mixer: A · M · B (· V se il motore ha la striscia VIDEO)
             Rectangle {
@@ -649,7 +785,14 @@ export component AppWindow inherits Window {
                 cmd(c, v) => { root.deck-cmd("B", c, v); }
                 cue(down) => { root.deck-cue("B", down); }
                 seek(f) => { root.deck-seek("B", f); }
-                hotcue(n) => { root.deck-hotcue("B", n); }
+                ph: root.phase-b;
+                hot-down(n) => { root.hot-down("B", n); }
+                hot-up(n) => { root.hot-up("B", n); }
+                nudge(v) => { root.nudge("B", v); }
+                trim-step(v, down) => { root.trim-step("B", v, down); }
+                range-next => { root.range-next("B"); }
+                tap => { root.tap("B"); }
+                grid-bpm(t) => { root.grid-bpm("B", t); }
             }
         }
         // libreria: cerca e carica su A o B

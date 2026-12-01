@@ -14,6 +14,7 @@ use library::Track;
 use serde_json::{Value, json};
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -25,8 +26,18 @@ slint::include_modules!();
 const WAVE_W: usize = 800;
 const WAVE_H: usize = 40;
 const LETTERS: [&str; 2] = ["A", "B"];
+/// escursione del fader del tempo (come la Plancia, AU_RANGES)
+const RANGES: [f64; 3] = [0.08, 0.16, 0.5];
+/// zoom del dettaglio: secondi VERI visibili (come la Plancia, AU_ZOOMS)
+const ZOOMS: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
+const ZOOM_HOME: usize = 3;
+const HEAD: [[u8; 3]; 2] = [[62, 166, 255], [255, 122, 62]];
 
-/// stato del motore pronto per l'interfaccia (passa fra thread: niente tipi di Slint)
+fn deck_index(d: &str) -> usize {
+    if d == "B" { 1 } else { 0 }
+}
+
+/// stato di un deck pronto per l'interfaccia (passa fra thread: niente tipi di Slint)
 #[derive(Default)]
 struct Deck {
     loaded: bool,
@@ -41,12 +52,16 @@ struct Deck {
     sync: bool,
     master: bool,
     keylock: bool,
+    snap: bool,
     tempo: f32,
     tempo_text: String,
-    phase: String,
+    range: f64,
+    trim_ms: f64,
     hot: Vec<bool>,
     hot_frac: Vec<f32>,
     ending: bool,
+    grid_ok: bool,
+    track_bpm: String,
     /// traccia cambiata: Some(None) = deck vuoto, Some(Some(..)) = forme d'onda e griglia nuove
     data: Option<Option<Arc<library::Loaded>>>,
     /// per il dettaglio che scorre: posizione e velocita' del motore, cue e hot cue in secondi
@@ -54,6 +69,7 @@ struct Deck {
     rate: f64,
     cue: f64,
     hot_t: Vec<f64>,
+    scrub: bool,
 }
 
 #[derive(Default)]
@@ -98,7 +114,7 @@ fn deck_view(s: &Value, master: bool, cache: &std::path::Path, loaded: &mut Opti
     let mut d = Deck { master, hot: vec![false; 8], hot_frac: vec![-1.0; 8], ..Default::default() };
     let id = s["track"].as_str().unwrap_or("");
     if loaded.as_ref().map(|l| l.id.as_str()) != Some(id) {
-        // traccia cambiata: titolo, forme d'onda e griglia dalla cache
+        // traccia cambiata (o griglia corretta): titolo, forme d'onda e griglia dalla cache
         *loaded = library::read(cache, id).map(|l| Cur { id: id.to_string(), data: Arc::new(l) });
         d.data = Some(loaded.as_ref().map(|c| c.data.clone()));
     }
@@ -111,9 +127,12 @@ fn deck_view(s: &Value, master: bool, cache: &std::path::Path, loaded: &mut Opti
     d.playing = s["playing"].as_bool().unwrap_or(false);
     d.sync = s["sync"].as_bool().unwrap_or(false);
     d.keylock = s["keylock"].as_bool().unwrap_or(false);
+    d.snap = s["snap"].as_bool().unwrap_or(true);
+    d.scrub = s["scrub"].as_bool().unwrap_or(false);
     d.tempo = s["tempo"].as_f64().unwrap_or(0.0) as f32;
+    d.range = s["range"].as_f64().unwrap_or(0.08);
+    d.trim_ms = s["trim_ms"].as_f64().unwrap_or(0.0);
     d.tempo_text = format!("{:+.2} %", (rate - 1.0) * 100.0);
-    d.phase = s["phase_err"].as_f64().map(|p| format!("fase {p:+.0} ms")).unwrap_or_default();
     *seconds = 0.0;
     if let Some(l) = loaded.as_ref().map(|c| &c.data) {
         let secs = l.track.seconds.max(0.001);
@@ -121,12 +140,15 @@ fn deck_view(s: &Value, master: bool, cache: &std::path::Path, loaded: &mut Opti
         d.loaded = true;
         d.title = l.track.title.clone();
         d.artist = l.track.artist.clone();
+        d.grid_ok = l.grid_ok;
         d.bpm = if l.track.bpm > 0.0 { format!("{:.1}", l.track.bpm * rate) } else { "—".into() };
+        d.track_bpm = if l.track.bpm > 0.0 { format!("{:.2}", l.track.bpm) } else { String::new() };
         d.time = mmss(pos);
-        d.remain = format!("-{}", mmss(secs - pos));
-        d.ending = secs - pos < 30.0;
+        // tempo che manca, alla velocita' attuale (come la Plancia)
+        d.remain = format!("-{}", mmss((secs - pos) / rate.max(0.1)));
+        d.ending = (secs - pos) / rate.max(0.1) < 30.0;
         d.frac = (pos / secs).clamp(0.0, 1.0) as f32;
-        d.cue_frac = (s["cue"].as_f64().unwrap_or(0.0) / secs).clamp(0.0, 1.0) as f32;
+        d.cue_frac = (d.cue / secs).clamp(0.0, 1.0) as f32;
         if let Some(h) = s["hot"].as_array() {
             for (i, x) in h.iter().take(8).enumerate() {
                 if let Some(t) = x.as_f64() {
@@ -174,76 +196,175 @@ fn view_of(s: &Value, cache: &std::path::Path, loaded: &mut [Option<Cur>; 2], se
     }
 }
 
-/// zoom del dettaglio: secondi visibili (come la Plancia, AU_ZOOMS)
-const ZOOMS: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
-const ZOOM_HOME: usize = 3;
-const HEAD: [[u8; 3]; 2] = [[62, 166, 255], [255, 122, 62]];
-
 /// quello che serve al thread dell'interfaccia per disegnare il dettaglio a 60 fps
 struct Render {
     data: Option<Arc<library::Loaded>>,
     overview: Image,
+    /// ultima posizione del motore, quando e' arrivata, a che velocita'
     pos: f64,
     rate: f64,
     playing: bool,
     at: Instant,
+    /// posizione mostrata: segue quella stimata senza scatti (gli stati arrivano a intervalli irregolari)
+    disp: f64,
+    last_frame: Instant,
     cue: f64,
     hot: Vec<f64>,
     zoom: usize,
-    /// ultimo disegno: (pixel della testina, zoom, larghezza, altezza, versione dei dati); uguale = non si ridisegna
-    drawn: Option<(i64, usize, usize, usize, u64)>,
+    trim_ms: f64,
+    /// trascinamento del dettaglio: posizione di partenza e ultima mandata
+    scrub: Option<(f64, f64)>,
+    /// ultimo disegno: (pixel della testina, zoom, larghezza, altezza, versione, tacche); uguale = non si ridisegna
+    drawn: Option<(i64, usize, usize, usize, u64, i64)>,
     /// cambia con traccia, cue e hot cue: obbliga a ridisegnare
     rev: u64,
+    /// fase mostrata (smorzata, come la lancetta della Plancia)
+    ph_show: Option<f64>,
+    /// battiti battuti con TAP (correzione della griglia)
+    taps: Vec<Instant>,
 }
 
 impl Render {
     fn new() -> Self {
-        Render { data: None, overview: Image::default(), pos: 0.0, rate: 1.0, playing: false, at: Instant::now(), cue: 0.0, hot: Vec::new(), zoom: ZOOM_HOME, drawn: None, rev: 0 }
+        let now = Instant::now();
+        Render { data: None, overview: Image::default(), pos: 0.0, rate: 1.0, playing: false, at: now, disp: 0.0, last_frame: now, cue: 0.0, hot: Vec::new(), zoom: ZOOM_HOME, trim_ms: 0.0, scrub: None, drawn: None, rev: 0, ph_show: None, taps: Vec::new() }
     }
-    /// posizione adesso: l'ultima del motore piu' il tempo passato, se suona (lo stato arriva 15 volte al secondo)
-    fn pos_now(&self) -> f64 {
+    /// posizione adesso secondo il motore: l'ultima piu' il tempo passato, se suona
+    fn target(&self) -> f64 {
+        if let Some((_, p)) = self.scrub {
+            return p;
+        }
         if self.playing { self.pos + self.at.elapsed().as_secs_f64().min(0.25) * self.rate } else { self.pos }
     }
+    /// un passo della posizione mostrata: avanza alla velocita' del deck e corregge piano lo scarto
+    fn step(&mut self) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
+        self.last_frame = now;
+        let target = self.target();
+        if !self.playing || self.scrub.is_some() {
+            self.disp = target;
+            return;
+        }
+        let pred = self.disp + dt * self.rate;
+        let err = target - pred;
+        self.disp = if err.abs() > 0.08 { target } else { pred + err * 0.1 };
+    }
+    fn period(&self) -> Option<f64> {
+        self.data.as_ref().filter(|l| l.track.bpm > 0.0).map(|l| 60.0 / l.track.bpm)
+    }
+    fn grid_ok(&self) -> bool {
+        self.data.as_ref().is_some_and(|l| l.grid_ok && l.track.bpm > 0.0)
+    }
+    /// battito nella battuta (0-3) alla testina; -1 senza griglia
+    fn beat_in_bar(&self) -> i32 {
+        match (self.period(), &self.data) {
+            (Some(p), Some(l)) if self.grid_ok() => (((self.disp - l.first_beat) / p + 1e-6).floor() as i64).rem_euclid(4) as i32,
+            _ => -1,
+        }
+    }
+}
+
+/// scarto di fase vero dall'altro deck in onda, in ms di traccia (+ = questo deck in anticipo),
+/// come la Plancia (auPhaseMs): anche a tempo meta'/doppio. None = niente da confrontare
+fn phase_ms(d: &Render, m: &Render) -> Option<f64> {
+    if !d.playing || !m.playing || !d.grid_ok() || !m.grid_ok() {
+        return None;
+    }
+    let (ld, lm) = (d.data.as_ref()?, m.data.as_ref()?);
+    let (pd, pm) = (60.0 / ld.track.bpm, 60.0 / lm.track.bpm);
+    let f = (lm.track.bpm * m.rate) / (ld.track.bpm * d.rate).max(1e-9);
+    let f = [0.5, 1.0, 2.0].into_iter().fold(1.0f64, |a, b| if (b - f).abs() < (a - f).abs() { b } else { a });
+    let mut g = (m.disp - lm.first_beat) / pm / f - (d.disp - ld.first_beat) / pd;
+    g -= g.round();
+    Some(-g * pd * 1000.0)
 }
 
 thread_local! {
     /// stato del disegno dei deck, nel thread dell'interfaccia (Image non passa fra thread)
     static RENDER: RefCell<[Render; 2]> = RefCell::new([Render::new(), Render::new()]);
+    /// timer dei pulsanti tenuti premuti (fase fine che ripete, hot cue lungo = cancella, rotella)
+    static TIMERS: RefCell<HashMap<String, slint::Timer>> = RefCell::new(HashMap::new());
+    /// hot cue gia' cancellati dalla pressione lunga: al rilascio non si salta
+    static FIRED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// liste degli hot cue dei deck: sempre le stesse, si cambiano solo i valori. Una lista nuova a
+    /// ogni stato ricreava i pulsanti sotto il dito (15 volte al secondo) e la pressione lunga non finiva mai
+    static HOT_MODELS: [(Rc<VecModel<bool>>, Rc<VecModel<f32>>); 2] = std::array::from_fn(|_| (Rc::new(VecModel::from(vec![false; 8])), Rc::new(VecModel::from(vec![-1.0f32; 8]))));
+    /// libreria appena letta, consegnata al filtro nel thread dell'interfaccia
+    static LIB: RefCell<Option<Vec<Track>>> = const { RefCell::new(None) };
 }
 
 fn img(px: &[u8], w: usize, h: usize) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(px, w as u32, h as u32))
 }
 
-/// ridisegna il dettaglio dei due deck alla larghezza vera dell'area (chiamata a ogni frame)
-fn draw_details(ui: &AppWindow) {
+/// un frame: posizioni mostrate, fase, dettaglio dei due deck (solo se si e' mosso qualcosa)
+fn frame(ui: &AppWindow) {
     let scale = ui.window().scale_factor();
     let w = ((ui.get_detail_width() * scale) as usize).clamp(64, 4096);
     let h = ((ui.get_detail_height() * scale) as usize).clamp(16, 400);
     RENDER.with(|r| {
         let mut r = r.borrow_mut();
+        r[0].step();
+        r[1].step();
+        let raw = [phase_ms(&r[0], &r[1]), phase_ms(&r[1], &r[0])];
+        let beats = [r[0].beat_in_bar(), r[1].beat_in_bar()];
         for k in 0..2 {
-            let d = &mut r[k];
-            let pos = d.pos_now();
-            let span = ZOOMS[d.zoom];
-            // si ridisegna solo se la testina si e' spostata di almeno un pixel o e' cambiato altro
-            let key = ((pos * w as f64 / span).round() as i64, d.zoom, w, h, d.rev);
+            // lancetta della fase smorzata (salti oltre 15 ms: subito)
+            let ph = raw[k].map(|v| match r[k].ph_show {
+                Some(s) if (v - s).abs() <= 15.0 => s + (v - s) * 0.2,
+                _ => v,
+            });
+            r[k].ph_show = ph;
+            let o = 1 - k;
+            let pv = PhaseView {
+                valid: ph.is_some(),
+                ms: ph.unwrap_or(0.0) as f32,
+                beat: beats[k],
+                other_beat: if r[o].playing { beats[o] } else { -1 },
+                playing: r[k].playing,
+            };
+            if k == 0 { ui.set_phase_a(pv) } else { ui.set_phase_b(pv) }
+        }
+        for k in 0..2 {
+            let d = &r[k];
+            let span = ZOOMS[d.zoom] * d.rate.max(0.1); // secondi di traccia = secondi veri x velocita'
+            let ticks = r[k].ph_show.map(|ms| ms / 1000.0);
+            let key = ((d.disp * w as f64 / span).round() as i64, d.zoom, w, h, d.rev, ticks.map(|t| (t * 2000.0) as i64).unwrap_or(i64::MIN));
             if d.drawn == Some(key) {
                 continue;
             }
-            d.drawn = Some(key);
             let image = match &d.data {
                 Some(l) => {
-                    let c = library::DetailCtx { l, pos, span, bpm: l.track.bpm, cue: d.cue, hot: &d.hot, head: HEAD[k] };
+                    let c = library::DetailCtx { l, pos: d.disp, span, bpm: l.track.bpm, cue: d.cue, hot: &d.hot, head: HEAD[k], ticks };
                     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
                     library::detail_into(&c, w, h, buf.make_mut_bytes());
                     Image::from_rgba8(buf)
                 }
                 None => Image::default(),
             };
+            r[k].drawn = Some(key);
             if k == 0 { ui.set_detail_a(image) } else { ui.set_detail_b(image) }
         }
     });
+}
+
+/// aggiorna le liste fisse degli hot cue (solo le righe cambiate) e le restituisce
+fn hot_model(k: usize, hot: &[bool], frac: &[f32]) -> (ModelRc<bool>, ModelRc<f32>) {
+    use slint::Model;
+    HOT_MODELS.with(|m| {
+        let (h, f) = &m[k];
+        for i in 0..8 {
+            let (a, b) = (hot.get(i).copied().unwrap_or(false), frac.get(i).copied().unwrap_or(-1.0));
+            if h.row_data(i) != Some(a) {
+                h.set_row_data(i, a);
+            }
+            if f.row_data(i) != Some(b) {
+                f.set_row_data(i, b);
+            }
+        }
+        (ModelRc::from(h.clone()), ModelRc::from(f.clone()))
+    })
 }
 
 fn apply(ui: &AppWindow, v: View) {
@@ -259,6 +380,7 @@ fn apply(ui: &AppWindow, v: View) {
             if let Some(data) = &d.data {
                 rd.rev += 1;
                 rd.data = data.clone();
+                rd.ph_show = None;
                 rd.overview = match data {
                     Some(l) => img(&library::wave_rgba(&l.overview, WAVE_W, WAVE_H, HEAD[k]), WAVE_W, WAVE_H),
                     None => Image::default(),
@@ -266,12 +388,14 @@ fn apply(ui: &AppWindow, v: View) {
             }
             rd.pos = d.pos;
             rd.rate = d.rate;
-            rd.playing = d.playing;
+            rd.playing = d.playing && !d.scrub;
             rd.at = Instant::now();
             rd.cue = d.cue;
             rd.hot = d.hot_t.clone();
+            rd.trim_ms = d.trim_ms;
             rd.overview.clone()
         });
+        let range_i = RANGES.iter().position(|r| (r - d.range).abs() < 1e-3).unwrap_or(0);
         let dv = DeckView {
             loaded: d.loaded,
             title: d.title.into(),
@@ -285,11 +409,16 @@ fn apply(ui: &AppWindow, v: View) {
             sync: d.sync,
             master: d.master,
             keylock: d.keylock,
+            snap: d.snap,
             tempo: d.tempo,
             tempo_text: d.tempo_text.into(),
-            phase: d.phase.into(),
-            hot: ModelRc::new(VecModel::from(d.hot)),
-            hot_frac: ModelRc::new(VecModel::from(d.hot_frac)),
+            range_text: format!("±{}%", (RANGES[range_i] * 100.0).round()).into(),
+            trim_text: format!("FINE {}{} ms", if d.trim_ms > 0.0 { "+" } else if d.trim_ms < 0.0 { "−" } else { "" }, d.trim_ms.abs().round()).into(),
+            trim_on: d.trim_ms.abs() >= 0.5,
+            grid_ok: d.grid_ok,
+            track_bpm: d.track_bpm.into(),
+            hot: hot_model(k, &d.hot, &d.hot_frac).0,
+            hot_frac: hot_model(k, &d.hot, &d.hot_frac).1,
             wave,
             ending: d.ending,
         };
@@ -323,61 +452,68 @@ fn link(url: String, cache: PathBuf, ui: slint::Weak<AppWindow>, rx: Receiver<St
         .spawn(move || {
             let mut err_at: Option<Instant> = None;
             loop {
-                match tungstenite::connect(&url) {
-                    Ok((mut ws, _)) => {
-                        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
-                            let _ = s.set_read_timeout(Some(Duration::from_millis(15)));
-                            let _ = s.set_nodelay(true);
-                        }
-                        // a ogni collegamento si rileggono titoli e forme d'onda
-                        let mut loaded: [Option<Cur>; 2] = [None, None];
-                        loop {
-                            let mut dead = false;
-                            while let Ok(c) = rx.try_recv() {
-                                if ws.send(tungstenite::Message::text(c)).is_err() {
-                                    dead = true;
-                                    break;
-                                }
-                            }
-                            if dead {
+                if let Ok((mut ws, _)) = tungstenite::connect(&url) {
+                    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+                        // lettura breve: i comandi (scrub, nudge) partono entro pochi ms
+                        let _ = s.set_read_timeout(Some(Duration::from_millis(3)));
+                        let _ = s.set_nodelay(true);
+                    }
+                    // a ogni collegamento si rileggono titoli e forme d'onda
+                    let mut loaded: [Option<Cur>; 2] = [None, None];
+                    loop {
+                        let mut dead = false;
+                        while let Ok(c) = rx.try_recv() {
+                            if ws.send(tungstenite::Message::text(c)).is_err() {
+                                dead = true;
                                 break;
                             }
-                            match ws.read() {
-                                Ok(tungstenite::Message::Text(t)) => {
-                                    let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
-                                    match v["type"].as_str() {
-                                        Some("audio_state") => {
-                                            let mut secs = [0.0; 2];
-                                            let view = view_of(&v, &cache, &mut loaded, &mut secs);
-                                            if let Ok(mut s) = seconds.lock() {
-                                                *s = secs;
-                                            }
-                                            let clear = err_at.is_some_and(|t| t.elapsed() > Duration::from_secs(8));
+                        }
+                        if dead {
+                            break;
+                        }
+                        match ws.read() {
+                            Ok(tungstenite::Message::Text(t)) => {
+                                let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                                match v["type"].as_str() {
+                                    Some("audio_state") => {
+                                        let mut secs = [0.0; 2];
+                                        let view = view_of(&v, &cache, &mut loaded, &mut secs);
+                                        if let Ok(mut s) = seconds.lock() {
+                                            *s = secs;
+                                        }
+                                        let clear = err_at.is_some_and(|t| t.elapsed() > Duration::from_secs(8));
+                                        if clear {
+                                            err_at = None;
+                                        }
+                                        let _ = ui.upgrade_in_event_loop(move |ui| {
+                                            apply(&ui, view);
                                             if clear {
-                                                err_at = None;
+                                                ui.set_error(SharedString::new());
                                             }
-                                            let _ = ui.upgrade_in_event_loop(move |ui| {
-                                                apply(&ui, view);
-                                                if clear {
-                                                    ui.set_error(SharedString::new());
-                                                }
-                                            });
-                                        }
-                                        Some("audio_error") => {
-                                            let m = v["message"].as_str().unwrap_or("").to_string();
-                                            err_at = Some(Instant::now());
-                                            let _ = ui.upgrade_in_event_loop(move |ui| ui.set_error(m.into()));
-                                        }
-                                        _ => {}
+                                        });
                                     }
+                                    // griglia corretta e salvata nella cache: la traccia si rilegge
+                                    Some("audio_grid") => {
+                                        let id = v["id"].as_str().unwrap_or("");
+                                        for l in loaded.iter_mut() {
+                                            if l.as_ref().is_some_and(|c| c.id == id) {
+                                                *l = None;
+                                            }
+                                        }
+                                    }
+                                    Some("audio_error") => {
+                                        let m = v["message"].as_str().unwrap_or("").to_string();
+                                        err_at = Some(Instant::now());
+                                        let _ = ui.upgrade_in_event_loop(move |ui| ui.set_error(m.into()));
+                                    }
+                                    _ => {}
                                 }
-                                Ok(_) => {}
-                                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                                Err(_) => break,
                             }
+                            Ok(_) => {}
+                            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                            Err(_) => break,
                         }
                     }
-                    Err(_) => {}
                 }
                 let _ = ui.upgrade_in_event_loop(|ui| {
                     ui.set_connected(false);
@@ -419,6 +555,17 @@ fn rows(tracks: &[Track], q: &str) -> Vec<TrackRow> {
         .collect()
 }
 
+/// timer col nome: un solo timer per nome, quello vecchio si ferma
+fn timer_start(name: &str, mode: slint::TimerMode, ms: u64, f: impl FnMut() + 'static) {
+    let t = slint::Timer::default();
+    t.start(mode, Duration::from_millis(ms), f);
+    TIMERS.with(|m| m.borrow_mut().insert(name.to_string(), t));
+}
+
+fn timer_stop(name: &str) {
+    TIMERS.with(|m| m.borrow_mut().remove(name));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
@@ -444,16 +591,37 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = tx.send(v.to_string());
         }
     };
+    // comandi del deck: deck.play, deck.jump (dir), deck.tempo/range/nudge (value), deck.trim (ms),
+    // deck.sync/master/keylock/snap, grid:<op> (correzione della griglia, value per move e bpm)
     ui.on_deck_cmd({
         let send = send.clone();
         move |d, c, v| {
+            if let Some(op) = c.strip_prefix("grid:") {
+                let mut m = json!({"cmd": "grid.edit", "deck": d.as_str(), "op": op});
+                if op == "move" || op == "bpm" {
+                    m["value"] = json!(v);
+                }
+                send(m);
+                return;
+            }
             let mut m = json!({"cmd": c.as_str(), "deck": d.as_str()});
             match c.as_str() {
                 "deck.jump" => m["dir"] = json!(v),
-                "deck.tempo" => m["value"] = json!(v),
+                "deck.tempo" | "deck.nudge" => m["value"] = json!(v),
+                "deck.trim" => m["ms"] = json!(v),
                 _ => {}
             }
             send(m);
+        }
+    });
+    ui.on_range_next({
+        let send = send.clone();
+        let weak = ui.as_weak();
+        move |d| {
+            let Some(ui) = weak.upgrade() else { return };
+            let t = if d.as_str() == "B" { ui.get_deck_b().range_text } else { ui.get_deck_a().range_text };
+            let cur = RANGES.iter().position(|r| format!("±{}%", (r * 100.0).round()) == t.as_str()).unwrap_or(0);
+            send(json!({"cmd": "deck.range", "deck": d.as_str(), "value": RANGES[(cur + 1) % RANGES.len()]}));
         }
     });
     ui.on_deck_cue({
@@ -464,16 +632,186 @@ fn main() -> Result<(), slint::PlatformError> {
         let send = send.clone();
         let seconds = seconds.clone();
         move |d, f| {
-            let k = if d.as_str() == "B" { 1 } else { 0 };
+            let k = deck_index(d.as_str());
             let secs = seconds.lock().map(|s| s[k]).unwrap_or(0.0);
             if secs > 0.0 {
                 send(json!({"cmd": "deck.seek", "deck": LETTERS[k], "pos": f as f64 * secs}));
             }
         }
     });
-    ui.on_deck_hotcue({
+    // hot cue: tocco = salva (vuoto) o salta (pieno); tenuto 0,6 s = cancella
+    ui.on_hot_down({
         let send = send.clone();
-        move |d, n| send(json!({"cmd": "deck.hotcue", "deck": d.as_str(), "n": n, "op": "go"}))
+        move |d, n| {
+            let key = format!("hot{d}{n}");
+            FIRED.with(|f| f.borrow_mut().remove(&key));
+            let (send, d2, k2) = (send.clone(), d.to_string(), key.clone());
+            timer_start(&key, slint::TimerMode::SingleShot, 600, move || {
+                send(json!({"cmd": "deck.hotcue", "deck": d2, "n": n, "op": "clear"}));
+                FIRED.with(|f| f.borrow_mut().insert(k2.clone()));
+            });
+        }
+    });
+    ui.on_hot_up({
+        let send = send.clone();
+        move |d, n| {
+            let key = format!("hot{d}{n}");
+            timer_stop(&key);
+            if !FIRED.with(|f| f.borrow_mut().remove(&key)) {
+                send(json!({"cmd": "deck.hotcue", "deck": d.as_str(), "n": n, "op": "go"}));
+            }
+        }
+    });
+    // nudge tenuto: piu' veloce o piu' lento finche' si tiene premuto
+    ui.on_nudge({
+        let send = send.clone();
+        move |d, dir| send(json!({"cmd": "deck.nudge", "deck": d.as_str(), "value": 0.04 * dir as f64}))
+    });
+    // fase fine: un tocco = 1 ms (resta); tenuto ripete ogni 90 ms dopo 0,45 s
+    ui.on_trim_step({
+        let send = send.clone();
+        move |d, dir, down| {
+            let key = format!("trim{d}");
+            if !down {
+                timer_stop(&key);
+                return;
+            }
+            let k = deck_index(d.as_str());
+            let step = {
+                let send = send.clone();
+                let d = d.to_string();
+                move || {
+                    let ms = RENDER.with(|r| {
+                        let mut r = r.borrow_mut();
+                        r[k].trim_ms = (r[k].trim_ms + dir as f64).round().clamp(-50.0, 50.0);
+                        r[k].trim_ms
+                    });
+                    send(json!({"cmd": "deck.trim", "deck": d, "ms": ms}));
+                }
+            };
+            let s = step.clone();
+            s();
+            let key2 = key.clone();
+            timer_start(&key, slint::TimerMode::SingleShot, 450, move || {
+                let s = step.clone();
+                timer_start(&key2, slint::TimerMode::Repeated, 90, move || s());
+            });
+        }
+    });
+    // trascinare il dettaglio sposta la traccia sotto la testina (a sinistra = avanti): per metterla in battuta
+    ui.on_scrub({
+        let send = send.clone();
+        move |d, phase, dx| {
+            let k = deck_index(d.as_str());
+            let msg = RENDER.with(|r| {
+                let mut r = r.borrow_mut();
+                let rd = &mut r[k];
+                rd.data.as_ref()?;
+                let span = ZOOMS[rd.zoom] * rd.rate.max(0.1);
+                let secs = rd.data.as_ref().map(|l| l.track.seconds).unwrap_or(0.0);
+                match phase {
+                    0 => {
+                        let p0 = rd.disp;
+                        rd.scrub = Some((p0, p0));
+                        Some(json!({"cmd": "deck.scrub", "deck": LETTERS[k], "active": true, "pos": p0}))
+                    }
+                    1 => {
+                        let (p0, _) = rd.scrub?;
+                        let p = (p0 - dx as f64 * span).clamp(0.0, secs);
+                        rd.scrub = Some((p0, p));
+                        Some(json!({"cmd": "deck.scrub", "deck": LETTERS[k], "active": true, "pos": p}))
+                    }
+                    _ => {
+                        let (_, p) = rd.scrub.take()?;
+                        rd.pos = p;
+                        rd.at = Instant::now();
+                        Some(json!({"cmd": "deck.scrub", "deck": LETTERS[k], "active": false, "pos": p}))
+                    }
+                }
+            });
+            if let Some(m) = msg {
+                send(m);
+            }
+        }
+    });
+    // rotella sul dettaglio: deck fermo = scorre la traccia (si sente, scrub breve); Ctrl = zoom
+    ui.on_wheel({
+        let send = send.clone();
+        let weak = ui.as_weak();
+        move |d, dir, ctrl| {
+            if ctrl {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_zoom(d, dir);
+                }
+                return;
+            }
+            let k = deck_index(d.as_str());
+            let to = RENDER.with(|r| {
+                let mut r = r.borrow_mut();
+                let rd = &mut r[k];
+                if rd.playing || rd.data.is_none() {
+                    return None;
+                }
+                let secs = rd.data.as_ref().map(|l| l.track.seconds).unwrap_or(0.0);
+                let p = (rd.disp - dir as f64 * ZOOMS[rd.zoom] / 80.0).clamp(0.0, secs);
+                rd.pos = p;
+                rd.at = Instant::now();
+                Some(p)
+            });
+            let Some(p) = to else { return };
+            send(json!({"cmd": "deck.scrub", "deck": LETTERS[k], "active": true, "pos": p}));
+            let send = send.clone();
+            timer_start(&format!("wheel{k}"), slint::TimerMode::SingleShot, 180, move || {
+                let p = RENDER.with(|r| r.borrow()[k].pos);
+                send(json!({"cmd": "deck.scrub", "deck": LETTERS[k], "active": false, "pos": p}));
+            });
+        }
+    });
+    // TAP: almeno 6 colpi entro 3 s l'uno dall'altro = BPM della traccia
+    ui.on_tap({
+        let send = send.clone();
+        let weak = ui.as_weak();
+        move |d| {
+            let k = deck_index(d.as_str());
+            let (n, bpm) = RENDER.with(|r| {
+                let mut r = r.borrow_mut();
+                let t = &mut r[k].taps;
+                let now = Instant::now();
+                t.retain(|x| now.duration_since(*x) < Duration::from_secs(3));
+                t.push(now);
+                let n = t.len();
+                let bpm = (n >= 4).then(|| {
+                    let iv = t[n - 1].duration_since(t[0]).as_secs_f64() / (n - 1) as f64;
+                    (60.0 / iv * 100.0).round() / 100.0
+                });
+                (n, bpm)
+            });
+            let msg = match bpm {
+                Some(b) if n >= 6 => {
+                    send(json!({"cmd": "grid.edit", "deck": d.as_str(), "op": "bpm", "value": b}));
+                    format!("TAP {b} BPM: griglia corretta")
+                }
+                Some(b) => format!("TAP {b} BPM ({n} colpi), continua"),
+                None => format!("TAP: {n} colp{}... continua", if n == 1 { "o" } else { "i" }),
+            };
+            if let Some(ui) = weak.upgrade() {
+                ui.set_error(msg.into());
+            }
+        }
+    });
+    ui.on_grid_bpm({
+        let send = send.clone();
+        let weak = ui.as_weak();
+        move |d, text| {
+            match text.trim().replace(',', ".").parse::<f64>() {
+                Ok(b) if b > 20.0 && b < 400.0 => send(json!({"cmd": "grid.edit", "deck": d.as_str(), "op": "bpm", "value": b})),
+                _ => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_error("BPM tra 20 e 400.".into());
+                    }
+                }
+            }
+        }
     });
     ui.on_mix_set({
         let send = send.clone();
@@ -498,7 +836,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_zoom({
         let weak = ui.as_weak();
         move |d, dir| {
-            let k = if d.as_str() == "B" { 1 } else { 0 };
+            let k = deck_index(d.as_str());
             let z = RENDER.with(|r| {
                 let mut r = r.borrow_mut();
                 let z = &mut r[k].zoom;
@@ -513,14 +851,14 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.set_zoom_a(format!("{} s", ZOOMS[ZOOM_HOME]).into());
     ui.set_zoom_b(format!("{} s", ZOOMS[ZOOM_HOME]).into());
-    // dettaglio che scorre: un frame ogni 16 ms
-    let frame = slint::Timer::default();
-    frame.start(slint::TimerMode::Repeated, Duration::from_millis(16), {
+    // un frame ogni 16 ms: dettaglio che scorre e fase
+    let frame_timer = slint::Timer::default();
+    frame_timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), {
         let weak = ui.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
                 let t = Instant::now();
-                draw_details(&ui);
+                frame(&ui);
                 prof(t.elapsed().as_secs_f64());
             }
         }
@@ -566,11 +904,6 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
-thread_local! {
-    /// libreria appena letta, consegnata al filtro nel thread dell'interfaccia
-    static LIB: RefCell<Option<Vec<Track>>> = const { RefCell::new(None) };
-}
-
 /// misura del disegno (GAIA_CONSOLE_PROF=file): media ogni 5 s
 fn prof(dt: f64) {
     thread_local! { static P: RefCell<(f64, u32, Option<Instant>)> = const { RefCell::new((0.0, 0, None)) }; }
@@ -581,8 +914,7 @@ fn prof(dt: f64) {
         p.1 += 1;
         let t0 = *p.2.get_or_insert_with(Instant::now);
         if t0.elapsed().as_secs_f64() >= 5.0 {
-            let line = format!("{} frame in 5 s, disegno medio {:.2} ms
-", p.1, p.0 / p.1 as f64 * 1000.0);
+            let line = format!("{} frame in 5 s, disegno medio {:.2} ms\n", p.1, p.0 / p.1 as f64 * 1000.0);
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
             *p = (0.0, 0, Some(Instant::now()));
         }

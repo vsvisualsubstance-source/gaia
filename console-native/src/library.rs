@@ -149,6 +149,9 @@ pub struct DetailCtx<'a> {
     pub cue: f64,
     pub hot: &'a [f64],
     pub head: [u8; 3],
+    /// battiti dell'altro deck in onda portati su questa traccia: scarto di fase in secondi (come
+    /// la Plancia, tacche azzurre in basso; a fase giusta coincidono con la griglia)
+    pub ticks: Option<f64>,
 }
 
 #[cfg(test)]
@@ -226,6 +229,23 @@ pub fn detail_into(c: &DetailCtx, w: usize, h: usize, px: &mut [u8]) {
                 }
             }
             k += 1;
+        }
+    }
+    if let (Some(sh), true) = (c.ticks, c.bpm > 0.0 && c.l.grid_ok) {
+        let p = 60.0 / c.bpm;
+        let mut j = ((t0 - c.l.first_beat - sh) / p).ceil() as i64;
+        loop {
+            let t = c.l.first_beat + j as f64 * p + sh;
+            if t > t0 + c.span {
+                break;
+            }
+            let x = ((t - t0) * pps) as i64;
+            for xx in [x - 1, x] {
+                if xx >= 0 && (xx as usize) < w {
+                    put(px, xx as usize, h * 78 / 100, h, [63, 224, 208], 255);
+                }
+            }
+            j += 1;
         }
     }
     // cue e hot cue: triangoli in alto
@@ -335,7 +355,7 @@ mod tests {
     fn dettaglio_centrato_con_griglia() {
         // 10 s di dettaglio pieno sulle basse, griglia a 120 bpm da 0
         let l = Loaded { track: Track::default(), overview: vec![], detail: [255u8, 0, 0].repeat(500), first_beat: 0.0, grid_ok: true };
-        let c = DetailCtx { l: &l, pos: 5.0, span: 4.0, bpm: 120.0, cue: 5.0, hot: &[], head: [1, 2, 3] };
+        let c = DetailCtx { l: &l, pos: 5.0, span: 4.0, bpm: 120.0, cue: 5.0, hot: &[], head: [1, 2, 3], ticks: None };
         let px = detail_rgba(&c, 400, 40);
         let at = |x: usize, y: usize| { let i = (y * 400 + x) * 4; [px[i], px[i + 1], px[i + 2]] };
         assert_eq!(at(200, 20), [1, 2, 3], "testina al centro");

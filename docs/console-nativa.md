@@ -23,16 +23,33 @@ come fa la Console della Plancia nel browser.
   - tre bande come nella Plancia: basse blu, medie arancio, alte bianche; il già suonato è più scuro;
   - griglia dei battiti con la battuta più marcata, rossa se il motore la segna come incerta;
   - cue (triangolo rosso) e hot cue (verdi) in alto, testina al centro col colore del deck;
-  - zoom da 1 a 32 secondi visibili: pulsanti + e −, rotella; doppio clic = 8 s;
+  - **asse a tempo vero:** lo zoom dice i secondi reali visibili, e la traccia scorre alla sua
+    velocità (secondi di traccia = secondi veri × velocità del deck). Due deck in SYNC hanno i
+    battiti allo stesso passo anche con BPM originali diversi. Prima si mostravano i secondi di
+    traccia e due deck sincronizzati sembravano scorrere a velocità diverse;
+  - **trascinare** sposta la traccia sotto la testina, per metterla in battuta (scrub, come la
+    Plancia: a sinistra = avanti); la rotella scorre la traccia a deck fermo, Ctrl+rotella = zoom;
+  - **tacche azzurre in basso:** i battiti dell'altro deck in onda portati su questa traccia; a fase
+    giusta coincidono con le linee della griglia;
+  - posizione mostrata smorzata: avanza alla velocità del deck e corregge piano lo scarto dagli
+    stati del motore, senza scatti;
+  - zoom da 1 a 32 secondi visibili: pulsanti + e −, Ctrl+rotella;
   - bordo colorato sul deck MASTER.
 - **Due deck:**
   - titolo e artista;
   - BPM a tempo attuale e MASTER;
   - striscia della traccia intera: un tocco salta lì; segni del cue (rosso) e degli hot cue (arancio);
   - tempo trascorso e mancante, rosso negli ultimi 30 s;
-  - CUE (tenuto premuto, come sui CDJ), PLAY/PAUSA, salti ◀◀ ▶▶, SYNC, MASTER, KEY;
-  - 8 hot cue: vuoto = lo fissa qui, pieno = ci salta;
-  - fader del tempo con la percentuale.
+  - **misuratore di fase** come la Plancia: 4 battiti della battuta (rosso = battuta sfasata
+    rispetto all'altro deck), lancetta dello scarto in ms (verde entro 2, ambra entro 8), valore;
+  - CUE (tenuto premuto, come sui CDJ), PLAY/PAUSA, |◀ ▶| (punto precedente/successivo), SNAP,
+    SYNC, MASTER, KEY, GRID;
+  - 8 hot cue: tocco = salva (vuoto) o salta (pieno); tenuto 0,6 s = cancella;
+  - **GRID** al posto degli hot cue: ⌖ 1 QUI, ‹5ms, 5ms›, ÷2, ×2, BPM esatto (si scrive e Invio),
+    TAP (6 colpi);
+  - tempo: fader, **nudge ‹‹ ››** tenuto (più lento/più veloce finché si tiene), percentuale;
+  - **fase fine ‹ ›:** 1 ms a tocco, tenuto ripete; FINE mostra il valore, tocco = 0;
+    escursione del tempo ±8/16/50 %.
 - **Mixer:**
   - **A e B:** GAIN, HI, MID, LOW, FILTRO, fader, meter prima del fader, 🎧;
   - **M:** MASTER, CUE·MIX, CUE·VOL, meter L/R, limitatore;
@@ -98,11 +115,24 @@ Compilare: `cargo build --release` in `console-native/`. La prima volta ci vogli
   - il thread dell'interfaccia lo applica;
   - le immagini delle forme d'onda restano nel thread dell'interfaccia.
 
+## Prove (1/12)
+
+Su un secondo motore senza scheda (`--no-audio --port 8798`), con una seconda console collegata:
+- due tracce a 122 e 127,9 BPM con B in SYNC: righe dei battiti allo stesso passo, tacche azzurre
+  sulla griglia, fase ±0,3 ms, battuta sfasata segnata in rosso;
+- mouse simulato:
+  - il trascinamento sposta la traccia;
+  - la fase fine fa 1 ms a tocco e 10 ms tenendo premuto 1,2 s; FINE la azzera;
+  - escursione e SNAP cambiano;
+  - hot cue: tocco salva, tenuto cancella.
+
+Bug trovato e corretto: le liste degli hot cue si ricreavano a ogni stato (15 al secondo), quindi
+Slint ricreava i pulsanti sotto il dito e la pressione lunga ripartiva sempre. Ora le liste sono
+fisse e cambiano solo i valori.
+
 ## Da fare
 
-- trascinare il dettaglio per lo scrub, tacche di fase dell'altro deck (come la Plancia);
 - playlist, modalità LIVE/PLAYLIST/TIMELINE, scelta delle uscite, VBAN, sorgente luci;
-- correzione della griglia, nudge, fase fine;
 - tastiera e controller MIDI;
 - servizio dell'agente o collegamento sul desktop della touring;
 - poi la Regia video con gli stessi componenti.
