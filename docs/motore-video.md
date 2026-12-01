@@ -328,6 +328,12 @@ riserva.
 
 - Il motore parte da solo con il servizio della macchina (come `gaia-audio` in `ops/agent`).
 - Se cade, si riavvia e riprende dall'orologio entro 3 s.
+  - **Stato sulla touring (1/12):** servizio `video` dell'agente (`--monitor esterno --ndi-ips
+    192.168.1.73`), acceso.
+  - **Riavvio automatico:** lo fa il watchdog dell'agente, acceso l'1/12 (prima era spento per
+    tutti i servizi). Controlla ogni 30 s, quindi chiuso a forza il motore è tornato dopo 30 s,
+    più circa 3 s di avvio, sul monitor esterno e con lo stato salvato. Il criterio dei 3 s non è
+    ancora rispettato: serve un controllo più frequente per il solo motore video.
 - Un file che manca o non si apre lascia il canale nero e lo dice nello stato; non ferma il motore.
 - Nessuna allocazione o I/O di disco nel thread di render.
 
