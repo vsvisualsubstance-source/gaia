@@ -355,6 +355,51 @@ pub fn wave_rgba(over: &[u8], w: usize, h: usize, rgb: [u8; 3]) -> Vec<u8> {
     px
 }
 
+/// passo della griglia sulla traccia intera: ogni battuta (4 battiti) se c'e' spazio, se no ogni
+/// frase (16, 32, 64, 128 battiti), cosi' le righe non diventano un muro. `ppb` = pixel per battito
+pub fn overview_step(ppb: f64) -> u32 {
+    [4u32, 16, 32, 64, 128].into_iter().find(|s| *s as f64 * ppb >= 10.0).unwrap_or(256)
+}
+
+/// traccia intera con la griglia: righe ogni `overview_step` battiti, piu' chiare ogni 4 passi;
+/// rosse se la griglia e' incerta (come nel dettaglio)
+pub fn overview_rgba(l: &Loaded, w: usize, h: usize, rgb: [u8; 3]) -> Vec<u8> {
+    let mut px = wave_rgba(&l.overview, w, h, rgb);
+    let secs = l.track.seconds;
+    if l.track.bpm <= 0.0 || secs <= 0.0 {
+        return px;
+    }
+    let p = 60.0 / l.track.bpm;
+    let ppb = w as f64 * p / secs;
+    let step = overview_step(ppb);
+    let mut k = (-l.first_beat / p).ceil() as i64; // primo battito dentro la traccia
+    k = k.div_euclid(step as i64) * step as i64;
+    loop {
+        let t = l.first_beat + k as f64 * p;
+        if t > secs {
+            break;
+        }
+        let x = (t / secs * w as f64) as i64;
+        if t >= 0.0 && x >= 0 && (x as usize) < w {
+            let strong = k.rem_euclid(step as i64 * 4) == 0;
+            let (c, a): ([u8; 3], u32) = if !l.grid_ok { ([255, 93, 93], 110) } else if strong { ([255, 255, 255], 170) } else { ([255, 255, 255], 70) };
+            for y in 0..h {
+                let i = (y * w + x as usize) * 4;
+                if px[i + 3] == 0 {
+                    // fondo trasparente: la riga da sola, semitrasparente
+                    px[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], a as u8]);
+                } else {
+                    for j in 0..3 {
+                        px[i + j] = ((px[i + j] as u32 * (255 - a) + c[j] as u32 * a) / 255) as u8;
+                    }
+                }
+            }
+        }
+        k += step as i64;
+    }
+    px
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +440,19 @@ mod tests {
         assert_eq!(at(200, 0), [1, 2, 3]);
         // battito a 4.5 s: x = (4.5 - 3) * 100 = 150, linea chiara sopra il blu
         assert_ne!(at(150, 10), [29, 79, 138]);
+    }
+
+    #[test]
+    fn griglia_sulla_traccia_intera() {
+        // 120 bpm = 0,5 s a battito; 400 s su 800 px = 1 px a battito: ogni battuta sarebbe 4 px, troppo fitta
+        assert_eq!(overview_step(1.0), 16);
+        assert_eq!(overview_step(3.0), 4);
+        assert_eq!(overview_step(0.1), 128);
+        let l = Loaded { track: Track { bpm: 120.0, seconds: 400.0, ..Default::default() }, overview: vec![0; 1000], detail: vec![], first_beat: 0.0, grid_ok: true };
+        let px = overview_rgba(&l, 800, 10, [1, 2, 3]);
+        // righe ogni 16 battiti = 8 s = 16 px; la prima (x 0) e' una frase forte
+        let a = |x: usize| px[(0 * 800 + x) * 4 + 3];
+        assert_eq!((a(0), a(16), a(8)), (170, 70, 0));
     }
 
     #[test]

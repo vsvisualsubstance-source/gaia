@@ -71,6 +71,12 @@ export struct TrackRow {
     missing: bool,
 }
 
+// cartella nell'elenco di "Sfoglia" (cartelle musica in piu')
+export struct DirRow {
+    name: string,
+    path: string,
+}
+
 // cartella musica (principale o in piu', es. disco USB) con quanti brani sono analizzati
 export struct RootRow {
     name: string,
@@ -535,7 +541,7 @@ component Deck inherits Rectangle {
             LineEdit {
                 width: 72px;
                 placeholder-text: d.track-bpm;
-                input-type: decimal;
+                // BPM esatto, o "60-100" = rianalisi con quella gamma
                 accepted(t) => { root.grid-bpm(t); self.text = ""; }
             }
             Btn { text: "TAP"; horizontal-stretch: 1; font-size: 11px; clicked => { root.tap(); } }
@@ -657,6 +663,7 @@ component Strip inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Gaia · Console Audio";
+    icon: @image-url("icon.png");
     preferred-width: 1280px;
     preferred-height: 800px;
     background: Theme.bg;
@@ -743,6 +750,15 @@ export component AppWindow inherits Window {
     callback root-add(string);
     callback root-remove(string);
     callback reanalyze(string);
+    // sfoglia le cartelle della macchina (bridge, /api/audio/dirs): "" = i dischi
+    in property <bool> browse-open;
+    in property <string> browse-path;
+    in property <string> browse-parent;
+    in property <bool> browse-has-parent;
+    in property <string> browse-info;
+    in property <[DirRow]> browse-dirs;
+    callback browse(string);
+    callback browse-close();
     property <int> panel: 0; // 0 nessuno, 1 playlist, 2 analisi, 3 autoplay, 4 schede
     // chi comanda i deck: live (a mano), playlist (autoplay del bridge), timeline (traccia AUDIO dello show)
     in property <string> mode: "live";
@@ -1075,11 +1091,33 @@ export component AppWindow inherits Window {
                         if !r.main: ConfirmBtn { label: "Togli"; width: 64px; font-size: 12px; confirmed => { root.root-remove(r.path); } }
                         if r.main: Rectangle { width: 64px; }
                     }
-                    HorizontalLayout {
+                    if !root.browse-open: HorizontalLayout {
                         spacing: 6px;
                         height: 32px;
                         path-in := LineEdit { horizontal-stretch: 1; placeholder-text: "Cartella musica in più (es. E:\\Musica)"; }
+                        Btn { text: "Sfoglia…"; width: 80px; font-size: 12px; enabled: root.bridge-on; clicked => { root.browse(path-in.text); } }
                         Btn { text: "Aggiungi e analizza"; width: 150px; font-size: 12px; clicked => { root.root-add(path-in.text); path-in.text = ""; } }
+                    }
+                    // elenco delle cartelle: tocco = entra; "Aggiungi questa" = cartella musica in piu' e analisi
+                    if root.browse-open: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            height: 32px;
+                            Btn { text: "↑ Su"; width: 60px; font-size: 12px; enabled: root.browse-has-parent; clicked => { root.browse(root.browse-parent); } }
+                            Text { text: (root.browse-path == "" ? "Dischi" : root.browse-path) + root.browse-info; color: Theme.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Btn { text: "Aggiungi questa"; width: 130px; font-size: 12px; on: true; on-color: Theme.ok; enabled: root.browse-path != ""; clicked => { root.root-add(root.browse-path); root.browse-close(); } }
+                            Btn { text: "Chiudi"; width: 64px; font-size: 12px; clicked => { root.browse-close(); } }
+                        }
+                        ListView {
+                            height: 150px;
+                            for d in root.browse-dirs: Rectangle {
+                                height: 30px;
+                                Text { x: 8px; text: "📁  " + d.name; color: Theme.fg; font-size: 12px; vertical-alignment: center; height: parent.height; }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                TouchArea { clicked => { root.browse(d.path); } }
+                            }
+                        }
                     }
                 }
                 // pannello AUTOPLAY: suona da solo dalla playlist mostrata o da tutta la libreria (bridge)

@@ -5,6 +5,7 @@
 //! musica continua. Titoli e forme d'onda vengono dalla cache delle analisi del motore.
 //!
 //!   gaia-console [--ws ws://127.0.0.1:8790] [--cache C:\gaia\audio-engine\cache]
+//!                [--bridge ws://127.0.0.1:8080/ | off] [--finestra = non ingrandita]
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -406,7 +407,7 @@ fn apply(ui: &AppWindow, v: View) {
                 rd.data = data.clone();
                 rd.ph_show = None;
                 rd.overview = match data {
-                    Some(l) => img(&library::wave_rgba(&l.overview, WAVE_W, WAVE_H, HEAD[k]), WAVE_W, WAVE_H),
+                    Some(l) => img(&library::overview_rgba(l, WAVE_W, WAVE_H, HEAD[k]), WAVE_W, WAVE_H),
                     None => Image::default(),
                 };
             }
@@ -484,6 +485,9 @@ fn apply(ui: &AppWindow, v: View) {
 thread_local! {
     /// chi comanda i deck: stato dell'autoplay (audio_auto) e timeline AUDIO accesa (audio_tl), dal bridge
     static MODE: RefCell<(Value, bool)> = const { RefCell::new((Value::Null, false)) };
+    /// traccia AUDIO della timeline dello show (layout.audioTimeline del layout condiviso) e
+    /// conferma in attesa: modalita' chiesta col primo tocco e quando
+    static TL_DOC: RefCell<(Value, Option<(String, Instant)>, u64)> = const { RefCell::new((Value::Null, None, 0)) };
     /// schede del motore (audio_devices): elenchi mostrati nelle tendine
     static DEVS: RefCell<(Vec<String>, Vec<String>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
@@ -677,6 +681,8 @@ struct Lib {
     analyze: Value,
     /// per mandare messaggi al bridge
     btx: Option<Sender<String>>,
+    /// indirizzo http del bridge (127.0.0.1:8080), per sfogliare le cartelle
+    host: String,
 }
 
 impl Default for Lib {
@@ -698,6 +704,7 @@ impl Default for Lib {
             roots: Vec::new(),
             analyze: Value::Null,
             btx: None,
+            host: String::new(),
         }
     }
 }
@@ -1006,6 +1013,36 @@ thread_local! {
     static SHOWN: RefCell<[Vec<String>; 3]> = RefCell::new(Default::default());
 }
 
+/// percorso nell'indirizzo: tutto cio' che non e' lettera o cifra in %XX
+fn url_enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// elenco delle cartelle di `path` ("" = i dischi), chiesto al bridge in un thread
+fn browse(ui: &AppWindow, path: String) {
+    let host = LIB.with(|l| l.borrow().host.clone());
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let v = http_get(&host, &format!("/api/audio/dirs?path={}", url_enc(&path)));
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            let Some(v) = v.filter(|v| v["ok"].as_bool() == Some(true)) else {
+                err(&ui, format!("Cartella non leggibile: {path}"));
+                return;
+            };
+            let dirs: Vec<DirRow> = v["dirs"].as_array().map(|a| a.iter().map(|d| DirRow { name: d["name"].as_str().unwrap_or("").into(), path: d["path"].as_str().unwrap_or("").into() }).collect()).unwrap_or_default();
+            ui.set_browse_path(v["path"].as_str().unwrap_or("").into());
+            ui.set_browse_parent(v["parent"].as_str().unwrap_or("").into());
+            ui.set_browse_has_parent(!v["parent"].is_null());
+            ui.set_browse_info(match v["audio"].as_u64() {
+                Some(0) | None => String::new(),
+                Some(n) => format!(" · {n} brani audio qui"),
+            }.into());
+            ui.set_browse_dirs(ModelRc::new(VecModel::from(dirs)));
+            ui.set_browse_open(true);
+        });
+    });
+}
+
 fn set_folders(ui: &AppWindow) {
     LIB.with(|l| {
         let l = l.borrow();
@@ -1021,6 +1058,7 @@ fn set_folders(ui: &AppWindow) {
 /// ricollega da solo; senza bridge la console funziona lo stesso (libreria dalla cache del motore)
 fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
     let host = url.trim_start_matches("ws://").split('/').next().unwrap_or("127.0.0.1:8080").to_string();
+    LIB.with(|l| l.borrow_mut().host = host.clone());
     std::thread::Builder::new()
         .name("bridge".into())
         .spawn(move || loop {
@@ -1043,11 +1081,35 @@ fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                     }
                     match ws.read() {
                         Ok(tungstenite::Message::Text(t)) => {
-                            // il bridge manda di tutto (OSC, luci...): qui contano solo i messaggi audio
-                            if !t.as_str().contains("\"audio_") {
+                            // il bridge manda di tutto (OSC, luci...): qui contano i messaggi audio e il
+                            // layout condiviso quando tocca la traccia AUDIO della timeline
+                            let txt = t.as_str();
+                            let tl_msg = txt.contains("audioTimeline") && (txt.contains("\"hello\"") || txt.contains("\"shared_update\"") || txt.contains("\"shared_patch\""));
+                            if !txt.contains("\"audio_") && !tl_msg {
                                 continue;
                             }
-                            let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                            let Ok(v) = serde_json::from_str::<Value>(txt) else { continue };
+                            if tl_msg {
+                                let doc = match v["type"].as_str() {
+                                    Some("hello") => Some(v["sharedState"]["layout"]["audioTimeline"].clone()),
+                                    Some("shared_update") => Some(v["state"]["layout"]["audioTimeline"].clone()),
+                                    Some("shared_patch") => {
+                                        let l = &v["patch"]["layout"];
+                                        if !l["set"]["audioTimeline"].is_null() {
+                                            Some(l["set"]["audioTimeline"].clone())
+                                        } else if l["del"].as_array().is_some_and(|d| d.iter().any(|k| k == "audioTimeline")) {
+                                            Some(Value::Null)
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(doc) = doc {
+                                    let _ = ui.upgrade_in_event_loop(move |_| TL_DOC.with(|t| t.borrow_mut().0 = doc));
+                                }
+                                continue;
+                            }
                             match v["type"].as_str() {
                                 Some("audio_played") => {
                                     let ids: HashSet<String> = v["state"]["played"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
@@ -1385,11 +1447,38 @@ fn main() -> Result<(), slint::PlatformError> {
         let send = send.clone();
         let weak = ui.as_weak();
         move |d, text| {
-            match text.trim().replace(',', ".").parse::<f64>() {
+            let t = text.trim().replace(',', ".");
+            // "MIN-MAX" (es. 60-100): rianalisi del brano cercando i BPM solo li' (dub letto al doppio...)
+            if let Some((a, b)) = t.split_once('-') {
+                let (a, b) = (a.trim().parse::<u32>().unwrap_or(0), b.trim().parse::<u32>().unwrap_or(0));
+                let k = deck_index(d.as_str());
+                let (id, busy) = LIB.with(|l| {
+                    let l = l.borrow();
+                    (l.decks[k].clone(), l.analyze["running"].as_bool().unwrap_or(false))
+                });
+                let msg = if !(10..=999).contains(&a) || !(10..=999).contains(&b) || a >= b {
+                    Err("Gamma di BPM come 60-100 (due numeri, il primo più basso).".to_string())
+                } else if id.is_empty() {
+                    Err("Nessun brano sul deck.".to_string())
+                } else if busy {
+                    Err("C'è già un'analisi in corso: aspetta che finisca.".to_string())
+                } else {
+                    LIB.with(|l| l.borrow().send(json!({"type": "audio_analyze", "action": "track", "id": id, "range": format!("{a}-{b}")})));
+                    Ok(format!("Deck {d}: rianalisi con BPM fra {a} e {b} avviata."))
+                };
+                if let Some(ui) = weak.upgrade() {
+                    match msg {
+                        Ok(m) => info(&ui, m),
+                        Err(m) => err(&ui, m),
+                    }
+                }
+                return;
+            }
+            match t.parse::<f64>() {
                 Ok(b) if b > 20.0 && b < 400.0 => send(json!({"cmd": "grid.edit", "deck": d.as_str(), "op": "bpm", "value": b})),
                 _ => {
                     if let Some(ui) = weak.upgrade() {
-                        err(&ui, "BPM tra 20 e 400.".into());
+                        err(&ui, "BPM tra 20 e 400, oppure una gamma come 60-100 per rianalizzare.".into());
                     }
                 }
             }
@@ -1738,6 +1827,22 @@ fn main() -> Result<(), slint::PlatformError> {
             say(&w, format!("Cartella \"{p}\" aggiunta: analisi avviata."));
         }
     });
+    ui.on_browse({
+        let w = w.clone();
+        move |p| {
+            if let Some(ui) = w.upgrade() {
+                browse(&ui, p.to_string());
+            }
+        }
+    });
+    ui.on_browse_close({
+        let w = w.clone();
+        move || {
+            if let Some(ui) = w.upgrade() {
+                ui.set_browse_open(false);
+            }
+        }
+    });
     ui.on_root_remove(move |path| {
         LIB.with(|l| {
             let l = l.borrow();
@@ -1750,15 +1855,50 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = w.clone();
         move |m| {
             let (auto, tl) = MODE.with(|x| (x.borrow().0["active"].as_bool().unwrap_or(false), x.borrow().1));
+            // accendere o spegnere la traccia AUDIO: secondo tocco entro 3 s (come la conferma della Plancia)
+            let want_tl = match m.as_str() {
+                "timeline" if !tl => Some(true),
+                "live" if tl => Some(false),
+                _ => None,
+            };
+            if let Some(on) = want_tl {
+                let (doc, confirmed) = TL_DOC.with(|t| {
+                    let mut t = t.borrow_mut();
+                    let ok = t.1.as_ref().is_some_and(|(k, at)| k == m.as_str() && at.elapsed() < Duration::from_secs(3));
+                    t.1 = if ok { None } else { Some((m.to_string(), Instant::now())) };
+                    (t.0.clone(), ok)
+                });
+                if !doc.is_object() {
+                    say(&w, "Nella timeline non c'è una traccia AUDIO: si crea dalla pagina Timeline della Plancia.".into());
+                    return;
+                }
+                if !confirmed {
+                    say(&w, if on {
+                        "Tocca di nuovo TIMELINE entro 3 s: il bridge comanderà deck, fader e crossfader secondo il tempo dello show (il mix a mano viene sostituito).".into()
+                    } else {
+                        "Tocca di nuovo LIVE entro 3 s: la traccia AUDIO della timeline si spegne e la Console torna a mano.".into()
+                    });
+                    return;
+                }
+                let mut d = doc;
+                d["active"] = json!(on);
+                let rev = TL_DOC.with(|t| {
+                    let mut t = t.borrow_mut();
+                    t.2 += 1;
+                    t.0 = d.clone();
+                    t.2
+                });
+                LIB.with(|l| l.borrow().send(json!({"type": "shared_patch", "patch": {"layout": {"set": {"audioTimeline": d}}}, "clientRevision": rev})));
+                say(&w, if on { "AUDIO TIMELINE: il bridge suona la traccia AUDIO.".into() } else { "AUDIO LIVE: la Console a mano.".into() });
+                return;
+            }
             match m.as_str() {
-                "live" if tl => say(&w, "La traccia AUDIO della timeline comanda: spegnila dalla pagina Timeline della Plancia.".into()),
                 "live" if auto => {
                     LIB.with(|l| l.borrow().send(json!({"type": "audio_auto", "action": "stop"})));
                     say(&w, "AUDIO LIVE: autoplay fermato (sfuma il brano in onda), la Console a mano.".into());
                 }
                 "live" => say(&w, "La Console è già a mano (LIVE).".into()),
-                "timeline" if tl => say(&w, "La traccia AUDIO della timeline sta già comandando i deck.".into()),
-                "timeline" => say(&w, "La traccia AUDIO si accende dalla pagina Timeline della Plancia.".into()),
+                "timeline" => say(&w, "La traccia AUDIO della timeline sta già comandando i deck.".into()),
                 _ => {}
             }
         }
@@ -1821,6 +1961,16 @@ fn main() -> Result<(), slint::PlatformError> {
         bridge_link(bridge, ui.as_weak(), brx);
     }
 
+    // finestra ingrandita: sullo schermo della regia la libreria ha piu' righe (--finestra = no)
+    // (dopo la comparsa: chiesto prima, Slint rimette la misura preferita)
+    if !args.iter().any(|a| a == "--finestra") {
+        let w = ui.as_weak();
+        timer_start("max", slint::TimerMode::SingleShot, 150, move || {
+            if let Some(ui) = w.upgrade() {
+                ui.window().set_maximized(true);
+            }
+        });
+    }
     ui.run()
 }
 

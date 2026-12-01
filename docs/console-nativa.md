@@ -42,15 +42,19 @@ come fa la Console della Plancia nel browser.
 - **Due deck:**
   - titolo e artista;
   - BPM a tempo attuale e MASTER;
-  - striscia della traccia intera: un tocco salta lì; segni del cue (rosso) e degli hot cue (arancio);
+  - striscia della traccia intera: un tocco salta lì; segni del cue (rosso) e degli hot cue (verde);
+    **griglia** con il passo scelto dallo spazio, ogni battuta (4 battiti) se le righe stanno
+    larghe almeno ~6 px, altrimenti ogni frase (16, 32, 64 battiti). Ogni 4 passi la riga è più
+    chiara; rossa se la griglia è incerta;
   - tempo trascorso e mancante, rosso negli ultimi 30 s;
   - **misuratore di fase** come la Plancia: 4 battiti della battuta (rosso = battuta sfasata
     rispetto all'altro deck), lancetta dello scarto in ms (verde entro 2, ambra entro 8), valore;
   - CUE (tenuto premuto, come sui CDJ), PLAY/PAUSA, |◀ ▶| (punto precedente/successivo), SNAP,
     SYNC, MASTER, KEY, GRID;
   - 8 hot cue: tocco = salva (vuoto) o salta (pieno); tenuto 0,6 s = cancella;
-  - **GRID** al posto degli hot cue: ⌖ 1 QUI, ‹5ms, 5ms›, ÷2, ×2, BPM esatto (si scrive e Invio),
-    TAP (6 colpi);
+  - **GRID** al posto degli hot cue: 1 QUI, −5ms, +5ms, ÷2, ×2, campo BPM, TAP (6 colpi), RIAN.
+    Nel campo: un numero e Invio = BPM esatto; una gamma come `60-100` e Invio = rianalisi del brano
+    cercando i BPM solo lì (dub letto al doppio, ecc.). RIAN. = rianalisi con la gamma normale;
   - tempo: fader, **nudge ‹‹ ››** tenuto (più lento/più veloce finché si tiene), percentuale;
   - **fase fine ‹ ›:** 1 ms a tocco, tenuto ripete; FINE mostra il valore, tocco = 0;
     escursione del tempo ±8/16/50 %.
@@ -81,8 +85,9 @@ come fa la Console della Plancia nel browser.
     **Da capo** = tutti (con conferma); **Analizza "cartella"** per quella del filtro;
   - avanzamento nel pulsante (ANALISI n/tot) e nel pannello, **Ferma**; a fine analisi la libreria
     si rilegge;
-  - **cartelle musica in più** (disco USB, altro disco): percorso, poi "Aggiungi e analizza"; Togli
-    con conferma (i file non si toccano);
+  - **cartelle musica in più** (disco USB, altro disco): percorso scritto, oppure **Sfoglia…**
+    (dischi e cartelle dal bridge, `/api/audio/dirs`: tocco = entra, ↑ Su, "Aggiungi questa"),
+    poi l'analisi parte subito. Togli con conferma (i file non si toccano);
   - **RIAN.** nel pannello GRID di un deck rianalizza quel brano (BPM e griglia da capo).
 - **Barra in alto:**
   - **LIVE / PLAYLIST / TIMELINE**, cioè chi comanda i deck, come nella Plancia:
@@ -90,8 +95,12 @@ come fa la Console della Plancia nel browser.
     - PLAYLIST: apre il pannello AUTOPLAY, con sorgente (la playlist mostrata o tutta la
       libreria), in ordine o a caso, dissolvenza (taglio, 4, 8, 12, 20 s), Avvia, Prossimo, Ferma;
       il testo dice cosa è in onda e cosa viene dopo;
-    - TIMELINE: si accende quando la traccia AUDIO dello show comanda; si accende e si spegne
-      dalla pagina Timeline della Plancia;
+    - TIMELINE: acceso quando la traccia AUDIO dello show comanda. Si accende da qui toccando
+      TIMELINE due volte entro 3 s (il secondo tocco conferma, come la domanda della Plancia: il
+      mix a mano viene sostituito); con la timeline accesa, LIVE due volte la spegne. La console
+      manda al bridge la modifica del layout condiviso (`shared_patch` di `layout.audioTimeline`
+      con `active` cambiato), come la Plancia; la traccia la segue da `hello`, `shared_update` e
+      `shared_patch`. Senza traccia AUDIO nella timeline lo dice (si crea dalla Plancia);
   - **VBAN ON/OFF**: la copia del mix in rete, col livello (`net.vban`);
   - **LUCI ← CONSOLE/RETE**: la sorgente delle luci (`lights.source`); verde se la rete è viva,
     rosso se è scelta la rete ma è muta (le luci prendono la Console);
@@ -125,6 +134,13 @@ come fa la Console della Plancia nel browser.
   masterizzati stanno quasi sempre al massimo e altrimenti sarebbe un blocco pieno.
 
 ## Avvio
+
+- **Collegamento "Console Audio"** sul desktop e nel menu Start (cartella Gaia), con l'icona
+  (`console-native/ui/icon.ico`, generata da `ui/make_icon.py`, due piatti A/B e il crossfader).
+  Si rifà con `ops/setup/console-shortcut.ps1`.
+- La finestra parte **ingrandita**; `--finestra` = misura normale.
+- **Controller Z1:** lo gestisce il bridge (`plancia/audio-midi.js`), che manda i comandi al
+  motore. Funziona con qualunque interfaccia aperta, anche con questa.
 
 ```
 console-native\target\release\gaia-console.exe [--ws ws://127.0.0.1:8790] [--cache C:\gaia\audio-engine\cache]
@@ -186,9 +202,5 @@ avviato (suonerebbe in sala).
 
 ## Da fare
 
-- accendere e spegnere la traccia AUDIO della timeline anche da qui (oggi solo dalla Plancia);
-- gamma di BPM per la rianalisi di un brano (es. 60-100), scelta delle cartelle con un elenco
-  invece che scrivendo il percorso;
-- tastiera e controller MIDI;
-- servizio dell'agente o collegamento sul desktop della touring;
+- scorciatoie da tastiera;
 - poi la Regia video con gli stessi componenti.
