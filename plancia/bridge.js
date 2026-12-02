@@ -545,6 +545,9 @@ const CRLF = '\r\n';
 // motore video nativo (video-engine/, docs/motore-video.md): ascolta solo su 127.0.0.1, i tablet
 // passano da qui (ws://<plancia>:8080/video-engine)
 const VIDEO_ENGINE = { host: '127.0.0.1', port: +process.env.VIDEO_ENGINE_PORT || 8791 };
+// motore audio (gaia-audio, ascolta solo su 127.0.0.1:8790): la Console Audio nativa su un'altra
+// macchina (OPS e touring gemelli, 2/12/2026) passa da qui: ws://<plancia>:8080/audio-engine
+const AUDIO_ENGINE = { host: '127.0.0.1', port: +process.env.AUDIO_ENGINE_PORT || 8790 };
 function proxyMqtt(req, sock, head, to = MQTT_WS) {
   const up = net.connect(to.port, to.host);
   const end = () => { sock.destroy(); up.destroy(); };
@@ -560,6 +563,7 @@ function proxyMqtt(req, sock, head, to = MQTT_WS) {
 server.on('upgrade', (req, sock, head) => {
   if (req.url === '/mqtt' || req.url.startsWith('/mqtt?')) return proxyMqtt(req, sock, head);
   if (req.url === '/video-engine' || req.url.startsWith('/video-engine?')) return proxyMqtt(req, sock, head, VIDEO_ENGINE);
+  if (req.url === '/audio-engine' || req.url.startsWith('/audio-engine?')) return proxyMqtt(req, sock, head, AUDIO_ENGINE);
   wss.handleUpgrade(req, sock, head, ws => wss.emit('connection', ws, req));
 });
 const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
