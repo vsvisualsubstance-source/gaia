@@ -5,7 +5,8 @@
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
 import { Mix, ChanRow, PickItem, FxRow, MixerView } from "mixer.slint";
-export { Mix, ChanRow, PickItem, FxRow }
+import { Sv, SvLane, SvBlock, SvTick, ShowView } from "showview.slint";
+export { Mix, ChanRow, PickItem, FxRow, Sv, SvLane, SvBlock, SvTick }
 
 export struct OutRow {
     id: int,
@@ -138,6 +139,7 @@ export component AppWindow inherits Window {
             Rectangle { width: 10px; height: 10px; y: 10px; border-radius: 5px; background: root.connected ? Theme.ok : Theme.bad; }
             Btn { text: "MIXER"; width: 110px; min-height: 28px; font-size: 13px; on: root.view == 0; on-color: Theme.warn; clicked => { root.view = 0; root.view-changed(0); mv.grab(); } }
             Btn { text: "USCITE E MAPPING"; width: 170px; min-height: 28px; font-size: 13px; on: root.view == 1; on-color: Theme.warn; clicked => { root.view = 1; root.view-changed(1); } }
+            Btn { text: "SHOW"; width: 90px; min-height: 28px; font-size: 13px; on: root.view == 2; on-color: Theme.warn; clicked => { root.view = 2; root.view-changed(2); } }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
             if root.view == 1: HorizontalLayout {
                 spacing: 8px;
@@ -184,6 +186,13 @@ export component AppWindow inherits Window {
             height: parent.height;
             visible: root.view == 0;
             key(k) => { root.mix-key(k); }
+          }
+          ShowView {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            visible: root.view == 2;
           }
           HorizontalLayout {
             x: 0;

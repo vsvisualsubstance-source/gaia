@@ -46,6 +46,7 @@ pub struct Cue {
 }
 
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)] // bpm: solo nell'app Show
 pub struct Show {
     pub project: String,
     pub duration: f64,
@@ -180,16 +181,49 @@ impl Show {
     pub fn now(&self, lane: usize, t: f64) -> Option<usize> {
         self.lanes.get(lane)?.blocks.iter().position(|b| t >= b.t0 && t < b.t1)
     }
+}
 
-    /// patch del layout per accendere o spegnere una traccia col flag `active` (Toggle::Doc)
-    pub fn doc_patch(&self, l: &Value, key: &str, on: bool) -> Value {
-        let mut d = if l[key].is_object() { l[key].clone() } else { json!({ "cues": [] }) };
-        d["active"] = json!(on);
-        // come la Plancia: il movimento delle teste lo esegue il motore su OPS
-        if key == "headTimeline" && on {
-            d["engine"] = json!("ops");
+/// patch del layout per accendere o spegnere una traccia col flag `active` (Toggle::Doc)
+pub fn doc_patch(l: &Value, key: &str, on: bool) -> Value {
+    let mut d = if l[key].is_object() { l[key].clone() } else { json!({ "cues": [] }) };
+    d["active"] = json!(on);
+    // come la Plancia: il movimento delle teste lo esegue il motore su OPS
+    if key == "headTimeline" && on {
+        d["engine"] = json!("ops");
+    }
+    json!({ "layout": { "set": { key: d }, "del": [] } })
+}
+
+/// interruttore di una traccia: testo, la traccia segue la timeline, si puo' toccare, domanda di
+/// conferma. `td` = servizio di DMX Master (Some(acceso))
+pub fn lane_state(l: &Lane, td: impl Fn(&str) -> Option<bool>) -> (String, bool, bool, String) {
+    let s = |a: &str, run: bool, ask: &str| (a.to_string(), run, true, ask.to_string());
+    match l.toggle {
+        Toggle::None => (String::new(), true, false, String::new()),
+        Toggle::Td(svc, mute) => match td(svc) {
+            None => ("?".into(), false, false, String::new()),
+            Some(true) if mute => s("MUTO", false, "→ TIMELINE?"),
+            Some(false) if mute => s("TIMELINE", true, "MUTO?"),
+            Some(true) => s("TIMELINE", true, "→ LIVE?"),
+            Some(false) => s("LIVE", false, "→ TIMELINE?"),
+        },
+        Toggle::Doc(_) if l.doc_active == Some(true) => s("TIMELINE", true, "→ LIVE?"),
+        Toggle::Doc(_) => s("LIVE", false, "→ TIMELINE?"),
+    }
+}
+
+/// tocco sull'interruttore: servizio di DMX Master o flag `active` del documento della traccia
+pub fn toggle(link: &crate::link::Link, l: &Lane) -> Result<(), &'static str> {
+    match l.toggle {
+        Toggle::None => Ok(()),
+        Toggle::Td(svc, _) => {
+            let on = link.sh.lock().unwrap().td_service(svc).ok_or("Stato di DMX Master non disponibile")?;
+            link.td_set(svc, !on)
         }
-        json!({ "layout": { "set": { key: d }, "del": [] } })
+        Toggle::Doc(key) => {
+            let layout = link.sh.lock().unwrap().layout.clone();
+            link.patch_layout(doc_patch(&layout, key, l.doc_active != Some(true)))
+        }
     }
 }
 
@@ -254,11 +288,13 @@ mod tests {
     #[test]
     fn interruttori() {
         let l = layout();
-        let s = from_layout(&l, 0.0);
-        let p = s.doc_patch(&l, "laserTimeline", true);
+        let p = doc_patch(&l, "laserTimeline", true);
         assert_eq!(p["layout"]["set"]["laserTimeline"]["active"], true);
-        let p = s.doc_patch(&l, "headTimeline", true);
+        let p = doc_patch(&l, "headTimeline", true);
         assert_eq!((p["layout"]["set"]["headTimeline"]["active"].clone(), p["layout"]["set"]["headTimeline"]["engine"].clone()), (json!(true), json!("ops")));
         assert_eq!(mmss(62.5), "1:02.5");
+        let s = from_layout(&l, 0.0);
+        let st = |i: usize, td: Option<bool>| lane_state(&s.lanes[i], |_| td).0;
+        assert_eq!((st(0, Some(false)), st(1, Some(true)), st(5, None), st(7, None)), ("LIVE".into(), "MUTO".into(), "TIMELINE".into(), "LIVE".into()));
     }
 }

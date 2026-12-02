@@ -8,7 +8,17 @@
 
 Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda il motore video
 (`ws://127.0.0.1:8791`), come la Regia web (`plancia/regia/index.html`). Due viste, scelte in alto:
-**MIXER** (canali e mixer) e **USCITE E MAPPING**.
+**MIXER** (canali e mixer), **USCITE E MAPPING** e **SHOW** (2/12).
+
+## Vista SHOW (2/12)
+
+La timeline dello show semplificata per chi fa la regia video (tutte le tracce: app Show,
+docs/show-nativo.md, stesso codice: `show-native/src/link.rs` e `timeline.rs`). Trasporto (play /
+pausa, STOP con conferma, BACK, GO, salto dal righello), la cue luci in onda e quella dopo, la
+traccia LUCI in sola lettura (per sapere dove si è), VIDEO (PatchDeck) e VIDEO MOTORE con LIVE /
+TIMELINE (secondo tocco di conferma) e l'opzione "Effetti sulla timeline del motore". Orologio in UDP
+dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce dal bridge
+(`--bridge`). Si aggiorna solo con la vista aperta.
 
 ## Mixer (seconda parte, 1/12)
 
@@ -130,7 +140,7 @@ monitor 4K: uscita, mapping e mesh funzionano.
 ## Avvio
 
 ```
-regia-native\target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:8080] [--finestra]
+regia-native\target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:8080] [--mqtt 127.0.0.1:11883] [--finestra]
 ```
 
 - Parte ingrandita, sulla vista MIXER; `--finestra` = misura normale. `--bridge` = Plancia per la

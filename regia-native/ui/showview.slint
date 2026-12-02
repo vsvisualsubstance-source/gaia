@@ -1,0 +1,209 @@
+// Vista SHOW della Regia video (2/12/2026): la timeline dello show semplificata, per chi fa la regia
+// video. Trasporto, GO / BACK, la traccia LUCI per sapere dove si e', le tracce VIDEO (PatchDeck) e
+// VIDEO MOTORE con LIVE / TIMELINE e gli effetti sulla timeline. Tutte le tracce: app Show.
+// Dati e comandi in src/main.rs (sv_tick) con show-native/src/link.rs e timeline.rs.
+
+import { Theme, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
+import { Mix } from "mixer.slint";
+
+export struct SvLane {
+    name: string,
+    state: string,
+    running: bool,
+    can-toggle: bool,
+    ask: string,
+    now: string,
+    empty: bool,
+}
+
+export struct SvBlock {
+    lane: int,
+    x: float,
+    w: float,
+    label: string,
+    on: bool,
+}
+
+export struct SvTick {
+    x: float,
+    label: string,
+}
+
+export global Sv {
+    in property <string> project;
+    in property <bool> bridge-ok;
+    in property <bool> clock-ok;
+    in property <bool> mqtt-ok;
+    in property <string> master;
+    in property <string> time-text: "0:00.0";
+    in property <string> len-text: "0:00.0";
+    in property <bool> playing;
+    in property <float> pos;
+    in property <string> cue-text;
+    in property <string> next-text;
+    in property <string> note;
+    in property <[SvLane]> lanes;
+    in property <[SvBlock]> blocks;
+    in property <[SvTick]> ticks;
+    callback play-toggle();
+    callback stop();
+    callback go();
+    callback back();
+    callback seek(float);
+    callback toggle-lane(int);
+}
+
+component Dot inherits HorizontalLayout {
+    in property <bool> ok;
+    in property <string> text;
+    spacing: 5px;
+    Rectangle { width: 9px; height: 9px; y: (parent.height - 9px) / 2; border-radius: 5px; background: root.ok ? Theme.ok : Theme.bad; }
+    Text { text: root.text; color: root.ok ? Theme.dim : Theme.bad; font-size: 11px; vertical-alignment: center; }
+}
+
+export component ShowView inherits Rectangle {
+    property <length> lane-h: 64px;
+    property <length> label-w: 220px;
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 18px;
+            Text { text: Sv.project != "" ? "Progetto: " + Sv.project : "Progetto: (dal bridge della Plancia)"; color: Theme.fg; font-size: 13px; vertical-alignment: center; }
+            Dot { ok: Sv.bridge-ok; text: "Plancia"; }
+            Dot { ok: Sv.clock-ok; text: "Orologio" + (Sv.master != "" ? " · " + Sv.master : ""); }
+            Dot { ok: Sv.mqtt-ok; text: "Broker"; }
+            Text { text: Sv.note; color: Theme.bad; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        }
+        // trasporto
+        HorizontalLayout {
+            height: 80px;
+            spacing: 10px;
+            Rectangle {
+                width: 260px;
+                border-radius: 8px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Sv.playing ? Theme.ok : Theme.line;
+                VerticalLayout {
+                    padding: 6px;
+                    Text { text: Sv.time-text; color: Sv.playing ? Theme.ok : Theme.fg; font-size: 36px; font-weight: 800; horizontal-alignment: center; }
+                    Text { text: "di " + Sv.len-text; color: Theme.dim; font-size: 12px; horizontal-alignment: center; }
+                }
+            }
+            Btn { text: Sv.playing ? "⏸ PAUSA" : "▶ PLAY"; width: 140px; font-size: 17px; on: Sv.playing; on-color: Theme.ok; clicked => { Sv.play-toggle(); } }
+            ConfirmBtn { label: "■ STOP"; ask: "STOP? tocca ancora"; width: 120px; font-size: 14px; confirmed => { Sv.stop(); } }
+            Btn { text: "◀ BACK"; width: 110px; font-size: 14px; clicked => { Sv.back(); } }
+            Btn { text: "GO ▶"; width: 170px; font-size: 24px; on: true; on-color: Theme.warn; clicked => { Sv.go(); } }
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 8px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.line;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 4px;
+                    Text { text: Sv.cue-text; color: Theme.fg; font-size: 17px; font-weight: 700; overflow: elide; }
+                    Text { text: Sv.next-text; color: Theme.dim; font-size: 13px; overflow: elide; }
+                }
+            }
+        }
+        // tracce
+        Rectangle {
+            height: 34px + Sv.lanes.length * root.lane-h + 16px;
+            border-radius: 8px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+            clip: true;
+            area := Rectangle {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+                property <length> tw: self.width - root.label-w;
+                Rectangle {
+                    x: root.label-w;
+                    y: 0;
+                    width: area.tw;
+                    height: 26px;
+                    background: #111419;
+                    border-radius: 4px;
+                    for t in Sv.ticks: Rectangle {
+                        x: t.x * area.tw;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.line2;
+                        Text { x: 4px; text: t.label; color: Theme.dim; font-size: 10px; vertical-alignment: center; height: parent.height; }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Sv.seek(max(0, min(1, self.mouse-x / area.tw))); }
+                    }
+                }
+                Text { x: 0; y: 0; width: root.label-w - 8px; height: 26px; text: "tocca il righello = salta lì"; color: Theme.dim; font-size: 10px; vertical-alignment: center; }
+                for l[i] in Sv.lanes: Rectangle {
+                    x: 0;
+                    y: 34px + i * root.lane-h;
+                    width: area.width;
+                    height: root.lane-h - 6px;
+                    Rectangle {
+                        x: 0;
+                        width: root.label-w - 8px;
+                        border-radius: 5px;
+                        background: #111419;
+                        VerticalLayout {
+                            padding: 5px;
+                            padding-left: 9px;
+                            spacing: 3px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text { text: l.name; color: l.empty ? Theme.dim : Theme.fg; font-size: 13px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
+                                if l.can-toggle: ConfirmBtn { label: l.state; ask: l.ask; width: 90px; min-height: 24px; font-size: 10px; confirmed => { Sv.toggle-lane(i); } }
+                                if !l.can-toggle && l.state != "": Text { text: l.state; color: Theme.dim; font-size: 10px; vertical-alignment: center; }
+                            }
+                            Text { text: l.now; color: l.running ? Theme.warn : Theme.dim; font-size: 11px; overflow: elide; }
+                        }
+                        Rectangle { x: 0; width: 3px; height: parent.height; border-radius: 2px; background: l.running ? Theme.ok : Theme.line2; }
+                    }
+                    Rectangle { x: root.label-w; width: area.tw; border-radius: 4px; background: l.running ? #ffffff06 : #00000030; }
+                }
+                for b in Sv.blocks: Rectangle {
+                    x: root.label-w + b.x * area.tw;
+                    y: 34px + b.lane * root.lane-h + 3px;
+                    width: max(2px, b.w * area.tw - 2px);
+                    height: root.lane-h - 12px;
+                    border-radius: 4px;
+                    background: b.on ? #ffb23e40 : #3ea6ff26;
+                    border-width: 1px;
+                    border-color: b.on ? Theme.warn : #3ea6ff66;
+                    clip: true;
+                    Text { x: 5px; width: parent.width - 8px; text: b.label; color: Theme.fg; font-size: 12px; vertical-alignment: center; height: parent.height; overflow: elide; }
+                }
+                Rectangle {
+                    x: root.label-w + Sv.pos * area.tw - 1px;
+                    y: 0;
+                    width: 2px;
+                    height: 34px + Sv.lanes.length * root.lane-h;
+                    background: Theme.bad;
+                }
+            }
+        }
+        // effetti sulle clip del video motore (come la striscia TIMELINE del mixer)
+        HorizontalLayout {
+            height: 40px;
+            spacing: 10px;
+            Btn {
+                text: Mix.tl-fx-on ? "Effetti sulla timeline del motore: SÌ" : "Effetti sulla timeline del motore: NO";
+                width: 330px;
+                font-size: 12px;
+                on: Mix.tl-fx-on;
+                on-color: Theme.warn;
+                clicked => { Mix.tl-fx-toggle(); }
+            }
+            Text { text: "Gli effetti si impostano col pulsante FX della striscia TIMELINE nel MIXER. Tutte le tracce dello show: app Show."; color: Theme.dim; font-size: 11px; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

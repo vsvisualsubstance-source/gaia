@@ -1,0 +1,326 @@
+//! Collegamenti dello show per le app native (2/12/2026): orologio dello show, broker MQTT e bridge
+//! della Plancia. Lo usano l'app Show e la vista TIMELINE della Regia video (che lo include con
+//! `#[path]`). I thread aggiornano lo stato condiviso; l'interfaccia lo legge col suo timer.
+//!
+//!   - orologio: UDP 47810 dal master (motore audio, 50 al secondo, anche multicast 239.255.42.99);
+//!     se tace, `gaia/show/clock/state` su MQTT (solo se di adesso). docs/show-clock.md
+//!   - comandi all'orologio: MQTT `gaia/show/clock/command` {action, value}, come la Plancia
+//!   - DMX Master: `gaia/device/td-dmx-*/status` (servizi), comandi su `gaia/device/<id>/command`
+//!   - tracce: layout condiviso del bridge (ws, `hello` / `shared_patch` / `shared_update`)
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const CLOCK_STATE: &str = "gaia/show/clock/state";
+pub const CLOCK_COMMAND: &str = "gaia/show/clock/command";
+const UDP_PORT: u16 = 47810;
+const UDP_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 42, 99);
+
+/// ultimo stato dell'orologio e quando e' arrivato
+#[derive(Clone)]
+pub struct Clock {
+    pub st: Value,
+    pub at: Instant,
+    pub via: &'static str,
+}
+
+impl Clock {
+    pub fn f(&self, k: &str) -> f64 {
+        self.st[k].as_f64().unwrap_or(0.0)
+    }
+    pub fn playing(&self) -> bool {
+        self.st["playing"].as_bool().unwrap_or(false)
+    }
+    pub fn looping(&self) -> bool {
+        self.st["loop"].as_bool().unwrap_or(false)
+    }
+    /// posizione adesso: dall'ultimo stato, avanti col tempo passato se suona
+    pub fn pos(&self) -> f64 {
+        let (len, mut p) = (self.f("length"), self.f("pos"));
+        if self.playing() {
+            p += self.at.elapsed().as_secs_f64() * self.st["rate"].as_f64().unwrap_or(1.0);
+        }
+        if len > 0.0 {
+            p = if self.looping() { p.rem_euclid(len) } else { p.clamp(0.0, len) };
+        }
+        p
+    }
+    pub fn fresh(&self) -> bool {
+        self.at.elapsed() < Duration::from_secs(if self.via == "UDP" { 2 } else { 4 })
+    }
+}
+
+/// una DMX Master vista sul broker
+pub struct Td {
+    pub services: Value,
+    pub params: usize,
+    pub seen: Instant,
+}
+
+/// stato condiviso tra i thread e l'interfaccia
+#[derive(Default)]
+pub struct Shared {
+    pub clock: Option<Clock>,
+    pub layout: Value,
+    /// cresce a ogni cambio del layout
+    pub layout_rev: u64,
+    pub bridge_ok: bool,
+    pub mqtt_ok: bool,
+    pub td: HashMap<String, Td>,
+}
+
+impl Shared {
+    /// la DMX Master accesa: tra quelle vive (2 minuti) quella con piu' parametri (dmx-master.js)
+    pub fn dmx(&self) -> Option<(&String, &Td)> {
+        let live = |t: &Td| t.seen.elapsed() < Duration::from_secs(120);
+        self.td.iter().filter(|(_, t)| live(t)).max_by_key(|(_, t)| t.params).or_else(|| self.td.iter().max_by_key(|(_, t)| t.seen))
+    }
+    /// servizio di DMX Master: Some(acceso) o None se non lo dice
+    pub fn td_service(&self, svc: &str) -> Option<bool> {
+        self.dmx().and_then(|(_, t)| t.services[svc].as_str()).and_then(|s| match s {
+            "active" => Some(true),
+            "inactive" => Some(false),
+            _ => None,
+        })
+    }
+    /// messaggio del bridge: layout intero (hello, shared_update) o solo le chiavi cambiate
+    pub fn on_bridge(&mut self, v: &Value) {
+        match v["type"].as_str() {
+            Some("hello") if v["sharedState"]["layout"].is_object() => {
+                self.layout = v["sharedState"]["layout"].clone();
+                self.layout_rev += 1;
+            }
+            Some("shared_update") if v["state"]["layout"].is_object() => {
+                self.layout = v["state"]["layout"].clone();
+                self.layout_rev += 1;
+            }
+            Some("shared_patch") => {
+                let p = &v["patch"]["layout"];
+                if !p.is_object() || !self.layout.is_object() {
+                    return;
+                }
+                if let Some(del) = p["del"].as_array() {
+                    for k in del.iter().filter_map(|k| k.as_str()) {
+                        self.layout.as_object_mut().unwrap().remove(k);
+                    }
+                }
+                if let Some(set) = p["set"].as_object() {
+                    for (k, x) in set {
+                        self.layout[k] = x.clone();
+                    }
+                }
+                self.layout_rev += 1;
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct Link {
+    pub sh: Arc<Mutex<Shared>>,
+    mqtt: rumqttc::Client,
+    bridge_tx: Mutex<Sender<String>>,
+    client_rev: AtomicI64,
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+}
+
+impl Link {
+    /// avvia i tre collegamenti; `who` = nome del client MQTT e "from" dei comandi
+    pub fn start(bridge: &str, mqtt: &str, who: &str) -> Arc<Link> {
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        udp_clock(sh.clone());
+        let (host, port) = mqtt.rsplit_once(':').map(|(h, p)| (h.to_string(), p.parse().unwrap_or(11883))).unwrap_or((mqtt.to_string(), 11883));
+        let client = mqtt_link(host, port, who, sh.clone());
+        let (tx, rx) = mpsc::channel::<String>();
+        bridge_link(bridge.to_string(), sh.clone(), rx);
+        Arc::new(Link { sh, mqtt: client, bridge_tx: Mutex::new(tx), client_rev: AtomicI64::new(0) })
+    }
+
+    pub fn publish(&self, topic: &str, v: &Value) -> bool {
+        self.sh.lock().unwrap().mqtt_ok && self.mqtt.try_publish(topic, rumqttc::QoS::AtLeastOnce, false, v.to_string()).is_ok()
+    }
+
+    /// comando all'orologio dello show: toggle, play, pause, stop, seek, go, back, cue
+    pub fn clock_cmd(&self, action: &str, value: Option<Value>) -> bool {
+        let mut c = json!({ "action": action, "from": "gaia-native" });
+        if let Some(v) = value {
+            c["value"] = v;
+        }
+        self.publish(CLOCK_COMMAND, &c)
+    }
+
+    /// accende o spegne un servizio di DMX Master; Err = perche' non si e' potuto
+    pub fn td_set(&self, svc: &str, on: bool) -> Result<(), &'static str> {
+        let id = self.sh.lock().unwrap().dmx().map(|(id, _)| id.clone()).ok_or("DMX Master non trovata sul broker")?;
+        let cmd = json!({ "action": if on { "enable" } else { "disable" }, "service": svc });
+        if self.publish(&format!("gaia/device/{id}/command"), &cmd) { Ok(()) } else { Err("Broker non collegato: comando non inviato") }
+    }
+
+    /// modifica del layout condiviso (shared_patch) mandata al bridge; il bridge la gira agli altri,
+    /// non a chi l'ha mandata, quindi si applica anche qui
+    pub fn patch_layout(&self, patch: Value) -> Result<(), &'static str> {
+        if !self.sh.lock().unwrap().bridge_ok {
+            return Err("Plancia non collegata: traccia non cambiata");
+        }
+        let n = self.client_rev.fetch_add(1, Ordering::Relaxed) + 1;
+        let msg = json!({ "type": "shared_patch", "patch": patch, "clientRevision": n }).to_string();
+        self.bridge_tx.lock().unwrap().send(msg).map_err(|_| "Plancia non collegata: traccia non cambiata")?;
+        self.sh.lock().unwrap().on_bridge(&json!({ "type": "shared_patch", "patch": patch }));
+        Ok(())
+    }
+}
+
+/// orologio in UDP: sulla stessa macchina arriva due volte (unicast e multicast), si tiene il primo `u`
+fn udp_clock(sh: Arc<Mutex<Shared>>) {
+    std::thread::Builder::new()
+        .name("orologio udp".into())
+        .spawn(move || loop {
+            let sock = (|| -> std::io::Result<std::net::UdpSocket> {
+                let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+                s.set_reuse_address(true)?;
+                s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, UDP_PORT)).into())?;
+                let _ = s.join_multicast_v4(&UDP_GROUP, &Ipv4Addr::UNSPECIFIED);
+                s.set_read_timeout(Some(Duration::from_millis(500)))?;
+                Ok(s.into())
+            })();
+            let Ok(sock) = sock else {
+                std::thread::sleep(Duration::from_secs(3));
+                continue;
+            };
+            let mut buf = vec![0u8; 65536];
+            let mut last_u = 0u64;
+            loop {
+                let Ok((n, _)) = sock.recv_from(&mut buf) else { continue };
+                let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) else { continue };
+                let u = v["u"].as_u64().unwrap_or(0);
+                if u != 0 && u <= last_u && last_u - u < 1000 {
+                    continue;
+                }
+                last_u = u;
+                sh.lock().unwrap().clock = Some(Clock { st: v, at: Instant::now(), via: "UDP" });
+            }
+        })
+        .expect("thread orologio");
+}
+
+fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumqttc::Client {
+    let mut o = rumqttc::MqttOptions::new(format!("{who}-{}", std::process::id()), host, port);
+    o.set_keep_alive(Duration::from_secs(10));
+    o.set_max_packet_size(4 * 1024 * 1024, 64 * 1024);
+    let (client, mut conn) = rumqttc::Client::new(o, 64);
+    let sub = client.clone();
+    std::thread::Builder::new()
+        .name("broker".into())
+        .spawn(move || {
+            for ev in conn.iter() {
+                match ev {
+                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
+                        let _ = sub.try_subscribe(CLOCK_STATE, rumqttc::QoS::AtMostOnce);
+                        let _ = sub.try_subscribe("gaia/device/+/status", rumqttc::QoS::AtMostOnce);
+                        sh.lock().unwrap().mqtt_ok = true;
+                    }
+                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
+                        if p.topic == CLOCK_STATE {
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            // lo stato retained puo' essere vecchio di ore: vale solo se e' di adesso
+                            if (now_ms() - v["sent_ms"].as_f64().unwrap_or(0.0)).abs() > 5000.0 {
+                                continue;
+                            }
+                            let mut s = sh.lock().unwrap();
+                            if s.clock.as_ref().is_none_or(|c| c.via != "UDP" || !c.fresh()) {
+                                s.clock = Some(Clock { st: v, at: Instant::now(), via: "MQTT" });
+                            }
+                        } else if let Some(id) = p.topic.strip_prefix("gaia/device/").and_then(|t| t.strip_suffix("/status")) {
+                            if !id.starts_with("td-dmx-") {
+                                continue;
+                            }
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            let params = v["params"].as_object().map(|o| o.len()).unwrap_or(0);
+                            sh.lock().unwrap().td.insert(id.to_string(), Td { services: v["services"].clone(), params, seen: Instant::now() });
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        sh.lock().unwrap().mqtt_ok = false;
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                }
+            }
+        })
+        .expect("thread broker");
+    client
+}
+
+fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>) {
+    std::thread::Builder::new()
+        .name("plancia".into())
+        .spawn(move || loop {
+            if let Ok((mut ws, _)) = tungstenite::connect(format!("ws://{addr}/")) {
+                if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
+                }
+                sh.lock().unwrap().bridge_ok = true;
+                loop {
+                    let mut dead = false;
+                    while let Ok(c) = rx.try_recv() {
+                        if ws.send(tungstenite::Message::text(c)).is_err() {
+                            dead = true;
+                        }
+                    }
+                    if dead {
+                        break;
+                    }
+                    match ws.read() {
+                        Ok(tungstenite::Message::Text(t)) => {
+                            let t = t.as_str();
+                            // il bridge manda molto altro (audio, osc...): qui solo lo stato condiviso
+                            if !(t.contains("\"type\":\"hello\"") || t.contains("\"type\":\"shared_")) {
+                                continue;
+                            }
+                            let Ok(v) = serde_json::from_str::<Value>(t) else { continue };
+                            sh.lock().unwrap().on_bridge(&v);
+                        }
+                        Ok(_) => {}
+                        Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            sh.lock().unwrap().bridge_ok = false;
+            std::thread::sleep(Duration::from_secs(2));
+        })
+        .expect("thread plancia");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_dal_bridge() {
+        let mut s = Shared::default();
+        s.on_bridge(&json!({ "type": "hello", "sharedState": { "layout": { "a": 1, "b": 2 } } }));
+        s.on_bridge(&json!({ "type": "shared_patch", "patch": { "layout": { "set": { "b": 3, "c": 4 }, "del": ["a"] } } }));
+        assert_eq!(s.layout, json!({ "b": 3, "c": 4 }));
+        assert_eq!(s.layout_rev, 2);
+        // solo progetti: il layout non cambia
+        s.on_bridge(&json!({ "type": "shared_patch", "patch": { "projects": [] } }));
+        assert_eq!(s.layout_rev, 2);
+    }
+
+    #[test]
+    fn posizione_dell_orologio() {
+        let c = Clock { st: json!({ "pos": 59.5, "length": 60, "loop": true, "playing": false }), at: Instant::now(), via: "UDP" };
+        assert!((c.pos() - 59.5).abs() < 1e-9);
+        let c = Clock { st: json!({ "pos": 70, "length": 60, "loop": false, "playing": false }), at: Instant::now(), via: "UDP" };
+        assert_eq!(c.pos(), 60.0);
+    }
+}
