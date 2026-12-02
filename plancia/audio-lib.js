@@ -14,6 +14,10 @@ const CACHE = process.env.AUDIO_CACHE || path.join(__dirname, '..', 'audio-engin
 const RESCAN_MS = 30000;
 
 let index = null;   // { at, list }
+// analisi gia' lette: nome file -> { mtimeMs, size, t: solo i campi che servono a summary() }
+const slimCache = new Map();
+const slim = t => ({ path: t.path, artist: t.artist, title: t.title, seconds: t.seconds, locked: t.locked, rms_db: t.rms_db, tag_bpm: t.tag_bpm,
+  grid: t.grid ? { bpm: t.grid.bpm, first_beat: t.grid.first_beat, confidence: t.grid.confidence, variable: t.grid.variable, residual_ms: t.grid.residual_ms } : undefined });
 
 // "Artista - Titolo myfreemp3.vip .mp3" / "12345678_Titolo_(Remix).mp3" -> artista, titolo
 function fromFilename(rel) {
@@ -62,10 +66,24 @@ async function library(force) {
   dirSeen = new Map();
   let names = [];
   try { names = (await fs.promises.readdir(CACHE)).filter(n => n.endsWith('.json')); } catch { /* nessuna analisi ancora */ }
-  const list = [];
+  // 2/12/2026: 6000 analisi = 460 MB di JSON (forme d'onda, griglie) rilette per intero ogni 30 s:
+  // il bridge si fermava mezzo secondo a liberare la memoria. Ora si rilegge solo un file cambiato
+  // e si tengono i campi del riassunto; il riassunto si rifa' sempre (dischi collegati o no)
+  const list = [], seen = new Set();
   for (const n of names) {
-    try { list.push(summary(JSON.parse(await fs.promises.readFile(path.join(CACHE, n), 'utf8')), n.slice(0, -5))); } catch { /* file a meta' scrittura */ }
+    const file = path.join(CACHE, n);
+    try {
+      const st = await fs.promises.stat(file);
+      let c = slimCache.get(n);
+      if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) {
+        c = { mtimeMs: st.mtimeMs, size: st.size, t: slim(JSON.parse(await fs.promises.readFile(file, 'utf8'))) };
+        slimCache.set(n, c);
+      }
+      seen.add(n);
+      list.push(summary(c.t, n.slice(0, -5)));
+    } catch { /* file a meta' scrittura */ }
   }
+  for (const n of slimCache.keys()) if (!seen.has(n)) slimCache.delete(n);
   list.sort((a, b) => a.folder.localeCompare(b.folder) || a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
   index = { at: Date.now(), list };
   return list;
