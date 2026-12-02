@@ -245,6 +245,52 @@ impl Default for Fx {
     fn default() -> Self { Self { zoom: 1.0, rot: 0.0, fhue: 0.0, inv: 0.0, blur: 0.0, bri: 100.0, con: 100.0, sat: 100.0, noise: 0.0, deform: 0.0, dfreq: 4.0, hspin: 0.0 } }
 }
 
+/// bande della reattivita' audio, nell'ordine della Regia web (ABANDS); 0 = spenta
+pub const ABANDS: [&str; 6] = ["off", "low", "mid", "high", "level", "beat"];
+/// effetti mossi dall'audio (ATGT della Regia web)
+pub const ATGT: [&str; 5] = ["scale", "noise", "deform", "color", "spin"];
+
+/// reattivita' audio di un canale: per ogni effetto di ATGT la banda (indice in ABANDS) e quanto
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aud {
+    pub t: [(u8, f32); 5],
+}
+
+impl Default for Aud {
+    // defAud della Regia web: tutto spento, quantita' 0,4 / 0,6 / 0,5 / 0,5 / 0,5
+    fn default() -> Self { Aud { t: [(0, 0.4), (0, 0.6), (0, 0.5), (0, 0.5), (0, 0.5)] } }
+}
+
+impl Aud {
+    fn json(&self) -> Value {
+        let mut o = serde_json::Map::new();
+        for (k, (b, a)) in ATGT.iter().zip(self.t) { o.insert((*k).into(), json!({ "b": ABANDS[b as usize], "a": (a * 1000.0).round() / 1000.0 })); }
+        Value::Object(o)
+    }
+    /// solo le chiavi date: {scale: {b: "low", a: 0.4}, ...}
+    fn apply(&mut self, v: &Value) {
+        for (i, k) in ATGT.iter().enumerate() {
+            let x = &v[*k];
+            if let Some(b) = x["b"].as_str() { if let Some(n) = ABANDS.iter().position(|z| *z == b) { self.t[i].0 = n as u8; } }
+            if let Some(a) = x["a"].as_f64() { self.t[i].1 = (a as f32).clamp(0.0, 2.0); }
+        }
+    }
+}
+
+/// sorgente e regolazioni della reattivita' audio (S.audio della Regia web)
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioCfg {
+    /// "off", "motore" (VBAN dal motore audio) o "in:NOME" (ingresso della scheda; "in:" = predefinito)
+    pub src: String,
+    pub gain: f32,
+    pub release: f32,
+    pub beat_th: f32,
+}
+
+impl Default for AudioCfg {
+    fn default() -> Self { AudioCfg { src: "off".into(), gain: 1.8, release: 0.6, beat_th: 1.4 } }
+}
+
 /// un'uscita della Regia (defOut): ritaglio dalla sorgente, bordi sfumati, specchio, luminosita', mapping
 #[derive(Clone, Debug)]
 pub struct OutCfg {
@@ -323,12 +369,13 @@ pub struct ChanCfg {
     pub blend: u32,
     pub hue: f64,
     pub fx: Fx,
+    pub aud: Aud,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default() }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default() }
     }
 }
 
@@ -458,6 +505,13 @@ pub struct Engine {
     // effetti sulle clip della timeline (2/12, Regia nativa), se tl_fx_on: tutte le clip insieme
     pub tl_fx: Fx,
     pub tl_fx_on: bool,
+    // reattivita' audio: regolazioni, bande grezze di adesso (le mette main.rs a ogni frame, None se
+    // la sorgente tace), inviluppi [bassi, medi, alti, livello, colpo] e rilevamento del colpo
+    pub audio_cfg: AudioCfg,
+    pub audio_raw: Option<[f32; 3]>,
+    pub aenv: [f32; 5],
+    avg_low: f32,
+    last_beat: f64,
     tl_hph: f32,
 }
 
@@ -477,7 +531,8 @@ impl Engine {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
             tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
-            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0 };
+            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0,
+            audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0 };
         e.resize(n);
         e
     }
@@ -547,6 +602,8 @@ impl Engine {
         if let Some(b) = v["blend"].as_str() { if BLENDS.contains(&b) { c.cfg.blend = code_of(&BLENDS, b); } }
         // effetti (Regia nativa): solo le chiavi date, con i limiti dei cursori della Regia web; "reset" = tutti a zero
         if v["fx"].as_str() == Some("reset") { c.cfg.fx = Fx::default(); c.hph = 0.0; }
+        if v["aud"].as_str() == Some("reset") { c.cfg.aud = Aud::default(); }
+        if v["aud"].is_object() { c.cfg.aud.apply(&v["aud"]); }
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -689,6 +746,14 @@ impl Engine {
                 self.live = None;
             }
             "regia.model" => self.regia_model(v, &mut loads),
+            "audio.in" => {
+                // {cmd:"audio.in", src?:"off"|"motore"|"in:NOME", gain?, release?, beat?}
+                let a = &mut self.audio_cfg;
+                if let Some(s) = v["src"].as_str() { if s == "off" || s == "motore" || s.starts_with("in:") { a.src = s.into(); } }
+                if let Some(x) = v["gain"].as_f64() { a.gain = (x as f32).clamp(0.0, 10.0); }
+                if let Some(x) = v["release"].as_f64() { a.release = (x as f32).clamp(0.0, 0.99); }
+                if let Some(x) = v["beat"].as_f64() { a.beat_th = (x as f32).clamp(1.0, 3.0); }
+            }
             "tl.fx" => {
                 // {cmd:"tl.fx", fx?:{...}|"reset", on?}: effetti su tutte le clip della timeline
                 self.tl_fx_cfg(v);
@@ -752,6 +817,7 @@ impl Engine {
             if k >= 1.0 { self.xf = f.to; self.xf_fade = None; } else { self.xf = f.from + (f.to - f.from) * ease(k.max(0.0)); }
         }
         self.audio_gains();
+        self.audio_tick(now, dt);
         // fine del cue in onda (showTick della Regia)
         // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
         for (i, c) in self.chans.iter_mut().enumerate() { live_retry(c, i, now, &mut loads); }
@@ -842,7 +908,12 @@ impl Engine {
     /// cosa disegnare in questo frame; `used`: canali che un'uscita mostra da soli (src c<n>)
     pub fn scene(&self, used: &[usize]) -> Scene {
         let mut chans = Vec::new();
-        for (i, c) in self.chans.iter().enumerate() { if let Some(d) = draw_of(c, i, used.contains(&i)) { chans.push(d); } }
+        for (i, c) in self.chans.iter().enumerate() {
+            if let Some(mut d) = draw_of(c, i, used.contains(&i)) {
+                self.audio_fx(&c.cfg.aud, &mut d.fx);
+                chans.push(d);
+            }
+        }
         // timeline del motore: sopra il mix della Regia
         for (k, c) in self.tl_pool.iter().enumerate() {
             if let Some(mut d) = draw_of(c, TL_BASE + k, false) {
@@ -851,6 +922,49 @@ impl Engine {
             }
         }
         Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: self.master as f32, blackout: self.blackout, res: self.res }
+    }
+
+    /// audioTick della Regia web: guadagno (sopra una soglia di 0,06), rilascio, livello, colpo
+    fn audio_tick(&mut self, now: f64, dt: f64) {
+        let Some(raw) = self.audio_raw.filter(|_| self.audio_cfg.src != "off") else {
+            self.aenv = [0.0; 5];
+            return;
+        };
+        let (g, dt32) = (self.audio_cfg.gain, dt as f32);
+        let rel = self.audio_cfg.release.clamp(0.0, 0.999).powf(dt32 * 60.0);
+        let level = raw[0] * 0.45 + raw[1] * 0.35 + raw[2] * 0.2;
+        for (k, r) in [raw[0], raw[1], raw[2], level].into_iter().enumerate() {
+            let v = ((r - 0.06) * g).clamp(0.0, 1.0);
+            let p = self.aenv[k];
+            self.aenv[k] = if v > p { v } else { p * rel + v * (1.0 - rel) };
+        }
+        if raw[0] > self.avg_low * self.audio_cfg.beat_th + 0.03 && now - self.last_beat > 0.18 {
+            self.aenv[4] = 1.0;
+            self.last_beat = now;
+        } else {
+            self.aenv[4] *= (-dt32 * 7.0).exp();
+        }
+        self.avg_low = self.avg_low * 0.96 + raw[0] * 0.04;
+        // rotazione della tinta in piu' col suono (fino a 720 gradi al secondo a 1)
+        let env = self.aenv;
+        for c in &mut self.chans {
+            let (b, a) = c.cfg.aud.t[4];
+            if b == 0 { continue; }
+            let m = env[b as usize - 1] * a;
+            if m > 0.001 {
+                let sign = if c.cfg.fx.hspin < 0.0 { -1.0 } else { 1.0 };
+                c.hph = (c.hph + sign * m * 720.0 * dt32).rem_euclid(360.0);
+            }
+        }
+    }
+
+    /// effetti di un canale mossi dall'audio (computeEff della Regia web)
+    fn audio_fx(&self, aud: &Aud, fx: &mut Fx) {
+        let m = |i: usize| { let (b, a) = aud.t[i]; if b == 0 { 0.0 } else { self.aenv[b as usize - 1] * a } };
+        fx.zoom *= 1.0 + m(0);
+        fx.noise = (fx.noise + m(1)).clamp(0.0, 1.0);
+        fx.deform = (fx.deform + m(2)).clamp(0.0, 1.0);
+        fx.fhue += m(3) * 180.0;
     }
 
     fn tl_fx_cfg(&mut self, v: &Value) {
@@ -929,6 +1043,7 @@ impl Engine {
                 c.cfg.fx = Fx { zoom: gf(1, 1.0), rot: gf(2, 0.0), fhue: gf(3, 0.0), inv: gf(4, 0.0), blur: gf(5, 0.0), bri: gf(6, 100.0), con: gf(7, 100.0),
                                 sat: gf(8, 100.0), noise: gf(9, 0.0), deform: gf(10, 0.0), dfreq: gf(11, 4.0), hspin: 0.0 };
                 c.hph = 0.0;
+                c.cfg.aud = Aud::default();
                 if let Some(h) = g(15) { c.cfg.hue = h; c.cfg.color = hsl(h, 0.8, 0.5); }
                 if let Some(sp) = g(16) { c.cfg.speed = clampf(sp, 0.0, 4.0); }
                 c.paused = r[14].as_bool().unwrap_or(false) || g(14) == Some(1.0);
@@ -979,7 +1094,7 @@ impl Engine {
                 "i": i, "src": c.cfg.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
                 "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
-                "fx": fx_json(&c.cfg.fx),
+                "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -1007,6 +1122,8 @@ impl Engine {
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
                 "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on },
+                "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th,
+                              "env": self.aenv.map(|x| (x * 1000.0).round() / 1000.0) },
                 // uscite come le ha mandate la Regia (percentuali, mapping): la Regia nativa riparte da qui
                 "outputs": self.regia_model["outputs"].clone(), "regia_res": self.regia_model["res"].clone() })
     }
@@ -1029,7 +1146,7 @@ impl Engine {
         // quelli dell'ultimo regia.model / regia.frame
         let mut rm = if self.regia_model.is_object() { self.regia_model.clone() } else { json!({}) };
         rm["ch"] = json!(self.chans.iter().map(|c| json!({ "src": c.cfg.src, "ab": c.cfg.bus, "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"),
-                                                             "fit": c.cfg.fit, "loop": c.cfg.looping, "hspin": c.cfg.fx.hspin })).collect::<Vec<_>>());
+                                                             "fit": c.cfg.fit, "loop": c.cfg.looping, "hspin": c.cfg.fx.hspin, "aud": c.cfg.aud.json() })).collect::<Vec<_>>());
         rm["trans"] = json!(TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"));
         rm["transBlend"] = json!(BLENDS.get(self.tblend as usize).copied().unwrap_or("difference"));
         let mut rf = if self.regia_frame.is_object() { self.regia_frame.clone() } else { json!({}) };
@@ -1045,7 +1162,8 @@ impl Engine {
             r
         }).collect();
         rf["ch"] = json!(rows);
-        json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
+        json!({ "v": 1, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
+                "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
                 "tl": { "active": self.tl_active, "clips": tl, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on } })
     }
 
@@ -1069,7 +1187,15 @@ impl Engine {
         if m["regia"]["frame"].is_object() { self.regia_frame(&m["regia"]["frame"]); self.regia_at = None; }
         // rotazione della tinta della Regia nativa: regia.frame la azzera, si rimette dopo
         if let Some(chs) = m["regia"]["model"]["ch"].as_array() {
-            for (c, x) in self.chans.iter_mut().zip(chs) { if let Some(h) = x["hspin"].as_f64() { c.cfg.fx.hspin = (h as f32).clamp(-360.0, 360.0); } }
+            for (c, x) in self.chans.iter_mut().zip(chs) {
+                if let Some(h) = x["hspin"].as_f64() { c.cfg.fx.hspin = (h as f32).clamp(-360.0, 360.0); }
+                if x["aud"].is_object() { c.cfg.aud.apply(&x["aud"]); }
+            }
+        }
+        if m["audio_in"].is_object() {
+            let mut a = m["audio_in"].clone();
+            a["cmd"] = json!("audio.in");
+            let _ = self.handle(&a);
         }
         if m["tl"].is_object() {
             let mut t = m["tl"].clone();
@@ -1209,6 +1335,35 @@ mod tests {
         // reset
         e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": "reset" })).unwrap();
         assert_eq!(e.chans[0].cfg.fx.zoom, 1.0);
+    }
+
+    #[test]
+    fn reattivita_audio() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "plasma", "fader": 1, "aud": { "scale": { "b": "low", "a": 0.5 }, "noise": { "b": "beat", "a": 1 } } })).unwrap();
+        e.handle(&json!({ "cmd": "audio.in", "src": "motore", "gain": 2 })).unwrap();
+        assert_eq!(e.state()["ch"][0]["aud"]["scale"], json!({ "b": "low", "a": 0.5 }));
+        // bassi forti per un po': scala in su, colpo sul primo picco
+        e.audio_raw = Some([0.1, 0.1, 0.1]);
+        run(&mut e, 0.0, 1.0);
+        e.audio_raw = Some([0.56, 0.1, 0.1]);
+        e.tick(1.01, 0.016, (0.0, false));
+        assert!((e.aenv[0] - 1.0).abs() < 1e-6, "{:?}", e.aenv);
+        assert_eq!(e.aenv[4], 1.0);
+        let d = e.scene(&[]).chans.into_iter().find(|d| d.ch == 0).unwrap();
+        assert!((d.fx.zoom - 1.5).abs() < 1e-4 && (d.fx.noise - 1.0).abs() < 1e-4, "{:?}", d.fx);
+        // poi il suono si spegne: rilascio
+        e.audio_raw = None;
+        e.tick(1.03, 0.016, (0.0, false));
+        assert_eq!(e.aenv, [0.0; 5]);
+        // al riavvio: sorgente, guadagno e reattivita' del canale come adesso
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        assert_eq!((e2.audio_cfg.src.as_str(), e2.audio_cfg.gain), ("motore", 2.0));
+        assert_eq!(e2.chans[0].cfg.aud.t[0], (1, 0.5));
+        // la Regia web manda gli effetti gia' calcolati: reattivita' del motore spenta
+        e.handle(&json!({ "cmd": "regia.frame", "ch": [[1, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, null, false, 0, 1]] })).unwrap();
+        assert_eq!(e.chans[0].cfg.aud, Aud::default());
     }
 
     #[test]

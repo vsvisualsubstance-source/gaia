@@ -17,6 +17,7 @@
 //! Esc chiude solo in finestra o nella prova: a schermo intero durante lo show una tastiera non lo ferma.
 
 mod audio;
+mod audio_in;
 mod clock;
 mod engine;
 mod player;
@@ -124,6 +125,7 @@ struct App {
     rec_stopping: bool,
     rec_next: Instant,               // prossimo frame da registrare
     rec_last: Option<rec::Info>,     // ultima registrazione finita (per lo stato)
+    audio_in: audio_in::AudioIn,     // reattivita' audio: suono dal motore audio o da un ingresso
     sources: devices::Shared,        // sorgenti NDI e webcam trovate           // WebP della Regia da decodificare
     canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
@@ -234,7 +236,13 @@ impl App {
         };
         {
             let src = self.sources.lock().unwrap();
-            s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams });
+            s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams, "mics": src.mics });
+        }
+        {
+            let (ok, err, from) = self.audio_in.status();
+            s["audio_in"]["ok"] = json!(ok);
+            s["audio_in"]["err"] = json!(err);
+            s["audio_in"]["from"] = json!(from);
         }
         s["monitors"] = json!(self.monitors);
         s["default_monitor"] = json!(self.o.monitor);
@@ -436,6 +444,8 @@ impl App {
         let dt = (now - self.t_prev).clamp(0.0, 0.25);
         self.t_prev = now;
         let (pos, playing, _) = self.clock.now();
+        self.audio_in.set(&self.engine.audio_cfg.src);
+        self.engine.audio_raw = self.audio_in.bands();
         let loads = self.engine.tick(now, dt, (pos, playing));
         self.spawn_loads(loads);
 
@@ -819,7 +829,8 @@ fn main() -> anyhow::Result<()> {
     let now = Instant::now();
     let mut app = App {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
-        recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
+        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,

@@ -26,6 +26,13 @@ export struct ChanRow {
     fx-on: bool,
 }
 
+// reattivita' audio di un effetto nel pannello Effetti: banda (Spento, Bassi...) e quanto
+export struct AudRow {
+    label: string,
+    band: int,
+    amount: float,
+}
+
 // un effetto nel pannello Effetti
 export struct FxRow {
     label: string,
@@ -105,6 +112,21 @@ export global Mix {
     in property <bool> tl-fx-on;
     in property <bool> tl-fx-set;
     callback tl-fx-toggle();
+    // reattivita' audio (2/12): sorgente, inviluppi [bassi, medi, alti, livello, colpo], regolazioni
+    in property <[string]> aud-src-opts;
+    in property <int> aud-src-index;
+    in property <[float]> aud-env: [0, 0, 0, 0, 0];
+    in property <bool> aud-ok;
+    in property <string> aud-note;
+    in property <float> aud-gain: 1.8;
+    in property <float> aud-release: 0.6;
+    in property <float> aud-beat: 1.4;
+    in property <[string]> aud-band-opts;
+    in property <[AudRow]> aud-rows;
+    callback set-aud-src(int);
+    callback set-audio(string, float);
+    callback set-aud-band(int, int, int);
+    callback set-aud-amount(int, int, float);
     callback set-fx(int, int, float);
     callback fx-reset(int);
 }
@@ -326,6 +348,28 @@ component TlStrip inherits Rectangle {
     }
 }
 
+// indicatori della reattivita' audio
+component AudMeters inherits HorizontalLayout {
+    spacing: 4px;
+    for e[k] in Mix.aud-env: VerticalLayout {
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 30px;
+            border-radius: 3px;
+            background: #111419;
+            Rectangle {
+                y: parent.height - self.height;
+                width: parent.width;
+                height: parent.height * max(0, min(1, e));
+                border-radius: 3px;
+                background: k == 4 ? Theme.warn : Theme.ok;
+            }
+        }
+        Text { text: k == 0 ? "Bassi" : k == 1 ? "Medi" : k == 2 ? "Alti" : k == 3 ? "Livello" : "Colpo"; color: Theme.dim; font-size: 9px; horizontal-alignment: center; }
+    }
+}
+
 component Section inherits Text {
     color: Theme.dim;
     font-size: 11px;
@@ -373,6 +417,17 @@ component MixPanel inherits Rectangle {
                 on-color: Theme.a;
                 clicked => { Mix.set-res(r.w, r.h); }
             }
+        }
+        Section { text: "Reattività audio"; }
+        ComboBox { height: 30px; model: Mix.aud-src-opts; current-index: Mix.aud-src-index; selected => { Mix.set-aud-src(self.current-index); } }
+        if Mix.aud-src-index > 0: AudMeters { height: 46px; }
+        if Mix.aud-note != "": Text { text: Mix.aud-note; color: Mix.aud-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
+        if Mix.aud-src-index > 0: HorizontalLayout {
+            spacing: 4px;
+            height: 28px;
+            SmallNum { horizontal-stretch: 1; label: "Guad."; value: Mix.aud-gain * 10; lo: 0; hi: 100; step: 1; home: 18; unit: ""; changed(v) => { Mix.set-audio("gain", v / 10); } }
+            SmallNum { horizontal-stretch: 1; label: "Rilascio"; value: Mix.aud-release * 100; lo: 0; hi: 99; step: 1; home: 60; unit: "%"; changed(v) => { Mix.set-audio("release", v / 100); } }
+            SmallNum { horizontal-stretch: 1; label: "Colpo"; value: Mix.aud-beat * 10; lo: 10; hi: 30; step: 1; home: 14; unit: ""; changed(v) => { Mix.set-audio("beat", v / 10); } }
         }
         Section { text: "Transizione"; }
         ComboBox { height: 32px; model: Mix.trans-opts; current-index: Mix.trans-index; selected => { Mix.set-trans(self.current-index, Mix.tblend-index); } }
@@ -472,6 +527,21 @@ component FxPanel inherits Rectangle {
                         Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
                     }
                     HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-fx(Mix.fx-ch, k, v); } }
+                }
+                if Mix.fx-ch >= 0: Text { text: "Reattività audio"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.aud-src-index == 0: Text { text: "Sorgente del suono spenta: sceglila nel pannello del mix."; color: Theme.warn; font-size: 10px; wrap: word-wrap; }
+                if Mix.fx-ch >= 0: VerticalLayout {
+                    spacing: 4px;
+                    for a[k] in Mix.aud-rows: VerticalLayout {
+                        spacing: 2px;
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 4px;
+                            Text { text: a.label; color: a.band > 0 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; width: 96px; }
+                            ComboBox { horizontal-stretch: 1; model: Mix.aud-band-opts; current-index: a.band; selected => { Mix.set-aud-band(Mix.fx-ch, k, self.current-index); } }
+                        }
+                        if a.band > 0: HFader { value: a.amount; lo: 0; hi: 1; home: 0.5; centre-mark: false; changed(v) => { Mix.set-aud-amount(Mix.fx-ch, k, v); } }
+                    }
                 }
             }
         }

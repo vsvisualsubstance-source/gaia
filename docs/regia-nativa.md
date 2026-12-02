@@ -60,6 +60,13 @@ dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce da
   restano a Regia chiusa e dopo un riavvio. La miniatura del canale si rifà quando cambiano.
   Provati sul motore di prova (2/12): scala, inversione, rumore, rotazione colore, azzera, riavvio
   della Regia.
+- **Reattività audio** (2/12): nel pannello del mix la sorgente del suono (spenta, motore audio, un
+  ingresso della scheda trovato dal motore, o quello predefinito), gli indicatori di bassi, medi,
+  alti, livello e colpo, da dove arriva il suono, **Guad.** / **Rilascio** / **Colpo** (trascina;
+  doppio tocco = valore iniziale). Nel pannello Effetti di ogni canale: per Scala, Rumore, Deforma,
+  Colore e Rotazione colore la banda che lo muove e quanto. La fa il motore (docs/motore-video.md,
+  "Reattività audio"): resta a Regia chiusa. Il pulsante FX si accende anche se il canale ha la
+  reattività. Per la sorgente "motore audio" il motore audio deve mandare `--vban ...,127.0.0.1:6982`.
 - **Striscia TIMELINE** (2/12), dopo i canali: la traccia "Video motore" della timeline dello show
   (si modifica nella Plancia, la suona il motore sopra il mix): se è attiva, quante clip, cosa sta
   andando. Le clip della timeline sono canali a parte, quindi gli effetti dei canali non le toccano:

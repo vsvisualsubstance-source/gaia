@@ -16,6 +16,8 @@ use std::time::Duration;
 pub struct Sources {
     pub ndi: Vec<(String, String)>, // nome ("MACCHINA (Sorgente)"), indirizzo ("ip:porta")
     pub cams: Vec<String>,
+    /// ingressi audio (microfoni, linea, schede): per la reattivita' audio (audio_in.rs)
+    pub mics: Vec<String>,
 }
 
 pub type Shared = Arc<Mutex<Sources>>;
@@ -38,6 +40,7 @@ pub fn start() -> Shared {
         let mon = gst::DeviceMonitor::new();
         mon.add_filter(Some("Source/Network"), None);
         mon.add_filter(Some("Video/Source"), None);
+        mon.add_filter(Some("Audio/Source"), None);
         if mon.start().is_err() { return; }
         loop {
             let mut s = Sources::default();
@@ -51,10 +54,14 @@ pub fn start() -> Shared {
                 } else if class.contains("Video/Source") {
                     let n = d.display_name().to_string();
                     if !s.cams.contains(&n) { s.cams.push(n); }
+                } else if class.contains("Audio/Source") {
+                    let n = d.display_name().to_string();
+                    if !s.mics.contains(&n) { s.mics.push(n); }
                 }
             }
             s.ndi.sort();
             s.cams.sort();
+            s.mics.sort();
             *sh.lock().unwrap() = s;
             std::thread::sleep(Duration::from_secs(3));
         }

@@ -367,6 +367,32 @@ A/B è della fase 2. Adattamento `cover` (Riempi), `contain` (Intero), `stretch`
 
 Le interfacce non decodificano mai il video vero.
 
+## Reattività audio (2/12/2026)
+
+Il suono muove gli effetti dei canali dentro il motore (prima lo faceva solo la Regia web nel browser):
+resta anche a Regia chiusa. `src/audio_in.rs`, regolazioni in `engine.rs`.
+
+- **Sorgente** (`{cmd:"audio.in", src}`), scelta per show:
+  - `"motore"`: il mix della Console dal motore audio in VBAN sulla porta UDP **6982**
+    (`--audio-in-port`). Il motore audio lo manda con `--vban ...,127.0.0.1:6982` (la stessa copia
+    che va alle luci: dopo fader e crossfader, prima del master). Qualunque flusso su quella porta.
+  - `"in:NOME"`: un ingresso della scheda (microfono, linea), aperto col DeviceMonitor di GStreamer;
+    `"in:"` = quello predefinito di Windows. Gli ingressi trovati sono nello stato, `sources.mics`.
+  - `"off"`: spenta.
+- **Analisi** come l'AnalyserNode della Regia web: FFT di 2048 campioni (Blackman), ampiezze smussate
+  0,35, dB tra -90 e -20, bande bassi 30-150 Hz, medi 150-2000, alti 2000-12000 (circa 47 volte al
+  secondo). A ogni frame (audioTick): guadagno sopra 0,06 (`gain`, 1,8), rilascio (`release`, 0,6),
+  livello = 0,45 bassi + 0,35 medi + 0,2 alti, colpo quando i bassi superano la media per `beat`
+  (1,4) + 0,03, al massimo ogni 180 ms, poi si spegne.
+- **Per canale** (`ch.set` con `aud: {scale|noise|deform|color|spin: {b, a}}`, `b` tra off, low, mid,
+  high, level, beat; `"reset"`): scala ×(1 + v), rumore e deforma + v, colore + v × 180°, rotazione
+  del colore fino a 720°/s in più (computeEff della Regia web). Un `regia.frame` della Regia web la
+  spegne (manda gli effetti già calcolati).
+- **Stato:** `audio_in: {src, gain, release, beat, env:[bassi, medi, alti, livello, colpo], ok, err,
+  from}`; ogni canale `aud`. Salvati nel modello (`audio_in` e `regia.model.ch[].aud`).
+- Prova (2/12, motore di prova): VBAN finto con un colpo di 60 Hz ogni mezzo secondo: bassi 0,46-0,79,
+  colpo a ogni battuta, plasma di CH2 con scala e rumore che seguono.
+
 ## Orologio
 
 Il motore è un follower dell'orologio dello show: UDP `47810`, o `gaia/show/clock/state` come

@@ -195,6 +195,7 @@ thread_local! {
     static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
     /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
     static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
+    static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
 }
 
 /// ogni quanto si rifà il fermo immagine di un canale che non ha cambiato sorgente
@@ -590,7 +591,7 @@ fn mix_refresh(ui: &AppWindow) {
                     bad: c.status.starts_with("errore") || c.src.starts_with("x:") || c.status.starts_with("non supportato"),
                     thumb: t.get(&i).cloned().unwrap_or_default(),
                     has_thumb: t.contains_key(&i),
-                    fx_on: m.fx_on(i),
+                    fx_on: m.fx_on(i) || m.aud_on(i),
                 })
                 .collect()
         });
@@ -611,6 +612,42 @@ fn mix_refresh(ui: &AppWindow) {
         g.set_trans_index(mixer::index_of(&mixer::TRANS, &m.trans) as i32);
         g.set_tblend_index(mixer::index_of(&mixer::BLENDS, &m.tblend) as i32);
         // pannello Effetti del canale aperto
+        // reattivita' audio
+        let srcs = mixer::audio_sources(&m.mics);
+        let mut si = srcs.iter().position(|x| x.0 == m.aud_src);
+        let mut labels: Vec<SharedString> = srcs.iter().map(|x| SharedString::from(x.1.as_str())).collect();
+        if si.is_none() {
+            // ingresso scelto ma non trovato adesso (staccato): resta in elenco
+            labels.push(format!("{} (non trovato)", m.aud_src.trim_start_matches("in:")).into());
+            si = Some(labels.len() - 1);
+        }
+        if g.get_aud_src_opts().row_count() != labels.len() || (0..labels.len()).any(|k| g.get_aud_src_opts().row_data(k).as_ref() != Some(&labels[k])) {
+            g.set_aud_src_opts(ModelRc::new(VecModel::from(labels)));
+        }
+        g.set_aud_src_index(si.unwrap_or(0) as i32);
+        g.set_aud_env(ModelRc::new(VecModel::from(m.aud_env.iter().map(|x| *x as f32).collect::<Vec<_>>())));
+        g.set_aud_ok(m.aud_ok);
+        g.set_aud_note(m.aud_note.clone().into());
+        g.set_aud_gain(m.aud_gain as f32);
+        g.set_aud_release(m.aud_release as f32);
+        g.set_aud_beat(m.aud_beat as f32);
+        let fc0 = g.get_fx_ch();
+        if fc0 >= 0 {
+            if let Some(c) = m.chans.get(fc0 as usize) {
+                AUD_MODEL.with(|am| {
+                    for (k, t) in mixer::ATGT.iter().enumerate() {
+                        let r = AudRow { label: t.1.into(), band: c.aud[k].0 as i32, amount: c.aud[k].1 as f32 };
+                        if k < am.row_count() {
+                            if am.row_data(k).as_ref() != Some(&r) {
+                                am.set_row_data(k, r);
+                            }
+                        } else {
+                            am.push(r);
+                        }
+                    }
+                });
+            }
+        }
         g.set_tl_active(m.tl_active);
         g.set_tl_clips(m.tl_clips as i32);
         g.set_tl_now(m.tl_now.clone().into());
@@ -903,6 +940,37 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
         }
     });
     g.set_fx_rows(FX_MODEL.with(|fm| ModelRc::from(fm.clone())));
+    g.set_aud_rows(AUD_MODEL.with(|am| ModelRc::from(am.clone())));
+    g.set_aud_band_opts(ModelRc::new(VecModel::from(mixer::ABANDS.iter().map(|b| SharedString::from(b.1)).collect::<Vec<_>>())));
+    g.on_set_aud_src({
+        let w = w.clone();
+        move |k| {
+            mix_act(&w, |m| {
+                let src = mixer::audio_sources(&m.mics).get(k.max(0) as usize).map(|x| x.0.clone())?;
+                m.set_audio("src", json!(src))
+            });
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_audio({
+        let w = w.clone();
+        move |k, v| mix_act(&w, |m| m.set_audio(k.as_str(), json!((v as f64 * 1000.0).round() / 1000.0)))
+    });
+    g.on_set_aud_band({
+        let w = w.clone();
+        move |i, k, b| {
+            mix_act(&w, |m| m.set_aud(i.max(0) as usize, k.max(0) as usize, Some(b.max(0) as usize), None));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_aud_amount({
+        let w = w.clone();
+        move |i, k, v| mix_act(&w, |m| m.set_aud(i.max(0) as usize, k.max(0) as usize, None, Some(v as f64)))
+    });
     g.on_open_fx({
         let w = w.clone();
         move |i| {
