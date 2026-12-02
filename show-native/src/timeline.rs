@@ -1,0 +1,264 @@
+//! Tracce della timeline dello show lette dal progetto aperto nella Plancia (layout condiviso del
+//! bridge), come le disegna la Plancia (plancia/src/43-timeline-tracks.js). Niente interfaccia qui:
+//! la usano l'app Show e la vista semplificata della Regia video.
+//!
+//! Le cue si modificano nella Plancia; qui si leggono soltanto. Un blocco dura fino alla cue dopo
+//! della stessa traccia, o fino a `until` se finisce prima (bordo destro spostato nella Plancia).
+
+use serde_json::{Value, json};
+
+/// come si accende e si spegne una traccia (LIVE / TIMELINE)
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // None e id: per la vista della Regia video
+pub enum Toggle {
+    /// nessun interruttore
+    None,
+    /// servizio di DMX Master: `show_active` (luci), `show_mute_chases`, `show_mute_effects` (acceso = muto)
+    Td(&'static str, bool),
+    /// flag `active` del documento della traccia nel layout (lo segue il bridge)
+    Doc(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub t0: f64,
+    pub t1: f64,
+    pub label: String,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct Lane {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub blocks: Vec<Block>,
+    pub toggle: Toggle,
+    /// stato del documento (solo Toggle::Doc); per le luci lo dice DMX Master
+    pub doc_active: Option<bool>,
+}
+
+/// cue della traccia luci (la "scaletta" del GO dell'orologio)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    pub t: f64,
+    pub name: String,
+    pub scene: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Show {
+    pub project: String,
+    pub duration: f64,
+    pub bpm: f64,
+    pub lanes: Vec<Lane>,
+    pub cues: Vec<Cue>,
+}
+
+/// "m:ss[.ff] nome > bersagli" (parseCues della Plancia)
+pub fn parse_cues(text: &str) -> Vec<Cue> {
+    let mut out: Vec<Cue> = text
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let (time, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
+            let (m, s) = time.split_once(':')?;
+            let t = m.parse::<f64>().ok()? * 60.0 + s.parse::<f64>().ok()?;
+            let (name, targets) = rest.split_once('>').unwrap_or((rest, ""));
+            let scene = targets.split(';').map(str::trim).find(|x| x.starts_with('@') && x.len() > 1).map(|x| x[1..].trim().to_string()).unwrap_or_default();
+            let name = name.trim();
+            Some(Cue { t, name: if name.is_empty() { "Cue".into() } else { name.into() }, scene })
+        })
+        .collect();
+    out.sort_by(|a, b| a.t.total_cmp(&b.t));
+    out
+}
+
+/// blocchi da cue ordinate: fino alla cue dopo, o a `until` se prima
+fn blocks(cues: &[(f64, Option<f64>, String)], dur: f64) -> Vec<Block> {
+    let mut s: Vec<&(f64, Option<f64>, String)> = cues.iter().filter(|c| c.0.is_finite()).collect();
+    s.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (0..s.len())
+        .map(|i| {
+            let (t, until, label) = s[i];
+            let next = s.get(i + 1).map(|n| n.0).unwrap_or(dur.max(*t));
+            let end = until.filter(|u| *u > *t && *u < next).unwrap_or(next);
+            Block { t0: *t, t1: end, label: label.clone() }
+        })
+        .collect()
+}
+
+fn arr(v: &Value) -> &[Value] {
+    v.as_array().map(|a| a.as_slice()).unwrap_or(&[])
+}
+
+fn name_by_id(list: &Value, id: &str) -> Option<String> {
+    arr(list).iter().find(|x| x["id"].as_str() == Some(id)).and_then(|x| x["name"].as_str()).map(String::from)
+}
+
+/// sorgente del motore video in parole (m:cartella/file.mp4 -> file.mp4, ndi:X -> NDI X)
+pub fn src_label(src: &str) -> String {
+    if let Some(f) = src.strip_prefix("m:") {
+        return f.rsplit('/').next().unwrap_or(f).to_string();
+    }
+    if let Some(n) = src.strip_prefix("ndi:") {
+        return format!("NDI {n}");
+    }
+    if let Some(n) = src.strip_prefix("cam:") {
+        return format!("Webcam {n}");
+    }
+    if src == "stop" || src.is_empty() {
+        return "■ Nero".into();
+    }
+    let mut c = src.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// traccia luci: la timeline dello show (widget timeline con addr "/show") nelle pagine del progetto
+fn show_widget(l: &Value) -> Option<&Value> {
+    arr(&l["pages"]).iter().flat_map(|p| arr(&p["widgets"]).iter()).find(|w| w["type"] == "timeline" && w["addr"] == "/show")
+}
+
+/// tutte le tracce del progetto; `clock_len` = durata dell'orologio (vale quella, se c'e')
+pub fn from_layout(l: &Value, clock_len: f64) -> Show {
+    let w = show_widget(l);
+    let duration = if clock_len > 0.0 { clock_len } else { w.and_then(|w| w["duration"].as_f64()).filter(|d| *d > 0.0).unwrap_or(60.0) };
+    let bpm = w.and_then(|w| w["bpm"].as_f64()).unwrap_or(0.0);
+    let cues = parse_cues(w.and_then(|w| w["cues"].as_str()).unwrap_or(""));
+    let doc = |k: &str| &l[k];
+    let list = |k: &str| arr(&doc(k)["cues"]).to_vec();
+    let until = |c: &Value| c["until"].as_f64();
+    let time = |c: &Value| c["time"].as_f64().unwrap_or(f64::NAN);
+    let lab = |c: &Value, d: String| c["label"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or(d);
+
+    let mut lanes = Vec::new();
+    let luci: Vec<(f64, Option<f64>, String)> = cues.iter().map(|c| (c.t, None, if c.scene.is_empty() || c.scene == c.name { c.name.clone() } else { format!("{} · {}", c.name, c.scene) })).collect();
+    lanes.push(Lane { id: "luci", name: "LUCI", blocks: blocks(&luci, duration), toggle: Toggle::Td("show_active", false), doc_active: None });
+
+    let chase: Vec<_> = list("chaseTimeline")
+        .iter()
+        .map(|c| {
+            let id = c["chase"].as_str().unwrap_or("");
+            (time(c), until(c), if id == "off" { "■ Fermo".into() } else { name_by_id(&l["chases"], id).unwrap_or_else(|| "?".into()) })
+        })
+        .collect();
+    lanes.push(Lane { id: "chase", name: "SEQUENZE", blocks: blocks(&chase, duration), toggle: Toggle::Td("show_mute_chases", true), doc_active: None });
+
+    let fx: Vec<_> = list("fxTimeline")
+        .iter()
+        .map(|c| {
+            let n: Vec<String> = arr(&c["effects"]).iter().filter_map(|e| e.as_str()).map(|id| name_by_id(&l["lightFx"], id).unwrap_or_else(|| "?".into())).collect();
+            (time(c), until(c), if n.is_empty() { "Nessuno".into() } else { n.join(" + ") })
+        })
+        .collect();
+    lanes.push(Lane { id: "fx", name: "EFFETTI", blocks: blocks(&fx, duration), toggle: Toggle::Td("show_mute_effects", true), doc_active: None });
+
+    let doc_lane = |id: &'static str, name: &'static str, key: &'static str, label: &dyn Fn(&Value) -> String| {
+        let b: Vec<_> = list(key).iter().map(|c| (time(c), until(c), label(c))).collect();
+        Lane { id, name, blocks: blocks(&b, duration), toggle: Toggle::Doc(key), doc_active: Some(doc(key)["active"].as_bool().unwrap_or(false)) }
+    };
+    lanes.push(doc_lane("motion", "TESTE MOV.", "headTimeline", &|c| {
+        let id = c["scene"].as_str().unwrap_or("");
+        if id == "off" { "■ Fermo".into() } else { name_by_id(&l["headMotions"], id).unwrap_or_else(|| "?".into()) }
+    }));
+    lanes.push(doc_lane("video", "VIDEO", "videoTimeline", &|c| lab(c, "Video".into())));
+    lanes.push(doc_lane("vmotore", "VIDEO MOTORE", "engineVideoTimeline", &|c| lab(c, src_label(c["src"].as_str().unwrap_or("")))));
+    lanes.push(doc_lane("audio", "AUDIO", "audioTimeline", &|c| {
+        let k = c["src"]["kind"].as_str().unwrap_or("");
+        lab(c, match k { "playlist" => "Playlist".into(), "stop" => "■ Stop".into(), _ => "Brano".into() })
+    }));
+    lanes.push(doc_lane("laser", "LASER", "laserTimeline", &|c| {
+        let id = c["scene"].as_str().unwrap_or("");
+        lab(c, name_by_id(&l["laserScenes"], id).unwrap_or_else(|| "Laser".into()))
+    }));
+
+    let project = l["_projectName"].as_str().unwrap_or("").to_string();
+    Show { project, duration, bpm, lanes, cues }
+}
+
+impl Show {
+    /// indice del blocco in onda in una traccia al tempo t
+    pub fn now(&self, lane: usize, t: f64) -> Option<usize> {
+        self.lanes.get(lane)?.blocks.iter().position(|b| t >= b.t0 && t < b.t1)
+    }
+
+    /// patch del layout per accendere o spegnere una traccia col flag `active` (Toggle::Doc)
+    pub fn doc_patch(&self, l: &Value, key: &str, on: bool) -> Value {
+        let mut d = if l[key].is_object() { l[key].clone() } else { json!({ "cues": [] }) };
+        d["active"] = json!(on);
+        // come la Plancia: il movimento delle teste lo esegue il motore su OPS
+        if key == "headTimeline" && on {
+            d["engine"] = json!("ops");
+        }
+        json!({ "layout": { "set": { key: d }, "del": [] } })
+    }
+}
+
+/// tempo come nella Plancia: m:ss
+pub fn mmss(t: f64) -> String {
+    let t = t.max(0.0);
+    let m = (t / 60.0).floor() as u64;
+    let s = t - m as f64 * 60.0;
+    format!("{m}:{:04.1}", s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout() -> Value {
+        json!({
+            "_projectName": "t1",
+            "pages": [{ "name": "Timeline", "widgets": [{ "type": "timeline", "addr": "/show", "duration": 60, "bpm": 120,
+                "cues": "0:00 Scena Rosso > @Rosso\n0:10 Blu > @Blu; fade=2\n0:20.5 Fine" }] }],
+            "chases": [{ "id": "c1", "name": "Giro" }],
+            "chaseTimeline": { "cues": [{ "time": 5, "chase": "c1", "until": 8 }, { "time": 30, "chase": "off" }] },
+            "lightFx": [{ "id": "f1", "name": "Onda" }, { "id": "f2", "name": "Scintille" }],
+            "fxTimeline": { "cues": [{ "time": 0, "effects": ["f1", "f2"] }] },
+            "engineVideoTimeline": { "active": true, "cues": [{ "time": 0, "src": "ndi:MSI (A)" }, { "time": 10, "src": "m:prove/clip1.mp4", "label": "" }] },
+            "laserTimeline": { "active": false, "cues": [] }
+        })
+    }
+
+    #[test]
+    fn cue_della_plancia() {
+        let c = parse_cues("0:10 Blu > @Blu; fade=2\n0:00 Rosso > @Rosso\nnon una cue\n1:02.5 Fine");
+        assert_eq!(c.iter().map(|c| c.t).collect::<Vec<_>>(), vec![0.0, 10.0, 62.5]);
+        assert_eq!((c[1].name.as_str(), c[1].scene.as_str()), ("Blu", "Blu"));
+        assert_eq!(c[2].scene, "");
+    }
+
+    #[test]
+    fn tracce() {
+        let s = from_layout(&layout(), 0.0);
+        assert_eq!((s.project.as_str(), s.duration, s.bpm), ("t1", 60.0, 120.0));
+        let names: Vec<&str> = s.lanes.iter().map(|l| l.name).collect();
+        assert_eq!(names, ["LUCI", "SEQUENZE", "EFFETTI", "TESTE MOV.", "VIDEO", "VIDEO MOTORE", "AUDIO", "LASER"]);
+        // luci: fino alla cue dopo, l'ultima fino in fondo
+        let luci = &s.lanes[0].blocks;
+        assert_eq!((luci[0].t1, luci[2].t1), (10.0, 60.0));
+        assert_eq!(luci[0].label, "Scena Rosso · Rosso");
+        // sequenza che finisce prima (until), poi Fermo
+        let ch = &s.lanes[1].blocks;
+        assert_eq!((ch[0].t0, ch[0].t1, ch[0].label.as_str()), (5.0, 8.0, "Giro"));
+        assert_eq!(ch[1].label, "■ Fermo");
+        assert_eq!(s.lanes[2].blocks[0].label, "Onda + Scintille");
+        let vm = &s.lanes[5];
+        assert_eq!((vm.blocks[0].label.as_str(), vm.blocks[1].label.as_str(), vm.doc_active), ("NDI MSI (A)", "clip1.mp4", Some(true)));
+        assert_eq!(s.lanes[7].doc_active, Some(false));
+        // in onda a 6 s: luci cue 0, sequenza Giro; a 9 s la sequenza e' finita (vuoto)
+        assert_eq!((s.now(0, 6.0), s.now(1, 6.0), s.now(1, 9.0)), (Some(0), Some(0), None));
+        // la durata dell'orologio vale piu' di quella del widget
+        assert_eq!(from_layout(&layout(), 90.0).duration, 90.0);
+    }
+
+    #[test]
+    fn interruttori() {
+        let l = layout();
+        let s = from_layout(&l, 0.0);
+        let p = s.doc_patch(&l, "laserTimeline", true);
+        assert_eq!(p["layout"]["set"]["laserTimeline"]["active"], true);
+        let p = s.doc_patch(&l, "headTimeline", true);
+        assert_eq!((p["layout"]["set"]["headTimeline"]["active"].clone(), p["layout"]["set"]["headTimeline"]["engine"].clone()), (json!(true), json!("ops")));
+        assert_eq!(mmss(62.5), "1:02.5");
+    }
+}

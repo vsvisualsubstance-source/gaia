@@ -1,0 +1,67 @@
+# Show nativo (gaia-show)
+
+> 2/12/2026, prima parte. Scelta del 2/12: la Plancia web serve a **progettare** (cue, scene,
+> sorgenti, mapping), lo show **dal vivo** si fa andare con le app native: Console Audio, Regia video
+> e questa. Più avanti, una vista semplificata con le sole tracce video anche nella Regia video.
+
+## Cosa è
+
+Un programma a parte (`show-native/`, eseguibile `gaia-show.exe`, collegamento "Show" sul desktop)
+per chi chiama lo show. Mostra la timeline dello show del progetto aperto nella Plancia, con tutte le
+tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
+
+- **Trasporto:** tempo grande (verde quando suona), durata, BPM, loop; **INIZIO** (salto a 0),
+  **PLAY / PAUSA**, **STOP** (chiede conferma: un secondo tocco entro 3 s), **BACK**, **GO**.
+  Toccando il righello si salta in quel punto.
+- **Tracce:** LUCI, SEQUENZE, EFFETTI, TESTE MOV., VIDEO (PatchDeck), VIDEO MOTORE, AUDIO, LASER,
+  con i blocchi come nella Plancia (un blocco dura fino alla cue dopo, o fino al suo bordo destro).
+  Il blocco in onda si accende; sotto il nome della traccia c'è cosa sta andando. Testina rossa.
+- **LIVE / TIMELINE** per traccia, con conferma (secondo tocco):
+  - LUCI: servizio `show_active` di DMX Master (come il pulsante della Plancia; tornando in
+    TIMELINE DMX Master riapplica subito, senza fade, la scena del tempo corrente);
+  - SEQUENZE, EFFETTI: mute di DMX Master (`show_mute_chases`, `show_mute_effects`): MUTO / TIMELINE;
+  - TESTE MOV., VIDEO, VIDEO MOTORE, AUDIO, LASER: flag `active` della traccia nel progetto,
+    mandato al bridge come modifica del layout condiviso: lo segue il bridge (che esegue quelle
+    tracce) e lo vedono subito i tablet.
+- **Cue (traccia LUCI):** l'elenco del GO, con la cue in onda (la dice l'orologio) e quella dopo;
+  doppio tocco su una cue = vai lì.
+- **Tasti:** Spazio play/pausa, Invio GO, Backspace BACK.
+- In alto: progetto, collegamenti (Plancia, orologio con UDP o MQTT e nome del master, broker) e
+  gli avvisi (comando non mandato perché il broker o la Plancia non sono collegati).
+
+## Da dove prende i dati, dove manda i comandi
+
+| cosa | da / verso |
+|---|---|
+| posizione dell'orologio | UDP 47810 dal master (motore audio, 50 al secondo, unicast e multicast 239.255.42.99); se tace da 2 s, `gaia/show/clock/state` su MQTT (solo se di adesso) |
+| comandi all'orologio | MQTT `gaia/show/clock/command` `{action: toggle / stop / seek / go / back / cue, value}` (docs/show-clock.md) |
+| tracce e cue | bridge della Plancia `ws://127.0.0.1:8080/`: `hello` (layout), poi `shared_patch` / `shared_update` |
+| LIVE / TIMELINE delle tracce del progetto | `shared_patch` al bridge (`layout.set.<traccia>.active`) |
+| LUCI, SEQUENZE, EFFETTI | `gaia/device/<DMX Master>/command` `{action: enable/disable, service}`; stato da `gaia/device/td-dmx-*/status` (`services`) |
+
+DMX Master: tra le `td-dmx-*` vive (status da meno di 2 minuti) quella con più parametri, come la
+Plancia (`plancia/dmx-master.js`).
+
+## Avvio
+
+```
+show-native\target\release\gaia-show.exe [--bridge 127.0.0.1:8080] [--mqtt 127.0.0.1:11883] [--finestra]
+```
+
+- Parte ingrandita; `--finestra` = misura normale.
+- Compilare: `cd show-native && cargo build --release`. Collegamento sul desktop:
+  `ops/setup/console-shortcut.ps1`. Icona: `show-native/ui/make_icon.py`.
+
+## Prove (2/12)
+
+- Collegata al sistema vero solo in lettura: progetto t1, orologio in UDP da touring-audio, 3 cue
+  luci con quella in onda e la dopo, tracce con blocchi e stato (luci, audio, laser in TIMELINE,
+  video motore in LIVE). Prove automatiche delle tracce (`cargo test`).
+- I comandi (play, GO, stop, LIVE/TIMELINE) non sono stati provati da qui: farebbero partire
+  musica, luci e laser veri. Da provare con l'utente.
+
+## Da fare
+
+- scaletta delle scene del progetto (`L.sceneSetlist`) con i loro pulsanti;
+- vista semplificata nella Regia video (tracce video e video motore, trasporto);
+- tracce nascoste o mostrate come nella Plancia; zoom della timeline per show lunghi.
