@@ -453,7 +453,7 @@ fn link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
     std::thread::Builder::new()
         .name("motore video".into())
         .spawn(move || loop {
-            if let Ok((mut ws, _)) = tungstenite::connect(&url) {
+            if let Some(mut ws) = link::ws_connect(&url) {
                 if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
                     let _ = s.set_read_timeout(Some(Duration::from_millis(5)));
                     let _ = s.set_nodelay(true);
