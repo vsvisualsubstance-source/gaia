@@ -193,6 +193,9 @@ thread_local! {
     /// miniature dei canali come fermo immagine: sorgente chiesta e (sorgente, quando) dell'ultima arrivata
     static SNAPS: RefCell<HashMap<usize, (String, Instant)>> = RefCell::new(HashMap::new());
     static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
+    static OUT_MODEL: Rc<VecModel<OutRow>> = Rc::new(VecModel::default());
+    static SRC_OPTS: Rc<VecModel<SharedString>> = Rc::new(VecModel::default());
+    static MON_OPTS: Rc<VecModel<SharedString>> = Rc::new(VecModel::default());
     /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
     static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
@@ -274,6 +277,22 @@ fn img(px: Vec<u8>, w: usize, h: usize) -> slint::Image {
     slint::Image::from_rgba8(b)
 }
 
+/// modello fisso allineato alle righe nuove: toglie in fondo, cambia solo le righe diverse
+fn model_sync<T: Clone + PartialEq + 'static>(m: &VecModel<T>, rows: Vec<T>) {
+    while m.row_count() > rows.len() {
+        m.remove(m.row_count() - 1);
+    }
+    for (i, r) in rows.into_iter().enumerate() {
+        if i < m.row_count() {
+            if m.row_data(i).as_ref() != Some(&r) {
+                m.set_row_data(i, r);
+            }
+        } else {
+            m.push(r);
+        }
+    }
+}
+
 /// elenco, editor e comandi: dallo stato all'interfaccia
 fn refresh(ui: &AppWindow) {
     APP.with(|a| {
@@ -300,9 +319,11 @@ fn refresh(ui: &AppWindow) {
                 }
             })
             .collect();
-        ui.set_outs(ModelRc::new(VecModel::from(rows)));
-        ui.set_src_opts(ModelRc::new(VecModel::from(srcs.into_iter().map(|s| SharedString::from(s.1)).collect::<Vec<_>>())));
-        ui.set_mon_opts(ModelRc::new(VecModel::from(mons.into_iter().map(|m| SharedString::from(m.1)).collect::<Vec<_>>())));
+        // modelli fissi, cambiano solo le righe diverse: rifatti a ogni stato del motore (4 al secondo)
+        // il pulsante Elimina perdeva il "Conferma?" prima del secondo tocco e i menu si chiudevano
+        OUT_MODEL.with(|m| model_sync(m, rows));
+        SRC_OPTS.with(|m| model_sync(m, srcs.into_iter().map(|s| SharedString::from(s.1)).collect()));
+        MON_OPTS.with(|m| model_sync(m, mons.into_iter().map(|m| SharedString::from(m.1)).collect()));
     });
     refresh_editor(ui);
 }
@@ -1212,6 +1233,9 @@ fn main() -> Result<(), slint::PlatformError> {
     APP.with(|a| a.borrow_mut().tx = Some(tx));
     link(url, ui.as_weak(), rx);
     let w = ui.as_weak();
+    ui.set_outs(OUT_MODEL.with(|m| ModelRc::from(m.clone())));
+    ui.set_src_opts(SRC_OPTS.with(|m| ModelRc::from(m.clone())));
+    ui.set_mon_opts(MON_OPTS.with(|m| ModelRc::from(m.clone())));
     let show_link = link::Link::start(&bridge, &mqtt, "gaia-regia");
     mix_callbacks(&ui, bridge);
     sv_callbacks(&ui, show_link.clone());
