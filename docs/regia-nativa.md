@@ -14,6 +14,11 @@ Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda 
 
 - **Monitor:** bus A, programma (grande) e bus B, dalle anteprime del motore. Il bordo si accende
   sul bus che è in onda.
+- **Risoluzione del motore** (2/12): 720p, 1080p o 4K, nel pannello del mix. Sulla 780M del touring
+  (scheda video integrata, condivisa con TouchDesigner) in 4K il motore arrivava a ~34 fotogrammi al
+  secondo; in 1080p va a 60. Con la Regia web collegata vale la sua risoluzione (preset nella barra in alto).
+- **Miniature dei canali** (2/12): fermo immagine, non video dal vivo. Si rifà quando cambia la sorgente
+  e ogni 30 s; lo stesso nella Regia web.
 - **Strisce dei canali** (fino a 16, **+ Canale** / **− Ultimo** con conferma): miniatura, sorgente,
   misura e posizione del file, bus **A / B / T** (T sta sopra il crossfader), modo di fusione,
   riempimento (riempi, intera, stirata), fader verticale (doppio tocco = 100 %), **AUTO** (sale o

@@ -182,7 +182,13 @@ thread_local! {
     static CH_MODEL: Rc<VecModel<ChanRow>> = Rc::new(VecModel::default());
     static THUMBS: RefCell<HashMap<usize, slint::Image>> = RefCell::new(HashMap::new());
     static SRC: RefCell<Sources> = RefCell::new(Sources::default());
+    /// miniature dei canali come fermo immagine: sorgente chiesta e (sorgente, quando) dell'ultima arrivata
+    static SNAPS: RefCell<HashMap<usize, (String, Instant)>> = RefCell::new(HashMap::new());
+    static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
 }
+
+/// ogni quanto si rifà il fermo immagine di un canale che non ha cambiato sorgente
+const SNAP_EVERY: Duration = Duration::from_secs(30);
 
 /// sorgenti da scegliere: dal vivo (stato del motore) e cartella video (bridge della Plancia)
 #[derive(Default)]
@@ -424,6 +430,9 @@ fn on_state(ui: &AppWindow, v: &Value) {
             ui.global::<Mix>().set_aspect(w / h);
         }
     }
+    if let Some(r) = v["res"].as_str() {
+        ui.global::<Mix>().set_res(r.into());
+    }
     refresh(ui);
     mix_refresh(ui);
 }
@@ -620,6 +629,9 @@ fn mix_preview(ui: &AppWindow, key: &str, w: usize, h: usize, rgba: &[u8]) {
         k => {
             let Some(i) = k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()) else { return };
             let image = im();
+            if let Some(src) = SNAP_ASK.with(|a| a.borrow().get(&i).cloned()) {
+                SNAPS.with(|s| s.borrow_mut().insert(i, (src, Instant::now())));
+            }
             THUMBS.with(|t| t.borrow_mut().insert(i, image.clone()));
             CH_MODEL.with(|cm| {
                 if let Some(mut r) = cm.row_data(i) {
@@ -853,6 +865,11 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
             if let Some(ui) = w.upgrade() {
                 ui.invoke_focus_mixer();
             }
+        }
+    });
+    g.on_set_res({
+        move |w, h| {
+            APP.with(|a| a.borrow().send(json!({"cmd": "regia.model", "res": {"w": w, "h": h}})));
         }
     });
     g.on_set_fade({
@@ -1237,8 +1254,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 want.insert("pgm".into(), json!([15, 640]));
                 want.insert("A".into(), json!([8, 400]));
                 want.insert("B".into(), json!([8, 400]));
-                for i in 0..MIX.with(|m| m.borrow().chans.len()) {
-                    want.insert(format!("c{i}"), json!([5, 256]));
+                // canali: non video dal vivo ma un fermo immagine, chiesto quando cambia la sorgente
+                // e ogni SNAP_EVERY (costa al motore e alla scheda video, condivisa con TouchDesigner)
+                let srcs: Vec<String> = MIX.with(|m| m.borrow().chans.iter().map(|c| c.src.clone()).collect());
+                for (i, src) in srcs.into_iter().enumerate() {
+                    let due = SNAPS.with(|s| s.borrow().get(&i).is_none_or(|(got, at)| *got != src || at.elapsed() >= SNAP_EVERY));
+                    if due {
+                        want.insert(format!("c{i}"), json!([2, 256]));
+                        SNAP_ASK.with(|a| a.borrow_mut().insert(i, src));
+                    }
                 }
             }
             APP.with(|a| {

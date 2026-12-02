@@ -295,6 +295,7 @@ input[type=color]{width:100%;height:26px;padding:0 2px;background:var(--panel2);
       <option value="1280x720">1280×720</option>
       <option value="1920x1080">1920×1080 FHD</option>
       <option value="1920x1200">1920×1200 WUXGA</option>
+      <option value="3840x2160">3840×2160 4K</option>
       <option value="3840x1080">3840×1080 · 2×FHD</option>
       <option value="3840x1200">3840×1200 · 2×WUXGA</option>
       <option value="5760x1080">5760×1080 · 3×FHD</option>
@@ -1087,7 +1088,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#rgModal')&&!$('
    (regia.frame: crossfader, master, fader ed effetti gia' calcolati, audio compreso, tempo dei
    generatori e posizione dei video). Le finestre di uscita del browser restano chiuse. Se la Regia
    si chiude il motore tiene l'ultimo stato: le uscite non si fermano. */
-const ENG={ws:null,st:null,last:'',warned:new Set(),monSig:'',img:{},ver:{},drawn:{},imgAt:0,pvAt:0};
+const ENG={ws:null,st:null,last:'',warned:new Set(),monSig:'',img:{},ver:{},drawn:{},imgAt:0,pvAt:0,snapAsk:{},snap:{}};
 const EGENS=new Set(['black','solid','testcard','bars','gradient','plasma','tunnel','grid','noise','strobe','particles']);
 /* testo: lo disegna la Regia (font e animazioni sono suoi) e lo manda al motore come WebP con la
    trasparenza: fino a 30 al secondo se e' animato, solo quando cambia (e ogni 2 s) se e' fermo.
@@ -1129,13 +1130,16 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   if(ENG.st)RT.forEach((r,i)=>{if(S.ch[i].src==='webcam'&&r.stream){r.stream.getTracks().forEach(t=>t.stop());r.stream=null}});
   const now=performance.now();
   if(now-ENG.pvAt>1000){ENG.pvAt=now;const want={pgm:[15,640]};if(monA.offsetParent){want.A=[6,320];want.B=[6,320]}
-    S.ch.forEach((_,i)=>{const th=document.getElementById('th'+i);if(th&&th.offsetParent)want['c'+i]=[6,240]});engSend({cmd:'preview',want})}
+    /* canali: un fermo immagine, non video dal vivo; si rifà quando cambia la sorgente e ogni 30 s
+       (le anteprime costano al motore e alla scheda video, condivisa con TouchDesigner) */
+    m.ch.forEach((c,i)=>{const th=document.getElementById('th'+i),k='c'+i,s=ENG.snap[k];if(!th||!th.offsetParent)return;
+      if(!s||s.src!==c.src||now-s.at>30000){want[k]=[2,240];ENG.snapAsk[k]=c.src}});engSend({cmd:'preview',want})}
   m.ch.forEach((c,i)=>{if(!c.src.startsWith('x:')||S.ch[i].fader<=.001)return;const k=i+'|'+c.src;if(ENG.warned.has(k))return;ENG.warned.add(k);
     toast(c.src==='x:file'?`CH${i+1}: il file non è nella cartella video, sul motore resta nero. Caricalo dalla cartella video.`:`CH${i+1}: "${c.src.slice(2)}" non c'è ancora nel motore, sull'uscita resta nero.`)})}
 function engConnect(){if(!onBridge||ENG.ws)return;let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`)}catch(e){return}
-  ENG.ws=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{ENG.last='';ENG.pvAt=0;if(S.eng.on)engSend({cmd:'blackout',on:false})};
+  ENG.ws=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{ENG.last='';ENG.pvAt=0;ENG.snap={};if(S.eng.on)engSend({cmd:'blackout',on:false})};
   ws.onmessage=e=>{if(e.data instanceof ArrayBuffer){const u=new Uint8Array(e.data),n=u[0],key=new TextDecoder().decode(u.subarray(1,1+n));
-      createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(b=>{const o=ENG.img[key];if(o&&o.close)o.close();ENG.img[key]=b;ENG.ver[key]=(ENG.ver[key]||0)+1;ENG.imgAt=performance.now()}).catch(()=>{});return}
+      createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(b=>{const o=ENG.img[key];if(o&&o.close)o.close();ENG.img[key]=b;ENG.ver[key]=(ENG.ver[key]||0)+1;ENG.imgAt=performance.now();if(key in ENG.snapAsk)ENG.snap[key]={src:ENG.snapAsk[key],at:ENG.imgAt}}).catch(()=>{});return}
     let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){ENG.st=m;const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
     else if(m.type==='error'){toast('Motore video: '+m.error);if(m.cmd==='rec.start'&&REC.eng){REC.active=false;REC.eng=false;for(const id of ['recSrc','recFmt'])$('#'+id).disabled=false}}
     else if(m.type==='ok'&&m.cmd==='rec.start')REC.file=m.file};

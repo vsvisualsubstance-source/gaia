@@ -81,6 +81,9 @@ export global Mix {
     callback add-ch();
     callback del-ch();
     callback blackout-off();
+    // risoluzione a cui disegna il motore ("1920x1080")
+    in property <string> res;
+    callback set-res(int, int);
 }
 
 // monitor: anteprima dal motore con le proporzioni dell'uscita
@@ -280,6 +283,20 @@ component MixPanel inherits Rectangle {
             }
         }
         if Mix.blackout: Btn { text: "BLACKOUT del motore acceso: TOGLI"; min-height: 36px; font-size: 12px; on: true; on-color: Theme.bad; clicked => { Mix.blackout-off(); } }
+        Section { text: "Risoluzione del motore"; }
+        HorizontalLayout {
+            spacing: 3px;
+            height: 30px;
+            for r in [{ w: 1280, h: 720, t: "720p" }, { w: 1920, h: 1080, t: "1080p" }, { w: 3840, h: 2160, t: "4K" }]: Btn {
+                text: r.t;
+                horizontal-stretch: 1;
+                min-height: 28px;
+                font-size: 12px;
+                on: Mix.res == r.w + "x" + r.h;
+                on-color: Theme.a;
+                clicked => { Mix.set-res(r.w, r.h); }
+            }
+        }
         Section { text: "Transizione"; }
         ComboBox { height: 32px; model: Mix.trans-opts; current-index: Mix.trans-index; selected => { Mix.set-trans(self.current-index, Mix.tblend-index); } }
         if Mix.trans-index == 3: ComboBox { height: 32px; model: Mix.blend-opts; current-index: Mix.tblend-index; selected => { Mix.set-trans(Mix.trans-index, self.current-index); } }
