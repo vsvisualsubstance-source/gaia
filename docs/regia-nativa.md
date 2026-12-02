@@ -42,7 +42,14 @@ Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda 
 - **Con la Regia web aperta:** la Regia web manda il mixer al motore a ogni frame e sovrascrive i
   comandi di qui. La Regia nativa lo dice nel pannello del mix: chiudere la Regia web (o spegnere le
   sue "Uscite dal motore"). Il motore tiene anche una sola richiesta di anteprime per tutti.
-- **Effetti:** non si toccano ancora qui; quelli impostati dalla Regia web restano.
+- **Effetti (terza parte, 2/12):** pulsante **FX** su ogni striscia (acceso se il canale ha un effetto):
+  il pannello Effetti prende il posto di quello del mix, i monitor restano davanti. Scala, rotazione,
+  colore, rotazione colore (gradi al secondo), saturazione, luminosità, contrasto, inversione,
+  sfocatura, rumore, deforma e onde della deformazione, con i limiti della Regia web; doppio tocco =
+  valore iniziale, **Azzera tutti**, Esc chiude. Li tiene e li anima il motore (`ch.set` con `fx`):
+  restano a Regia chiusa e dopo un riavvio. La miniatura del canale si rifà quando cambiano.
+  Provati sul motore di prova (2/12): scala, inversione, rumore, rotazione colore, azzera, riavvio
+  della Regia.
 - **Serve il motore aggiornato all'1/12** (comandi `xf`, `ch.count`, `hue`, `blend` e stato `mix`).
 - **Prove (1/12, motore di prova sulla porta 8799 col monitor principale):** plasma su CH2 nel bus B,
   AUTO del canale, AUTO del crossfader (a metà le due sorgenti sovrapposte), wipe orizzontale, file
@@ -128,7 +135,8 @@ regia-native\target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 
 
 ## Da fare
 
-- effetti, testo, reattività all'audio;
-- scene, scaletta con GO, timeline;
+- reattività all'audio (dal motore audio o da un ingresso, da scegliere per show), testo;
+- scene, scaletta con GO, vista della traccia "Video motore" della timeline dello show (la timeline
+  si modifica nella Plancia);
 - registrazione;
 - miniatura di ogni uscita nell'elenco; importare i set della Regia web ("Esporta set").

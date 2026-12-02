@@ -103,6 +103,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
 
 /// un passo di un canale: dissolvenza, tempo, inviluppo del clip a tempo
 fn tick_chan(c: &mut Chan, now: f64, dt: f64, clock: (f64, bool)) {
+    if c.cfg.fx.hspin != 0.0 { c.hph = (c.hph + c.cfg.fx.hspin * dt as f32).rem_euclid(360.0); }
     if let Some(f) = c.fade {
         if c.loading {
             // la dissolvenza parte quando il file e' pronto: niente fade sul nero
@@ -190,7 +191,9 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
     let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx: c.cfg.fx })
+    let mut fx = c.cfg.fx;
+    fx.fhue += c.hph;
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -198,6 +201,10 @@ pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", 
 /// transizioni A/B della Regia, nell'ordine dello shader
 pub const TRANS: [&str; 7] = ["dissolve", "add", "dip", "blend", "wipeL", "wipeV", "iris"];
 
+fn fx_json(f: &Fx) -> Value {
+    json!({ "zoom": f.zoom, "rot": f.rot, "fhue": f.fhue, "hspin": f.hspin, "inv": f.inv, "blur": f.blur, "bri": f.bri, "con": f.con,
+            "sat": f.sat, "noise": f.noise, "deform": f.deform, "dfreq": f.dfreq })
+}
 fn code_of(list: &[&str], s: &str) -> u32 { list.iter().position(|x| *x == s).unwrap_or(0) as u32 }
 
 /// effetti per canale, gia' calcolati dalla Regia (audio compreso): computeEff + fx
@@ -214,10 +221,13 @@ pub struct Fx {
     pub noise: f32,
     pub deform: f32,
     pub dfreq: f32,
+    /// rotazione della tinta in gradi al secondo, animata dal motore (Regia nativa); la Regia web
+    /// la manda gia' dentro fhue e qui resta 0
+    pub hspin: f32,
 }
 
 impl Default for Fx {
-    fn default() -> Self { Self { zoom: 1.0, rot: 0.0, fhue: 0.0, inv: 0.0, blur: 0.0, bri: 100.0, con: 100.0, sat: 100.0, noise: 0.0, deform: 0.0, dfreq: 4.0 } }
+    fn default() -> Self { Self { zoom: 1.0, rot: 0.0, fhue: 0.0, inv: 0.0, blur: 0.0, bri: 100.0, con: 100.0, sat: 100.0, noise: 0.0, deform: 0.0, dfreq: 4.0, hspin: 0.0 } }
 }
 
 /// un'uscita della Regia (defOut): ritaglio dalla sorgente, bordi sfumati, specchio, luminosita', mapping
@@ -343,6 +353,7 @@ pub struct Chan {
     pending_start: f64,
     retry_at: Option<f64>, // sorgente dal vivo in errore: si riapre a quest'ora (tempo del motore)
     clip_on: bool, // clip a tempo dentro la sua finestra (con 1 s di anticipo per preparare il primo frame)
+    pub hph: f32,  // fase della rotazione della tinta (fx.hspin), in gradi
 }
 
 impl Chan {
@@ -514,6 +525,24 @@ impl Engine {
         if let Some(col) = v["color"].as_str().and_then(hex_color) { c.cfg.color = col; }
         if let Some(h) = v["hue"].as_f64() { c.cfg.hue = h.rem_euclid(360.0); c.cfg.color = hsl(c.cfg.hue, 0.8, 0.5); }
         if let Some(b) = v["blend"].as_str() { if BLENDS.contains(&b) { c.cfg.blend = code_of(&BLENDS, b); } }
+        // effetti (Regia nativa): solo le chiavi date, con i limiti dei cursori della Regia web; "reset" = tutti a zero
+        if v["fx"].as_str() == Some("reset") { c.cfg.fx = Fx::default(); c.hph = 0.0; }
+        if let Some(o) = v["fx"].as_object() {
+            let fx = &mut c.cfg.fx;
+            for (k, x) in o {
+                let Some(x) = x.as_f64() else { continue };
+                let x = x as f32;
+                match k.as_str() {
+                    "zoom" => fx.zoom = x.clamp(0.25, 4.0), "rot" => fx.rot = x.clamp(-180.0, 180.0),
+                    "fhue" => fx.fhue = x.clamp(-180.0, 180.0), "hspin" => fx.hspin = x.clamp(-360.0, 360.0),
+                    "sat" => fx.sat = x.clamp(0.0, 300.0), "bri" => fx.bri = x.clamp(0.0, 200.0), "con" => fx.con = x.clamp(0.0, 300.0),
+                    "inv" => fx.inv = x.clamp(0.0, 1.0), "blur" => fx.blur = x.clamp(0.0, 40.0), "noise" => fx.noise = x.clamp(0.0, 1.0),
+                    "deform" => fx.deform = x.clamp(0.0, 1.0), "dfreq" => fx.dfreq = x.clamp(1.0, 20.0),
+                    _ => {}
+                }
+            }
+            if fx.hspin == 0.0 { c.hph = 0.0; }
+        }
         if let Some(l) = v["loop"].as_bool() {
             c.cfg.looping = l;
             if let Some(p) = &c.player { p.set_looping(l); }
@@ -871,7 +900,8 @@ impl Engine {
                 let c = &mut self.chans[i];
                 if let Some(a) = g(0) { c.cfg.fader = clampf(a, 0.0, 1.0); c.fade = None; }
                 c.cfg.fx = Fx { zoom: gf(1, 1.0), rot: gf(2, 0.0), fhue: gf(3, 0.0), inv: gf(4, 0.0), blur: gf(5, 0.0), bri: gf(6, 100.0), con: gf(7, 100.0),
-                                sat: gf(8, 100.0), noise: gf(9, 0.0), deform: gf(10, 0.0), dfreq: gf(11, 4.0) };
+                                sat: gf(8, 100.0), noise: gf(9, 0.0), deform: gf(10, 0.0), dfreq: gf(11, 4.0), hspin: 0.0 };
+                c.hph = 0.0;
                 if let Some(h) = g(15) { c.cfg.hue = h; c.cfg.color = hsl(h, 0.8, 0.5); }
                 if let Some(sp) = g(16) { c.cfg.speed = clampf(sp, 0.0, 4.0); }
                 c.paused = r[14].as_bool().unwrap_or(false) || g(14) == Some(1.0);
@@ -922,6 +952,7 @@ impl Engine {
                 "i": i, "src": c.cfg.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
                 "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
+                "fx": fx_json(&c.cfg.fx),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -971,7 +1002,7 @@ impl Engine {
         // quelli dell'ultimo regia.model / regia.frame
         let mut rm = if self.regia_model.is_object() { self.regia_model.clone() } else { json!({}) };
         rm["ch"] = json!(self.chans.iter().map(|c| json!({ "src": c.cfg.src, "ab": c.cfg.bus, "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"),
-                                                             "fit": c.cfg.fit, "loop": c.cfg.looping })).collect::<Vec<_>>());
+                                                             "fit": c.cfg.fit, "loop": c.cfg.looping, "hspin": c.cfg.fx.hspin })).collect::<Vec<_>>());
         rm["trans"] = json!(TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"));
         rm["transBlend"] = json!(BLENDS.get(self.tblend as usize).copied().unwrap_or("difference"));
         let mut rf = if self.regia_frame.is_object() { self.regia_frame.clone() } else { json!({}) };
@@ -980,6 +1011,9 @@ impl Engine {
         let rows: Vec<Value> = self.chans.iter().enumerate().map(|(i, c)| {
             let mut r = rf["ch"].get(i).filter(|r| r.is_array()).cloned().unwrap_or_else(|| json!([0, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, null, null, false, c.cfg.hue, c.cfg.speed]));
             r[0] = json!(c.fade.map(|f| f.to).unwrap_or(c.cfg.fader));
+            // effetti di adesso (anche quelli messi con ch.set), non dell'ultimo regia.frame
+            let f = &c.cfg.fx;
+            for (k, x) in [f.zoom, f.rot, f.fhue, f.inv, f.blur, f.bri, f.con, f.sat, f.noise, f.deform, f.dfreq].into_iter().enumerate() { r[k + 1] = json!(x); }
             if let Some(a) = r.as_array_mut() { if a.len() > 16 { a[12] = Value::Null; a[13] = Value::Null; a[15] = json!(c.cfg.hue); a[16] = json!(c.cfg.speed); } }
             r
         }).collect();
@@ -1006,6 +1040,10 @@ impl Engine {
             let _ = self.handle(&rm).map(|l| loads.extend(l));
         }
         if m["regia"]["frame"].is_object() { self.regia_frame(&m["regia"]["frame"]); self.regia_at = None; }
+        // rotazione della tinta della Regia nativa: regia.frame la azzera, si rimette dopo
+        if let Some(chs) = m["regia"]["model"]["ch"].as_array() {
+            for (c, x) in self.chans.iter_mut().zip(chs) { if let Some(h) = x["hspin"].as_f64() { c.cfg.fx.hspin = (h as f32).clamp(-360.0, 360.0); } }
+        }
         if m["tl"].is_object() {
             let mut t = m["tl"].clone();
             t["cmd"] = json!("tl.set");
@@ -1117,6 +1155,33 @@ mod tests {
         assert!(e.regia_model.get("cmd").is_none());
         assert_eq!(e.state()["outputs"][0]["mon"], "esterno");
         assert_eq!(e.state()["regia_res"]["w"], 1280);
+    }
+
+    #[test]
+    fn effetti_dalla_regia_nativa() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "plasma", "fader": 1 })).unwrap();
+        // solo le chiavi date, nei limiti; le altre restano
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": { "zoom": 9, "blur": 3.5, "sat": 150 } })).unwrap();
+        let f = e.chans[0].cfg.fx;
+        assert!((f.zoom - 4.0).abs() < 1e-6 && (f.blur - 3.5).abs() < 1e-6 && (f.sat - 150.0).abs() < 1e-6 && (f.bri - 100.0).abs() < 1e-6);
+        assert_eq!(e.state()["ch"][0]["fx"]["zoom"], 4.0);
+        // rotazione della tinta: la anima il motore, 90 gradi al secondo
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": { "fhue": 10, "hspin": 90 } })).unwrap();
+        run(&mut e, 0.0, 1.0);
+        let d = draw_of(&e.chans[0], 0, false).unwrap();
+        assert!((d.fx.fhue - 100.0).abs() < 2.0, "fhue {}", d.fx.fhue);
+        // al riavvio: effetti e rotazione come adesso
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        let f2 = e2.chans[0].cfg.fx;
+        assert!((f2.zoom - 4.0).abs() < 1e-6 && (f2.blur - 3.5).abs() < 1e-6 && (f2.hspin - 90.0).abs() < 1e-6 && (f2.fhue - 10.0).abs() < 1e-6);
+        // la Regia web manda gli effetti gia' calcolati: niente rotazione del motore in piu'
+        e.handle(&json!({ "cmd": "regia.frame", "ch": [[1, 1, 0, 30, 0, 0, 100, 100, 100, 0, 0, 4, 0, null, false, 0, 1]] })).unwrap();
+        assert_eq!(draw_of(&e.chans[0], 0, false).unwrap().fx.fhue, 30.0);
+        // reset
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": "reset" })).unwrap();
+        assert_eq!(e.chans[0].cfg.fx.zoom, 1.0);
     }
 
     #[test]

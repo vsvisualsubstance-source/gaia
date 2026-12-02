@@ -23,6 +23,17 @@ export struct ChanRow {
     bad: bool,
     thumb: image,
     has-thumb: bool,
+    fx-on: bool,
+}
+
+// un effetto nel pannello Effetti
+export struct FxRow {
+    label: string,
+    lo: float,
+    hi: float,
+    home: float,
+    value: float,
+    text: string,
 }
 
 export struct PickItem {
@@ -84,6 +95,12 @@ export global Mix {
     // risoluzione a cui disegna il motore ("1920x1080")
     in property <string> res;
     callback set-res(int, int);
+    // effetti (terza parte): canale aperto nel pannello Effetti, -1 = pannello del mix
+    in-out property <int> fx-ch: -1;
+    in property <[FxRow]> fx-rows;
+    callback open-fx(int);
+    callback set-fx(int, int, float);
+    callback fx-reset(int);
 }
 
 // monitor: anteprima dal motore con le proporzioni dell'uscita
@@ -215,6 +232,7 @@ component Strip inherits Rectangle {
             Btn { text: "A"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "A"; on-color: Theme.a; clicked => { Mix.bus(root.c.i, "A"); } }
             Btn { text: "B"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "B"; on-color: Theme.b; clicked => { Mix.bus(root.c.i, "B"); } }
             Btn { text: "T"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "T"; on-color: Theme.warn; clicked => { Mix.bus(root.c.i, "T"); } }
+            Btn { text: "FX"; horizontal-stretch: 1; min-width: 26px; min-height: 28px; font-size: 12px; on: root.c.fx-on || Mix.fx-ch == root.c.i; on-color: Mix.fx-ch == root.c.i ? Theme.warn : Theme.b; clicked => { Mix.open-fx(root.c.i); } }
         }
         ComboBox { height: 30px; model: Mix.blend-opts; current-index: root.c.blend-index; selected => { Mix.blend(root.c.i, self.current-index); } }
         ComboBox { height: 30px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(root.c.i, self.current-index); } }
@@ -356,6 +374,43 @@ component MixPanel inherits Rectangle {
     }
 }
 
+// effetti del canale: al posto del pannello del mix, cosi' i monitor restano davanti
+component FxPanel inherits Rectangle {
+    width: 300px;
+    border-radius: 6px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.warn;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 32px;
+            spacing: 6px;
+            Text { text: "Effetti CH" + (Mix.fx-ch + 1); color: Theme.fg; font-size: 16px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; }
+            Btn { text: "Chiudi"; width: 76px; min-height: 30px; font-size: 12px; clicked => { Mix.fx-ch = -1; } }
+        }
+        Btn { text: "Azzera tutti"; min-height: 30px; font-size: 12px; clicked => { Mix.fx-reset(Mix.fx-ch); } }
+        Text { text: "Doppio tocco su un cursore = valore iniziale. Li anima il motore: restano anche a Regia chiusa."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 2px;
+                padding-right: 12px;
+                for r[k] in Mix.fx-rows: VerticalLayout {
+                    spacing: 0px;
+                    HorizontalLayout {
+                        height: 16px;
+                        Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
+                    }
+                    HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-fx(Mix.fx-ch, k, v); } }
+                }
+            }
+        }
+    }
+}
+
 component PickBtn inherits Rectangle {
     in property <PickItem> it;
     in property <bool> cur;
@@ -448,6 +503,7 @@ export component MixerView inherits Rectangle {
                 if (e.text == Key.Escape) { Mix.pick-ch = -1; return accept; }
                 return reject;
             }
+            if (e.text == Key.Escape && Mix.fx-ch >= 0) { Mix.fx-ch = -1; return accept; }
             if (e.text == " ") { Mix.auto-x(); return accept; }
             if (e.text == Key.Return) { Mix.cut(); return accept; }
             if (e.text == "k" || e.text == "K") { Mix.ftb(); return accept; }
@@ -478,7 +534,8 @@ export component MixerView inherits Rectangle {
                     }
                 }
             }
-            MixPanel { }
+            if Mix.fx-ch < 0: MixPanel { }
+            if Mix.fx-ch >= 0: FxPanel { }
         }
     }
     if Mix.pick-ch >= 0: Picker { x: 0; y: 0; width: parent.width; height: parent.height; }

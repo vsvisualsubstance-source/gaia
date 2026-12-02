@@ -185,6 +185,8 @@ thread_local! {
     /// miniature dei canali come fermo immagine: sorgente chiesta e (sorgente, quando) dell'ultima arrivata
     static SNAPS: RefCell<HashMap<usize, (String, Instant)>> = RefCell::new(HashMap::new());
     static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
+    /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
+    static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
 }
 
 /// ogni quanto si rifà il fermo immagine di un canale che non ha cambiato sorgente
@@ -580,6 +582,7 @@ fn mix_refresh(ui: &AppWindow) {
                     bad: c.status.starts_with("errore") || c.src.starts_with("x:") || c.status.starts_with("non supportato"),
                     thumb: t.get(&i).cloned().unwrap_or_default(),
                     has_thumb: t.contains_key(&i),
+                    fx_on: m.fx_on(i),
                 })
                 .collect()
         });
@@ -599,6 +602,25 @@ fn mix_refresh(ui: &AppWindow) {
         });
         g.set_trans_index(mixer::index_of(&mixer::TRANS, &m.trans) as i32);
         g.set_tblend_index(mixer::index_of(&mixer::BLENDS, &m.tblend) as i32);
+        // pannello Effetti del canale aperto
+        let fc = g.get_fx_ch();
+        if fc >= m.chans.len() as i32 {
+            g.set_fx_ch(-1);
+        } else if fc >= 0 {
+            let c = &m.chans[fc as usize];
+            FX_MODEL.with(|fm| {
+                for (k, f) in mixer::FX.iter().enumerate() {
+                    let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.fx[k] as f32, text: mixer::fx_text(k, c.fx[k]).into() };
+                    if k < fm.row_count() {
+                        if fm.row_data(k).as_ref() != Some(&r) {
+                            fm.set_row_data(k, r);
+                        }
+                    } else {
+                        fm.push(r);
+                    }
+                }
+            });
+        }
         g.set_xf(m.xf as f32);
         g.set_xf_fading(m.xf_to.is_some());
         g.set_master(m.master as f32);
@@ -866,6 +888,24 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
                 ui.invoke_focus_mixer();
             }
         }
+    });
+    g.set_fx_rows(FX_MODEL.with(|fm| ModelRc::from(fm.clone())));
+    g.on_open_fx({
+        let w = w.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let g = ui.global::<Mix>();
+            g.set_fx_ch(if g.get_fx_ch() == i { -1 } else { i });
+            mix_refresh(&ui);
+        }
+    });
+    g.on_set_fx({
+        let w = w.clone();
+        move |i, k, v| mix_act(&w, |m| m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64))
+    });
+    g.on_fx_reset({
+        let w = w.clone();
+        move |i| mix_act(&w, |m| m.fx_reset(i.max(0) as usize))
     });
     g.on_set_res({
         move |w, h| {
@@ -1256,7 +1296,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 want.insert("B".into(), json!([8, 400]));
                 // canali: non video dal vivo ma un fermo immagine, chiesto quando cambia la sorgente
                 // e ogni SNAP_EVERY (costa al motore e alla scheda video, condivisa con TouchDesigner)
-                let srcs: Vec<String> = MIX.with(|m| m.borrow().chans.iter().map(|c| c.src.clone()).collect());
+                // la chiave e' sorgente + effetti: cambiati gli effetti si rifa' il fermo immagine
+                let srcs: Vec<String> = MIX.with(|m| m.borrow().chans.iter().map(|c| format!("{}|{:?}", c.src, c.fx)).collect());
                 for (i, src) in srcs.into_iter().enumerate() {
                     let due = SNAPS.with(|s| s.borrow().get(&i).is_none_or(|(got, at)| *got != src || at.elapsed() >= SNAP_EVERY));
                     if due {

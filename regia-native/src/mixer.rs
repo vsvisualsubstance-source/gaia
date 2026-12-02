@@ -24,6 +24,39 @@ pub const GENS: [(&str, &str); 11] = [
     ("strobe", "Strobo"),
 ];
 
+/// effetti per canale (terza parte, 2/12): chiave del motore, etichetta, minimo, massimo, valore
+/// iniziale, unita' per il numero. Limiti dei cursori della Regia web (PARAMS); "pct" = 0..1 in %
+pub const FX: [(&str, &str, f64, f64, f64, &str); 12] = [
+    ("zoom", "Scala", 0.25, 4.0, 1.0, "x"),
+    ("rot", "Rotazione", -180.0, 180.0, 0.0, "°"),
+    ("fhue", "Colore", -180.0, 180.0, 0.0, "°"),
+    ("hspin", "Rotazione colore", -360.0, 360.0, 0.0, "°/s"),
+    ("sat", "Saturazione", 0.0, 300.0, 100.0, "%"),
+    ("bri", "Luminosità", 0.0, 200.0, 100.0, "%"),
+    ("con", "Contrasto", 0.0, 300.0, 100.0, "%"),
+    ("inv", "Inversione", 0.0, 1.0, 0.0, "pct"),
+    ("blur", "Sfocatura", 0.0, 40.0, 0.0, "px"),
+    ("noise", "Rumore", 0.0, 1.0, 0.0, "pct"),
+    ("deform", "Deforma", 0.0, 1.0, 0.0, "pct"),
+    ("dfreq", "Onde della deformazione", 1.0, 20.0, 4.0, ""),
+];
+
+/// valore di un effetto come si legge accanto al cursore
+pub fn fx_text(k: usize, v: f64) -> String {
+    match FX.get(k).map(|f| f.5).unwrap_or("") {
+        "x" => format!("{v:.2}x"),
+        "pct" => format!("{:.0} %", v * 100.0),
+        "%" => format!("{v:.0} %"),
+        "px" => format!("{v:.1} px"),
+        "" => format!("{v:.1}"),
+        u => format!("{v:.0}{u}"),
+    }
+}
+
+fn fx_home() -> [f64; 12] {
+    FX.map(|f| f.4)
+}
+
 /// transizioni A/B (TRANS della Regia web)
 pub const TRANS: [(&str, &str); 7] = [
     ("dissolve", "Dissolvenza"),
@@ -111,11 +144,12 @@ pub struct Chan {
     pub fader: f64,
     pub fader_to: Option<f64>,
     pub info: String, // misura e decoder, se e' un file o dal vivo
+    pub fx: [f64; 12], // nell'ordine di FX
 }
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home() }
     }
 }
 
@@ -133,6 +167,7 @@ pub struct Mixer {
     pub web: bool,
     pub got_state: bool,
     touch_ch: Vec<Option<Instant>>,
+    touch_fx: Vec<Option<Instant>>,
     touch_xf: Option<Instant>,
     touch_master: Option<Instant>,
     touch_trans: Option<Instant>,
@@ -153,6 +188,7 @@ impl Default for Mixer {
             web: false,
             got_state: false,
             touch_ch: Vec::new(),
+            touch_fx: Vec::new(),
             touch_xf: None,
             touch_master: None,
             touch_trans: None,
@@ -171,6 +207,7 @@ impl Mixer {
         self.got_state = true;
         self.chans.resize_with(chs.len(), Chan::default);
         self.touch_ch.resize(chs.len(), None);
+        self.touch_fx.resize(chs.len(), None);
         for (i, c) in chs.iter().enumerate() {
             let s = |k: &str, d: &str| c[k].as_str().unwrap_or(d).to_string();
             let mut info = Vec::new();
@@ -191,6 +228,11 @@ impl Mixer {
             ch.looping = c["loop"].as_bool().unwrap_or(true);
             ch.hue = c["hue"].as_f64().unwrap_or(0.0);
             ch.info = info.join(" · ");
+            if !fresh(self.touch_fx[i]) && c["fx"].is_object() {
+                for (k, f) in FX.iter().enumerate() {
+                    ch.fx[k] = c["fx"][f.0].as_f64().unwrap_or(f.4);
+                }
+            }
             if !fresh(self.touch_ch[i]) {
                 ch.fader = c["fader"].as_f64().unwrap_or(0.0);
                 ch.fader_to = c["fader_to"].as_f64();
@@ -338,10 +380,38 @@ impl Mixer {
         json!({ "cmd": "regia.model", "trans": t, "transBlend": tb })
     }
 
+    /// un effetto del canale (k = posizione in FX)
+    pub fn set_fx(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
+        let f = FX.get(k)?;
+        let c = self.chans.get_mut(i)?;
+        let v = (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0;
+        c.fx[k] = v;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "fx": { f.0: v } }))
+    }
+
+    /// tutti gli effetti del canale ai valori iniziali
+    pub fn fx_reset(&mut self, i: usize) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        c.fx = fx_home();
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "fx": "reset" }))
+    }
+
+    /// il canale ha almeno un effetto acceso
+    pub fn fx_on(&self, i: usize) -> bool {
+        self.chans.get(i).is_some_and(|c| c.fx.iter().zip(FX.iter()).any(|(v, f)| (v - f.4).abs() > 1e-6))
+    }
+
     pub fn count(&mut self, n: usize) -> Value {
         let n = n.clamp(1, MAXCH);
         self.chans.resize_with(n, Chan::default);
         self.touch_ch.resize(n, None);
+        self.touch_fx.resize(n, None);
         json!({ "cmd": "ch.count", "n": n })
     }
 }
@@ -354,6 +424,22 @@ fn mmss(s: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effetti() {
+        let mut m = Mixer::default();
+        m.adopt(&json!({ "ch": [{ "src": "plasma", "fader": 1.0, "fx": { "zoom": 1.5, "hspin": 90, "bri": 100 } }] }));
+        assert_eq!((m.chans[0].fx[0], m.chans[0].fx[3], m.chans[0].fx[5]), (1.5, 90.0, 100.0));
+        assert!(m.fx_on(0));
+        // nei limiti e solo la chiave toccata
+        assert_eq!(m.set_fx(0, 8, 99.0).unwrap(), json!({ "cmd": "ch.set", "ch": 0, "fx": { "blur": 40.0 } }));
+        // appena toccato: lo stato vecchio del motore non lo riporta indietro
+        m.adopt(&json!({ "ch": [{ "src": "plasma", "fader": 1.0, "fx": { "zoom": 1.5, "blur": 0 } }] }));
+        assert_eq!(m.chans[0].fx[8], 40.0);
+        assert_eq!(m.fx_reset(0).unwrap()["fx"], "reset");
+        assert!(!m.fx_on(0));
+        assert_eq!((fx_text(0, 1.5), fx_text(7, 0.25), fx_text(3, -90.0)), ("1.50x".into(), "25 %".into(), "-90°/s".into()));
+    }
 
     fn state() -> Value {
         json!({ "ch": [
