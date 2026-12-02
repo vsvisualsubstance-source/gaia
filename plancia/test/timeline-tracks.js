@@ -78,7 +78,7 @@ async function main() {
 
     // scelta delle tracce: LASER compare. Qui (timeline secondaria, onlyTracks) si sceglie
     // liberamente; nella pagina Timeline una traccia con cue resta visibile
-    await ev(`document.querySelector('[data-act="tlmenu"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))`); await sleep(200); await choose('Tracce da vedere'); await sleep(200);
+    await ev(`document.querySelector('[data-act="tlmenu"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))`); await sleep(200); await choose('Tracce da vedere (aggiungi o togli)'); await sleep(200);
     check(await ev(`!document.querySelector('.ui-choose button:disabled')`), 'Tracce: timeline secondaria, scelta libera');
     await choose('Laser'); await ok(); await sleep(300);
     check((await kinds()).includes('LASER'), `Tracce: aggiunta ${(await kinds()).join(', ')}`);
@@ -87,6 +87,17 @@ async function main() {
     await tap('[data-trk="laser"]', 0.5); await sleep(300);
     check(await ev(`document.querySelectorAll('.lcue-row').length`) === 1, 'LASER: tocco apre il suo editor con la cue nuova');
     await ev(`document.querySelector('#lcClose').click()`); await sleep(200);
+
+    // 2/12: progetto nuovo con un solo par, senza effetti: nella pagina Timeline si vedono
+    // SEQUENZE ed EFFETTI e dalla traccia vuota si creano gli effetti pronti
+    await ev(`(()=>{const T=window.__planciaTest;T.L.lightFx=[];T.L.fixtures=[{id:'p1',type:'par',x:0,y:0}];return 1})()`);
+    await goto('Timeline'); await sleep(400);
+    const k3 = await kinds(); check(k3.includes('SEQUENZE') && k3.includes('EFFETTI'), `solo un par: ${k3.join(', ')}`);
+    await tap('[data-trk="fx"]', 0.3); await sleep(200);
+    check((await choices()).includes('Crea quelli pronti (Template)'), 'EFFETTI vuota offre i template');
+    await choose('Crea quelli pronti (Template)'); await sleep(300);
+    const n3 = await ev(`window.__planciaTest.L.lightFx.length`), c3 = await choices();
+    check(n3 > 0 && c3.length === n3, `template creati (${n3}) e subito da scegliere`);
 
     // gruppi: nella barra i gruppi, sotto le pagine del gruppo; ogni gruppo ricorda l'ultima pagina
     const groupClick = n => ev(`[...document.querySelectorAll('#groups > *')].find(x=>x.textContent==='${n}').click()`);

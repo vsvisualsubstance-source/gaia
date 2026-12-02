@@ -180,6 +180,6 @@ function openTimelineAI(w){
   if(q('#taUndo'))q('#taUndo').onclick=()=>{const b=L.aiTlBackup;w.cues=b.cues;w.duration=b.duration;w.bpm=b.bpm;syncShowWidgets(w);L.chaseTimeline=b.chase;L.fxTimeline=b.fx;L.headTimeline=b.motion;L.laserTimeline=b.laser;delete L.aiTlBackup;tlMarkTd();save();refreshShowTimelines();closeSheet();showInfo('Timeline rimessa come prima.')};
 }
 async function tlMenu(w){
-  const act=await uiChoose('Timeline',[{label:'Tracce da vedere',value:'tracks'},{label:'✓ Controlla la timeline',value:'audit'},{label:'✨ Timeline base con Ollama',value:'ai'}]);
+  const act=await uiChoose('Timeline',[{label:'Tracce da vedere (aggiungi o togli)',value:'tracks'},{label:'✓ Controlla la timeline',value:'audit'},{label:'✨ Timeline base con Ollama',value:'ai'}]);
   if(act==='tracks')tlChooseTracks(w);else if(act==='audit')openTimelineAudit(w);else if(act==='ai')openTimelineAI(w);
 }

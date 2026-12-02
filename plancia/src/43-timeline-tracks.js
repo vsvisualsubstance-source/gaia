@@ -10,11 +10,14 @@ function tlTrackDefs(){
     {id:'chase',label:'Sequenze (chase)',html:chaseLaneHtml,count:()=>chaseDoc().cues.length,td:true,edit:openChaseCueEditor,
       list:()=>chaseDoc().cues,store:cues=>{L.chaseTimeline={cues}},name:c=>chases().find(x=>x.id===c.chase)?.name||'Fermo',
       empty:()=>chases().length?null:'Nessun chase: crea quelli pronti con "Template" nella pagina Sequenze ed effetti.',
+      makeTemplates:()=>{if(!tdScenes().length){showError('DMX Master non pubblica scene: collega Gaia.');return false}
+        L.chases=[...chases(),...chaseTemplatesFromTD()];save();return true},
       items:c=>[...chases().map(x=>({label:x.name,value:x.id,on:c?.chase===x.id})),{label:'■ Fermo',value:'off',on:c?.chase==='off'}],
       set:(c,v)=>({...c,chase:v})},
     {id:'fx',label:'Effetti luci',html:fxLaneHtml,count:()=>fxDoc().cues.length,td:true,edit:openFxCueEditor,multi:true,
       list:()=>fxDoc().cues,store:cues=>{L.fxTimeline={cues}},name:c=>(c.effects||[]).map(id=>lightFx().find(f=>f.id===id)?.name||'?').join(' + ')||'Nessuno',
       empty:()=>lightFx().length?null:'Nessun effetto: tocca "Template" nella pagina Sequenze ed effetti.',
+      makeTemplates:()=>{L.lightFx=fxTemplates(fxGroups()[0]?.id||'front');save();return true},
       items:c=>lightFx().map(f=>({label:f.name,value:f.id,on:(c?.effects||[]).includes(f.id)})),
       set:(c,v)=>({...c,effects:v})},
     {id:'heads',label:'Teste · posizioni',html:headsLaneHtml,count:w=>timelineCues(w).filter(cueIsHeads).length,edit:w=>openCueEditor(w)},
@@ -38,6 +41,8 @@ function tlTrackDefs(){
   ];
 }
 const tlTrackDef=id=>tlTrackDefs().find(d=>d.id===id);
+// elementi del palco che non sono luci DMX
+const TL_NOT_LIGHT=new Set(['laser','wall','projector','screen','truss','riser','column','stage','speaker']);
 // 17/11: un blocco di SEQUENZE, EFFETTI o TESTE MOV. puo' finire prima della cue dopo (c.until,
 // secondi dall'inizio): in mezzo resta vuoto. cues ordinate per tempo.
 function tlEnd(cues,i,D){const c=cues[i],n=cues[i+1]?.time??D,u=+c.until;return Number.isFinite(u)&&u>+c.time&&u<n?u:n}
@@ -58,7 +63,10 @@ function tlWithGaps(cues,off){
 function tlTrackRelevant(id){
   const fx=L.fixtures||[],has=t=>fx.some(f=>f.type===t);
   if(id==='laser')return has('laser');
-  if(id==='video')return has('wall')||has('projector');
+  // 2/12: anche con PatchDeck acceso, o col suo riquadro in una pagina (prima solo LED wall o proiettore)
+  if(id==='video')return has('wall')||has('projector')||(typeof devIds==='function'&&devIds('patchdeck').length>0)||(L.pages||[]).some(p=>p.widgets.some(w=>w.type==='patchdeck'));
+  // 2/12: sequenze ed effetti con qualunque luce DMX (prima solo scegliendole da "Tracce")
+  if(id==='chase'||id==='fx')return fx.some(f=>!TL_NOT_LIGHT.has(f.type));
   if(id==='vmotore')return!!(typeof G==='object'&&G.evTlSt&&G.evTlSt.engine);
   if(id==='audio')return!!(typeof AU==='object'&&AU.live)||(L.pages||[]).some(p=>p.widgets.some(w=>/^audio(deck|mixer|lib)$/.test(w.type)));
   if(id==='heads'||id==='motion')return has('mh');
@@ -113,7 +121,10 @@ async function trackTap(w,d,t,ci){
   const cue=ci>=0?d.list()[ci]:null,at=tlSnap(w,t);
   // tracce con cue complesse (video, laser): il loro editor, con la cue nuova gia' al suo posto
   if(!d.items){const cues=d.list().map(d.copy);if(!cue)cues.push(d.fresh(at));d.edit(w,cues,{});return}
-  const msg=d.empty();if(msg){showError(msg);return}
+  // 2/12: senza effetti o chase si creano quelli pronti da qui (un progetto nuovo non ha la pagina Sequenze ed effetti)
+  const msg=d.empty();if(msg){if(!d.makeTemplates){showError(msg);return}
+    const ok=await uiChoose(msg.replace(/:.*$/,'.'),[{label:'Crea quelli pronti (Template)',value:'tpl'}]);if(ok!=='tpl')return;
+    if(!d.makeTemplates())return;if(d.empty()){showError(msg);return}}
   const title=cue?`Cue a ${formatCueTime(cue.time)}: ${d.name(cue)}`:`Da ${formatCueTime(at)} parte…`,items=d.items(cue);
   // fine del blocco: qui (dove si e' toccato) oppure di nuovo fino alla cue dopo
   const ends=cue?[...(at>+cue.time+.25?[{label:`✂ Finisce qui (${formatCueTime(at)}), poi vuoto`,value:'__end',single:true}]:[]),...(Number.isFinite(+cue.until)?[{label:'↔ Dura fino alla cue dopo',value:'__noend',single:true}]:[])]:[];
