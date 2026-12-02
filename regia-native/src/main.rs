@@ -605,6 +605,7 @@ fn mix_refresh(ui: &AppWindow) {
                     looping: c.looping,
                     is_file: mixer::is_file(&c.src),
                     is_gen: mixer::is_gen(&c.src),
+                    is_text: c.src == "text",
                     hue: c.hue as f32,
                     fader: c.fader as f32,
                     fading: c.fader_to.is_some(),
@@ -667,6 +668,33 @@ fn mix_refresh(ui: &AppWindow) {
                         }
                     }
                 });
+            }
+        }
+        // pannello Testo del canale aperto
+        let tc = g.get_txt_ch();
+        if tc >= 0 {
+            match m.chans.get(tc as usize).filter(|c| c.src == "text") {
+                None => g.set_txt_ch(-1),
+                Some(c) => {
+                    let t = &c.txt;
+                    let s = |k: &str, d: &str| t[k].as_str().unwrap_or(d).to_string();
+                    let f = |k: &str, d: f64| t[k].as_f64().unwrap_or(d) as f32;
+                    g.set_txt(TxtRow {
+                        font_index: mixer::TFONTS.iter().position(|x| *x == s("font", "Barlow Condensed")).unwrap_or(0) as i32,
+                        bold: t["w"].as_u64().unwrap_or(700) >= 600,
+                        size: f("size", 12.0),
+                        lh: f("lh", 1.15),
+                        col: s("col", "#ffffff").into(),
+                        ol: f("ol", 0.0),
+                        olc: s("olc", "#000000").into(),
+                        bg_index: mixer::TBG.iter().position(|x| x.0 == s("bg", "none")).unwrap_or(0) as i32,
+                        bgc: s("bgc", "#000000").into(),
+                        align: s("align", "center").into(),
+                        valign: s("valign", "middle").into(),
+                        anim_index: mixer::TANIM.iter().position(|x| x.0 == s("anim", "none")).unwrap_or(0) as i32,
+                        up: t["up"].as_bool().unwrap_or(false),
+                    });
+                }
             }
         }
         g.set_tl_active(m.tl_active);
@@ -744,7 +772,9 @@ fn pick_refresh(ui: &AppWindow) {
     let cur = MIX.with(|m| m.borrow().chans.get(ch.max(0) as usize).map(|c| c.src.clone()).unwrap_or_default());
     g.set_pick_cur(cur.into());
     let item = |k: &str, l: &str, n: &str| PickItem { key: k.into(), label: l.into(), note: n.into() };
-    g.set_gens(ModelRc::new(VecModel::from(mixer::GENS.iter().map(|(k, l)| item(k, l, "")).collect::<Vec<_>>())));
+    let mut gens: Vec<PickItem> = vec![item("text", "Testo", "scritte disegnate dal motore")];
+    gens.extend(mixer::GENS.iter().map(|(k, l)| item(k, l, "")));
+    g.set_gens(ModelRc::new(VecModel::from(gens)));
     SRC.with(|s| {
         let s = s.borrow();
         let mut live: Vec<PickItem> = s.cams.iter().map(|c| item(&format!("cam:{c}"), &format!("Webcam {c}"), "")).collect();
@@ -963,6 +993,66 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
     g.set_fx_rows(FX_MODEL.with(|fm| ModelRc::from(fm.clone())));
     g.set_aud_rows(AUD_MODEL.with(|am| ModelRc::from(am.clone())));
     g.set_aud_band_opts(ModelRc::new(VecModel::from(mixer::ABANDS.iter().map(|b| SharedString::from(b.1)).collect::<Vec<_>>())));
+    g.set_txt_font_opts(ModelRc::new(VecModel::from(mixer::TFONTS.iter().map(|x| SharedString::from(*x)).collect::<Vec<_>>())));
+    g.set_txt_anim_opts(ModelRc::new(VecModel::from(mixer::TANIM.iter().map(|x| SharedString::from(x.1)).collect::<Vec<_>>())));
+    g.set_txt_bg_opts(ModelRc::new(VecModel::from(mixer::TBG.iter().map(|x| SharedString::from(x.1)).collect::<Vec<_>>())));
+    g.set_txt_presets(ModelRc::new(VecModel::from(mixer::text_presets().iter().map(|x| SharedString::from(x.0)).collect::<Vec<_>>())));
+    g.on_open_txt({
+        let w = w.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let g = ui.global::<Mix>();
+            if g.get_txt_ch() == i {
+                g.set_txt_ch(-1);
+            } else {
+                g.set_fx_ch(-1);
+                g.set_txt_ch(i);
+                // il testo da scrivere si prende solo all'apertura: mentre si scrive non lo riporta indietro lo stato
+                let t = MIX.with(|m| m.borrow().chans.get(i.max(0) as usize).and_then(|c| c.txt["t"].as_str().map(String::from)).unwrap_or_default());
+                g.set_txt_text(t.into());
+            }
+            mix_refresh(&ui);
+        }
+    });
+    let txt_send = |w: &slint::Weak<AppWindow>, keys: Value| {
+        let Some(ui) = w.upgrade() else { return };
+        let i = ui.global::<Mix>().get_txt_ch();
+        if i >= 0 {
+            mix_act(w, |m| m.set_txt(i as usize, keys));
+        }
+    };
+    g.on_txt_edited({
+        let w = w.clone();
+        move |t| txt_send(&w, json!({ "t": t.as_str() }))
+    });
+    g.on_set_txt({
+        let w = w.clone();
+        move |k, v| txt_send(&w, json!({ k.as_str(): v.as_str() }))
+    });
+    g.on_set_txt_num({
+        let w = w.clone();
+        move |k, v| {
+            let val = match k.as_str() {
+                "anim" => json!(mixer::TANIM.get(v as usize).map(|x| x.0).unwrap_or("none")),
+                "bg" => json!(mixer::TBG.get(v as usize).map(|x| x.0).unwrap_or("none")),
+                "up" => json!(v > 0.5),
+                "w" => json!(v as u32),
+                _ => json!((v as f64 * 100.0).round() / 100.0),
+            };
+            txt_send(&w, json!({ k.as_str(): val }));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_txt_preset({
+        let w = w.clone();
+        move |k| {
+            if let Some((_, keys)) = mixer::text_presets().get(k.max(0) as usize).cloned() {
+                txt_send(&w, keys);
+            }
+        }
+    });
     g.on_set_aud_src({
         let w = w.clone();
         move |k| {
@@ -998,6 +1088,7 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
             let Some(ui) = w.upgrade() else { return };
             let g = ui.global::<Mix>();
             g.set_fx_ch(if g.get_fx_ch() == i { -1 } else { i });
+            g.set_txt_ch(-1);
             mix_refresh(&ui);
         }
     });

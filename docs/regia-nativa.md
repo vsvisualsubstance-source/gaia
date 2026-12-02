@@ -60,6 +60,13 @@ dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce da
   restano a Regia chiusa e dopo un riavvio. La miniatura del canale si rifà quando cambiano.
   Provati sul motore di prova (2/12): scala, inversione, rumore, rotazione colore, azzera, riavvio
   della Regia.
+- **Testo** (2/12): sorgente **Testo** in cima ai generatori; la striscia ha il pulsante **TESTO**
+  che apre il pannello Testo al posto di quello del mix: campo per scrivere (arriva al motore mentre
+  si scrive), stili rapidi della Regia web (Titolo, Sopratitolo, Scorrimento, Parole, Titoli di coda),
+  carattere, grassetto, dimensione, interlinea, colore, contorno e suo colore, allineamento, posizione,
+  animazione, sfondo e suo colore, tutto maiuscolo. Lo disegna il motore (docs/motore-video.md, "Testo
+  disegnato dal motore"): resta a Regia chiusa; effetti e reattività audio del canale valgono anche
+  per il testo. Provato sul motore di prova (titolo con contorno e fascia, scorrimento, accenti).
 - **Reattività audio** (2/12): nel pannello del mix la sorgente del suono (spenta, motore audio, un
   ingresso della scheda trovato dal motore, o quello predefinito), gli indicatori di bassi, medi,
   alti, livello e colpo, da dove arriva il suono, **Guad.** / **Rilascio** / **Colpo** (trascina;

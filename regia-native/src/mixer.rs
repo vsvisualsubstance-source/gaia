@@ -57,6 +57,22 @@ pub fn audio_sources(mics: &[String]) -> Vec<(String, String)> {
     v
 }
 
+/// testo disegnato dal motore (2/12): caratteri, animazioni e sfondi della Regia web (TFONTS, TANIM)
+pub const TFONTS: [&str; 10] = ["Barlow Condensed", "Bebas Neue", "Inter", "Space Grotesk", "Playfair Display", "Archivo Black", "JetBrains Mono", "Georgia", "Helvetica", "Courier New"];
+pub const TANIM: [(&str, &str); 7] = [("none", "Fisso"), ("pulse", "Pulsa"), ("type", "Macchina da scrivere"), ("lines", "Una riga alla volta"), ("words", "Una parola alla volta"), ("crawl", "Scorrimento orizzontale"), ("roll", "Titoli di coda")];
+pub const TBG: [(&str, &str); 3] = [("none", "Trasparente"), ("band", "Fascia dietro al testo"), ("full", "Pieno")];
+
+/// stili rapidi della Regia web (TPRE): nome e chiavi da cambiare
+pub fn text_presets() -> Vec<(&'static str, Value)> {
+    vec![
+        ("Titolo", json!({ "font": "Bebas Neue", "w": 400, "size": 16, "align": "center", "valign": "middle", "anim": "none", "ol": 0, "up": true, "bg": "none", "lh": 1.05 })),
+        ("Sopratitolo", json!({ "font": "Inter", "w": 700, "size": 5.5, "align": "center", "valign": "bottom", "anim": "none", "ol": 6, "olc": "#000000", "up": false, "bg": "none", "lh": 1.2 })),
+        ("Scorrimento", json!({ "font": "Barlow Condensed", "w": 700, "size": 7, "valign": "bottom", "anim": "crawl", "bg": "band", "bgc": "#000000", "ol": 0, "up": false })),
+        ("Parole", json!({ "font": "Archivo Black", "w": 400, "size": 24, "align": "center", "valign": "middle", "anim": "words", "up": true, "ol": 0, "bg": "none" })),
+        ("Titoli di coda", json!({ "font": "Inter", "w": 400, "size": 4.5, "align": "center", "anim": "roll", "lh": 1.6, "ol": 0, "up": false, "bg": "none" })),
+    ]
+}
+
 /// valore di un effetto come si legge accanto al cursore
 pub fn fx_text(k: usize, v: f64) -> String {
     match FX.get(k).map(|f| f.5).unwrap_or("") {
@@ -119,6 +135,9 @@ pub fn src_label(s: &str) -> String {
     if s.is_empty() {
         return "— vuoto —".into();
     }
+    if s == "text" {
+        return "Testo".into();
+    }
     if let Some(g) = GENS.iter().find(|g| g.0 == s) {
         return g.1.into();
     }
@@ -162,11 +181,12 @@ pub struct Chan {
     pub info: String, // misura e decoder, se e' un file o dal vivo
     pub fx: [f64; 12], // nell'ordine di FX
     pub aud: [(usize, f64); 5], // per ogni effetto di ATGT: banda (indice in ABANDS) e quanto
+    pub txt: Value,             // stile del testo (sorgente "text"), come lo dice il motore
 }
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null }
     }
 }
 
@@ -279,6 +299,9 @@ impl Mixer {
             ch.looping = c["loop"].as_bool().unwrap_or(true);
             ch.hue = c["hue"].as_f64().unwrap_or(0.0);
             ch.info = info.join(" · ");
+            if !fresh(self.touch_fx[i]) && c["txt"].is_object() {
+                ch.txt = c["txt"].clone();
+            }
             if !fresh(self.touch_fx[i]) && c["aud"].is_object() {
                 for (k, t) in ATGT.iter().enumerate() {
                     let x = &c["aud"][t.0];
@@ -569,6 +592,22 @@ impl Mixer {
         Some(json!({ "cmd": "audio.in", k: v }))
     }
 
+    /// stile del testo: le chiavi date (una o uno stile rapido intero)
+    pub fn set_txt(&mut self, i: usize, keys: Value) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        let o = keys.as_object()?;
+        if !c.txt.is_object() {
+            c.txt = json!({});
+        }
+        for (k, v) in o {
+            c.txt[k] = v.clone();
+        }
+        if let Some(x) = self.touch_fx.get_mut(i) {
+            *x = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "txt": keys }))
+    }
+
     /// il canale ha la reattivita' audio accesa
     pub fn aud_on(&self, i: usize) -> bool {
         self.chans.get(i).is_some_and(|c| c.aud.iter().any(|(b, _)| *b > 0))
@@ -596,6 +635,19 @@ fn mmss(s: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn testo() {
+        let mut m = Mixer::default();
+        m.adopt(&json!({ "ch": [{ "src": "text", "txt": { "t": "Ciao", "font": "Inter", "size": 12 } }] }));
+        assert_eq!(m.chans[0].txt["t"], "Ciao");
+        assert_eq!(src_label("text"), "Testo");
+        assert_eq!(m.set_txt(0, json!({ "t": "Buonasera" })).unwrap(), json!({ "cmd": "ch.set", "ch": 0, "txt": { "t": "Buonasera" } }));
+        // appena scritto: lo stato vecchio non lo riporta indietro
+        m.adopt(&json!({ "ch": [{ "src": "text", "txt": { "t": "Ciao" } }] }));
+        assert_eq!((m.chans[0].txt["t"].as_str(), m.chans[0].txt["font"].as_str()), (Some("Buonasera"), Some("Inter")));
+        assert_eq!(text_presets()[0].1["font"], "Bebas Neue");
+    }
 
     #[test]
     fn reattivita_audio() {

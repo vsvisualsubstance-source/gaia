@@ -76,7 +76,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
         "" => Kind::Empty,
         "test" => Kind::Gen(3),
         s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
-        s if s.starts_with("canvas:") => Kind::Canvas,
+        s if s.starts_with("canvas:") || s == "text" => Kind::Canvas,
         s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
         s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
         _ => Kind::Unsupported,
@@ -370,12 +370,14 @@ pub struct ChanCfg {
     pub hue: f64,
     pub fx: Fx,
     pub aud: Aud,
+    /// testo disegnato dal motore (sorgente "text", text.rs)
+    pub txt: crate::text::Txt,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default() }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default() }
     }
 }
 
@@ -604,6 +606,7 @@ impl Engine {
         if v["fx"].as_str() == Some("reset") { c.cfg.fx = Fx::default(); c.hph = 0.0; }
         if v["aud"].as_str() == Some("reset") { c.cfg.aud = Aud::default(); }
         if v["aud"].is_object() { c.cfg.aud.apply(&v["aud"]); }
+        if v["txt"].is_object() { c.cfg.txt.apply(&v["txt"]); }
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -1079,6 +1082,7 @@ impl Engine {
         match c.kind() {
             Kind::Empty => "vuoto".into(),
             Kind::Unsupported => "non supportato dal motore".into(),
+            Kind::Canvas if !c.has_frame && c.cfg.src == "text" => "disegno il testo".into(),
             Kind::Canvas if !c.has_frame => "aspetto le immagini dalla Regia".into(),
             Kind::File if c.player.as_ref().is_some_and(|p| p.ended()) && !c.cfg.looping => "finito".into(),
             _ => if c.paused { "in pausa".into() } else { "pronto".into() },
@@ -1095,6 +1099,7 @@ impl Engine {
                 "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
+                "txt": if c.cfg.src == "text" { c.cfg.txt.json() } else { Value::Null },
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -1137,6 +1142,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
+            "txt": c.cfg.txt.json(),
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
@@ -1335,6 +1341,22 @@ mod tests {
         // reset
         e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": "reset" })).unwrap();
         assert_eq!(e.chans[0].cfg.fx.zoom, 1.0);
+    }
+
+    #[test]
+    fn testo_del_motore() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "text", "fader": 1, "txt": { "t": "Ciao", "size": 20, "anim": "crawl" } })).unwrap();
+        assert_eq!(e.chans[0].kind(), Kind::Canvas);
+        assert_eq!(e.state()["ch"][0]["status"], "disegno il testo");
+        assert_eq!(e.state()["ch"][0]["txt"]["t"], "Ciao");
+        // disegnato: si vede
+        assert!(e.canvas_ready(0));
+        assert!(draw_of(&e.chans[0], 0, false).is_some());
+        // al riavvio: stesso testo e stile
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        assert_eq!((e2.chans[0].cfg.src.as_str(), e2.chans[0].cfg.txt.t.as_str(), e2.chans[0].cfg.txt.anim.as_str()), ("text", "Ciao", "crawl"));
     }
 
     #[test]

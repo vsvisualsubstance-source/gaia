@@ -18,6 +18,7 @@
 
 mod audio;
 mod audio_in;
+mod text;
 mod clock;
 mod engine;
 mod player;
@@ -125,7 +126,10 @@ struct App {
     rec_stopping: bool,
     rec_next: Instant,               // prossimo frame da registrare
     rec_last: Option<rec::Info>,     // ultima registrazione finita (per lo stato)
-    audio_in: audio_in::AudioIn,     // reattivita' audio: suono dal motore audio o da un ingresso
+    audio_in: audio_in::AudioIn,
+    // testo disegnato qui (sorgente "text"): richieste al thread che disegna, ultima per canale
+    text_tx: mpsc::SyncSender<(usize, text::Txt, f64, u32, u32)>,
+    text_last: HashMap<usize, (String, Instant)>,     // reattivita' audio: suono dal motore audio o da un ingresso
     sources: devices::Shared,        // sorgenti NDI e webcam trovate           // WebP della Regia da decodificare
     canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
@@ -187,6 +191,24 @@ impl App {
         self.win = Stats::default();
         self.err_win = (0, 0.0, 0.0);
         self.last_report = Instant::now();
+    }
+
+    /// testo disegnato dal motore: fermo = solo quando cambia (o il canale non l'ha ancora),
+    /// animato = 30 volte al secondo, come la Regia web. Il disegno e' nel thread "testo"
+    fn text_jobs(&mut self) {
+        let (w, h) = self.engine.res;
+        for (i, c) in self.engine.chans.iter().enumerate() {
+            if c.cfg.src != "text" { continue; }
+            let sig = format!("{:?}|{w}x{h}", c.cfg.txt);
+            let due = match self.text_last.get(&i) {
+                None => true,
+                Some((s, at)) => if c.cfg.txt.animated() { at.elapsed() >= Duration::from_millis(33) }
+                                 else { *s != sig || (!c.has_frame && at.elapsed() >= Duration::from_millis(500)) },
+            };
+            if due && self.text_tx.try_send((i, c.cfg.txt.clone(), c.time, w, h)).is_ok() {
+                self.text_last.insert(i, (sig, Instant::now()));
+            }
+        }
     }
 
     fn spawn_loads(&mut self, loads: Vec<engine::Load>) {
@@ -444,6 +466,7 @@ impl App {
         let dt = (now - self.t_prev).clamp(0.0, 0.25);
         self.t_prev = now;
         let (pos, playing, _) = self.clock.now();
+        self.text_jobs();
         self.audio_in.set(&self.engine.audio_cfg.src);
         self.engine.audio_raw = self.audio_in.bands();
         let loads = self.engine.tick(now, dt, (pos, playing));
@@ -788,6 +811,18 @@ fn main() -> anyhow::Result<()> {
     // immagini della Regia (WebP con trasparenza): decodifica fuori dal thread di render
     let (canvas_tx, canvas_in) = mpsc::sync_channel::<(usize, Vec<u8>)>(4);
     let (canvas_out, canvas_rx) = mpsc::channel::<(usize, u32, u32, Vec<u8>)>();
+    // testo disegnato dal motore: stesso arrivo delle immagini della Regia
+    let (text_tx, text_in) = mpsc::sync_channel::<(usize, text::Txt, f64, u32, u32)>(2);
+    {
+        let out = canvas_out.clone();
+        std::thread::Builder::new().name("testo".into()).spawn(move || {
+            let fonts = text::Fonts::load();
+            for (ch, t, time, w, h) in text_in {
+                let px = text::render(&fonts, &t, time, w, h);
+                if out.send((ch, w, h, px)).is_err() { break; }
+            }
+        })?;
+    }
     std::thread::Builder::new().name("immagini regia".into()).spawn(move || {
         for (ch, webp) in canvas_in {
             let Ok(mut d) = image_webp::WebPDecoder::new(std::io::Cursor::new(&webp[..])) else { continue };
@@ -830,6 +865,7 @@ fn main() -> anyhow::Result<()> {
     let mut app = App {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
+        text_tx, text_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,

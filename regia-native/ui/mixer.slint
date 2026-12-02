@@ -2,7 +2,7 @@
 // (anteprime dal motore), strisce dei canali (sorgente, bus A/B/T, blend, fader, AUTO), crossfader
 // con transizioni, master e FTB. Lo stato e i comandi passano dal global Mix (src/main.rs).
 
-import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader, VFader } from "../../ui-kit/widgets.slint";
 
 export struct ChanRow {
@@ -24,6 +24,24 @@ export struct ChanRow {
     thumb: image,
     has-thumb: bool,
     fx-on: bool,
+    is-text: bool,
+}
+
+// stile del testo del canale aperto nel pannello Testo
+export struct TxtRow {
+    font-index: int,
+    bold: bool,
+    size: float,
+    lh: float,
+    col: string,
+    ol: float,
+    olc: string,
+    bg-index: int,
+    bgc: string,
+    align: string,
+    valign: string,
+    anim-index: int,
+    up: bool,
 }
 
 // reattivita' audio di un effetto nel pannello Effetti: banda (Spento, Bassi...) e quanto
@@ -127,6 +145,19 @@ export global Mix {
     callback set-audio(string, float);
     callback set-aud-band(int, int, int);
     callback set-aud-amount(int, int, float);
+    // testo (2/12): canale aperto nel pannello Testo (-1 = chiuso), stile, testo da scrivere
+    in-out property <int> txt-ch: -1;
+    in property <TxtRow> txt;
+    in-out property <string> txt-text;
+    in property <[string]> txt-font-opts;
+    in property <[string]> txt-anim-opts;
+    in property <[string]> txt-bg-opts;
+    in property <[string]> txt-presets;
+    callback open-txt(int);
+    callback txt-edited(string);
+    callback set-txt(string, string);
+    callback set-txt-num(string, float);
+    callback txt-preset(int);
     callback set-fx(int, int, float);
     callback fx-reset(int);
 }
@@ -289,6 +320,14 @@ component Strip inherits Rectangle {
                     clicked => { Mix.toggle-loop(root.c.i); }
                 }
                 if root.c.is-gen: SmallNum { label: "Tinta"; unit: "°"; value: root.c.hue; changed(v) => { Mix.hue(root.c.i, v); } }
+                if root.c.is-text: Btn {
+                    text: "TESTO";
+                    min-height: 30px;
+                    font-size: 12px;
+                    on: Mix.txt-ch == root.c.i;
+                    on-color: Theme.warn;
+                    clicked => { Mix.open-txt(root.c.i); }
+                }
                 Rectangle { vertical-stretch: 1; }
             }
         }
@@ -548,6 +587,97 @@ component FxPanel inherits Rectangle {
     }
 }
 
+// colori rapidi del testo
+component Swatches inherits HorizontalLayout {
+    in property <string> cur;
+    callback pick(string);
+    spacing: 3px;
+    for c in ["#ffffff", "#000000", "#ffd23e", "#ff5d5d", "#3ea6ff", "#4fd18b", "#ff4fd8", "#3ee8ff"]: Rectangle {
+        horizontal-stretch: 1;
+        height: 24px;
+        border-radius: 4px;
+        background: c == "#ffffff" ? #ffffff : c == "#000000" ? #000000 : c == "#ffd23e" ? #ffd23e : c == "#ff5d5d" ? #ff5d5d : c == "#3ea6ff" ? #3ea6ff : c == "#4fd18b" ? #4fd18b : c == "#ff4fd8" ? #ff4fd8 : #3ee8ff;
+        border-width: root.cur == c ? 2px : 1px;
+        border-color: root.cur == c ? Theme.warn : Theme.line2;
+        TouchArea { clicked => { root.pick(c); } }
+    }
+}
+
+// testo del canale: al posto del pannello del mix, come Effetti
+component TxtPanel inherits Rectangle {
+    width: 300px;
+    border-radius: 6px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.warn;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 32px;
+            spacing: 6px;
+            Text { text: "Testo CH" + (Mix.txt-ch + 1); color: Theme.fg; font-size: 16px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; }
+            Btn { text: "Chiudi"; width: 76px; min-height: 30px; font-size: 12px; clicked => { Mix.txt-ch = -1; } }
+        }
+        TextEdit {
+            height: 90px;
+            font-size: 14px;
+            wrap: word-wrap;
+            text <=> Mix.txt-text;
+            edited(t) => { Mix.txt-edited(t); }
+        }
+        HorizontalLayout {
+            spacing: 3px;
+            height: 26px;
+            for p[k] in Mix.txt-presets: Btn { text: p; horizontal-stretch: 1; min-width: 20px; min-height: 24px; font-size: 9px; clicked => { Mix.txt-preset(k); } }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 5px;
+                padding-right: 12px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    height: 30px;
+                    ComboBox { horizontal-stretch: 1; model: Mix.txt-font-opts; current-index: Mix.txt.font-index; selected => { Mix.set-txt("font", self.current-value); } }
+                    Btn { text: "Grassetto"; width: 84px; min-height: 28px; font-size: 11px; on: Mix.txt.bold; on-color: Theme.a; clicked => { Mix.set-txt-num("w", Mix.txt.bold ? 400 : 700); } }
+                }
+                Text { text: "Dimensione " + round(Mix.txt.size * 10) / 10 + " % dell'altezza"; color: Theme.dim; font-size: 11px; }
+                HFader { value: Mix.txt.size; lo: 1.5; hi: 40; home: 12; centre-mark: false; changed(v) => { Mix.set-txt-num("size", round(v * 2) / 2); } }
+                Text { text: "Interlinea " + round(Mix.txt.lh * 100) / 100; color: Theme.dim; font-size: 11px; }
+                HFader { value: Mix.txt.lh; lo: 0.8; hi: 2.2; home: 1.15; centre-mark: false; changed(v) => { Mix.set-txt-num("lh", round(v * 20) / 20); } }
+                Text { text: "Colore"; color: Theme.dim; font-size: 11px; }
+                Swatches { cur: Mix.txt.col; pick(c) => { Mix.set-txt("col", c); } }
+                Text { text: "Contorno " + round(Mix.txt.ol); color: Theme.dim; font-size: 11px; }
+                HFader { value: Mix.txt.ol; lo: 0; hi: 20; home: 0; centre-mark: false; changed(v) => { Mix.set-txt-num("ol", round(v)); } }
+                if Mix.txt.ol > 0: Swatches { cur: Mix.txt.olc; pick(c) => { Mix.set-txt("olc", c); } }
+                Text { text: "Allineamento e posizione"; color: Theme.dim; font-size: 11px; }
+                HorizontalLayout {
+                    spacing: 3px;
+                    height: 28px;
+                    for a in [{ k: "left", t: "Sinistra" }, { k: "center", t: "Centro" }, { k: "right", t: "Destra" }]: Btn {
+                        text: a.t; horizontal-stretch: 1; min-height: 26px; font-size: 10px; on: Mix.txt.align == a.k; on-color: Theme.a; clicked => { Mix.set-txt("align", a.k); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 3px;
+                    height: 28px;
+                    for a in [{ k: "top", t: "Alto" }, { k: "middle", t: "Centro" }, { k: "bottom", t: "Basso" }]: Btn {
+                        text: a.t; horizontal-stretch: 1; min-height: 26px; font-size: 10px; on: Mix.txt.valign == a.k; on-color: Theme.a; clicked => { Mix.set-txt("valign", a.k); }
+                    }
+                }
+                Text { text: "Animazione"; color: Theme.dim; font-size: 11px; }
+                ComboBox { height: 30px; model: Mix.txt-anim-opts; current-index: Mix.txt.anim-index; selected => { Mix.set-txt-num("anim", self.current-index); } }
+                Text { text: "Sfondo"; color: Theme.dim; font-size: 11px; }
+                ComboBox { height: 30px; model: Mix.txt-bg-opts; current-index: Mix.txt.bg-index; selected => { Mix.set-txt-num("bg", self.current-index); } }
+                if Mix.txt.bg-index > 0: Swatches { cur: Mix.txt.bgc; pick(c) => { Mix.set-txt("bgc", c); } }
+                Btn { text: Mix.txt.up ? "Tutto maiuscolo: SÌ" : "Tutto maiuscolo: NO"; min-height: 30px; font-size: 11px; on: Mix.txt.up; on-color: Theme.a; clicked => { Mix.set-txt-num("up", Mix.txt.up ? 0 : 1); } }
+                Text { text: "Lo disegna il motore: resta anche a Regia chiusa. Effetti e reattività audio del canale valgono anche per il testo."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
 component PickBtn inherits Rectangle {
     in property <PickItem> it;
     in property <bool> cur;
@@ -641,6 +771,7 @@ export component MixerView inherits Rectangle {
                 return reject;
             }
             if (e.text == Key.Escape && Mix.fx-ch != -1) { Mix.fx-ch = -1; return accept; }
+            if (e.text == Key.Escape && Mix.txt-ch != -1) { Mix.txt-ch = -1; return accept; }
             if (e.text == " ") { Mix.auto-x(); return accept; }
             if (e.text == Key.Return) { Mix.cut(); return accept; }
             if (e.text == "k" || e.text == "K") { Mix.ftb(); return accept; }
@@ -672,8 +803,9 @@ export component MixerView inherits Rectangle {
                     }
                 }
             }
-            if Mix.fx-ch == -1: MixPanel { }
+            if Mix.fx-ch == -1 && Mix.txt-ch == -1: MixPanel { }
             if Mix.fx-ch != -1: FxPanel { }
+            if Mix.fx-ch == -1 && Mix.txt-ch != -1: TxtPanel { }
         }
     }
     if Mix.pick-ch >= 0: Picker { x: 0; y: 0; width: parent.width; height: parent.height; }

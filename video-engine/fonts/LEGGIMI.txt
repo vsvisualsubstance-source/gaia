@@ -1,0 +1,6 @@
+Caratteri del testo disegnato dal motore video (src/text.rs), gli stessi della Regia web
+(plancia/regia/fonts, Google Fonts, licenza SIL Open Font License 1.1).
+
+Convertiti il 2/12/2026 da woff2 (sottoinsieme latin) a TTF con fontTools; quelli a peso variabile
+(Inter, JetBrains Mono, Playfair Display, Space Grotesk) fissati a 400 e 700. Sono compilati dentro
+gaia-video.exe. Georgia, Helvetica (Arial) e Courier New li prende da Windows.

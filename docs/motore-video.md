@@ -367,6 +367,17 @@ A/B è della fase 2. Adattamento `cover` (Riempi), `contain` (Intero), `stretch`
 
 Le interfacce non decodificano mai il video vero.
 
+## Testo disegnato dal motore (2/12/2026)
+
+Sorgente `"text"` di un canale (`ch.set` con `src:"text"` e `txt:{...}`): il motore disegna il testo
+da solo (`src/text.rs`) con lo stile della Regia web (defTxt): `t`, `font` (i 10 della Regia web),
+`w` (400/700), `size` (% dell'altezza, 1,5-40), `lh`, `col`, `ol` (contorno), `olc`, `bg` (none, band,
+full), `bgc`, `align`, `valign`, `up` (maiuscolo), `anim` (none, pulse, type, lines, words, crawl,
+roll). Fermo: si ridisegna quando cambia; animato: 30 volte al secondo, in un thread a parte ("testo"),
+e l'immagine va nel canale come quelle della Regia web. Resta a Regia chiusa e nel modello salvato
+(`channels[].txt`). Caratteri in `fonts/` compilati nell'eseguibile (fonts/LEGGIMI.txt). La Regia web
+continua a mandare il suo testo come prima (`canvas:text`, WebP).
+
 ## Reattività audio (2/12/2026)
 
 Il suono muove gli effetti dei canali dentro il motore (prima lo faceva solo la Regia web nel browser):
