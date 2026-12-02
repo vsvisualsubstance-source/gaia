@@ -294,7 +294,7 @@ impl App {
         }
         match self.engine.handle(&v) {
             Ok(loads) => {
-                if !matches!(cmd.as_str(), "ping" | "ch.set" | "master" | "xf" | "regia.frame") || v["log"].as_bool() == Some(true) {
+                if !matches!(cmd.as_str(), "ping" | "ch.set" | "master" | "xf" | "tl.fx" | "regia.frame") || v["log"].as_bool() == Some(true) {
                     let short: String = m.text.chars().take(160).collect();
                     self.line(&format!("comando {short}"));
                 }

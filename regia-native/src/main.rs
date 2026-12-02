@@ -603,14 +603,19 @@ fn mix_refresh(ui: &AppWindow) {
         g.set_trans_index(mixer::index_of(&mixer::TRANS, &m.trans) as i32);
         g.set_tblend_index(mixer::index_of(&mixer::BLENDS, &m.tblend) as i32);
         // pannello Effetti del canale aperto
+        g.set_tl_active(m.tl_active);
+        g.set_tl_clips(m.tl_clips as i32);
+        g.set_tl_now(m.tl_now.clone().into());
+        g.set_tl_fx_on(m.tl_fx_on);
+        g.set_tl_fx_set(m.tl_fx_set());
         let fc = g.get_fx_ch();
         if fc >= m.chans.len() as i32 {
             g.set_fx_ch(-1);
-        } else if fc >= 0 {
-            let c = &m.chans[fc as usize];
+        } else if fc >= 0 || fc == -2 {
+            let vals = if fc == -2 { m.tl_fx } else { m.chans[fc as usize].fx };
             FX_MODEL.with(|fm| {
                 for (k, f) in mixer::FX.iter().enumerate() {
-                    let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.fx[k] as f32, text: mixer::fx_text(k, c.fx[k]).into() };
+                    let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: vals[k] as f32, text: mixer::fx_text(k, vals[k]).into() };
                     if k < fm.row_count() {
                         if fm.row_data(k).as_ref() != Some(&r) {
                             fm.set_row_data(k, r);
@@ -901,11 +906,15 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
     });
     g.on_set_fx({
         let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64))
+        move |i, k, v| mix_act(&w, |m| if i == -2 { m.set_tl_fx(k.max(0) as usize, v as f64) } else { m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64) })
     });
     g.on_fx_reset({
         let w = w.clone();
-        move |i| mix_act(&w, |m| m.fx_reset(i.max(0) as usize))
+        move |i| mix_act(&w, |m| if i == -2 { Some(m.tl_fx_reset()) } else { m.fx_reset(i.max(0) as usize) })
+    });
+    g.on_tl_fx_toggle({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.toggle_tl_fx()))
     });
     g.on_set_res({
         move |w, h| {

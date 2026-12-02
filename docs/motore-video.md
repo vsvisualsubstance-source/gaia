@@ -272,6 +272,11 @@ Plancia, né il bridge una volta mandato l'elenco.
   ogni clip un secondo prima, lo chiude finito; un elenco rimandato uguale non riapre i file già
   aperti. La traccia si disegna **sopra** il mix della Regia. Salvata nel modello del motore: dopo un
   riavvio riprende da sola.
+- **Effetti sulla timeline** (2/12): gli effetti dei canali della Regia non valgono per le clip della
+  timeline (sono canali a parte, disegnati sopra). `{cmd:"tl.fx", fx?:{...}|"reset", on?}` mette gli
+  stessi effetti di `ch.set` su tutte le clip, applicati solo con `on:true`; stato in `tl.fx` /
+  `tl.fx_on`, salvati nel modello (anche `tl.set` accetta `fx` e `fx_on`; quello del bridge non li
+  manda e non li tocca). Nella Regia nativa: striscia TIMELINE.
 - La traccia compare nella timeline quando il motore è collegato (o se ha già delle cue).
 
 ## Modello (ripreso da Regia)

@@ -50,6 +50,11 @@ Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda 
   restano a Regia chiusa e dopo un riavvio. La miniatura del canale si rifà quando cambiano.
   Provati sul motore di prova (2/12): scala, inversione, rumore, rotazione colore, azzera, riavvio
   della Regia.
+- **Striscia TIMELINE** (2/12), dopo i canali: la traccia "Video motore" della timeline dello show
+  (si modifica nella Plancia, la suona il motore sopra il mix): se è attiva, quante clip, cosa sta
+  andando. Le clip della timeline sono canali a parte, quindi gli effetti dei canali non le toccano:
+  la striscia ha il suo **FX** e l'opzione **Effetti sulla timeline: SÌ / NO** (con NO restano
+  impostati ma non applicati). Provata sul motore di prova con una clip finta.
 - **Serve il motore aggiornato all'1/12** (comandi `xf`, `ch.count`, `hue`, `blend` e stato `mix`).
 - **Prove (1/12, motore di prova sulla porta 8799 col monitor principale):** plasma su CH2 nel bus B,
   AUTO del canale, AUTO del crossfader (a metà le due sorgenti sovrapposte), wipe orizzontale, file

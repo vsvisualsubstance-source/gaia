@@ -201,6 +201,21 @@ pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", 
 /// transizioni A/B della Regia, nell'ordine dello shader
 pub const TRANS: [&str; 7] = ["dissolve", "add", "dip", "blend", "wipeL", "wipeV", "iris"];
 
+/// effetti da un oggetto JSON: solo le chiavi date, con i limiti dei cursori della Regia web
+fn apply_fx(fx: &mut Fx, o: &serde_json::Map<String, Value>) {
+    for (k, x) in o {
+        let Some(x) = x.as_f64() else { continue };
+        let x = x as f32;
+        match k.as_str() {
+            "zoom" => fx.zoom = x.clamp(0.25, 4.0), "rot" => fx.rot = x.clamp(-180.0, 180.0),
+            "fhue" => fx.fhue = x.clamp(-180.0, 180.0), "hspin" => fx.hspin = x.clamp(-360.0, 360.0),
+            "sat" => fx.sat = x.clamp(0.0, 300.0), "bri" => fx.bri = x.clamp(0.0, 200.0), "con" => fx.con = x.clamp(0.0, 300.0),
+            "inv" => fx.inv = x.clamp(0.0, 1.0), "blur" => fx.blur = x.clamp(0.0, 40.0), "noise" => fx.noise = x.clamp(0.0, 1.0),
+            "deform" => fx.deform = x.clamp(0.0, 1.0), "dfreq" => fx.dfreq = x.clamp(1.0, 20.0),
+            _ => {}
+        }
+    }
+}
 fn fx_json(f: &Fx) -> Value {
     json!({ "zoom": f.zoom, "rot": f.rot, "fhue": f.fhue, "hspin": f.hspin, "inv": f.inv, "blur": f.blur, "bri": f.bri, "con": f.con,
             "sat": f.sat, "noise": f.noise, "deform": f.deform, "dfreq": f.dfreq })
@@ -440,6 +455,10 @@ pub struct Engine {
     pub tl_active: bool,
     pub tl_pool: Vec<Chan>,
     tl_slot: Vec<Option<usize>>, // per ogni canale del gruppo: il clip che sta suonando
+    // effetti sulle clip della timeline (2/12, Regia nativa), se tl_fx_on: tutte le clip insieme
+    pub tl_fx: Fx,
+    pub tl_fx_on: bool,
+    tl_hph: f32,
 }
 
 pub fn clampf(v: f64, a: f64, b: f64) -> f64 { if v.is_nan() { a } else { v.clamp(a, b) } }
@@ -457,7 +476,8 @@ impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
-            tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL] };
+            tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
+            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0 };
         e.resize(n);
         e
     }
@@ -528,20 +548,8 @@ impl Engine {
         // effetti (Regia nativa): solo le chiavi date, con i limiti dei cursori della Regia web; "reset" = tutti a zero
         if v["fx"].as_str() == Some("reset") { c.cfg.fx = Fx::default(); c.hph = 0.0; }
         if let Some(o) = v["fx"].as_object() {
-            let fx = &mut c.cfg.fx;
-            for (k, x) in o {
-                let Some(x) = x.as_f64() else { continue };
-                let x = x as f32;
-                match k.as_str() {
-                    "zoom" => fx.zoom = x.clamp(0.25, 4.0), "rot" => fx.rot = x.clamp(-180.0, 180.0),
-                    "fhue" => fx.fhue = x.clamp(-180.0, 180.0), "hspin" => fx.hspin = x.clamp(-360.0, 360.0),
-                    "sat" => fx.sat = x.clamp(0.0, 300.0), "bri" => fx.bri = x.clamp(0.0, 200.0), "con" => fx.con = x.clamp(0.0, 300.0),
-                    "inv" => fx.inv = x.clamp(0.0, 1.0), "blur" => fx.blur = x.clamp(0.0, 40.0), "noise" => fx.noise = x.clamp(0.0, 1.0),
-                    "deform" => fx.deform = x.clamp(0.0, 1.0), "dfreq" => fx.dfreq = x.clamp(1.0, 20.0),
-                    _ => {}
-                }
-            }
-            if fx.hspin == 0.0 { c.hph = 0.0; }
+            apply_fx(&mut c.cfg.fx, o);
+            if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
         }
         if let Some(l) = v["loop"].as_bool() {
             c.cfg.looping = l;
@@ -681,8 +689,14 @@ impl Engine {
                 self.live = None;
             }
             "regia.model" => self.regia_model(v, &mut loads),
+            "tl.fx" => {
+                // {cmd:"tl.fx", fx?:{...}|"reset", on?}: effetti su tutte le clip della timeline
+                self.tl_fx_cfg(v);
+                if let Some(on) = v["on"].as_bool() { self.tl_fx_on = on; }
+            }
             "tl.set" => {
-                // {cmd:"tl.set", active, clips:[{t, d, fi, fo, src, in, loop, label}]}
+                // {cmd:"tl.set", active, clips:[{t, d, fi, fo, src, in, loop, label}], fx?, fx_on?}
+                self.tl_fx_cfg(v);
                 if let Some(a) = v["active"].as_bool() { self.tl_active = a; }
                 if let Some(cl) = v["clips"].as_array() {
                     let f = |c: &Value, k: &str, d: f64| c[k].as_f64().filter(|x| x.is_finite()).unwrap_or(d);
@@ -728,6 +742,7 @@ impl Engine {
         for c in &mut self.chans { tick_chan(c, now, dt, clock); }
         self.tl_tick(clock.0, &mut loads);
         for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
+        if self.tl_fx.hspin != 0.0 { self.tl_hph = (self.tl_hph + self.tl_fx.hspin * dt as f32).rem_euclid(360.0); }
         if let Some(f) = self.master_fade {
             let k = (now - f.t0) / f.d;
             if k >= 1.0 { self.master = f.to; self.master_fade = None; } else { self.master = f.from + (f.to - f.from) * ease(k.max(0.0)); }
@@ -829,8 +844,20 @@ impl Engine {
         let mut chans = Vec::new();
         for (i, c) in self.chans.iter().enumerate() { if let Some(d) = draw_of(c, i, used.contains(&i)) { chans.push(d); } }
         // timeline del motore: sopra il mix della Regia
-        for (k, c) in self.tl_pool.iter().enumerate() { if let Some(d) = draw_of(c, TL_BASE + k, false) { chans.push(d); } }
+        for (k, c) in self.tl_pool.iter().enumerate() {
+            if let Some(mut d) = draw_of(c, TL_BASE + k, false) {
+                if self.tl_fx_on { d.fx = self.tl_fx; d.fx.fhue += self.tl_hph; }
+                chans.push(d);
+            }
+        }
         Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: self.master as f32, blackout: self.blackout, res: self.res }
+    }
+
+    fn tl_fx_cfg(&mut self, v: &Value) {
+        if v["fx"].as_str() == Some("reset") { self.tl_fx = Fx::default(); }
+        if let Some(o) = v["fx"].as_object() { apply_fx(&mut self.tl_fx, o); }
+        if let Some(on) = v["fx_on"].as_bool() { self.tl_fx_on = on; }
+        if self.tl_fx.hspin == 0.0 { self.tl_hph = 0.0; }
     }
 
     /// stato lento della Regia: risoluzione, transizione, uscite, sorgenti e blend dei canali
@@ -979,7 +1006,7 @@ impl Engine {
                 "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout,
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
-                "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on },
+                "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on },
                 // uscite come le ha mandate la Regia (percentuali, mapping): la Regia nativa riparte da qui
                 "outputs": self.regia_model["outputs"].clone(), "regia_res": self.regia_model["res"].clone() })
     }
@@ -1019,7 +1046,7 @@ impl Engine {
         }).collect();
         rf["ch"] = json!(rows);
         json!({ "v": 1, "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
-                "tl": { "active": self.tl_active, "clips": tl } })
+                "tl": { "active": self.tl_active, "clips": tl, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on } })
     }
 
     /// riprende un modello salvato: canali con la loro posizione, cue in onda senza rifare il GO
@@ -1182,6 +1209,32 @@ mod tests {
         // reset
         e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": "reset" })).unwrap();
         assert_eq!(e.chans[0].cfg.fx.zoom, 1.0);
+    }
+
+    #[test]
+    fn effetti_sulla_timeline() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": [{ "t": 0, "d": 10, "src": "plasma" }] })).unwrap();
+        run(&mut e, 0.0, 0.5);
+        let tl = |e: &Engine| e.scene(&[]).chans.into_iter().find(|d| d.ch >= TL_BASE).map(|d| d.fx);
+        assert_eq!(tl(&e).map(|f| f.zoom), Some(1.0));
+        // effetti impostati ma spenti: le clip restano come sono
+        e.handle(&json!({ "cmd": "tl.fx", "fx": { "zoom": 2, "hspin": 60 } })).unwrap();
+        assert_eq!(tl(&e).map(|f| f.zoom), Some(1.0));
+        // accesi: tutte le clip, con la rotazione della tinta animata dal motore
+        e.handle(&json!({ "cmd": "tl.fx", "on": true })).unwrap();
+        run(&mut e, 0.5, 1.5);
+        let f = tl(&e).unwrap();
+        assert!((f.zoom - 2.0).abs() < 1e-6 && (f.fhue - 60.0).abs() < 2.0, "{f:?}");
+        assert_eq!(e.state()["tl"]["fx_on"], true);
+        // un tl.set dalla Plancia (senza fx) non li tocca; al riavvio restano
+        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": [{ "t": 0, "d": 12, "src": "plasma" }] })).unwrap();
+        assert!(e.tl_fx_on && (e.tl_fx.zoom - 2.0).abs() < 1e-6);
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        assert!(e2.tl_fx_on && (e2.tl_fx.zoom - 2.0).abs() < 1e-6 && (e2.tl_fx.hspin - 60.0).abs() < 1e-6);
+        e.handle(&json!({ "cmd": "tl.fx", "fx": "reset", "on": false })).unwrap();
+        assert!(!e.tl_fx_on && e.tl_fx.zoom == 1.0);
     }
 
     #[test]
