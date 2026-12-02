@@ -23,8 +23,16 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
   - TESTE MOV., VIDEO, VIDEO MOTORE, AUDIO, LASER: flag `active` della traccia nel progetto,
     mandato al bridge come modifica del layout condiviso: lo segue il bridge (che esegue quelle
     tracce) e lo vedono subito i tablet.
-- **Cue (traccia LUCI):** l'elenco del GO, con la cue in onda (la dice l'orologio) e quella dopo;
-  doppio tocco su una cue = vai lì.
+- **Colonna destra, due schede:**
+  - **CUE TIMELINE:** le cue della traccia LUCI (l'elenco del GO), con quella in onda (la dice
+    l'orologio) e quella dopo; doppio tocco su una cue = vai lì.
+  - **SCENE** (2/12): la scaletta delle scene del progetto (`sceneSetlist` scelta nella Plancia,
+    Scene GO → ☰ Scaletta; senza scaletta tutte le scene tranne le nascoste), come Scene GO della
+    Plancia: la scena attiva (▶, la dice DMX Master), la PROSSIMA (tocco su una scena = la prepari),
+    **GO SCENA** (la richiama e prepara quella dopo, in giro), **BACK** (quella prima dell'attiva),
+    **Fade** 0 / 0,5 / 1 / 2 / 4 / 8 s. Scena e fade vanno a DMX Master in OSC (`/dmx/scene`,
+    `/dmx/fade`) attraverso il bridge, come dalla Plancia. GO SCENA è diverso dal GO in alto (che
+    va alla cue dopo della timeline).
 - **Tasti:** Spazio play/pausa, Invio GO, Backspace BACK.
 - In alto: progetto, collegamenti (Plancia, orologio con UDP o MQTT e nome del master, broker) e
   gli avvisi (comando non mandato perché il broker o la Plancia non sono collegati).
@@ -38,6 +46,7 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
 | comandi all'orologio | MQTT `gaia/show/clock/command` `{action: toggle / stop / seek / go / back / cue, value}` (docs/show-clock.md) |
 | tracce e cue | bridge della Plancia `ws://127.0.0.1:8080/`: `hello` (layout), poi `shared_patch` / `shared_update` |
 | LIVE / TIMELINE delle tracce del progetto | `shared_patch` al bridge (`layout.set.<traccia>.active`) |
+| scene | catalogo `gaia/devices/<DMX Master>/show_scenes` (`params.show_scene_catalog`), scena attiva da `params.show_active_scene` dello status; richiamo e fade: messaggio `osc` al bridge |
 | LUCI, SEQUENZE, EFFETTI | `gaia/device/<DMX Master>/command` `{action: enable/disable, service}`; stato da `gaia/device/td-dmx-*/status` (`services`) |
 
 DMX Master: tra le `td-dmx-*` vive (status da meno di 2 minuti) quella con più parametri, come la
@@ -59,9 +68,10 @@ show-native\target\release\gaia-show.exe [--bridge 127.0.0.1:8080] [--mqtt 127.0
   luci con quella in onda e la dopo, tracce con blocchi e stato (luci, audio, laser in TIMELINE,
   video motore in LIVE). Prove automatiche delle tracce (`cargo test`).
 - I comandi (play, GO, stop, LIVE/TIMELINE) non sono stati provati da qui: farebbero partire
-  musica, luci e laser veri. Da provare con l'utente.
+  musica, luci e laser veri. Provati dall'utente il 2/12: funzionano.
+- Scene (2/12): catalogo e scena attiva da DMX Master, tocco = PROSSIMA provato; GO SCENA, BACK e
+  fade non provati da qui (cambiano le luci vere).
 
 ## Da fare
 
-- scaletta delle scene del progetto (`L.sceneSetlist`) con i loro pulsanti;
 - tracce nascoste o mostrate come nella Plancia; zoom della timeline per show lunghi.

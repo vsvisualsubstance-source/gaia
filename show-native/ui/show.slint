@@ -2,6 +2,7 @@
 // preparano nella Plancia (web); qui si fa andare lo show: trasporto, GO, LIVE/TIMELINE per traccia.
 // Dati e comandi in src/main.rs (orologio dello show, bridge della Plancia, MQTT).
 
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
 
 export struct LaneRow {
@@ -29,6 +30,13 @@ export struct CueRow {
     name: string,
     scene: string,
     current: bool,
+    next: bool,
+}
+
+export struct SceneRow {
+    index: int,
+    label: string,
+    active: bool,
     next: bool,
 }
 
@@ -71,6 +79,15 @@ export component AppWindow inherits Window {
     in property <[BlockRow]> blocks;
     in property <[CueRow]> cues;
     in property <[Tick]> ticks;
+    // scaletta delle scene di DMX Master (scheda SCENE)
+    in property <[SceneRow]> scenes;
+    in property <string> scene-text;
+    in property <float> scene-fade: -1;
+    in-out property <int> right-tab: 0;
+    callback scene-pick(int);
+    callback scene-go();
+    callback scene-back();
+    callback set-fade(float);
 
     callback play-toggle();
     callback stop();
@@ -253,14 +270,68 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding: 10px;
                     spacing: 6px;
-                    Text { text: "Cue (traccia LUCI)"; color: Theme.fg; font-size: 14px; font-weight: 800; }
-                    Text { text: "GO = cue dopo · doppio tocco su una cue = vai lì"; color: Theme.dim; font-size: 10px; }
-                    Flickable {
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 6px;
+                        Btn { text: "CUE TIMELINE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 0; on-color: Theme.warn; clicked => { root.right-tab = 0; } }
+                        Btn { text: "SCENE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 1; on-color: Theme.warn; clicked => { root.right-tab = 1; } }
+                    }
+                    if root.right-tab == 1: VerticalLayout {
                         vertical-stretch: 1;
-                        content-height: root.cues.length * 46px;
+                        spacing: 6px;
+                        Text { text: root.scene-text; color: Theme.fg; font-size: 13px; font-weight: 700; overflow: elide; }
+                        Text { text: "tocco = la prepari come PROSSIMA · GO SCENA la richiama col fade"; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                            spacing: 4px;
+                            padding-right: 12px;
+                            for s[k] in root.scenes: Rectangle {
+                                height: 40px;
+                                border-radius: 5px;
+                                background: s.active ? #4fd18b22 : s.next ? #ffb23e14 : #111419;
+                                border-width: 1px;
+                                border-color: s.active ? Theme.ok : s.next ? Theme.warn : Theme.line;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    Text { text: s.active ? "▶" : s.next ? "NEXT" : s.index; color: s.active ? Theme.ok : s.next ? Theme.warn : Theme.dim; font-size: 11px; font-weight: 800; width: 36px; vertical-alignment: center; }
+                                    Text { text: s.label; color: Theme.fg; font-size: 13px; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                }
+                                TouchArea { clicked => { root.scene-pick(k); } }
+                            }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 30px;
+                            spacing: 3px;
+                            Text { text: "Fade"; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 34px; }
+                            for f in [0, 0.5, 1, 2, 4, 8]: Btn {
+                                text: f + " s";
+                                horizontal-stretch: 1;
+                                min-width: 30px;
+                                min-height: 28px;
+                                font-size: 10px;
+                                on: abs(root.scene-fade - f) < 0.01;
+                                on-color: Theme.a;
+                                clicked => { root.set-fade(f); }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 56px;
+                            spacing: 8px;
+                            Btn { text: "◀ BACK"; width: 100px; font-size: 14px; clicked => { root.scene-back(); } }
+                            Btn { text: "GO SCENA ▶"; horizontal-stretch: 1; font-size: 18px; on: true; on-color: Theme.warn; clicked => { root.scene-go(); } }
+                        }
+                    }
+                    if root.right-tab == 0: Text { text: "Cue della traccia LUCI · GO = cue dopo · doppio tocco = vai lì"; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                    if root.right-tab == 0: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                        spacing: 4px;
+                        padding-right: 12px;
                         for c in root.cues: Rectangle {
-                            y: (c.n - 1) * 46px;
-                            width: parent.width;
                             height: 42px;
                             border-radius: 5px;
                             background: c.current ? #4fd18b22 : c.next ? #ffb23e14 : #111419;
@@ -280,6 +351,7 @@ export component AppWindow inherits Window {
                                 Text { text: c.current ? "IN ONDA" : c.next ? "DOPO" : ""; color: c.current ? Theme.ok : Theme.warn; font-size: 10px; font-weight: 700; vertical-alignment: center; }
                             }
                             TouchArea { double-clicked => { root.cue(c.n); } }
+                        }
                         }
                     }
                 }

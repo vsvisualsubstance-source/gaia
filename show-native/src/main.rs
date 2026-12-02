@@ -33,6 +33,12 @@ struct App {
     note_at: Option<Instant>,
     shown_now: Vec<Option<usize>>,
     shown_cue: i64,
+    // scene: quella preparata come PROSSIMA (indice di DMX Master), fade scelto qui, ultima mostrata
+    scene_sel: Option<i64>,
+    scene_fade: f64,
+    shown_scene: String,
+    scene_list: Vec<timeline::Scene>,
+    scene_active: Option<i64>,
 }
 
 thread_local! {
@@ -40,6 +46,12 @@ thread_local! {
     static LANES: Rc<VecModel<LaneRow>> = Rc::new(VecModel::default());
     static BLOCKS: Rc<VecModel<BlockRow>> = Rc::new(VecModel::default());
     static CUES: Rc<VecModel<CueRow>> = Rc::new(VecModel::default());
+    static SCENES: Rc<VecModel<SceneRow>> = Rc::new(VecModel::default());
+}
+
+/// prossima scena: quella scelta a mano se e' ancora in scaletta, se no quella dopo l'attiva
+fn scene_next(a: &App) -> Option<usize> {
+    a.scene_sel.and_then(|x| a.scene_list.iter().position(|s| s.index == x)).or_else(|| timeline::scene_next(&a.scene_list, a.scene_active))
 }
 
 fn say(s: impl Into<String>) {
@@ -153,6 +165,39 @@ fn tick(ui: &AppWindow, link: &Link) {
             a.shown_now = now;
         }
 
+        // scaletta delle scene del progetto, scena attiva da DMX Master
+        let (all, active) = sh.scenes();
+        a.scene_list = timeline::setlist(&sh.layout, &all);
+        a.scene_active = active;
+        let next = scene_next(&a);
+        let sig = format!("{:?}|{active:?}|{next:?}|{}", a.scene_list, all.len());
+        if sig != a.shown_scene {
+            let rows: Vec<SceneRow> = a
+                .scene_list
+                .iter()
+                .enumerate()
+                .map(|(k, s)| SceneRow { index: s.index as i32, label: s.label.clone().into(), active: Some(s.index) == active, next: Some(k) == next })
+                .collect();
+            let label = |i: Option<i64>| i.and_then(|i| all.iter().find(|s| s.index == i)).map(|s| s.label.clone());
+            ui.set_scene_text(
+                if all.is_empty() {
+                    "Nessuna scena da DMX Master (non collegata o nessuna scena catturata)".to_string()
+                } else if a.scene_list.is_empty() {
+                    "Scaletta vuota: sceglila nella Plancia (Scene GO, ☰ Scaletta)".to_string()
+                } else {
+                    format!(
+                        "Attiva: {} · Prossima: {}",
+                        label(active).unwrap_or_else(|| "—".into()),
+                        next.and_then(|k| a.scene_list.get(k)).map(|s| s.label.clone()).unwrap_or_else(|| "—".into())
+                    )
+                }
+                .into(),
+            );
+            SCENES.with(|m| sync(m, rows));
+            a.shown_scene = sig;
+        }
+        ui.set_scene_fade(a.scene_fade as f32);
+
         // cue delle luci: quella in onda la dice l'orologio (cue.index, da 1)
         let cur = clock.as_ref().filter(|_| ok).and_then(|c| c.st["cue"]["index"].as_i64()).unwrap_or(0);
         if rebuild || cur != a.shown_cue {
@@ -200,6 +245,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_lanes(LANES.with(|m| ModelRc::from(m.clone())));
     ui.set_blocks(BLOCKS.with(|m| ModelRc::from(m.clone())));
     ui.set_cues(CUES.with(|m| ModelRc::from(m.clone())));
+    ui.set_scenes(SCENES.with(|m| ModelRc::from(m.clone())));
+    APP.with(|a| a.borrow_mut().scene_fade = -1.0);
     let link: Arc<Link> = Link::start(&bridge, &mqtt, "gaia-show");
 
     let cmd = |l: &Arc<Link>, action: &'static str, value: Option<serde_json::Value>| {
@@ -230,6 +277,52 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Err(e) = timeline::toggle(&l, &lane) {
             say(e);
         }
+    });
+
+    // scene: tocco = PROSSIMA; GO la richiama (/dmx/scene col fade di DMX Master) e prepara la dopo;
+    // BACK richiama quella prima dell'attiva (Scene GO della Plancia)
+    ui.on_scene_pick(|k| {
+        APP.with(|a| {
+            let mut a = a.borrow_mut();
+            a.scene_sel = a.scene_list.get(k as usize).map(|s| s.index);
+            a.shown_scene.clear();
+        })
+    });
+    let l = link.clone();
+    ui.on_scene_go(move || {
+        let r = APP.with(|a| {
+            let mut a = a.borrow_mut();
+            let Some(k) = scene_next(&a) else { return Err("Nessuna scena in scaletta") };
+            let idx = a.scene_list[k].index;
+            l.osc("/dmx/scene", json!([idx]))?;
+            a.scene_sel = a.scene_list.get((k + 1) % a.scene_list.len()).map(|s| s.index);
+            a.shown_scene.clear();
+            Ok(())
+        });
+        if let Err(e) = r {
+            say(e);
+        }
+    });
+    let l = link.clone();
+    ui.on_scene_back(move || {
+        let r = APP.with(|a| {
+            let mut a = a.borrow_mut();
+            let next = scene_next(&a);
+            let Some(b) = timeline::scene_back(&a.scene_list, a.scene_active, next) else { return Err("Niente prima della scena attiva") };
+            l.osc("/dmx/scene", json!([a.scene_list[b].index]))?;
+            // la prossima torna quella che era attiva
+            a.scene_sel = a.scene_active;
+            a.shown_scene.clear();
+            Ok(())
+        });
+        if let Err(e) = r {
+            say(e);
+        }
+    });
+    let l = link.clone();
+    ui.on_set_fade(move |f| match l.osc("/dmx/fade", json!([f])) {
+        Ok(()) => APP.with(|a| a.borrow_mut().scene_fade = f as f64),
+        Err(e) => say(e),
     });
 
     let timer = slint::Timer::default();

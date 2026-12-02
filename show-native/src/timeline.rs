@@ -227,6 +227,64 @@ pub fn toggle(link: &crate::link::Link, l: &Lane) -> Result<(), &'static str> {
     }
 }
 
+/// una scena di DMX Master
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub id: String,
+    pub index: i64,
+    pub label: String,
+}
+
+/// catalogo delle scene di DMX Master (`show_scene_catalog`), in ordine di indice (tdSceneList)
+pub fn scene_catalog(c: &Value) -> Vec<Scene> {
+    let mut out: Vec<Scene> = arr(c)
+        .iter()
+        .filter_map(|s| {
+            let id = match &s["id"] {
+                Value::String(x) => x.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => return None,
+            };
+            let index = s["index"].as_f64().filter(|x| x.is_finite())? as i64;
+            let label = s["label"].as_str().filter(|l| !l.is_empty()).map(String::from).unwrap_or_else(|| id.clone());
+            Some(Scene { id, index, label })
+        })
+        .collect();
+    out.sort_by_key(|s| s.index);
+    out
+}
+
+/// scaletta del progetto (projSceneList della Plancia): `sceneSetlist` in quell'ordine, senza le
+/// scene che DMX Master non ha piu'; senza scaletta tutte tranne le nascoste (`sceneHidden`)
+pub fn setlist(l: &Value, all: &[Scene]) -> Vec<Scene> {
+    if let Some(ids) = l["sceneSetlist"].as_array() {
+        return ids.iter().filter_map(|id| id.as_str()).filter_map(|id| all.iter().find(|s| s.id == id).cloned()).collect();
+    }
+    let hidden: Vec<&str> = arr(&l["sceneHidden"]).iter().filter_map(|x| x.as_str()).collect();
+    all.iter().filter(|s| !hidden.contains(&s.id.as_str())).cloned().collect()
+}
+
+/// GO delle scene: la prossima dopo quella attiva (o la prima); BACK: quella prima dell'attiva
+/// (csState / csBackPos della Plancia). Posizioni nella scaletta.
+pub fn scene_next(list: &[Scene], active: Option<i64>) -> Option<usize> {
+    if list.is_empty() {
+        return None;
+    }
+    let ai = active.and_then(|a| list.iter().position(|s| s.index == a));
+    Some(ai.map(|i| (i + 1) % list.len()).unwrap_or(0))
+}
+
+pub fn scene_back(list: &[Scene], active: Option<i64>, next: Option<usize>) -> Option<usize> {
+    if list.is_empty() {
+        return None;
+    }
+    match active.and_then(|a| list.iter().position(|s| s.index == a)) {
+        Some(i) if i > 0 => Some(i - 1),
+        Some(_) => None,
+        None => next.map(|n| if n > 0 { n - 1 } else { list.len() - 1 }),
+    }
+}
+
 /// tempo come nella Plancia: m:ss
 pub fn mmss(t: f64) -> String {
     let t = t.max(0.0);
@@ -283,6 +341,26 @@ mod tests {
         assert_eq!((s.now(0, 6.0), s.now(1, 6.0), s.now(1, 9.0)), (Some(0), Some(0), None));
         // la durata dell'orologio vale piu' di quella del widget
         assert_eq!(from_layout(&layout(), 90.0).duration, 90.0);
+    }
+
+    #[test]
+    fn scaletta_delle_scene() {
+        let cat = json!([{ "id": "Blu", "index": 2, "label": "Blu" }, { "id": "Rosso", "index": 1, "label": "" }, { "id": "Verde", "index": 3, "label": "Verde" }, { "id": "rotta" }]);
+        let all = scene_catalog(&cat);
+        assert_eq!(all.iter().map(|s| (s.index, s.label.as_str())).collect::<Vec<_>>(), vec![(1, "Rosso"), (2, "Blu"), (3, "Verde")]);
+        // scaletta: ordine del progetto, scene sparite ignorate
+        let l = json!({ "sceneSetlist": ["Verde", "Nuova", "Rosso"] });
+        let s = setlist(&l, &all);
+        assert_eq!(s.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["Verde", "Rosso"]);
+        // senza scaletta: tutte tranne le nascoste
+        assert_eq!(setlist(&json!({ "sceneHidden": ["Blu"] }), &all).len(), 2);
+        // GO dopo l'attiva (in giro), BACK prima dell'attiva
+        assert_eq!(scene_next(&s, Some(3)), Some(1));
+        assert_eq!(scene_next(&s, Some(1)), Some(0));
+        assert_eq!(scene_next(&s, Some(99)), Some(0));
+        assert_eq!(scene_back(&s, Some(1), Some(0)), Some(0));
+        assert_eq!(scene_back(&s, Some(3), Some(1)), None);
+        assert_eq!(scene_back(&s, None, Some(0)), Some(1));
     }
 
     #[test]

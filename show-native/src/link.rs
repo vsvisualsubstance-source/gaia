@@ -60,6 +60,8 @@ pub struct Td {
     pub services: Value,
     pub params: usize,
     pub seen: Instant,
+    /// scena attiva: `show_active_scene` (indice o {index, scene})
+    pub active_scene: Value,
 }
 
 /// stato condiviso tra i thread e l'interfaccia
@@ -72,6 +74,9 @@ pub struct Shared {
     pub bridge_ok: bool,
     pub mqtt_ok: bool,
     pub td: HashMap<String, Td>,
+    /// catalogo delle scene per DMX Master: `show_scene_catalog` dal topic
+    /// `gaia/devices/<id>/show_scenes` (non sta nello status)
+    pub catalogs: HashMap<String, Value>,
 }
 
 impl Shared {
@@ -88,6 +93,14 @@ impl Shared {
             _ => None,
         })
     }
+    /// scene di DMX Master in ordine di indice, e l'indice della scena attiva
+    pub fn scenes(&self) -> (Vec<crate::timeline::Scene>, Option<i64>) {
+        let Some((id, t)) = self.dmx() else { return (Vec::new(), None) };
+        let a = &t.active_scene;
+        let active = a["index"].as_f64().or(a.as_f64()).map(|x| x.round() as i64);
+        (self.catalogs.get(id).map(crate::timeline::scene_catalog).unwrap_or_default(), active)
+    }
+
     /// messaggio del bridge: layout intero (hello, shared_update) o solo le chiavi cambiate
     pub fn on_bridge(&mut self, v: &Value) {
         match v["type"].as_str() {
@@ -164,6 +177,15 @@ impl Link {
         if self.publish(&format!("gaia/device/{id}/command"), &cmd) { Ok(()) } else { Err("Broker non collegato: comando non inviato") }
     }
 
+    /// OSC verso DMX Master attraverso il bridge, come la Plancia (`/dmx/scene`, `/dmx/fade`)
+    pub fn osc(&self, address: &str, args: Value) -> Result<(), &'static str> {
+        if !self.sh.lock().unwrap().bridge_ok {
+            return Err("Plancia non collegata: comando non inviato");
+        }
+        let msg = json!({ "type": "osc", "address": address, "args": args, "channel": "default" }).to_string();
+        self.bridge_tx.lock().unwrap().send(msg).map_err(|_| "Plancia non collegata: comando non inviato")
+    }
+
     /// modifica del layout condiviso (shared_patch) mandata al bridge; il bridge la gira agli altri,
     /// non a chi l'ha mandata, quindi si applica anche qui
     pub fn patch_layout(&self, patch: Value) -> Result<(), &'static str> {
@@ -225,6 +247,7 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
                         let _ = sub.try_subscribe(CLOCK_STATE, rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/device/+/status", rumqttc::QoS::AtMostOnce);
+                        let _ = sub.try_subscribe("gaia/devices/+/show_scenes", rumqttc::QoS::AtMostOnce);
                         sh.lock().unwrap().mqtt_ok = true;
                     }
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
@@ -238,13 +261,22 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                             if s.clock.as_ref().is_none_or(|c| c.via != "UDP" || !c.fresh()) {
                                 s.clock = Some(Clock { st: v, at: Instant::now(), via: "MQTT" });
                             }
+                        } else if let Some(id) = p.topic.strip_prefix("gaia/devices/").and_then(|t| t.strip_suffix("/show_scenes")) {
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            sh.lock().unwrap().catalogs.insert(id.to_string(), v["params"]["show_scene_catalog"].clone());
                         } else if let Some(id) = p.topic.strip_prefix("gaia/device/").and_then(|t| t.strip_suffix("/status")) {
                             if !id.starts_with("td-dmx-") {
                                 continue;
                             }
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
                             let params = v["params"].as_object().map(|o| o.len()).unwrap_or(0);
-                            sh.lock().unwrap().td.insert(id.to_string(), Td { services: v["services"].clone(), params, seen: Instant::now() });
+                            let td = Td {
+                                services: v["services"].clone(),
+                                params,
+                                seen: Instant::now(),
+                                active_scene: v["params"]["show_active_scene"].clone(),
+                            };
+                            sh.lock().unwrap().td.insert(id.to_string(), td);
                         }
                     }
                     Ok(_) => {}

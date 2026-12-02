@@ -18,8 +18,11 @@ mod mapping;
 mod mixer;
 mod raster;
 // vista SHOW: stessi collegamenti e stesse tracce dell'app Show (show-native)
+// (scene e OSC servono solo all'app Show)
+#[allow(dead_code)]
 #[path = "../../show-native/src/link.rs"]
 mod link;
+#[allow(dead_code)]
 #[path = "../../show-native/src/timeline.rs"]
 mod timeline;
 
