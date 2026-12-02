@@ -49,6 +49,14 @@ function startDiag({ log = console.log, engineStateAt = () => 0, dir = DIR } = {
     else if (gap <= 1000 && mute) { mute = false; line('motore: stato di nuovo'); }
   }, 250);
 
+  // memoria del bridge (2/12/2026: arrivato a 4 GB in 4 ore, poi fermo quasi sempre). Ogni 5 minuti:
+  // heap = oggetti JavaScript, buffer = dati binari (rete, file); quello che cresce dice dove guardare
+  const mb = n => Math.round(n / 1048576);
+  const memT = setInterval(() => {
+    const m = process.memoryUsage();
+    log(`DIAG ${stamp()} memoria rss ${mb(m.rss)} MB · heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} MB · esterna ${mb(m.external)} MB · buffer ${mb(m.arrayBuffers)} MB`);
+  }, 300000);
+
   return {
     midi(port, m) { line(`${port} ${m.kind} ch${m.ch} ${m.n} ${m.v}`); },
     // chiamata sincrona misurata: oltre 100 ms si segnala
@@ -60,7 +68,7 @@ function startDiag({ log = console.log, engineStateAt = () => 0, dir = DIR } = {
       }
     },
     note: line,
-    stop() { clearInterval(flushT); clearInterval(lagT); clearInterval(engT); flush(); },
+    stop() { clearInterval(flushT); clearInterval(lagT); clearInterval(engT); clearInterval(memT); flush(); },
   };
 }
 
