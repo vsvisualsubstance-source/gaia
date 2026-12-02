@@ -52,15 +52,28 @@ function validSharedState(value) {
     Array.isArray(value.projects) &&
     value.projectData && typeof value.projectData === 'object' && !Array.isArray(value.projectData);
 }
+// 2/12/2026: i dati dei progetti (decine di MB con le scene laser) stanno in un file per progetto
+// in data/projects/, accanto a state.json (layout ed elenco). Prima ogni modifica riscriveva tutti i
+// 17 MB, fino a 6 volte al secondo: il bridge e' arrivato a 4 GB e si fermava per secondi.
+const PROJ_DIR = path.join(path.dirname(STATE_FILE), 'projects');
+const projFile = id => path.join(PROJ_DIR, encodeURIComponent(id).replace(/\*/g, '%2A') + '.json');
 function loadSharedState() {
   try {
     const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (!validSharedState(saved.state) || !Number.isSafeInteger(saved.revision) || saved.revision < 0) {
       throw new Error(`Invalid Plancia state file: ${STATE_FILE}`);
     }
-    return { state: saved.state, revision: saved.revision };
+    if (saved.projectFiles) {
+      for (const p of saved.state.projects) {
+        if (!p || typeof p.id !== 'string') continue;
+        try { saved.state.projectData[p.id] = JSON.parse(fs.readFileSync(projFile(p.id), 'utf8')); }
+        catch (e) { if (e.code !== 'ENOENT') console.error(`Progetto ${p.id} non leggibile: ${e.message}`); }
+      }
+    }
+    // formato vecchio (tutto in state.json): al primo salvataggio si dividono tutti i progetti
+    return { state: saved.state, revision: saved.revision, split: !!saved.projectFiles };
   } catch (error) {
-    if (error.code === 'ENOENT') return { state: { layout: null, projects: [], projectData: {} }, revision: 0 };
+    if (error.code === 'ENOENT') return { state: { layout: null, projects: [], projectData: {} }, revision: 0, split: true };
     throw error;
   }
 }
@@ -69,6 +82,9 @@ let sharedState = loadedState.state;
 let sharedRevision = loadedState.revision;
 let persistedState = loadedState.state;
 let persistedRevision = loadedState.revision;
+// progetti da riscrivere al prossimo salvataggio; projAll = tutti, projPrune = togli i file dei progetti eliminati
+const projDirty = new Set();
+let projAll = !loadedState.split, projPrune = false;
 const encodeForScript = value => JSON.stringify(value)
   .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
   .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -102,9 +118,29 @@ async function writeSharedStateNow() {
   if (stateWriting || !stateWritePending) return;
   stateWriting = true;
   const job = stateWritePending; stateWritePending = null;
-  const revision = sharedRevision, snapshot = JSON.stringify({ revision, state: sharedState });
+  const pd = sharedState.projectData || {};
+  const ids = projAll ? Object.keys(pd) : [...projDirty], prune = projAll || projPrune;
+  projAll = false; projPrune = false; projDirty.clear();
+  // tutto in stringa adesso: le modifiche che arrivano durante la scrittura vanno al giro dopo
+  const parts = ids.filter(id => pd[id]).map(id => [id, JSON.stringify(pd[id])]), gone = ids.filter(id => !pd[id]);
+  const keep = new Set(Object.keys(pd));
+  const revision = sharedRevision, snapshot = JSON.stringify({ revision, projectFiles: true, state: { ...sharedState, projectData: {} } });
   try {
-    await fs.promises.mkdir(path.dirname(STATE_FILE), { recursive: true });
+    await fs.promises.mkdir(PROJ_DIR, { recursive: true });
+    for (const [id, s] of parts) {
+      const tmp = `${projFile(id)}.${process.pid}.tmp`;
+      await fs.promises.writeFile(tmp, s, 'utf8');
+      await fs.promises.rename(tmp, projFile(id));
+    }
+    for (const id of gone) await fs.promises.rm(projFile(id), { force: true });
+    if (prune) {
+      for (const n of await fs.promises.readdir(PROJ_DIR)) {
+        if (!n.endsWith('.json')) continue;
+        let id; try { id = decodeURIComponent(n.slice(0, -5)); } catch { continue; }
+        if (!keep.has(id)) await fs.promises.rm(path.join(PROJ_DIR, n), { force: true });
+      }
+    }
+    // state.json per ultimo: punta a file gia' scritti
     const tempFile = `${STATE_FILE}.${process.pid}.tmp`;
     await fs.promises.writeFile(tempFile, snapshot, 'utf8');
     await fs.promises.rename(tempFile, STATE_FILE);
@@ -112,6 +148,7 @@ async function writeSharedStateNow() {
     for (const { ws, clientRevision, revision: r } of job.acks)
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_saved', revision: r, clientRevision }));
   } catch (error) {
+    projAll = true;   // al prossimo giro si riscrive tutto
     console.error(`Plancia state save failed (${STATE_FILE}):`, error.message);
     for (const { ws } of job.acks)
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_error', message: `Salvataggio condiviso fallito: ${error.message}` }));
@@ -126,6 +163,7 @@ function saveSharedState(state, ws, clientRevision) {
   state.projectData = { ...(sharedState.projectData || {}), ...(state.projectData || {}) };
   pruneProjectData(state);
   sharedState = state; persistedState = sharedState;   // appena letto dal messaggio: nessun altro lo tiene
+  projAll = true;
   const revision = ++sharedRevision;
   broadcast({ type: 'shared_update', state: publicSharedState(), revision }, ws);
   persistSharedState({ ws, clientRevision, revision });
@@ -139,8 +177,12 @@ function applySharedPatch(patch, ws, clientRevision) {
   const st = sharedState;
   if (!st.layout && patch.layout) st.layout = {};
   if (patch.layout) { for (const k of patch.layout.del || []) delete st.layout[k]; Object.assign(st.layout, patch.layout.set); }
-  if (patch.projects) { st.projects = patch.projects; pruneProjectData(st); }
-  if (patch.projectData) { for (const id of patch.projectData.del || []) delete st.projectData[id]; Object.assign(st.projectData, patch.projectData.set); }
+  if (patch.projects) { st.projects = patch.projects; pruneProjectData(st); projPrune = true; }
+  if (patch.projectData) {
+    for (const id of patch.projectData.del || []) { delete st.projectData[id]; projDirty.add(id); }
+    Object.assign(st.projectData, patch.projectData.set);
+    for (const id of Object.keys(patch.projectData.set)) projDirty.add(id);
+  }
   persistedState = st;
   const revision = ++sharedRevision;
   broadcast({ type: 'shared_patch', patch, revision }, ws);

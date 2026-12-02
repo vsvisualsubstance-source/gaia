@@ -60,6 +60,9 @@ async function startPlancia({ hooks = false, state = process.env.PLANCIA_STATE |
   fs.writeFileSync(path.join(app, 'app.js'), buildAppBundle(path.join(app, 'src'), { testHooks: hooks }));
   const stateFile = path.join(tmp, 'state.json');
   if (state && fs.existsSync(state)) fs.copyFileSync(state, stateFile);
+  // 2/12: i dati dei progetti stanno in projects/ accanto a state.json
+  const projDir = state && path.join(path.dirname(state), 'projects');
+  if (projDir && fs.existsSync(projDir)) copyTree(projDir, path.join(tmp, 'projects'));
   const [port, oscIn, cdp] = await Promise.all([freePort(), freePort(), freePort()]);
   const procs = [];
   const close = () => {

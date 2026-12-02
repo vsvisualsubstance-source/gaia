@@ -62,16 +62,26 @@ const base = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'state.
     const st = hello.sharedState; delete st.partial;
     other.send(JSON.stringify({ type: 'shared_state', state: st, clientRevision: 1 }));
     await sleep(1500);
+    const projOnDisk = () => fs.readdirSync(path.join(p.tmp, 'projects')).filter(n => n.endsWith('.json')).map(n => decodeURIComponent(n.slice(0, -5))).sort();
     const disk = JSON.parse(fs.readFileSync(path.join(p.tmp, 'state.json'), 'utf8'));
-    assert.deepEqual(Object.keys(disk.state.projectData).sort(), ids);
+    assert.ok(disk.projectFiles && !Object.keys(disk.state.projectData).length, 'state.json senza i dati dei progetti');
+    assert.deepEqual(projOnDisk(), ids);
     ok('stato intero con dati parziali: gli altri progetti restano sul bridge');
 
     // eliminato un progetto dall'elenco: via anche i suoi dati
     await p.ev(`(()=>{window.__planciaTest.projDelete('proj-d');return 1})()`);
     await sleep(1500);
-    const disk2 = JSON.parse(fs.readFileSync(path.join(p.tmp, 'state.json'), 'utf8'));
-    assert.deepEqual(Object.keys(disk2.state.projectData).sort(), ['proj-a', 'proj-b', 'proj-c']);
+    assert.deepEqual(projOnDisk(), ['proj-a', 'proj-b', 'proj-c']);
     ok('progetto eliminato: dati tolti anche dal bridge');
+
+    // bridge riavviato sui file divisi: tornano tutti i progetti, con le scene laser
+    const p2 = await startPlancia({ state: path.join(p.tmp, 'state.json') });
+    try {
+      const back = await new Promise((r, j) => http.get(`http://127.0.0.1:${p2.port}/api/shared/project-data`, res => { let b = ''; res.on('data', d => b += d); res.on('end', () => r(JSON.parse(b))); }).on('error', j));
+      assert.deepEqual(Object.keys(back.projectData).sort(), ['proj-a', 'proj-b', 'proj-c']);
+      assert.equal(back.projectData['proj-b'].laserScenes.length, 1500);
+      ok('bridge riavviato: progetti riletti dai loro file');
+    } finally { p2.close(); }
     other.close();
     assert.deepEqual(p.problems, []);
   } finally { p.close(); }
