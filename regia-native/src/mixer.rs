@@ -221,6 +221,12 @@ pub struct Mixer {
     pub aud_note: String,
     pub mics: Vec<String>,
     touch_aud: Option<Instant>,
+    /// scene (8, nel motore): piene, l'ultima richiamata, in corso; REC e Svuota = cosa fa il tocco
+    pub scene_full: [bool; 8],
+    pub scene_last: Option<usize>,
+    pub scene_running: bool,
+    pub scene_rec: bool,
+    pub scene_clear: bool,
     touch_tl: Option<Instant>,
     touch_ch: Vec<Option<Instant>>,
     touch_fx: Vec<Option<Instant>>,
@@ -257,6 +263,11 @@ impl Default for Mixer {
             aud_note: String::new(),
             mics: Vec::new(),
             touch_aud: None,
+            scene_full: [false; 8],
+            scene_last: None,
+            scene_running: false,
+            scene_rec: false,
+            scene_clear: false,
             touch_tl: None,
             touch_ch: Vec::new(),
             touch_fx: Vec::new(),
@@ -342,6 +353,14 @@ impl Mixer {
         }
         self.blackout = v["blackout"].as_bool().unwrap_or(false);
         self.web = v["regia"].as_bool().unwrap_or(false);
+        let sc = &v["scenes"];
+        if let Some(f) = sc["full"].as_array() {
+            for (k, x) in f.iter().take(8).enumerate() {
+                self.scene_full[k] = x.as_bool().unwrap_or(false);
+            }
+        }
+        self.scene_last = sc["last"].as_u64().map(|k| k as usize);
+        self.scene_running = sc["running"].as_bool().unwrap_or(false);
         let a = &v["audio_in"];
         if a.is_object() {
             if !fresh(self.touch_aud) {
@@ -608,6 +627,29 @@ impl Mixer {
         Some(json!({ "cmd": "ch.set", "ch": i, "txt": keys }))
     }
 
+    /// tocco su una scena: con REC la salva, con Svuota la svuota, se no la richiama nel tempo della
+    /// transizione (recallScene della Regia web: lo fa il motore)
+    pub fn scene_hit(&mut self, k: usize) -> Option<Value> {
+        if k >= 8 {
+            return None;
+        }
+        if self.scene_rec {
+            self.scene_rec = false;
+            self.scene_full[k] = true;
+            return Some(json!({ "cmd": "scene.save", "k": k }));
+        }
+        if self.scene_clear {
+            self.scene_clear = false;
+            self.scene_full[k] = false;
+            return Some(json!({ "cmd": "scene.clear", "k": k }));
+        }
+        if !self.scene_full[k] {
+            return None;
+        }
+        self.scene_last = Some(k);
+        Some(json!({ "cmd": "scene.go", "k": k, "fade": self.fade_time }))
+    }
+
     /// il canale ha la reattivita' audio accesa
     pub fn aud_on(&self, i: usize) -> bool {
         self.chans.get(i).is_some_and(|c| c.aud.iter().any(|(b, _)| *b > 0))
@@ -635,6 +677,20 @@ fn mmss(s: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene() {
+        let mut m = Mixer::default();
+        m.adopt(&json!({ "ch": [], "scenes": { "full": [true, false, false, false, false, false, false, false], "last": 0, "running": false } }));
+        assert!(m.scene_full[0] && m.scene_last == Some(0));
+        assert_eq!(m.scene_hit(0).unwrap(), json!({ "cmd": "scene.go", "k": 0, "fade": 2.0 }));
+        assert!(m.scene_hit(1).is_none()); // vuota: niente
+        m.scene_rec = true;
+        assert_eq!(m.scene_hit(1).unwrap(), json!({ "cmd": "scene.save", "k": 1 }));
+        assert!(!m.scene_rec && m.scene_full[1]);
+        m.scene_clear = true;
+        assert_eq!(m.scene_hit(1).unwrap()["cmd"], "scene.clear");
+    }
 
     #[test]
     fn testo() {

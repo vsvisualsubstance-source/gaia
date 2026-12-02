@@ -60,6 +60,12 @@ dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce da
   restano a Regia chiusa e dopo un riavvio. La miniatura del canale si rifà quando cambiano.
   Provati sul motore di prova (2/12): scala, inversione, rumore, rotazione colore, azzera, riavvio
   della Regia.
+- **Scene** (2/12): nel pannello del mix 8 scene come la Regia web, tasti **Z X C V B N M ,**: tocco
+  = richiamo nel tempo della transizione (la scena verde è l'ultima richiamata, blu le piene). **REC**
+  poi una scena = salva la foto di adesso (crossfader, master, transizione e per ogni canale fader,
+  bus, blend, tinta, velocità, effetti, reattività; la sorgente no); **Svuota** poi una scena = la
+  svuota. Le tiene e le esegue il motore (docs/motore-video.md, "Scene del mixer"): restano dopo un
+  riavvio e il richiamo arriva in fondo anche a Regia chiusa.
 - **Testo** (2/12): sorgente **Testo** in cima ai generatori; la striscia ha il pulsante **TESTO**
   che apre il pannello Testo al posto di quello del mix: campo per scrivere (arriva al motore mentre
   si scrive), stili rapidi della Regia web (Titolo, Sopratitolo, Scorrimento, Parole, Titoli di coda),

@@ -367,6 +367,19 @@ A/B è della fase 2. Adattamento `cover` (Riempi), `contain` (Intero), `stretch`
 
 Le interfacce non decodificano mai il video vero.
 
+## Scene del mixer (2/12/2026)
+
+8 scene come la Regia web (snap/recallScene), tenute dal motore e salvate nel modello (`scenes`):
+- `{cmd:"scene.save", k}`: foto di adesso: crossfader, master, transizione e per ogni canale fader,
+  blend, bus (`ab`), tinta, velocità, effetti e reattività audio. La sorgente dei canali no.
+- `{cmd:"scene.go", k, fade}`: bus, blend e bande della reattività subito; fader, crossfader e master
+  con le loro dissolvenze; tinta, velocità, effetti e quantità della reattività animati dal motore
+  nello stesso tempo (curva come le altre dissolvenze). Un canale toccato a mano durante il richiamo
+  (`ch.set` con fx, hue, speed o aud) smette di animarsi.
+- `{cmd:"scene.clear", k}`; `{cmd:"scene.set", k, scene}` mette una scena nel formato della Regia web
+  (per importare i suoi set).
+- Stato: `scenes: {full:[8 bool], last, running}`.
+
 ## Testo disegnato dal motore (2/12/2026)
 
 Sorgente `"text"` di un canale (`ch.set` con `src:"text"` e `txt:{...}`): il motore disegna il testo

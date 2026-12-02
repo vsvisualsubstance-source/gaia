@@ -158,6 +158,15 @@ export global Mix {
     callback set-txt(string, string);
     callback set-txt-num(string, float);
     callback txt-preset(int);
+    // scene (2/12): 8 come nella Regia web, tasti Z X C V B N M ,
+    in property <[bool]> scene-full: [false, false, false, false, false, false, false, false];
+    in property <int> scene-last: -1;
+    in property <bool> scene-running;
+    in property <bool> scene-rec;
+    in property <bool> scene-clear;
+    callback scene-hit(int);
+    callback scene-rec-toggle();
+    callback scene-clear-toggle();
     callback set-fx(int, int, float);
     callback fx-reset(int);
 }
@@ -468,6 +477,32 @@ component MixPanel inherits Rectangle {
             SmallNum { horizontal-stretch: 1; label: "Rilascio"; value: Mix.aud-release * 100; lo: 0; hi: 99; step: 1; home: 60; unit: "%"; changed(v) => { Mix.set-audio("release", v / 100); } }
             SmallNum { horizontal-stretch: 1; label: "Colpo"; value: Mix.aud-beat * 10; lo: 10; hi: 30; step: 1; home: 14; unit: ""; changed(v) => { Mix.set-audio("beat", v / 10); } }
         }
+        Section { text: Mix.scene-rec ? "Scene · tocca dove SALVARE" : Mix.scene-clear ? "Scene · tocca quale SVUOTARE" : "Scene"; }
+        for row in [0, 4]: HorizontalLayout {
+            spacing: 3px;
+            height: 34px;
+            for k in [0, 1, 2, 3]: Rectangle {
+                property <int> n: row + k;
+                property <bool> full: Mix.scene-full[n];
+                horizontal-stretch: 1;
+                border-radius: 5px;
+                background: sa.pressed ? Theme.line2 : n == Mix.scene-last && full ? #4fd18b22 : full ? #3ea6ff1c : #111419;
+                border-width: n == Mix.scene-last && full ? 2px : 1px;
+                border-color: Mix.scene-rec ? Theme.bad : Mix.scene-clear ? Theme.warn : n == Mix.scene-last && full ? Theme.ok : full ? Theme.a : Theme.line;
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: n + 1; color: full ? Theme.fg : Theme.dim; font-size: 13px; font-weight: 800; horizontal-alignment: center; }
+                    Text { text: n == 0 ? "Z" : n == 1 ? "X" : n == 2 ? "C" : n == 3 ? "V" : n == 4 ? "B" : n == 5 ? "N" : n == 6 ? "M" : ","; color: Theme.dim; font-size: 9px; horizontal-alignment: center; }
+                }
+                sa := TouchArea { clicked => { Mix.scene-hit(n); } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 28px;
+            Btn { text: "REC"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-rec; on-color: Theme.bad; clicked => { Mix.scene-rec-toggle(); } }
+            Btn { text: "Svuota"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-clear; on-color: Theme.warn; clicked => { Mix.scene-clear-toggle(); } }
+        }
         Section { text: "Transizione"; }
         ComboBox { height: 32px; model: Mix.trans-opts; current-index: Mix.trans-index; selected => { Mix.set-trans(self.current-index, Mix.tblend-index); } }
         if Mix.trans-index == 3: ComboBox { height: 32px; model: Mix.blend-opts; current-index: Mix.tblend-index; selected => { Mix.set-trans(Mix.trans-index, self.current-index); } }
@@ -773,6 +808,14 @@ export component MixerView inherits Rectangle {
             if (e.text == Key.Escape && Mix.fx-ch != -1) { Mix.fx-ch = -1; return accept; }
             if (e.text == Key.Escape && Mix.txt-ch != -1) { Mix.txt-ch = -1; return accept; }
             if (e.text == " ") { Mix.auto-x(); return accept; }
+            if (e.text == "z" || e.text == "Z") { Mix.scene-hit(0); return accept; }
+            if (e.text == "x" || e.text == "X") { Mix.scene-hit(1); return accept; }
+            if (e.text == "c" || e.text == "C") { Mix.scene-hit(2); return accept; }
+            if (e.text == "v" || e.text == "V") { Mix.scene-hit(3); return accept; }
+            if (e.text == "b" || e.text == "B") { Mix.scene-hit(4); return accept; }
+            if (e.text == "n" || e.text == "N") { Mix.scene-hit(5); return accept; }
+            if (e.text == "m" || e.text == "M") { Mix.scene-hit(6); return accept; }
+            if (e.text == ",") { Mix.scene-hit(7); return accept; }
             if (e.text == Key.Return) { Mix.cut(); return accept; }
             if (e.text == "k" || e.text == "K") { Mix.ftb(); return accept; }
             if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") { root.key(e.text); return accept; }

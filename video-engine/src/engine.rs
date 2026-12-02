@@ -277,6 +277,31 @@ impl Aud {
     }
 }
 
+/// valori di un canale che una scena porta dove vuole nel tempo della transizione
+#[derive(Clone, Copy, Debug)]
+pub struct Morph {
+    pub hue: f64,
+    pub speed: f64,
+    pub fx: Fx,
+    pub aud_a: [f32; 5],
+}
+
+/// scena in corso: per ogni canale da dove a dove (None = canale toccato a mano: non si anima piu')
+#[derive(Clone, Debug)]
+pub struct SceneRun {
+    pub t0: f64,
+    pub d: f64,
+    pub ch: Vec<Option<(Morph, Morph)>>,
+}
+
+fn lerp_fx(a: &Fx, b: &Fx, k: f32) -> Fx {
+    let l = |x: f32, y: f32| x + (y - x) * k;
+    Fx { zoom: l(a.zoom, b.zoom), rot: l(a.rot, b.rot), fhue: l(a.fhue, b.fhue), inv: l(a.inv, b.inv), blur: l(a.blur, b.blur), bri: l(a.bri, b.bri),
+         con: l(a.con, b.con), sat: l(a.sat, b.sat), noise: l(a.noise, b.noise), deform: l(a.deform, b.deform), dfreq: l(a.dfreq, b.dfreq), hspin: l(a.hspin, b.hspin) }
+}
+
+pub const SCENES: usize = 8;
+
 /// sorgente e regolazioni della reattivita' audio (S.audio della Regia web)
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioCfg {
@@ -514,6 +539,10 @@ pub struct Engine {
     pub aenv: [f32; 5],
     avg_low: f32,
     last_beat: f64,
+    /// scene della Regia (8, come la Regia web): foto del mixer nel formato della Regia web (snap)
+    pub scenes: Vec<Value>,
+    pub scene_last: Option<usize>,
+    pub scene_run: Option<SceneRun>,
     tl_hph: f32,
 }
 
@@ -534,7 +563,8 @@ impl Engine {
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
             tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
             tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0,
-            audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0 };
+            audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0,
+            scenes: vec![Value::Null; SCENES], scene_last: None, scene_run: None };
         e.resize(n);
         e
     }
@@ -595,6 +625,7 @@ impl Engine {
     }
 
     fn apply_cfg(&mut self, i: usize, v: &Value, loads: &mut Vec<Load>) {
+        if v["fx"].is_object() || v["fx"].is_string() || v["hue"].is_number() || v["speed"].is_number() || v["aud"].is_object() { self.scene_hands_off(i); }
         let c = &mut self.chans[i];
         if let Some(b) = v["bus"].as_str() { if ["A", "B", "T"].contains(&b) { c.cfg.bus = b.into(); } }
         if let Some(f) = v["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { c.cfg.fit = f.into(); } }
@@ -749,6 +780,17 @@ impl Engine {
                 self.live = None;
             }
             "regia.model" => self.regia_model(v, &mut loads),
+            // scene: {cmd:"scene.save", k} foto di adesso; {cmd:"scene.go", k, fade} richiamo;
+            // {cmd:"scene.clear", k}; {cmd:"scene.set", k, scene} (importata dalla Regia web)
+            "scene.save" | "scene.go" | "scene.clear" | "scene.set" => {
+                let k = v["k"].as_u64().map(|k| k as usize).filter(|k| *k < SCENES).ok_or("k fuori da 0-7")?;
+                match cmd {
+                    "scene.save" => self.scenes[k] = self.snap(),
+                    "scene.clear" => { self.scenes[k] = Value::Null; if self.scene_last == Some(k) { self.scene_last = None; } }
+                    "scene.set" => self.scenes[k] = if v["scene"].is_object() { v["scene"].clone() } else { Value::Null },
+                    _ => self.scene_go(k, v["fade"].as_f64().unwrap_or(0.0))?,
+                }
+            }
             "audio.in" => {
                 // {cmd:"audio.in", src?:"off"|"motore"|"in:NOME", gain?, release?, beat?}
                 let a = &mut self.audio_cfg;
@@ -821,6 +863,7 @@ impl Engine {
         }
         self.audio_gains();
         self.audio_tick(now, dt);
+        self.scene_tick(now);
         // fine del cue in onda (showTick della Regia)
         // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
         for (i, c) in self.chans.iter_mut().enumerate() { live_retry(c, i, now, &mut loads); }
@@ -925,6 +968,74 @@ impl Engine {
             }
         }
         Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: self.master as f32, blackout: self.blackout, res: self.res }
+    }
+
+    /// foto del mixer come snap() della Regia web: crossfader, master, transizione e per ogni canale
+    /// fader, blend, bus, tinta, velocita', effetti e reattivita' audio (la sorgente no)
+    pub fn snap(&self) -> Value {
+        let ch: Vec<Value> = self.chans.iter().map(|c| json!({
+            "fader": c.fade.map(|f| f.to).unwrap_or(c.cfg.fader), "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"),
+            "ab": c.cfg.bus, "hue": c.cfg.hue, "speed": c.cfg.speed, "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
+        })).collect();
+        json!({ "xf": self.xf_fade.map(|f| f.to).unwrap_or(self.xf), "master": self.master_fade.map(|f| f.to).unwrap_or(self.master),
+                "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "ch": ch })
+    }
+
+    /// richiama una scena (recallScene della Regia web): bus, blend e bande subito, tutto il resto
+    /// arriva insieme in d secondi (fader, crossfader e master con le loro dissolvenze)
+    fn scene_go(&mut self, k: usize, d: f64) -> Result<(), String> {
+        let sc = self.scenes.get(k).filter(|x| x.is_object()).cloned().ok_or(format!("scena {} vuota", k + 1))?;
+        if let Some(t) = sc["trans"].as_str() { self.trans = code_of(&TRANS, t); }
+        let mut run = SceneRun { t0: self.now, d: d.max(0.0), ch: vec![None; self.chans.len()] };
+        let empty = Vec::new();
+        for (i, cs) in sc["ch"].as_array().unwrap_or(&empty).iter().enumerate().take(self.chans.len()) {
+            {
+                let c = &mut self.chans[i];
+                if let Some(b) = cs["blend"].as_str() { if BLENDS.contains(&b) { c.cfg.blend = code_of(&BLENDS, b); } }
+                if let Some(b) = cs["ab"].as_str() { if ["A", "B", "T"].contains(&b) { c.cfg.bus = b.into(); } }
+                let from = Morph { hue: c.cfg.hue, speed: c.cfg.speed, fx: c.cfg.fx, aud_a: c.cfg.aud.t.map(|x| x.1) };
+                let mut to_fx = Fx::default();
+                if let Some(o) = cs["fx"].as_object() { apply_fx(&mut to_fx, o); }
+                let mut aud = c.cfg.aud;
+                aud.apply(&cs["aud"]);
+                for (j, (b, _)) in aud.t.iter().enumerate() { c.cfg.aud.t[j].0 = *b; }
+                let to = Morph { hue: cs["hue"].as_f64().unwrap_or(c.cfg.hue).rem_euclid(360.0), speed: cs["speed"].as_f64().unwrap_or(c.cfg.speed).clamp(0.0, 4.0),
+                                 fx: to_fx, aud_a: aud.t.map(|x| x.1) };
+                run.ch[i] = Some((from, to));
+            }
+            if let Some(f) = cs["fader"].as_f64() { self.fade_to(i, clampf(f, 0.0, 1.0), d); }
+        }
+        let set = |cur: f64, to: Option<f64>| to.map(|t| clampf(t, 0.0, 1.0)).filter(|t| (t - cur).abs() > 1e-6);
+        if let Some(to) = set(self.xf, sc["xf"].as_f64()) {
+            if d > 0.0 { self.xf_fade = Some(Fade { from: self.xf, to, t0: self.now, d }); } else { self.xf = to; self.xf_fade = None; }
+        }
+        if let Some(to) = set(self.master, sc["master"].as_f64()) {
+            if d > 0.0 { self.master_fade = Some(Fade { from: self.master, to, t0: self.now, d }); } else { self.master = to; self.master_fade = None; }
+        }
+        self.scene_run = Some(run);
+        self.scene_last = Some(k);
+        self.scene_tick(self.now);
+        Ok(())
+    }
+
+    fn scene_tick(&mut self, now: f64) {
+        let Some(run) = &self.scene_run else { return };
+        let k = if run.d > 0.0 { ((now - run.t0) / run.d).clamp(0.0, 1.0) } else { 1.0 };
+        let e = ease(k) as f32;
+        for (i, m) in run.ch.iter().enumerate() {
+            let (Some((a, b)), Some(c)) = (m, self.chans.get_mut(i)) else { continue };
+            c.cfg.hue = a.hue + (b.hue - a.hue) * e as f64;
+            c.cfg.color = hsl(c.cfg.hue, 0.8, 0.5);
+            c.cfg.speed = a.speed + (b.speed - a.speed) * e as f64;
+            c.cfg.fx = lerp_fx(&a.fx, &b.fx, e);
+            for j in 0..5 { c.cfg.aud.t[j].1 = a.aud_a[j] + (b.aud_a[j] - a.aud_a[j]) * e; }
+        }
+        if k >= 1.0 { self.scene_run = None; }
+    }
+
+    /// un canale toccato a mano durante una scena non si anima piu'
+    fn scene_hands_off(&mut self, i: usize) {
+        if let Some(r) = self.scene_run.as_mut() { if let Some(x) = r.ch.get_mut(i) { *x = None; } }
     }
 
     /// audioTick della Regia web: guadagno (sopra una soglia di 0,06), rilascio, livello, colpo
@@ -1127,6 +1238,7 @@ impl Engine {
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
                 "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on },
+                "scenes": { "full": self.scenes.iter().map(|x| x.is_object()).collect::<Vec<_>>(), "last": self.scene_last, "running": self.scene_run.is_some() },
                 "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th,
                               "env": self.aenv.map(|x| (x * 1000.0).round() / 1000.0) },
                 // uscite come le ha mandate la Regia (percentuali, mapping): la Regia nativa riparte da qui
@@ -1168,7 +1280,7 @@ impl Engine {
             r
         }).collect();
         rf["ch"] = json!(rows);
-        json!({ "v": 1, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
+        json!({ "v": 1, "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
                 "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
                 "tl": { "active": self.tl_active, "clips": tl, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on } })
     }
@@ -1197,6 +1309,9 @@ impl Engine {
                 if let Some(h) = x["hspin"].as_f64() { c.cfg.fx.hspin = (h as f32).clamp(-360.0, 360.0); }
                 if x["aud"].is_object() { c.cfg.aud.apply(&x["aud"]); }
             }
+        }
+        if let Some(sc) = m["scenes"].as_array() {
+            for (k, x) in sc.iter().take(SCENES).enumerate() { self.scenes[k] = if x.is_object() { x.clone() } else { Value::Null }; }
         }
         if m["audio_in"].is_object() {
             let mut a = m["audio_in"].clone();
@@ -1341,6 +1456,39 @@ mod tests {
         // reset
         e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fx": "reset" })).unwrap();
         assert_eq!(e.chans[0].cfg.fx.zoom, 1.0);
+    }
+
+    #[test]
+    fn scene() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "plasma", "fader": 1, "bus": "A", "hue": 0, "fx": { "zoom": 1 } })).unwrap();
+        e.handle(&json!({ "cmd": "xf", "v": 0 })).unwrap();
+        e.handle(&json!({ "cmd": "scene.save", "k": 0 })).unwrap();
+        // cambio tutto a mano, poi la scena 1 riporta com'era in 2 s
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "fader": 0, "bus": "B", "hue": 200, "fx": { "zoom": 3, "blur": 10 } })).unwrap();
+        e.handle(&json!({ "cmd": "xf", "v": 1 })).unwrap();
+        assert_eq!(e.state()["scenes"]["full"][0], true);
+        e.handle(&json!({ "cmd": "scene.go", "k": 0, "fade": 2 })).unwrap();
+        assert_eq!(e.chans[0].cfg.bus, "A"); // il bus subito
+        run(&mut e, 0.0, 1.0);
+        let f = e.chans[0].cfg.fx;
+        assert!(f.zoom > 1.2 && f.zoom < 2.8 && e.chans[0].cfg.fader > 0.2 && e.chans[0].cfg.fader < 0.8, "a meta': {:?} {}", f, e.chans[0].cfg.fader);
+        run(&mut e, 1.0, 2.2);
+        let c = &e.chans[0].cfg;
+        assert!((c.fx.zoom - 1.0).abs() < 1e-4 && c.fx.blur.abs() < 1e-4 && (c.fader - 1.0).abs() < 1e-6 && c.hue.abs() < 1e-6 && e.xf.abs() < 1e-6);
+        assert!(e.scene_run.is_none());
+        assert_eq!(e.state()["scenes"]["last"], 0);
+        // vuota: errore; al riavvio le scene restano
+        assert!(e.handle(&json!({ "cmd": "scene.go", "k": 3 })).is_err());
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        assert!(e2.scenes[0].is_object() && e2.scenes[1].is_null());
+        // scena della Regia web (snap) importata, poi svuotata
+        e.handle(&json!({ "cmd": "scene.set", "k": 5, "scene": { "xf": 0.5, "master": 1, "trans": "wipeL", "ch": [{ "fader": 0.3, "blend": "screen", "ab": "T", "hue": 90, "speed": 1, "fx": { "zoom": 2 }, "aud": {} }] } })).unwrap();
+        e.handle(&json!({ "cmd": "scene.go", "k": 5, "fade": 0 })).unwrap();
+        assert!((e.chans[0].cfg.fx.zoom - 2.0).abs() < 1e-6 && e.chans[0].cfg.bus == "T" && (e.xf - 0.5).abs() < 1e-6);
+        e.handle(&json!({ "cmd": "scene.clear", "k": 5 })).unwrap();
+        assert!(e.scenes[5].is_null());
     }
 
     #[test]

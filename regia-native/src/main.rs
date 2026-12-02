@@ -697,6 +697,11 @@ fn mix_refresh(ui: &AppWindow) {
                 }
             }
         }
+        g.set_scene_full(ModelRc::new(VecModel::from(m.scene_full.to_vec())));
+        g.set_scene_last(m.scene_last.map(|k| k as i32).unwrap_or(-1));
+        g.set_scene_running(m.scene_running);
+        g.set_scene_rec(m.scene_rec);
+        g.set_scene_clear(m.scene_clear);
         g.set_tl_active(m.tl_active);
         g.set_tl_clips(m.tl_clips as i32);
         g.set_tl_now(m.tl_now.clone().into());
@@ -1051,6 +1056,35 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
             if let Some((_, keys)) = mixer::text_presets().get(k.max(0) as usize).cloned() {
                 txt_send(&w, keys);
             }
+        }
+    });
+    g.on_scene_hit({
+        let w = w.clone();
+        move |k| {
+            mix_act(&w, |m| m.scene_hit(k.max(0) as usize));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_scene_rec_toggle({
+        let w = w.clone();
+        move || {
+            mix_act(&w, |m| {
+                m.scene_rec = !m.scene_rec;
+                m.scene_clear = false;
+                None
+            })
+        }
+    });
+    g.on_scene_clear_toggle({
+        let w = w.clone();
+        move || {
+            mix_act(&w, |m| {
+                m.scene_clear = !m.scene_clear;
+                m.scene_rec = false;
+                None
+            })
         }
     });
     g.on_set_aud_src({
