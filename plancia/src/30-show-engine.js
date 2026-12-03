@@ -598,6 +598,9 @@ async function playShowClock(w){
 function tlAct(w,act){
   // sganciata dallo show: gli interruttori di DMX Master (LIVE / TIMELINE, muti) sono dello show
   if(isShowTimeline(w)&&showDetached()&&['live','mute-fx','mute-chase'].includes(act)){showError(`Show in corso ("${G.showRun.name}"): questi interruttori si usano dall'app Show.`);return}
+  // show caricato: gli interruttori delle tracce eseguite dal bridge cambiano solo il progetto aperto
+  if(G.showRun&&['vlive','llive','mlive','alive','evlive'].includes(act)){
+    return Promise.resolve(tlDry(w,()=>tlActIn(w,act))).then(()=>showInfo(`Cambiato solo nel progetto aperto: lo show "${G.showRun.name}" ha i suoi interruttori, nell'app Show.`))}
   return tlDry(w,()=>tlActIn(w,act))}
 function tlActIn(w,act){if(act==='piexport'){openPiExport();return}if(act==='mute-fx'||act==='mute-chase'){tlMuteToggle(act.slice(5));return}if(act==='chase-stop'){chaseStop();showInfo('Sequenza fermata: ora le cue LUCI della timeline comandano le scene.');return}if(act==='live'){toggleShowActive();return}if(act==='vlive'){toggleVideoActive();return}if(act==='vcue'){openVideoCueEditor(w);return}if(act==='llive'){toggleLaserActive();return}if(act==='mlive'){toggleHeadMotionActive();return}if(act==='ccue'){openChaseCueEditor(w);return}if(act==='csend'){chaseSendTimeline(w);return}if(act==='tlmenu'){tlMenu(w);return}if(act==='fcue'){openFxCueEditor(w);return}if(act==='tap'){const b=tapTempo();if(b)showInfo(`Tempo: ${b} BPM`);return}if(act==='mcue'){openHeadMotionCueEditor(w);return}if(act==='lcue'){openLaserCueEditor(w);return}if(act==='alive'){toggleAudioActive();return}if(act==='evlive'){toggleEngineVideoActive();return}if(act==='evcue'){openEngineVideoCueEditor(w);return}if(act==='acue'){openAudioCueEditor(w);return}const r=rt(w),cues=parseCues(w);
   if(clockFollow(w)){
