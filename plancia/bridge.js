@@ -208,6 +208,10 @@ function setShowRun(run) {
   const m = showRunMsg();
   for (const c of wss.clients) if (c.readyState === 1) c.send(m);
 }
+// tracce dello show eseguite dall'app Show (fase 2, motori in Rust): chiave -> scadenza del permesso.
+// L'app Show lo rinnova ogni pochi secondi; se si chiude o si blocca, il bridge riprende da solo
+const nativeLease = new Map();
+const nativeRuns = key => !!showRun && (nativeLease.get(key) || 0) > Date.now();
 const RUN_KEYS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'engineVideoTimeline', 'headTimeline'];
 const showMedia = {
   // clip su un disco (m:E:/...): il motore le apre anche fuori dalle cartelle video scelte
@@ -234,10 +238,19 @@ function showRoute(req, res) {
   } else if (p === '/api/show/load' && req.method === 'POST') {
     body(4096, j => loadShow(j.file).then(r => reply(200, { ok: true, ...r }), fail));
   } else if (p === '/api/show/run' && req.method === 'GET') {
-    reply(200, showRun ? { ok: true, ...showRun } : { ok: true, name: null, rev: 0 });
+    reply(200, showRun ? { ok: true, ...showRun, native: RUN_KEYS.filter(nativeRuns) } : { ok: true, name: null, rev: 0 });
   } else if (p === '/api/show/unload' && req.method === 'POST') {
     setShowRun(null);
     reply(200, { ok: true });
+  } else if (p === '/api/show/run/native' && req.method === 'POST') {
+    // {keys:[...], ttl:s}: queste tracce le esegue l'app Show per ttl secondi (max 30)
+    body(4096, j => {
+      if (!showRun) return reply(409, { ok: false, error: 'nessuno show caricato' });
+      const ttl = Math.max(2, Math.min(30, +j.ttl || 10)) * 1000, keys = (Array.isArray(j.keys) ? j.keys : []).filter(k => RUN_KEYS.includes(k));
+      for (const k of RUN_KEYS) if (!keys.includes(k)) nativeLease.delete(k);
+      for (const k of keys) nativeLease.set(k, Date.now() + ttl);
+      reply(200, { ok: true, keys });
+    });
   } else if (p === '/api/show/run/active' && req.method === 'POST') {
     // interruttore LIVE / TIMELINE di una traccia dello show caricato (app Show)
     body(4096, j => {
@@ -765,7 +778,7 @@ const diag = require('./diag').startDiag({ engineStateAt: () => audioEngine.stat
 // Timeline AUDIO: brani e playlist sui deck del motore, seguendo l'orologio dello show (layout.audioTimeline)
 const audioTl = require('./audio-timeline').startAudioTimeline({ getDoc: () => runLayout()?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
 // Timeline VIDEO MOTORE: le cue diventano clip a tempo che il motore video esegue da solo (layout.engineVideoTimeline)
-const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ getDoc: () => runLayout()?.engineVideoTimeline, broadcast });
+const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ paused: () => nativeRuns('engineVideoTimeline'), getDoc: () => runLayout()?.engineVideoTimeline, broadcast });
 // Autoplay della Console Audio (audio-auto.js): playlist o libreria, in ordine o a caso, indipendente
 // dalla timeline; se la traccia AUDIO sta guidando i deck (accesa e orologio vivo) aspetta
 const audioAuto = require('./audio-auto').startAudioAuto({ engine: audioEngine, lib: audioLib, broadcast,

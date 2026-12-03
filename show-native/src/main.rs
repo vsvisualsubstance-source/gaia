@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod link;
+mod engine_video;
 mod timeline;
 
 use link::Link;
@@ -299,6 +300,79 @@ fn load_msg(r: Option<&serde_json::Value>) -> String {
     s
 }
 
+/// motori dello show eseguiti qui (fase 2): quali, e il permesso chiesto al bridge
+#[derive(Default)]
+struct Native {
+    ev: Option<engine_video::EngineVideo>,
+    /// spenti: le tracce le esegue il bridge
+    off: bool,
+    lease_at: Option<Instant>,
+    lease_ok: bool,
+    lease_rx: Option<std::sync::mpsc::Receiver<bool>>,
+    rev: u64,
+    was_off: bool,
+}
+thread_local! {
+    static NATIVE: RefCell<Native> = RefCell::new(Native::default());
+}
+/// tracce che i motori di qui sanno eseguire
+const NATIVE_KEYS: [&str; 1] = ["engineVideoTimeline"];
+
+/// 30 volte al secondo: con uno show caricato e i motori accesi, le tracce dello show ai motori di qui
+/// e ogni 3 s il permesso al bridge (10 s: se l'app si ferma, il bridge riprende da solo)
+fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
+    NATIVE.with(|n| {
+        let mut n = n.borrow_mut();
+        // dallo show caricato solo la traccia, e solo quando cambia (lo show e' di qualche MB)
+        let (has_run, rev) = {
+            let sh = l.sh.lock().unwrap();
+            (sh.run.is_some(), sh.layout_rev)
+        };
+        let on = !n.off && has_run;
+        if on && (n.rev != rev || n.was_off) {
+            let doc = l.sh.lock().unwrap().run.as_ref().map(|r| r["engineVideoTimeline"].clone()).unwrap_or_default();
+            if let Some(ev) = n.ev.as_mut() {
+                ev.set(&doc);
+            }
+        }
+        n.rev = rev;
+        n.was_off = !on;
+        let run = has_run.then_some(());
+        if let Some(ok) = n.lease_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            n.lease_ok = ok;
+            n.lease_rx = None;
+        }
+        let due = n.lease_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
+        if due && n.lease_rx.is_none() && (run.is_some() || n.lease_ok) {
+            n.lease_at = Some(Instant::now());
+            let keys: Vec<&str> = if on { NATIVE_KEYS.to_vec() } else { Vec::new() };
+            let (tx, rx) = std::sync::mpsc::channel();
+            n.lease_rx = Some(rx);
+            let l = l.clone();
+            std::thread::spawn(move || {
+                let r = l.json("/api/show/run/native", Some(&json!({ "keys": keys, "ttl": 10 })), 3);
+                let _ = tx.send(r.is_some_and(|v| v["ok"] == true) && !keys.is_empty());
+            });
+        }
+        let st = n.ev.as_ref().map(|e| e.status.lock().unwrap().clone()).unwrap_or_default();
+        let text = if run.is_none() {
+            "Motori dell'app Show: in attesa di uno show caricato (senza show le tracce le esegue il bridge)".to_string()
+        } else if !on {
+            "Tracce eseguite dal bridge della Plancia".to_string()
+        } else {
+            format!(
+                "VIDEO MOTORE eseguito qui: motore {} · {} clip{} · bridge {}",
+                if st.connected { "collegato" } else { "NON collegato" },
+                st.clips,
+                if st.active { "" } else { " (traccia in LIVE)" },
+                if n.lease_ok { "in pausa su questa traccia" } else { "non raggiungibile (va da sola)" }
+            )
+        };
+        ui.set_native_on(!n.off);
+        ui.set_native_text(text.into());
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
@@ -315,6 +389,17 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_scenes(SCENES.with(|m| ModelRc::from(m.clone())));
     APP.with(|a| a.borrow_mut().scene_fade = -1.0);
     let link: Arc<Link> = Link::start(&bridge, &mqtt, "gaia-show");
+    // motori dello show nell'app Show (fase 2): per ora la traccia VIDEO MOTORE
+    let engine_url = get("--engine").unwrap_or_else(|| "ws://127.0.0.1:8791".into());
+    NATIVE.with(|n| n.borrow_mut().ev = Some(engine_video::EngineVideo::start(engine_url)));
+    if args.iter().any(|a| a == "--motori-bridge") {
+        NATIVE.with(|n| n.borrow_mut().off = true);
+    }
+    ui.on_native_toggle(|| NATIVE.with(|n| {
+        let mut n = n.borrow_mut();
+        n.off = !n.off;
+        n.lease_at = None; // si avvisa subito il bridge
+    }));
 
     let cmd = |l: &Arc<Link>, action: &'static str, value: Option<serde_json::Value>| {
         if !l.clock_cmd(action, value) {
@@ -456,6 +541,7 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             if let Some(ui) = w.upgrade() {
                 tick(&ui, &l);
+                native_tick(&ui, &l);
             }
         }
     });

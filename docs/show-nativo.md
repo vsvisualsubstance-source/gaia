@@ -107,7 +107,18 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   play / stop / salti sono suoi, la testina, i widget e il Render si muovono, ma niente esce verso TD
   (`FIRE_DRY` in `fire()`, niente parametri DMX V8); gli interruttori LIVE / TIMELINE e i muti di DMX
   Master si usano dall'app Show.
-- **Fase 2:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: PatchDeck
+- **Fase 2, motori nell'app Show (3/12/2026, in corso).** Con uno show caricato l'app Show esegue lei
+  le tracce che sa eseguire e lo dice al bridge con un permesso (`POST /api/show/run/native
+  {keys, ttl:10}`, rinnovato ogni 3 s): finché vale, il bridge non esegue quelle tracce; se l'app Show
+  si chiude o si blocca, dopo al massimo 10 s il bridge riprende da solo (`native` in
+  `/api/show/run` = tracce in mano all'app Show). Se il bridge non risponde, l'app Show legge lo show
+  caricato da `plancia/data/show-run.json` (o `GAIA_SHOW_RUN`) e va avanti da sola. Scheda SHOW:
+  interruttore **APP SHOW / BRIDGE** (`--motori-bridge` per partire col bridge).
+  - **VIDEO MOTORE** (`src/engine_video.rs`, da `engine-video-timeline.js`): clip a tempo al motore
+    video (`tl.set`, `--engine ws://127.0.0.1:8791`), rimandate a ogni ricollegamento. Provato
+    3/12: passaggio al permesso, motore riavviato senza bridge (clip rimandate dall'app Show), app
+    Show chiusa (il bridge riprende).
+- **Ancora da portare:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: PatchDeck
   `video-timeline.js`, laser `laser-timeline.js`, audio `audio-timeline.js`, teste
   `head-motion-engine.js`, chase `chase-engine.js`, invio al motore video `engine-video-timeline.js`).
 

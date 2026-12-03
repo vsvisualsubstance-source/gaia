@@ -495,6 +495,16 @@ fn bridge_http(bridge: &str, method: &str, path: &str, body: Option<&[u8]>, time
     Some((code, out))
 }
 
+/// lo show caricato salvato dal bridge (plancia/data/show-run.json, o GAIA_SHOW_RUN), se c'e'
+pub fn local_show_run() -> Option<Value> {
+    let file = std::env::var_os("GAIA_SHOW_RUN").map(std::path::PathBuf::from).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().map(|d| d.join("plancia").join("data").join("show-run.json")).find(|f| f.is_file())
+    })?;
+    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    v["layout"].is_object().then_some(v)
+}
+
 fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>) {
     std::thread::Builder::new()
         .name("plancia".into())
@@ -554,7 +564,20 @@ fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>)
                     }
                 }
             }
-            sh.lock().unwrap().bridge_ok = false;
+            {
+                let mut g = sh.lock().unwrap();
+                g.bridge_ok = false;
+                // bridge spento: lo show caricato dal file che il bridge tiene (stessa macchina), cosi'
+                // i motori dell'app Show continuano anche senza Plancia
+                if g.run.is_none() {
+                    if let Some(r) = local_show_run() {
+                        g.run = Some(r["layout"].clone());
+                        g.run_name = r["name"].as_str().unwrap_or("").to_string();
+                        g.run_rev = r["rev"].as_u64().unwrap_or(0);
+                        g.layout_rev += 1;
+                    }
+                }
+            }
             std::thread::sleep(Duration::from_secs(2));
         })
         .expect("thread plancia");

@@ -101,6 +101,10 @@ export component AppWindow inherits Window {
     callback show-unload();
     // nome dello show caricato nel bridge ("" = si segue il progetto aperto nella Plancia)
     in property <string> run-name;
+    // motori nell'app Show (fase 2): acceso, stato
+    in property <bool> native-on: true;
+    in property <string> native-text;
+    callback native-toggle();
     callback scene-pick(int);
     callback scene-go();
     callback scene-back();
@@ -308,6 +312,12 @@ export component AppWindow inherits Window {
                             ConfirmBtn { label: "SCARICA"; ask: "SCARICA? tocca ancora"; width: 110px; font-size: 11px; confirmed => { root.show-unload(); } }
                         }
                         if root.run-name == "": Text { text: "Nessuno show caricato: si segue il progetto aperto nella Plancia."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            height: 40px;
+                            spacing: 8px;
+                            Text { text: root.native-text; color: root.native-on ? Theme.fg : Theme.dim; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                            ConfirmBtn { label: root.native-on ? "APP SHOW" : "BRIDGE"; ask: root.native-on ? "→ BRIDGE?" : "→ APP SHOW?"; width: 110px; font-size: 11px; confirmed => { root.native-toggle(); } }
+                        }
                         if root.show-msg != "": Text { text: root.show-msg; color: Theme.warn; font-size: 11px; wrap: word-wrap; }
                         ScrollView {
                             vertical-stretch: 1;

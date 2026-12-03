@@ -31,12 +31,15 @@ function engineClips(cues) {
   return out;
 }
 
-function startEngineVideoTimeline({ getDoc, broadcast, url = process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:8791', reconnectMs = 2000, sendMs = 500 }) {
+function startEngineVideoTimeline({ getDoc, broadcast, paused = () => false, url = process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:8791', reconnectMs = 2000, sendMs = 500 }) {
   let ws = null, lastSent = '', lastBc = '', lastBcAt = 0, stopped = false;
   let st = { engine: false, active: false, clips: 0, on: [], sources: { ndi: [], cams: [] } };
 
   const send = () => {
     if (!ws || ws.readyState !== 1) return;
+    // la traccia la esegue l'app Show (permesso /api/show/run/native): niente al motore; a permesso
+    // scaduto (app Show chiusa o ferma) si rimanda tutto
+    if (paused()) { lastSent = ''; return; }
     const doc = getDoc() || {};
     const msg = JSON.stringify({ cmd: 'tl.set', active: !!doc.active, clips: engineClips(doc.cues) });
     if (msg === lastSent) return;
