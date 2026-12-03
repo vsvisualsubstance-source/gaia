@@ -12,13 +12,15 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $apps = @(
   @{ name = 'Console Audio'; exe = 'target\release\gaia-console.exe'; ico = 'console-native\ui\icon.ico'; desc = 'Gaia: Console Audio nativa (comanda il motore audio)' },
-  @{ name = 'Regia video'; exe = 'target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, mixer, uscite e mapping (comanda il motore video)' },
+  # la Regia comanda il motore video dello stesso PC: senza motore video (OPS) niente icona
+  @{ name = 'Regia video'; exe = 'target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, mixer, uscite e mapping (comanda il motore video)'; needs = 'target\release\gaia-video.exe' },
   @{ name = 'Show'; exe = 'target\release\gaia-show.exe'; ico = 'show-native\ui\icon.ico'; desc = 'Gaia: lo show dal vivo, timeline, GO, LIVE/TIMELINE per traccia' }
 )
 $sh = New-Object -ComObject WScript.Shell
 foreach ($a in $apps) {
   $exe = Join-Path $repo $a.exe
   if (-not (Test-Path $exe)) { "Manca $exe : compilare prima (cargo build --release). Salto $($a.name)."; continue }
+  if ($a.needs -and -not (Test-Path (Join-Path $repo $a.needs))) { "Su questo PC manca $($a.needs): salto $($a.name)."; continue }
   foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Gaia'))) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     $l = $sh.CreateShortcut((Join-Path $dir "$($a.name).lnk"))
