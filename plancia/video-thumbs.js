@@ -41,7 +41,8 @@ function extract(abs, out) {
   return new Promise((resolve, reject) => {
     const tmp = fs.mkdtempSync(path.join(DIR, 'tmp-'));
     const pat = path.join(tmp, 'f%03d.jpg').replace(/\\/g, '/');
-    const args = ['-q', 'filesrc', `location=${abs}`, '!', 'decodebin', '!', 'videoconvert', '!', 'videorate', '!', 'video/x-raw,framerate=2/1', '!',
+    // barre normali: gst-launch legge la barra rovesciata come carattere speciale (C:\gaia\... non si apriva)
+    const args = ['-q', 'filesrc', `location=${abs.replace(/\\/g, '/')}`, '!', 'decodebin', '!', 'videoconvert', '!', 'videorate', '!', 'video/x-raw,framerate=2/1', '!',
       'videoscale', 'add-borders=true', '!', 'video/x-raw,width=320,height=180,pixel-aspect-ratio=1/1', '!', 'jpegenc', 'quality=72', '!',
       'multifilesink', `location=${pat}`, 'max-files=4'];
     let done = false;
