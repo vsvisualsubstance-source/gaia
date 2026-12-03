@@ -7,10 +7,10 @@
 // Dichiarazioni function: il primo render avviene prima che i moduli siano valutati.
 function evDoc(){return L.engineVideoTimeline&&Array.isArray(L.engineVideoTimeline.cues)?L.engineVideoTimeline:{active:false,cues:[]}}
 const EV_GENS=[['plasma','Plasma'],['tunnel','Tunnel'],['gradient','Gradiente'],['bars','Barre'],['grid','Griglia'],['particles','Particelle'],['noise','Rumore'],['strobe','Strobo'],['testcard','Test card'],['solid','Colore'],['black','Nero (copre)']];
-const EVL={files:null,loading:null};
+const EVL={files:null,roots:[],loading:null};
 function evLoadFiles(){
   if(EVL.loading)return EVL.loading;
-  EVL.loading=fetch('/api/video/library',{cache:'no-store'}).then(r=>r.json()).then(j=>{EVL.files=(j.files||[]).filter(f=>/^(video|image)/.test(f.type||'')).map(f=>f.rel)})
+  EVL.loading=fetch('/api/video/library',{cache:'no-store'}).then(r=>r.json()).then(j=>{EVL.files=(j.files||[]).filter(f=>/^(video|image)/.test(f.type||'')).map(f=>f.rel);EVL.roots=j.roots||[]})
     .catch(()=>{EVL.files=[]}).finally(()=>{EVL.loading=null});
   return EVL.loading;
 }
@@ -52,10 +52,24 @@ function evPickSource(cur){
   return new Promise(resolve=>{
     const MAX=80,st=G.evTlSt||{},so=st.sources||{};
     const box=document.createElement('div');box.className='ui-confirm';box.setAttribute('role','dialog');
-    box.innerHTML=`<div class="ui-confirm-card ac-pick-card"><p>Sorgente del video</p><input class="ac-find" placeholder="scrivi per cercare un file" autocomplete="off"><div class="ac-list"></div><div class="row"><button class="btn ghost" data-x>Annulla</button></div></div>`;
+    box.innerHTML=`<div class="ui-confirm-card ac-pick-card"><p>Sorgente del video</p><div class="row"><button class="btn sm primary" data-mode="lib">Libreria</button><button class="btn sm" data-mode="browse">Sfoglia dischi…</button></div><input class="ac-find" placeholder="scrivi per cercare un file" autocomplete="off"><div class="ac-list"></div><div class="row"><button class="btn ghost" data-x>Annulla</button></div></div>`;
+    /* 3/12: sfoglia dischi e cartelle della macchina della Plancia (anche dischi esterni): un video
+       va nella cue col suo percorso (il motore lo apre cosi'), una cartella si puo' aggiungere alla
+       libreria video (le stesse cartelle in piu' di Regia nativa e Regia web) */
+    let mode='lib',bro=null;
+    const browse=p=>fetch('/api/fs/browse?path='+encodeURIComponent(p||''),{cache:'no-store'}).then(r=>r.json()).then(j=>{bro=j;paint()}).catch(e=>{bro={ok:false,error:e.message,path:p};paint()});
+    const paintBrowse=()=>{const j=bro;if(!j){list.innerHTML='<p class="hint">Leggo i dischi…</p>';return}
+      const inLib=j.path&&(EVL.roots||[]).some(r=>j.path.toLowerCase().startsWith(r.path.replace(/\\/g,'/').toLowerCase()));
+      list.innerHTML=`<div class="row"><button class="btn sm" data-dir="${esc(j.parent||'')}"${j.parent==null?' disabled':''}>↑ Su</button><button class="btn sm" data-dir="">Dischi</button><b>${esc(j.path||'Dischi')}</b></div>`
+        +(j.ok?'':`<p class="hint">${esc(j.error||'errore')}</p>`)
+        +(j.path&&!inLib?`<button class="btn sm" data-broot="${esc(j.path)}">Aggiungi questa cartella alla libreria video</button>`:'')
+        +(j.dirs||[]).map(d=>`<button class="btn" data-dir="${esc(d.path)}">› ${esc(d.name)}</button>`).join('')
+        +(j.files||[]).slice(0,300).map(f=>btn('m:'+f.path,f.name)).join('')
+        +(j.path&&!(j.files||[]).length&&!(j.dirs||[]).length?'<p class="hint">Cartella vuota.</p>':'')};
     const list=box.querySelector('.ac-list'),find=box.querySelector('.ac-find');
     const btn=(v,t)=>`<button class="btn${v===cur?' primary':''}" data-v="${esc(v)}">${esc(t)}</button>`;
-    const paint=()=>{const words=(find.value||'').toLowerCase().split(/\s+/).filter(Boolean),files=(EVL.files||[]).filter(f=>words.every(k=>f.toLowerCase().includes(k)));
+    const paint=()=>{find.hidden=mode!=='lib';box.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('primary',b.dataset.mode===mode));if(mode==='browse'){paintBrowse();return}
+      const words=(find.value||'').toLowerCase().split(/\s+/).filter(Boolean),files=(EVL.files||[]).filter(f=>words.every(k=>f.toLowerCase().includes(k)));
       list.innerHTML=(words.length?'':`<p class="hint">Generatori</p>${EV_GENS.map(([v,t])=>btn(v,t)).join('')}
         ${(so.ndi||[]).length?`<p class="hint">NDI (trovate dal motore)</p>${so.ndi.map(n=>btn('ndi:'+n.name,n.name)).join('')}`:''}
         ${(so.cams||[]).length?`<p class="hint">Webcam (del motore)</p>${so.cams.map(n=>btn('cam:'+n,n)).join('')}`:''}
@@ -64,7 +78,13 @@ function evPickSource(cur){
         +(files.length>MAX?`<p class="hint">Altri ${files.length-MAX}: scrivi per restringere.</p>`:'')
         +(EVL.files&&!files.length?'<p class="hint">Nessun file: si caricano nella cartella video (media/video).</p>':'')};
     const end=v=>{box.remove();document.removeEventListener('keydown',key);resolve(v)},key=e=>{if(e.key==='Escape')end(null)};
-    box.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){end(b.dataset.v);return}if(e.target.closest('[data-x]')||e.target===box)end(null)});
+    box.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){end(b.dataset.v);return}if(e.target.closest('[data-x]')||e.target===box){end(null);return}
+      const m=e.target.closest('[data-mode]');if(m){mode=m.dataset.mode;if(mode==='browse'&&!bro)browse('');paint();return}
+      const d=e.target.closest('[data-dir]');if(d&&!d.disabled){browse(d.dataset.dir);return}
+      const r=e.target.closest('[data-broot]');if(r){const path=r.dataset.broot,name=path.replace(/\/+$/,'').split('/').pop();
+        fetch('/api/video/roots',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({roots:[...(EVL.roots||[]).map(x=>({path:x.path,name:x.name})),{path,name}]})})
+          .then(x=>x.json()).then(j=>{if(!j.ok)throw new Error(j.error||'errore');EVL.files=(j.files||[]).filter(f=>/^(video|image)/.test(f.type||'')).map(f=>f.rel);EVL.roots=j.roots||[];showInfo('Cartella aggiunta alla libreria video: '+name);paint()})
+          .catch(err=>showError('Cartella non aggiunta: '+(err.message||err)))}});
     find.oninput=paint;document.addEventListener('keydown',key);document.body.appendChild(box);paint();
     if(!EVL.files)evLoadFiles().then(()=>{if(document.body.contains(box))paint()});
   });
