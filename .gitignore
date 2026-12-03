@@ -113,3 +113,6 @@ plancia/snapshots/
 video-gateway-wheels/
 .continueignore
 !plancia/render3d/vendor/three/build/
+
+# pacchetti show esportati dalla Plancia (plancia/show-package.js)
+/shows/

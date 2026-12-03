@@ -16,6 +16,13 @@ export struct LaneRow {
     empty: bool,
 }
 
+// pacchetto show esportato dalla Plancia (scheda SHOW)
+export struct PkgRow {
+    file: string,
+    name: string,
+    info: string,
+}
+
 export struct BlockRow {
     lane: int,
     x: float,
@@ -86,6 +93,11 @@ export component AppWindow inherits Window {
     in property <string> scene-text;
     in property <float> scene-fade: -1;
     in-out property <int> right-tab: 0;
+    // pacchetti show (plancia/show-package.js)
+    in property <[PkgRow]> shows;
+    in property <string> show-msg;
+    callback shows-refresh();
+    callback show-load(string);
     callback scene-pick(int);
     callback scene-go();
     callback scene-back();
@@ -280,6 +292,40 @@ export component AppWindow inherits Window {
                         spacing: 6px;
                         Btn { text: "CUE TIMELINE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 0; on-color: Theme.warn; clicked => { root.right-tab = 0; } }
                         Btn { text: "SCENE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 1; on-color: Theme.warn; clicked => { root.right-tab = 1; } }
+                        Btn { text: "SHOW"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 2; on-color: Theme.warn; clicked => { root.right-tab = 2; root.shows-refresh(); } }
+                    }
+                    if root.right-tab == 2: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 6px;
+                        Text { text: "Show esportati dalla Plancia (Progetti → 🎬 Esporta show). CARICA = apre il progetto, timeline luci a DMX Master, le altre tracce le esegue il bridge."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                        if root.show-msg != "": Text { text: root.show-msg; color: Theme.warn; font-size: 11px; wrap: word-wrap; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                            spacing: 4px;
+                            padding-right: 12px;
+                            for s in root.shows: Rectangle {
+                                height: 52px;
+                                border-radius: 5px;
+                                background: #111419;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                HorizontalLayout {
+                                    padding: 6px;
+                                    padding-left: 8px;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text { text: s.name; color: Theme.fg; font-size: 13px; font-weight: 700; overflow: elide; }
+                                        Text { text: s.info; color: Theme.dim; font-size: 10px; overflow: elide; }
+                                    }
+                                    ConfirmBtn { label: "CARICA"; ask: "CARICA? tocca ancora"; width: 110px; font-size: 11px; confirmed => { root.show-load(s.file); } }
+                                }
+                            }
+                            if root.shows.length == 0: Text { text: "Nessuno show esportato (o Plancia non raggiungibile)."; color: Theme.dim; font-size: 11px; }
+                            }
+                        }
+                        Btn { text: "↻ Aggiorna elenco"; min-height: 30px; font-size: 11px; clicked => { root.shows-refresh(); } }
                     }
                     if root.right-tab == 1: VerticalLayout {
                         vertical-stretch: 1;

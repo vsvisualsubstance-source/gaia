@@ -72,6 +72,27 @@ show-native\target\release\gaia-show.exe [--bridge 127.0.0.1:8080] [--mqtt 127.0
 - Scene (2/12): catalogo e scena attiva da DMX Master, tocco = PROSSIMA provato; GO SCENA, BACK e
   fade non provati da qui (cambiano le luci vere).
 
+## Pacchetto show (3/12/2026, fase 1)
+
+Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine web aperte.
+
+- **Esporta:** Plancia → 📁 Progetti → **🎬 Esporta show**. La pagina costruisce la timeline per DMX
+  Master (scene per nome, dal catalogo di TD) e manda il progetto al bridge (`POST /api/show/export`,
+  `plancia/show-package.js`), che lo salva in `C:\gaia\shows\<nome>.gaiashow.json` (`GAIA_SHOWS` per
+  un'altra cartella) con le anteprime delle scene luci e laser e l'elenco dei file usati (clip del
+  motore video, brani e playlist dell'audio). Scelta **con la copia dei file**: video e audio vanno in
+  `<nome>-mediaideo|audio` accanto al pacchetto, da portare insieme su un'altra macchina.
+- **Carica:** app Show → scheda **SHOW** → **CARICA** (`POST /api/show/load`). Il bridge apre il pacchetto
+  come progetto `SHOW · <nome>` (il layout di prima resta in `plancia/data/layout-before-show.json`),
+  manda la timeline a DMX Master (come ⇪ TD, senza controllo di rev) e da lì le tracce PatchDeck,
+  laser, audio, motore video e teste le esegue lui, come sempre. Le clip che non ci sono su questa
+  macchina ma sono nella copia accanto al pacchetto si riscrivono verso la copia (e la cartella va fra
+  quelle video); i file che mancano del tutto si segnalano. I brani audio copiati non si ricollegano
+  ancora da soli: vanno aggiunti alla libreria musicale.
+- **Fase 2:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: PatchDeck
+  `video-timeline.js`, laser `laser-timeline.js`, audio `audio-timeline.js`, teste
+  `head-motion-engine.js`, chase `chase-engine.js`, invio al motore video `engine-video-timeline.js`).
+
 ## Da fare
 
 - tracce nascoste o mostrate come nella Plancia; zoom della timeline per show lunghi.

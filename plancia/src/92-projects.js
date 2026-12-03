@@ -43,6 +43,33 @@ function projExport(id){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`plancia-${name.replace(/[^\w.-]+/g,'_')}.json`;document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
 }
+/* 3/12/2026: pacchetto SHOW (plancia/show-package.js) per l'app Show nativa: il progetto aperto, la
+   timeline delle luci gia' pronta per DMX Master (scene per nome, dal catalogo di TD) e, a scelta,
+   la copia dei file video e audio. Il bridge lo salva nella cartella degli show; l'app Show (o
+   "Carica show" qui) lo apre come progetto e manda la timeline a DMX Master. */
+async function showExport(){
+  const w=(L.pages||[]).flatMap(p=>p.widgets||[]).find(x=>x.type==='timeline'&&isShowTimeline(x));
+  let td=null,notes=[];
+  if(w){const r=timelineToTD(w);td=r.doc;notes=r.notes||[];delete td.base_rev}
+  if(w&&!tdSceneCatalog().length&&!await uiConfirm('DMX Master non manda il catalogo delle scene: le cue andranno per numero di scena, non per nome. Esporto lo stesso?'))return;
+  const how=await uiChoose(`Esporta lo show "${L._projectName||'senza nome'}"`,[
+    {label:'Solo riferimenti ai file (pacchetto piccolo)',value:'ref'},
+    {label:'Con la copia dei file video e audio usati',value:'media'}],
+    {hint:'Il pacchetto va nella cartella degli show, accanto alla Plancia: lo apre l\'app Show nativa. Con la copia, i file vanno in una cartella "<nome>-media" accanto.'});
+  if(!how)return;
+  try{refreshShowTimelines()}catch{}   // anteprime di luci e laser che mancano ancora al bridge
+  await new Promise(r=>setTimeout(r,400));
+  showInfo(how==='media'?'Esporto lo show e copio i file… (può volerci qualche minuto)':'Esporto lo show…');
+  try{
+    const pkg={format:'gaia-show',version:1,name:L._projectName||'Show',layout:projSnapshot(),td};
+    const r=await fetch('/api/show/export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pkg,media:how==='media'})}).then(x=>x.json());
+    if(!r.ok)throw new Error(r.error||'errore del bridge');
+    const mb=b=>(b/1048576).toFixed(b>1e7?0:1)+' MB';
+    showInfo(`Show "${r.name}" esportato (${mb(r.size)}, ${r.media} file usati${how==='media'?`, ${r.copied} copiati · ${mb(r.bytes)}`:''}).`+
+      (r.missing.length?` Mancano su questa macchina: ${r.missing.slice(0,4).join(', ')}${r.missing.length>4?'…':''}.`:'')+
+      (notes.length?` Parametri non mandati a TD: ${notes.slice(0,3).join('; ')}.`:''));
+  }catch(e){showError('Esporta show: '+e.message)}
+}
 function projImportFile(done){
   const inp=document.createElement('input');inp.type='file';inp.accept='.json,application/json';
   inp.onchange=async()=>{const f=inp.files?.[0];if(!f)return;
@@ -65,7 +92,7 @@ function openProjects(){
       <section class="pr-cur">
         ${cur?`<div class="row" style="align-items:center"><input id="prName" value="${esc(cur.name)}" style="flex:1" aria-label="Nome del progetto"><button class="btn sm ghost" id="prRename">Rinomina</button></div>
           <p class="hint">${dirty?'<b class="pr-dirty">● Modifiche non salvate nel progetto</b>':'✓ Tutto salvato nel progetto'} · ultimo salvataggio ${esc(projDate(cur.updated))} · ${esc(projMeta(L))}</p>
-          <div class="row"><button class="btn primary" id="prSave"${dirty?'':' disabled'}>💾 Salva</button><button class="btn" id="prSaveAsShow">Salva come…</button><button class="btn ghost" id="prExportCur">⤓ Esporta</button></div>`
+          <div class="row"><button class="btn primary" id="prSave"${dirty?'':' disabled'}>💾 Salva</button><button class="btn" id="prSaveAsShow">Salva come…</button><button class="btn ghost" id="prExportCur">⤓ Esporta</button><button class="btn" id="prShowExport" title="Pacchetto show finito per l'app Show nativa: timeline per DMX Master, anteprime, file usati">🎬 Esporta show</button></div>`
         :`<p class="hint"><b>Nessun progetto aperto.</b> Stai lavorando sul layout autosalvato su OPS (${esc(projMeta(L))}). Dagli un nome per ritrovarlo.</p>`}
         <div class="row" id="prSaveAsRow"${cur?' hidden':''}><input id="prNewName" placeholder="Nome del progetto (es. BASE 31/10)" style="flex:1"><button class="btn primary" id="prSaveAs">Salva come nuovo progetto</button></div>
       </section>
@@ -87,6 +114,7 @@ function openProjects(){
     if(q('#prSave'))q('#prSave').onclick=()=>{projUpdate(L._projectId);showInfo(`Progetto "${L._projectName}" salvato.`);paint();updateProjChip()};
     if(q('#prSaveAsShow'))q('#prSaveAsShow').onclick=()=>{q('#prSaveAsRow').hidden=false;q('#prNewName').focus()};
     if(q('#prRename'))q('#prRename').onclick=()=>{const n=q('#prName').value.trim();if(!n)return;projRename(L._projectId,n);paint();updateProjChip()};
+    if(q('#prShowExport'))q('#prShowExport').onclick=()=>showExport();
     if(q('#prExportCur'))q('#prExportCur').onclick=()=>{if(projDirty())projExport(null);else projExport(L._projectId)};
     q('#prSaveAs').onclick=()=>{const n=q('#prNewName').value.trim();if(!n){q('#prNewName').focus();return}projSaveAs(n);showInfo(`Progetto "${n}" creato.`);paint();updateProjChip()};
     q('#prNewName').onkeydown=e=>{if(e.key==='Enter')q('#prSaveAs').click()};

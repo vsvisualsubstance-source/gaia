@@ -264,6 +264,40 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
     });
 }
 
+/// riga dell'elenco degli show esportati
+fn show_row(s: &serde_json::Value) -> PkgRow {
+    let when = s["exported"].as_str().unwrap_or("").replace('T', " ");
+    let mut info = vec![when.chars().take(16).collect::<String>()];
+    if let Some(len) = s["length"].as_f64() {
+        info.push(timeline::mmss(len));
+    }
+    info.push(format!("{} cue luci", s["cues"].as_u64().unwrap_or(0)));
+    info.push(format!("{} file{}", s["media"].as_u64().unwrap_or(0), if s["withMedia"] == true { " (copiati)" } else { "" }));
+    if let Some(h) = s["host"].as_str().filter(|h| !h.is_empty()) {
+        info.push(format!("da {h}"));
+    }
+    PkgRow { file: s["file"].as_str().unwrap_or("").into(), name: s["name"].as_str().unwrap_or("?").into(), info: info.join(" · ").into() }
+}
+
+/// esito del caricamento di uno show, in una riga
+fn load_msg(r: Option<&serde_json::Value>) -> String {
+    let Some(v) = r else { return "Plancia (bridge) non raggiungibile: show non caricato".into() };
+    if v["ok"] != true {
+        return format!("Show non caricato: {}", v["error"].as_str().unwrap_or("errore"));
+    }
+    let m = &v["media"];
+    let n = |k: &str| m[k].as_array().map(|a| a.len()).unwrap_or(0);
+    let mut s = format!("Show \"{}\" caricato · timeline luci: {}", v["name"].as_str().unwrap_or("?"), v["td"].as_str().unwrap_or("?"));
+    if n("moved") > 0 {
+        s += &format!(" · {} clip dalla copia accanto al pacchetto", n("moved"));
+    }
+    if n("missing") > 0 {
+        let names: Vec<String> = m["missing"].as_array().unwrap().iter().take(3).map(|x| x["name"].as_str().or(x["ref"].as_str()).unwrap_or("?").to_string()).collect();
+        s += &format!(" · MANCANO {} file: {}", n("missing"), names.join(", "));
+    }
+    s
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
@@ -355,6 +389,48 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_set_fade(move |f| match l.osc("/dmx/fade", json!([f])) {
         Ok(()) => APP.with(|a| a.borrow_mut().scene_fade = f as f64),
         Err(e) => say(e),
+    });
+
+    // scheda SHOW: pacchetti esportati dalla Plancia (plancia/show-package.js). Le richieste al bridge
+    // in un thread: la copia dei file e la scrittura del progetto possono prendere qualche secondo
+    let refresh = {
+        let w = ui.as_weak();
+        let l = link.clone();
+        move || {
+            let (w, l) = (w.clone(), l.clone());
+            std::thread::spawn(move || {
+                let r = l.json("/api/show/list", None, 20);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    match r.as_ref().filter(|v| v["ok"] == true) {
+                        Some(v) => {
+                            let rows: Vec<PkgRow> = v["shows"].as_array().cloned().unwrap_or_default().iter().map(show_row).collect();
+                            ui.set_shows(ModelRc::new(VecModel::from(rows)));
+                            ui.set_show_msg(format!("Cartella: {}", v["dir"].as_str().unwrap_or("?")).into());
+                        }
+                        None => ui.set_show_msg("Plancia (bridge) non raggiungibile: elenco degli show non disponibile".into()),
+                    }
+                });
+            });
+        }
+    };
+    ui.on_shows_refresh(refresh.clone());
+    ui.on_show_load({
+        let w = ui.as_weak();
+        let l = link.clone();
+        move |file| {
+            let (w, l, file) = (w.clone(), l.clone(), file.to_string());
+            if let Some(ui) = w.upgrade() {
+                ui.set_show_msg("Carico lo show…".into());
+            }
+            std::thread::spawn(move || {
+                let r = l.json("/api/show/load", Some(&json!({ "file": file })), 60);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    ui.set_show_msg(load_msg(r.as_ref()).into());
+                });
+            });
+        }
     });
 
     let timer = slint::Timer::default();

@@ -24,6 +24,8 @@ function connect(){
   if(m.type==='midi_in'){midiFromBridge(m);devMidiIn(m);return}     // MIDI in ingresso (eseguito dal bridge)
   if(m.type==='audio_state'){auApplyState(m);AU.lastState=m;lfAudio(m);if(renderRec?.audio)recAudioSync(renderRec.audio,m);return}  // motore audio gaia-audio (Console Audio)
   if(m.type==='audio_tl'){G.audioTlSt=m.state||null;return}  // timeline audio eseguita dal bridge
+  if(m.type==='show_loaded'){const n=m.media?.missing?.length||0;
+    showInfo(`Show "${m.name}" caricato (progetto ${m.project}) · timeline luci: ${m.td}`+(n?` · ${n} file mancanti`:''));return}   // pacchetto show (show-package.js)
   if(m.type==='engine_vtl'){const was=!!(G.evTlSt&&G.evTlSt.engine);G.evTlSt=m.state||null;if(was!==!!(G.evTlSt&&G.evTlSt.engine))refreshShowTimelines();return}  // timeline del motore video
   if(m.type==='audio_auto'){G.audioAuto=m.state||null;return}
   if(m.type==='audio_played'){G.audioPlayed=m.state||null;return}   // brani gia' suonati nella sessione (audio-played.js)

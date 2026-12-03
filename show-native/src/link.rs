@@ -165,22 +165,35 @@ impl Link {
 
     /// GET http verso il bridge: il corpo (immagini); None se non risponde o non e' 200
     pub fn get_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.http("GET", path, None, 15).filter(|(code, _)| *code == 200).map(|(_, b)| b)
+    }
+
+    /// richiesta JSON al bridge (GET senza corpo, POST con): la risposta, anche se e' un errore
+    pub fn json(&self, path: &str, body: Option<&Value>, timeout_s: u64) -> Option<Value> {
+        let b = body.map(|v| v.to_string().into_bytes());
+        let (_, out) = self.http(if b.is_some() { "POST" } else { "GET" }, path, b.as_deref(), timeout_s)?;
+        serde_json::from_slice(&out).ok()
+    }
+
+    /// http/1.1 minimo verso il bridge: (codice, corpo)
+    fn http(&self, method: &str, path: &str, body: Option<&[u8]>, timeout_s: u64) -> Option<(u16, Vec<u8>)> {
         use std::io::{Read, Write};
         use std::net::ToSocketAddrs;
         let addr = self.bridge.to_socket_addrs().ok()?.next()?;
         let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
-        s.set_read_timeout(Some(Duration::from_secs(15))).ok()?;
-        write!(s, "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", self.bridge).ok()?;
+        s.set_read_timeout(Some(Duration::from_secs(timeout_s))).ok()?;
+        let b = body.unwrap_or(&[]);
+        let ct = if body.is_some() { "Content-Type: application/json\r\n" } else { "" };
+        write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{ct}Content-Length: {}\r\nConnection: close\r\n\r\n", self.bridge, b.len()).ok()?;
+        s.write_all(b).ok()?;
         let mut buf = Vec::new();
         s.read_to_end(&mut buf).ok()?;
         let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
         let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-        if !head.starts_with("http/1.1 200") {
-            return None;
-        }
+        let code: u16 = head.split_whitespace().nth(1)?.parse().ok()?;
         let body = buf[i + 4..].to_vec();
         if !head.contains("transfer-encoding: chunked") {
-            return Some(body);
+            return Some((code, body));
         }
         let (mut out, mut p) = (Vec::new(), 0);
         while let Some(e) = body[p..].windows(2).position(|w| w == b"\r\n") {
@@ -192,7 +205,7 @@ impl Link {
             out.extend_from_slice(body.get(a..a + n)?);
             p = a + n + 2;
         }
-        Some(out)
+        Some((code, out))
     }
 
     pub fn publish(&self, topic: &str, v: &Value) -> bool {

@@ -109,6 +109,9 @@ function projectDataGzip() {
 // Scrittura di state.json: una alla volta e solo l'ultima versione. Con lo stato sui 18 MB una
 // raffica di modifiche dai tablet non deve diventare una raffica di file interi (30/11).
 let stateWriting = false, stateWritePending = null;
+// anteprime fatte dalla Plancia (/api/thumbs) e quelle dei pacchetti show caricati
+const THUMB_DIR = path.join(path.dirname(STATE_FILE), 'thumb-cache');
+const thumbFile = key => path.join(THUMB_DIR, require('crypto').createHash('sha1').update(key).digest('hex').slice(0, 24) + '.jpg');
 function persistSharedState(ack) {
   if (stateWritePending) { if (ack) stateWritePending.acks.push(ack); return; }
   stateWritePending = { acks: ack ? [ack] : [] };
@@ -146,12 +149,12 @@ async function writeSharedStateNow() {
     await fs.promises.rename(tempFile, STATE_FILE);
     persistedRevision = revision;
     for (const { ws, clientRevision, revision: r } of job.acks)
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_saved', revision: r, clientRevision }));
+      if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'shared_saved', revision: r, clientRevision }));
   } catch (error) {
     projAll = true;   // al prossimo giro si riscrive tutto
     console.error(`Plancia state save failed (${STATE_FILE}):`, error.message);
     for (const { ws } of job.acks)
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'shared_error', message: `Salvataggio condiviso fallito: ${error.message}` }));
+      if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'shared_error', message: `Salvataggio condiviso fallito: ${error.message}` }));
   } finally {
     stateWriting = false;
     if (stateWritePending) setTimeout(writeSharedStateNow, 150);
@@ -187,6 +190,71 @@ function applySharedPatch(patch, ws, clientRevision) {
   const revision = ++sharedRevision;
   broadcast({ type: 'shared_patch', patch, revision }, ws);
   persistSharedState({ ws, clientRevision, revision });
+}
+// ── pacchetti SHOW (show-package.js, 3/12/2026) ─────────────────────────
+const showPkg = require('./show-package');
+const showMedia = {
+  // clip su un disco (m:E:/...): il motore le apre anche fuori dalle cartelle video scelte
+  videoFile: rel => /^[A-Za-z]:\//.test(rel) ? (videoLib.typeOf(rel) && fs.existsSync(rel) ? path.resolve(rel) : null) : videoLib.resolve(rel),
+  audioFile: async id => (await audioLib.trackFile(id)).file,
+};
+function showRoute(req, res) {
+  const p = req.url.split('?')[0];
+  const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  const body = (max, done) => {
+    const parts = []; let n = 0;
+    req.on('data', c => { n += c.length; if (n > max) { reply(413, { ok: false, error: 'pacchetto troppo grande' }); req.destroy(); } else parts.push(c); });
+    req.on('end', () => { let j; try { j = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch { return reply(400, { ok: false, error: 'JSON non valido' }); } done(j); });
+  };
+  const fail = e => reply(400, { ok: false, error: e.message });
+  if (p === '/api/show/list' && req.method === 'GET') {
+    showPkg.listShows().then(shows => reply(200, { ok: true, dir: showPkg.DIR, shows }), fail);
+  } else if (p === '/api/show/export' && req.method === 'POST') {
+    body(96 * 1024 * 1024, j => {
+      audioLib.playlists().then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(),
+        thumb: async k => { try { return await fs.promises.readFile(thumbFile(k)); } catch { return null; } } }))
+        .then(r => reply(200, { ok: true, ...r }), fail);
+    });
+  } else if (p === '/api/show/load' && req.method === 'POST') {
+    body(4096, j => loadShow(j.file).then(r => reply(200, { ok: true, ...r }), fail));
+  } else {
+    reply(404, { ok: false, error: 'non trovato' });
+  }
+}
+// carica un pacchetto: file al loro posto, anteprime, progetto aperto (le timeline del bridge lo
+// seguono), timeline mandata a DMX Master. Il layout di prima resta in data/layout-before-show.json
+async function loadShow(fileName) {
+  const { pkg, file } = await showPkg.readShow(fileName);
+  const media = await showPkg.placeMedia(pkg, file, showMedia);
+  if (media.mediaDir) {
+    const list = await videoLib.roots();
+    if (!list.some(r => path.resolve(r.path).toLowerCase() === path.resolve(media.mediaDir).toLowerCase())) {
+      await videoLib.setRoots([...list, { path: media.mediaDir, name: 'Show ' + pkg.name }]);
+      broadcast({ type: 'video_library_changed' });
+    }
+  }
+  await fs.promises.mkdir(THUMB_DIR, { recursive: true });
+  for (const [k, url] of Object.entries(pkg.thumbs || {})) {
+    const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(url));
+    if (m) await fs.promises.writeFile(thumbFile(k), Buffer.from(m[1], 'base64'));
+  }
+  if (sharedState.layout) await fs.promises.writeFile(path.join(path.dirname(STATE_FILE), 'layout-before-show.json'), JSON.stringify(sharedState.layout));
+  const id = 'show-' + showPkg.slug(pkg.name).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40);
+  const lay = { ...pkg.layout, _projectId: id };
+  const projects = (sharedState.projects || []).filter(x => x.id !== id).concat([{ id, name: 'SHOW · ' + pkg.name, updated: Date.now() }]);
+  const del = Object.keys(sharedState.layout || {}).filter(k => !(k in lay));
+  applySharedPatch({ layout: { set: lay, del }, projects, projectData: { set: { [id]: lay }, del: [] } }, null, 0);
+  // la timeline delle luci in DMX Master (come ⇪ TD dalla Plancia, senza base_rev: si sostituisce)
+  let td = 'assente nel pacchetto';
+  if (pkg.td && Array.isArray(pkg.td.cues)) {
+    const doc = { ...pkg.td }; delete doc.base_rev;
+    const tdId = dmxMaster.id();
+    if (!tdId) td = 'DMX Master non trovata';
+    else if (!midiMqtt?.connected) td = 'broker non collegato: rimandala dalla Plancia (⇪ TD)';
+    else { midiMqtt.publish(`gaia/device/${tdId}/command`, JSON.stringify({ action: 'set', param: 'show_timeline', value: doc })); td = 'mandata a ' + tdId; }
+  }
+  broadcast({ type: 'show_loaded', name: pkg.name, project: id, td, media });
+  return { name: pkg.name, project: id, td, media };
 }
 const routeOf = (address, channel) => {
   if (address.startsWith('/gaia/')) return gaiaOsc;
@@ -497,11 +565,13 @@ const server = http.createServer((req, res) => {
     // pagina. Un video di un altro sito senza CORS "sporca" la tela del Render e il browser non la
     // registra piu' (⏺ vuoto). Solo http(s), solo video, Range inoltrato (salti nel video).
     videoProxy(req, res);
+  } else if (req.url.split('?')[0].startsWith('/api/show/')) {
+    // pacchetti SHOW (show-package.js): esporta (dalla Plancia), elenco, carica (app Show, Plancia)
+    showRoute(req, res);
   } else if (req.url.split('?')[0] === '/api/thumbs') {
     // anteprime fatte dalla Plancia (scene luci "scene:<id>", scene laser "laser:<id>"), per l'app
     // Show nativa: POST {key, data: "data:image/jpeg;base64,..."} le salva, GET ?key= le restituisce
-    const THUMB_DIR = path.join(path.dirname(STATE_FILE), 'thumb-cache');
-    const fileOf = key => path.join(THUMB_DIR, require('crypto').createHash('sha1').update(key).digest('hex').slice(0, 24) + '.jpg');
+    const fileOf = thumbFile;
     const okKey = k => typeof k === 'string' && /^(scene|laser):[^\x00-\x1f]{1,160}$/.test(k);
     if (req.method === 'POST') {
       let body = '';

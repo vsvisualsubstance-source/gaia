@@ -1,0 +1,147 @@
+'use strict';
+// Pacchetto SHOW (3/12/2026, fase 1 di "show senza Plancia aperta"): uno show finito in un file.
+// La Plancia lo esporta (pagina: layout del progetto + documento della timeline per DMX Master,
+// costruito con il catalogo delle scene di TD), il bridge lo salva nella cartella degli show con le
+// anteprime delle scene luci e laser e l'elenco dei file multimediali usati; a richiesta copia anche
+// i file (cartella "<nome>-media" accanto al pacchetto). L'app Show nativa (o la Plancia) lo carica:
+// il bridge lo apre come progetto (le timeline PatchDeck, laser, audio, motore video e teste le esegue
+// lui, come sempre) e manda la timeline a DMX Master. Fase 2: le timeline nell'app Show, senza bridge.
+//
+// File: <cartella>/<nome>.gaiashow.json = {format:'gaia-show', version:1, name, exported, host,
+//   layout, td, thumbs:{'scene:<id>'|'laser:<id>': 'data:image/jpeg;base64,...'},
+//   media:[{type:'video'|'audio', ref, file, size, copy?}]}
+//   ref: per il video la sorgente del motore ("m:<rel o assoluto>"), per l'audio l'id del brano.
+const fs = require('fs');
+const path = require('path');
+
+const DIR = path.resolve(process.env.GAIA_SHOWS || path.join(__dirname, '..', 'shows'));
+const EXT = '.gaiashow.json';
+const slug = name => String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\w.-]+/g, '_').replace(/^[_.]+|[_.]+$/g, '').slice(0, 80) || 'show';
+const fileOf = (name, dir = DIR) => path.join(dir, slug(name) + EXT);
+const mediaDirOf = (file) => file.slice(0, -EXT.length) + '-media';
+
+// sorgenti usate dal pacchetto: clip del motore video, brani e playlist dell'audio
+function mediaRefs(layout, playlists = []) {
+  const video = new Set(), audio = new Set();
+  for (const c of layout?.engineVideoTimeline?.cues || []) if (typeof c?.src === 'string' && c.src.startsWith('m:')) video.add(c.src);
+  for (const c of layout?.audioTimeline?.cues || []) {
+    const s = c?.src || {};
+    if (s.kind === 'track' && s.id) audio.add(String(s.id));
+    if (s.kind === 'playlist') for (const id of (playlists.find(p => p.id === s.id)?.tracks || [])) audio.add(String(id));
+  }
+  return { video: [...video], audio: [...audio] };
+}
+
+// chiavi delle anteprime (come show-native/src/timeline.rs Block.thumb)
+function thumbKeys(pkg) {
+  const keys = new Set();
+  for (const c of pkg?.td?.cues || []) if (typeof c?.scene === 'string' && c.scene) keys.add('scene:' + c.scene);
+  for (const c of pkg?.layout?.laserTimeline?.cues || []) if (c?.mode === 'scene' && c.scene) keys.add('laser:' + c.scene);
+  return [...keys];
+}
+
+function validPackage(p) {
+  return p && typeof p === 'object' && p.format === 'gaia-show' && p.layout && typeof p.layout === 'object' &&
+    Array.isArray(p.layout.pages) && p.layout.pages.length > 0;
+}
+
+// file di ogni sorgente: {type, ref, file|null, size}
+async function resolveMedia(refs, { videoFile, audioFile }) {
+  const out = [];
+  const stat = async f => { try { return (await fs.promises.stat(f)).size; } catch { return null; } };
+  for (const ref of refs.video) {
+    const file = videoFile(ref.slice(2));
+    out.push({ type: 'video', ref, file: file || null, size: file ? await stat(file) : null });
+  }
+  for (const ref of refs.audio) {
+    let file = null;
+    try { file = await audioFile(ref); } catch { file = null; }
+    out.push({ type: 'audio', ref, file, size: file ? await stat(file) : null });
+  }
+  return out;
+}
+
+// esporta: pkg dalla pagina, completato qui (anteprime, file usati, copia dei file se media)
+async function exportShow(pkg, { media = false, dir = DIR, videoFile, audioFile, playlists = [], thumb, host = '' } = {}) {
+  if (!validPackage(pkg)) throw new Error('pacchetto show non valido');
+  const name = String(pkg.name || pkg.layout._projectName || 'Show').trim().slice(0, 120) || 'Show';
+  await fs.promises.mkdir(dir, { recursive: true });
+  const file = fileOf(name, dir);
+  const out = { format: 'gaia-show', version: 1, name, exported: new Date().toISOString(), host, layout: pkg.layout, td: pkg.td || null, thumbs: {}, media: [] };
+  for (const k of thumbKeys(out)) {
+    const jpg = thumb ? await thumb(k) : null;
+    if (jpg) out.thumbs[k] = 'data:image/jpeg;base64,' + jpg.toString('base64');
+  }
+  out.media = await resolveMedia(mediaRefs(out.layout, playlists), { videoFile, audioFile });
+  let copied = 0, bytes = 0;
+  if (media) {
+    const mdir = mediaDirOf(file);
+    for (const m of out.media) {
+      if (!m.file) continue;
+      const sub = m.type === 'video' ? 'video' : 'audio';
+      const rel = `${sub}/${path.basename(m.file)}`;
+      const dst = path.join(mdir, sub, path.basename(m.file));
+      await fs.promises.mkdir(path.dirname(dst), { recursive: true });
+      let same = false;
+      try { same = (await fs.promises.stat(dst)).size === m.size; } catch { /* non c'e' */ }
+      if (!same) { await fs.promises.copyFile(m.file, dst); copied++; bytes += m.size || 0; }
+      m.copy = rel;
+    }
+  }
+  // senza i percorsi di questa macchina: sull'altra non valgono
+  const saved = { ...out, media: out.media.map(({ file: f, ...m }) => ({ ...m, name: f ? path.basename(f) : null })) };
+  await fs.promises.writeFile(file + '.tmp', JSON.stringify(saved), 'utf8');
+  await fs.promises.rename(file + '.tmp', file);
+  const missing = out.media.filter(m => !m.file).map(m => m.ref);
+  return { file, name, size: (await fs.promises.stat(file)).size, media: out.media.length, missing, copied, bytes };
+}
+
+async function listShows(dir = DIR) {
+  let names = [];
+  try { names = (await fs.promises.readdir(dir)).filter(n => n.endsWith(EXT)); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const f = path.join(dir, n);
+    try {
+      const st = await fs.promises.stat(f);
+      // solo l'intestazione: i pacchetti con le scene laser sono di qualche MB
+      const j = JSON.parse(await fs.promises.readFile(f, 'utf8'));
+      if (!validPackage(j)) continue;
+      out.push({ file: n, name: j.name, exported: j.exported, host: j.host || '', size: st.size, media: (j.media || []).length,
+        withMedia: fs.existsSync(mediaDirOf(f)), cues: (j.td?.cues || []).length, length: j.td?.length || null });
+    } catch { /* file rotto: si salta */ }
+  }
+  return out.sort((a, b) => String(b.exported).localeCompare(String(a.exported)));
+}
+
+async function readShow(file, dir = DIR) {
+  const n = path.basename(String(file || ''));
+  if (!n.endsWith(EXT)) throw new Error('nome del pacchetto non valido');
+  const f = path.join(dir, n);
+  const j = JSON.parse(await fs.promises.readFile(f, 'utf8'));
+  if (!validPackage(j)) throw new Error('non è un pacchetto show');
+  return { pkg: j, file: f };
+}
+
+// prima di aprirlo: ogni file c'e' su questa macchina? Se no e c'e' la copia accanto al pacchetto,
+// le clip del motore video si riscrivono verso la copia (m:<assoluto>; la cartella va fra quelle video)
+async function placeMedia(pkg, file, { videoFile, audioFile }) {
+  const mdir = mediaDirOf(file), ok = [], moved = [], missing = [];
+  const remap = new Map();
+  for (const m of pkg.media || []) {
+    let here = null;
+    if (m.type === 'video') here = videoFile(m.ref.slice(2));
+    else { try { here = await audioFile(m.ref); } catch { here = null; } }
+    if (here) { ok.push(m.ref); continue; }
+    const copy = m.copy ? path.join(mdir, ...m.copy.split('/')) : null;
+    if (copy && fs.existsSync(copy) && m.type === 'video') { remap.set(m.ref, 'm:' + copy.replace(/\\/g, '/')); moved.push(m.ref); continue; }
+    missing.push({ type: m.type, ref: m.ref, name: m.name || null, copy: copy && fs.existsSync(copy) ? copy : null });
+  }
+  if (remap.size) {
+    const cues = pkg.layout?.engineVideoTimeline?.cues || [];
+    for (const c of cues) if (remap.has(c.src)) c.src = remap.get(c.src);
+  }
+  return { ok, moved, missing, mediaDir: remap.size ? mdir : null };
+}
+
+module.exports = { DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia };
