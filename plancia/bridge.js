@@ -497,6 +497,29 @@ const server = http.createServer((req, res) => {
     // pagina. Un video di un altro sito senza CORS "sporca" la tela del Render e il browser non la
     // registra piu' (⏺ vuoto). Solo http(s), solo video, Range inoltrato (salti nel video).
     videoProxy(req, res);
+  } else if (req.url.split('?')[0] === '/api/thumbs') {
+    // anteprime fatte dalla Plancia (scene luci "scene:<id>", scene laser "laser:<id>"), per l'app
+    // Show nativa: POST {key, data: "data:image/jpeg;base64,..."} le salva, GET ?key= le restituisce
+    const THUMB_DIR = path.join(path.dirname(STATE_FILE), 'thumb-cache');
+    const fileOf = key => path.join(THUMB_DIR, require('crypto').createHash('sha1').update(key).digest('hex').slice(0, 24) + '.jpg');
+    const okKey = k => typeof k === 'string' && /^(scene|laser):[^\x00-\x1f]{1,160}$/.test(k);
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 600000) req.destroy(); });
+      req.on('end', () => {
+        let j; try { j = JSON.parse(body); } catch { res.writeHead(400); res.end(); return; }
+        const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(j.data || ''));
+        if (!okKey(j.key) || !m) { res.writeHead(400); res.end(); return; }
+        fs.promises.mkdir(THUMB_DIR, { recursive: true }).then(() => fs.promises.writeFile(fileOf(j.key), Buffer.from(m[1], 'base64')))
+          .then(() => { res.writeHead(204); res.end(); }, () => { res.writeHead(500); res.end(); });
+      });
+    } else {
+      const key = new URL(req.url, 'http://x').searchParams.get('key') || '';
+      const f = okKey(key) ? fileOf(key) : null;
+      if (!f || !fs.existsSync(f)) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-cache' });
+      fs.createReadStream(f).pipe(res);
+    }
   } else if (req.url.split('?')[0] === '/api/video/thumb') {
     // fotogramma di una clip per i blocchi della timeline (video-thumbs.js, 3/12): src "m:<rel>" della
     // libreria o "m:<percorso completo>" scelto sfogliando i dischi (solo file video o immagine)

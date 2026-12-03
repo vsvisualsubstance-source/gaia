@@ -602,10 +602,16 @@ function laserCueText(c){
   const sc=c.scene?laserScenes().find(s=>s.id===c.scene)?.name||'(scena tolta)':'';
   return[c.cube&&c.cube!=='all'?c.cube:'tutti',M[c.mode||'']||'',sc].filter(Boolean).join(' · ');
 }
+// 3/12: anteprima di una scena laser (un istante dell'animazione) per lo sfondo dei blocchi, come le luci
+const LZ_THUMBS=new Map();
+function laserThumbURL(id){const sc=laserScenes().find(s=>s.id===id);if(!sc)return'';
+  const sig=JSON.stringify([sc.strokes,sc.layers,sc.tempo]),hit=LZ_THUMBS.get(id);if(hit&&hit.sig===sig)return hit.url;
+  let url='';try{const cv=document.createElement('canvas');cv.width=240;cv.height=135;lzsDraw(cv,sc,0.5);url=cv.toDataURL('image/jpeg',.82)}catch{url=''}
+  LZ_THUMBS.set(id,{sig,url});if(url&&typeof thumbShare==='function')thumbShare('laser:'+id,url);return url}
 function laserLaneHtml(w,D){
   const cues=[...laserDoc().cues].sort((a,b)=>a.time-b.time);
-  const blocks=cues.map((c,i)=>{const e=cues[i+1]?.time??D;
-    return`<div class="tl-blk tl-vblk" data-ci="${laserDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(0,e-c.time)/D*100}%;--ic:${c.mode==='off'?'#5d6573':'#ff365c'}"><span>${esc(c.label||'Laser')}</span><em>${esc(laserCueText(c))}</em></div>`}).join('');
+  const blocks=cues.map((c,i)=>{const e=cues[i+1]?.time??D,th=c.mode==='scene'&&c.scene?laserThumbURL(c.scene):'';
+    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${laserDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(0,e-c.time)/D*100}%;--ic:${c.mode==='off'?'#5d6573':'#ff365c'}${th?`;--th:url('${th}')`:''}"><span>${esc(c.label||'Laser')}</span><em>${esc(laserCueText(c))}</em></div>`}).join('');
   return`<div class="tl-trk"><div class="tl-vhead"><span class="k">LASER</span>
     <button class="tl-live tl-llive" data-act="llive"${w.readonly?' disabled':''} title="LASER · TIMELINE: il bridge sceglie sorgente e scena dei cubi secondo la timeline. LIVE: dal tablet. Armare resta sempre manuale">—</button>
     ${w.readonly?'':'<button class="tl-vcue" data-act="lcue" title="Elenco delle cue laser">CUE</button>'}

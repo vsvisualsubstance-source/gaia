@@ -152,8 +152,13 @@ function scenePreviewURL(scene){
     SH.back.c=first('rig_b')||first('rig_a')||[.1,.1,.12];SH.wash.c=first('rig_a')||SH.back.c;SH.bar.c=first('ledbar')||SH.back.c;
     try{drawRender(g,W,H,0,.6);url=cv.toDataURL('image/jpeg',.82)}catch{url=null}
     finally{PREVIEW_OVR=null;Object.assign(SH,keep);SH.back.c=keepC.back;SH.wash.c=keepC.wash;SH.bar.c=keepC.bar}}
-  SCENE_THUMBS.set(scene.id,{sig,url});return url;
+  SCENE_THUMBS.set(scene.id,{sig,url});if(url)thumbShare('scene:'+scene.id,url);return url;
 }
+/* 3/12: anteprime (scene luci e laser) consegnate al bridge, cosi' l'app Show nativa le mostra come
+   sfondo dei blocchi senza saperle disegnare. Una volta per immagine diversa. */
+const THUMB_SENT=new Map();
+function thumbShare(key,url){if(!url||THUMB_SENT.get(key)===url.length||typeof fetch!=='function')return;THUMB_SENT.set(key,url.length);
+  fetch('/api/thumbs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key,data:url})}).catch(()=>THUMB_SENT.delete(key))}
 
 function openSceneEditor(){
   const cats=sceneCategoriesFrom(G.dxm[dmxId()]),scenes=tdScenes(),active=tdActiveScene(tdParams())?.index;

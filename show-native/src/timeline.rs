@@ -126,6 +126,15 @@ fn show_widget(l: &Value) -> Option<&Value> {
     arr(&l["pages"]).iter().flat_map(|p| arr(&p["widgets"]).iter()).find(|w| w["type"] == "timeline" && w["addr"] == "/show")
 }
 
+/// l'orologio sta suonando la timeline di questo progetto? Il suo nome comincia col nome del progetto
+/// ("t1 · Timeline show"): se no DMX Master ha ancora quella di un altro (non mandata con ⇪ TD) e
+/// come nella Plancia (tdOwnsTimeline) si mostra quella del progetto, con la sua durata
+pub fn clock_follows(l: &Value, clock_name: &str) -> bool {
+    let p = l["_projectName"].as_str().unwrap_or("").trim();
+    let n = clock_name.trim();
+    p.is_empty() || n.is_empty() || n == p || n.starts_with(&format!("{p} "))
+}
+
 /// tutte le tracce del progetto; `clock_len` = durata dell'orologio (vale quella, se c'e')
 pub fn from_layout(l: &Value, clock_len: f64) -> Show {
     let w = show_widget(l);
@@ -139,7 +148,14 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
     let lab = |c: &Value, d: String| c["label"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or(d);
 
     let mut lanes = Vec::new();
-    let luci: Vec<Cue4> = cues.iter().map(|c| (c.t, None, if c.scene.is_empty() || c.scene == c.name { c.name.clone() } else { format!("{} · {}", c.name, c.scene) }, String::new())).collect();
+    // miniatura: l'anteprima della scena che la Plancia consegna al bridge ("scene:<id>")
+    let luci: Vec<Cue4> = cues
+        .iter()
+        .map(|c| {
+            let label = if c.scene.is_empty() || c.scene == c.name { c.name.clone() } else { format!("{} · {}", c.name, c.scene) };
+            (c.t, None, label, if c.scene.is_empty() { String::new() } else { format!("scene:{}", c.scene) })
+        })
+        .collect();
     lanes.push(Lane { id: "luci", name: "LUCI", blocks: blocks(&luci, duration), toggle: Toggle::Td("show_active", false), doc_active: None });
 
     let chase: Vec<_> = list("chaseTimeline")
@@ -165,6 +181,7 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
         let thumb = |c: &Value| match id {
             "vmotore" => c["src"].as_str().filter(|x| x.starts_with("m:") || GENS.contains(x)).map(|x| format!("src:{x}")).unwrap_or_default(),
             "video" => c["patch"].as_u64().filter(|n| *n > 0).map(|n| format!("pd:{n}")).unwrap_or_default(),
+            "laser" => c["scene"].as_str().filter(|x| !x.is_empty() && c["mode"] == "scene").map(|x| format!("laser:{x}")).unwrap_or_default(),
             _ => String::new(),
         };
         let b: Vec<_> = list(key).iter().map(|c| (time(c), until(c), label(c), thumb(c))).collect();
@@ -384,6 +401,7 @@ mod tests {
         let p = doc_patch(&l, "headTimeline", true);
         assert_eq!((p["layout"]["set"]["headTimeline"]["active"].clone(), p["layout"]["set"]["headTimeline"]["engine"].clone()), (json!(true), json!("ops")));
         assert_eq!(mmss(62.5), "1:02.5");
+        assert!(clock_follows(&l, "t1 · Timeline show") && !clock_follows(&l, "t2 · Timeline show") && clock_follows(&l, ""));
         let s = from_layout(&l, 0.0);
         let st = |i: usize, td: Option<bool>| lane_state(&s.lanes[i], |_| td).0;
         assert_eq!((st(0, Some(false)), st(1, Some(true)), st(5, None), st(7, None)), ("LIVE".into(), "MUTO".into(), "TIMELINE".into(), "LIVE".into()));

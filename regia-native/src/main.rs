@@ -1386,7 +1386,8 @@ fn sv_tick(ui: &AppWindow, l: &link::Link) {
     let clock = sh.clock.clone();
     let ok = clock.as_ref().is_some_and(|c| c.fresh());
     let t = clock.as_ref().map(|c| c.pos()).unwrap_or(0.0);
-    let len = clock.as_ref().map(|c| c.f("length")).unwrap_or(0.0);
+    let follows = timeline::clock_follows(&sh.layout, clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or(""));
+    let len = if follows { clock.as_ref().map(|c| c.f("length")).unwrap_or(0.0) } else { 0.0 };
     SV.with(|v| {
         let mut v = v.borrow_mut();
         let sig = format!("{}|{len}|{:?}", sh.layout_rev, sh.td_service("show_active"));
@@ -1417,9 +1418,15 @@ fn sv_tick(ui: &AppWindow, l: &link::Link) {
             v.note.clear();
             v.note_at = None;
         }
-        g.set_note(if !sh.bridge_ok { "Plancia (bridge) non raggiungibile: niente tracce".into() } else { v.note.clone().into() });
+        g.set_note(if !sh.bridge_ok {
+            "Plancia (bridge) non raggiungibile: niente tracce".into()
+        } else if !follows {
+            "DMX Master ha la timeline di un altro progetto: mandala dalla Plancia con ⇪ TD".into()
+        } else {
+            v.note.clone().into()
+        });
         // cue luci: la dice l'orologio
-        let cur = clock.as_ref().filter(|_| ok).and_then(|c| c.st["cue"]["index"].as_i64()).unwrap_or(0);
+        let cur = clock.as_ref().filter(|_| ok && follows).and_then(|c| c.st["cue"]["index"].as_i64()).unwrap_or(0);
         let lanes: Vec<(usize, timeline::Lane)> = SV_LANES.iter().filter_map(|id| v.show.lanes.iter().enumerate().find(|(_, x)| x.id == *id).map(|(i, x)| (i, x.clone()))).collect();
         let now: Vec<Option<usize>> = lanes.iter().map(|(i, _)| v.show.now(*i, t)).collect();
         let shown = format!("{}|{now:?}|{cur}", v.built);

@@ -94,6 +94,9 @@ fn ask_thumbs(link: &std::sync::Arc<Link>, keys: Vec<String>) {
             let bytes = if let Some(src) = k.strip_prefix("src:") {
                 let enc: String = src.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
                 l.get_bytes(&format!("/api/video/thumb?src={enc}"))
+            } else if k.starts_with("scene:") || k.starts_with("laser:") {
+                let enc: String = k.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+                l.get_bytes(&format!("/api/thumbs?key={enc}"))
             } else if let Some(n) = k.strip_prefix("pd:").and_then(|n| n.parse::<u64>().ok()) {
                 l.sh.lock().unwrap().pd_thumbs.get(&n).cloned()
             } else {
@@ -138,7 +141,9 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
     let clock = sh.clock.clone();
     APP.with(|a| {
         let mut a = a.borrow_mut();
-        let len = clock.as_ref().map(|c| c.f("length")).unwrap_or(0.0);
+        // orologio con la timeline di un altro progetto: si mostra quella del progetto (come la Plancia)
+        let follows = timeline::clock_follows(&sh.layout, clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or(""));
+        let len = if follows { clock.as_ref().map(|c| c.f("length")).unwrap_or(0.0) } else { 0.0 };
         let td_sig = format!("{:?}", ["show_active", "show_mute_chases", "show_mute_effects"].map(|s| sh.td_service(s)));
         let rebuild = a.built_rev != sh.layout_rev || (a.built_len - len).abs() > 1e-6 || a.built_td != td_sig;
         if rebuild {
@@ -170,7 +175,13 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
             a.note.clear();
             a.note_at = None;
         }
-        let note = if !sh.bridge_ok { "Plancia (bridge) non raggiungibile: niente tracce".to_string() } else { a.note.clone() };
+        let note = if !sh.bridge_ok {
+            "Plancia (bridge) non raggiungibile: niente tracce".to_string()
+        } else if !follows {
+            format!("DMX Master ha la timeline di un altro progetto ({}): mandala dalla Plancia con ⇪ TD", clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or("?"))
+        } else {
+            a.note.clone()
+        };
         ui.set_note(note.into());
 
         // miniature arrivate: si rifanno i blocchi; patch di PatchDeck nuove: si richiedono quelle mancate
@@ -185,8 +196,9 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
                             THUMBS.with(|t| t.borrow_mut().insert(k, slint::Image::from_rgba8(buf)));
                             got = true;
                         }
-                        // patch non ancora arrivata dal broker: si potra' richiedere
-                        None if k.starts_with("pd:") => {
+                        // patch non ancora arrivata dal broker, anteprima non ancora fatta dalla Plancia: si
+                        // potra' richiedere (al prossimo cambio del progetto o all'arrivo di altre miniature)
+                        None if k.starts_with("pd:") || k.starts_with("scene:") || k.starts_with("laser:") => {
                             ASKED.with(|a| a.borrow_mut().remove(&k));
                         }
                         None => {}
@@ -279,7 +291,7 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
         ui.set_scene_fade(a.scene_fade as f32);
 
         // cue delle luci: quella in onda la dice l'orologio (cue.index, da 1)
-        let cur = clock.as_ref().filter(|_| ok).and_then(|c| c.st["cue"]["index"].as_i64()).unwrap_or(0);
+        let cur = clock.as_ref().filter(|_| ok && follows).and_then(|c| c.st["cue"]["index"].as_i64()).unwrap_or(0);
         if rebuild || cur != a.shown_cue {
             let n = a.show.cues.len() as i64;
             let looping = clock.as_ref().is_some_and(|c| c.looping());
