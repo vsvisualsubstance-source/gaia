@@ -271,6 +271,89 @@ fn udp_clock(sh: Arc<Mutex<Shared>>) {
         .expect("thread orologio");
 }
 
+/// immagine decodificata: larghezza, altezza, RGBA
+pub type Rgba = (u32, u32, Vec<u8>);
+
+/// JPEG -> RGBA (miniature)
+pub fn jpeg_rgba(b: &[u8]) -> Option<Rgba> {
+    let mut d = jpeg_decoder::Decoder::new(b);
+    let px = d.decode().ok()?;
+    let info = d.info()?;
+    let rgba: Vec<u8> = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l, 255]).collect(),
+        _ => return None,
+    };
+    Some((info.width as u32, info.height as u32, rgba))
+}
+
+/// miniature dei blocchi delle timeline (3/12, app Show e vista SHOW della Regia). Chiavi di
+/// timeline.rs (Block.thumb): "src:" clip e generatori del motore video (Plancia, /api/video/thumb),
+/// "scene:" / "laser:" anteprime che la Plancia consegna al bridge (/api/thumbs), "pd:" patch di
+/// PatchDeck (broker). Ogni chiave si chiede una volta, in un thread a parte; una che non c'e' ancora
+/// si richiede al prossimo ask (cambio del progetto, patch nuove dal broker).
+pub struct Thumbs {
+    asked: std::collections::HashSet<String>,
+    done: std::collections::HashSet<String>,
+    tx: mpsc::Sender<(String, Option<Rgba>)>,
+    rx: mpsc::Receiver<(String, Option<Rgba>)>,
+    pd_rev: u64,
+}
+
+impl Default for Thumbs {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Thumbs { asked: Default::default(), done: Default::default(), tx, rx, pd_rev: 0 }
+    }
+}
+
+impl Thumbs {
+    pub fn ask(&mut self, link: &Arc<Link>, keys: impl IntoIterator<Item = String>) {
+        for k in keys {
+            if k.is_empty() || !self.asked.insert(k.clone()) {
+                continue;
+            }
+            let (l, tx) = (link.clone(), self.tx.clone());
+            std::thread::spawn(move || {
+                let enc = |s: &str| -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() };
+                let bytes = if let Some(src) = k.strip_prefix("src:") {
+                    l.get_bytes(&format!("/api/video/thumb?src={}", enc(src)))
+                } else if k.starts_with("scene:") || k.starts_with("laser:") {
+                    l.get_bytes(&format!("/api/thumbs?key={}", enc(&k)))
+                } else if let Some(n) = k.strip_prefix("pd:").and_then(|n| n.parse::<u64>().ok()) {
+                    l.sh.lock().unwrap().pd_thumbs.get(&n).cloned()
+                } else {
+                    None
+                };
+                let _ = tx.send((k, bytes.as_deref().and_then(jpeg_rgba)));
+            });
+        }
+    }
+
+    /// miniature arrivate; true in `.1` se vale la pena richiedere quelle mancate (patch nuove)
+    pub fn poll(&mut self, pd_rev: u64) -> (Vec<(String, Rgba)>, bool) {
+        let mut out = Vec::new();
+        while let Ok((k, px)) = self.rx.try_recv() {
+            match px {
+                Some(p) => {
+                    self.done.insert(k.clone());
+                    out.push((k, p));
+                }
+                // non ancora fatta o arrivata: si potra' richiedere
+                None => {
+                    self.asked.remove(&k);
+                }
+            }
+        }
+        let mut retry = false;
+        if pd_rev != self.pd_rev {
+            self.pd_rev = pd_rev;
+            retry = true;
+        }
+        (out, retry)
+    }
+}
+
 /// base64 standard (le miniature di PatchDeck); None se non e' valido
 pub fn b64(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {

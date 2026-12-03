@@ -1335,6 +1335,9 @@ struct SvState {
 
 thread_local! {
     static SV: RefCell<SvState> = RefCell::new(SvState::default());
+    /// miniature dei blocchi della vista SHOW (come l'app Show: show-native/src/link.rs Thumbs)
+    static SV_LOADER: RefCell<link::Thumbs> = RefCell::new(link::Thumbs::default());
+    static SV_THUMBS: RefCell<HashMap<String, slint::Image>> = RefCell::new(HashMap::new());
 }
 
 fn sv_say(s: &str) {
@@ -1380,7 +1383,7 @@ fn sv_callbacks(ui: &AppWindow, l: std::sync::Arc<link::Link>) {
 }
 
 /// 30 volte al secondo, solo con la vista SHOW aperta
-fn sv_tick(ui: &AppWindow, l: &link::Link) {
+fn sv_tick(ui: &AppWindow, l: &std::sync::Arc<link::Link>) {
     let g = ui.global::<Sv>();
     let sh = l.sh.lock().unwrap();
     let clock = sh.clock.clone();
@@ -1427,6 +1430,21 @@ fn sv_tick(ui: &AppWindow, l: &link::Link) {
         });
         // cue luci: la dice l'orologio
         let cur = clock.as_ref().filter(|_| ok && follows).and_then(|c| c.st["cue"]["index"].as_i64()).unwrap_or(0);
+        // miniature: arrivate -> blocchi rifatti; chieste quelle delle tracce mostrate
+        let (arrived, retry) = SV_LOADER.with(|x| x.borrow_mut().poll(sh.pd_rev));
+        let got = !arrived.is_empty();
+        for (k, (w, h, rgba)) in arrived {
+            let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+            buf.make_mut_bytes().copy_from_slice(&rgba);
+            SV_THUMBS.with(|t| t.borrow_mut().insert(k, slint::Image::from_rgba8(buf)));
+        }
+        if rebuilt || got || retry {
+            let keys: Vec<String> = v.show.lanes.iter().filter(|x| SV_LANES.contains(&x.id)).flat_map(|x| x.blocks.iter().map(|b| b.thumb.clone())).collect();
+            SV_LOADER.with(|x| x.borrow_mut().ask(l, keys));
+        }
+        if got {
+            v.shown.clear();
+        }
         let lanes: Vec<(usize, timeline::Lane)> = SV_LANES.iter().filter_map(|id| v.show.lanes.iter().enumerate().find(|(_, x)| x.id == *id).map(|(i, x)| (i, x.clone()))).collect();
         let now: Vec<Option<usize>> = lanes.iter().map(|(i, _)| v.show.now(*i, t)).collect();
         let shown = format!("{}|{now:?}|{cur}", v.built);
@@ -1458,7 +1476,10 @@ fn sv_tick(ui: &AppWindow, l: &link::Link) {
                 .zip(&now)
                 .enumerate()
                 .flat_map(|(r, ((_, l), on))| {
-                    l.blocks.iter().enumerate().map(move |(k, b)| SvBlock { lane: r as i32, x: (b.t0 / d) as f32, w: ((b.t1 - b.t0) / d) as f32, label: b.label.clone().into(), on: *on == Some(k) })
+                    l.blocks.iter().enumerate().map(move |(k, b)| {
+                        let img = SV_THUMBS.with(|t| t.borrow().get(&b.thumb).cloned());
+                        SvBlock { lane: r as i32, x: (b.t0 / d) as f32, w: ((b.t1 - b.t0) / d) as f32, label: b.label.clone().into(), on: *on == Some(k), has_img: img.is_some(), img: img.unwrap_or_default() }
+                    })
                 })
                 .collect();
             g.set_lanes(ModelRc::new(VecModel::from(rows)));
