@@ -749,7 +749,7 @@ const broadcast = (msg, except) => {
 };
 // Timeline video di PatchDeck: la esegue il bridge (sempre acceso su OPS),
 // seguendo l'orologio dello show. Documento in layout.videoTimeline.
-const videoTimeline = require('./video-timeline').startVideoTimeline({ getDoc: () => runLayout()?.videoTimeline, broadcast });
+const videoTimeline = require('./video-timeline').startVideoTimeline({ paused: () => nativeRuns('videoTimeline'), getDoc: () => runLayout()?.videoTimeline, broadcast });
 // Timeline laser (ops/laser): stessa idea, verso il laser gateway. Scene in layout.laserScenes.
 const laserTimeline = require('./laser-timeline').startLaserTimeline({ getDoc: () => runLayout()?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets), broadcast });
 // Movimento teste (head-motion-engine.js): scene in layout.headMotions, timeline in

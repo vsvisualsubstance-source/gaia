@@ -86,6 +86,10 @@ pub struct Shared {
     pub run: Option<Value>,
     pub run_name: String,
     pub run_rev: u64,
+    /// PatchDeck (motore della traccia VIDEO, patchdeck.rs): matrice (nomi delle patch, deck_mix) e
+    /// rapporto delle patch precaricate, per device
+    pub pd_matrix: HashMap<String, Value>,
+    pub pd_preload: HashMap<String, Value>,
 }
 
 impl Shared {
@@ -156,7 +160,7 @@ pub struct Link {
     client_rev: AtomicI64,
 }
 
-fn now_ms() -> f64 {
+pub fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
@@ -184,6 +188,10 @@ impl Link {
 
     fn http(&self, method: &str, path: &str, body: Option<&[u8]>, timeout_s: u64) -> Option<(u16, Vec<u8>)> {
         bridge_http(&self.bridge, method, path, body, timeout_s)
+    }
+
+    pub fn publish_retained(&self, topic: &str, v: &Value) -> bool {
+        self.sh.lock().unwrap().mqtt_ok && self.mqtt.try_publish(topic, rumqttc::QoS::AtLeastOnce, true, v.to_string()).is_ok()
     }
 
     pub fn publish(&self, topic: &str, v: &Value) -> bool {
@@ -387,6 +395,8 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                         let _ = sub.try_subscribe("gaia/device/+/status", rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/devices/+/show_scenes", rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/devices/+/patch_thumb/+", rumqttc::QoS::AtMostOnce);
+                        let _ = sub.try_subscribe("gaia/devices/+/patchdeck_matrix", rumqttc::QoS::AtMostOnce);
+                        let _ = sub.try_subscribe("gaia/devices/+/patch_preload", rumqttc::QoS::AtMostOnce);
                         sh.lock().unwrap().mqtt_ok = true;
                     }
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
@@ -409,6 +419,17 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                                 s.pd_thumbs.insert(n, b);
                                 s.pd_rev += 1;
                             }
+                        } else if let Some(id) = p.topic.strip_prefix("gaia/devices/").and_then(|t| t.strip_suffix("/patchdeck_matrix")) {
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            let mut s = sh.lock().unwrap();
+                            // i nomi delle patch restano quelli di prima se il messaggio non li porta
+                            let labels = if v["patch_labels"].is_null() { s.pd_matrix.get(id).map(|m| m["patch_labels"].clone()).unwrap_or_default() } else { v["patch_labels"].clone() };
+                            let mut m = v;
+                            m["patch_labels"] = labels;
+                            s.pd_matrix.insert(id.to_string(), m);
+                        } else if let Some(id) = p.topic.strip_prefix("gaia/devices/").and_then(|t| t.strip_suffix("/patch_preload")) {
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            sh.lock().unwrap().pd_preload.insert(id.to_string(), v);
                         } else if let Some(id) = p.topic.strip_prefix("gaia/devices/").and_then(|t| t.strip_suffix("/show_scenes")) {
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
                             sh.lock().unwrap().catalogs.insert(id.to_string(), v["params"]["show_scene_catalog"].clone());

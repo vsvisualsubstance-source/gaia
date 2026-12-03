@@ -130,7 +130,7 @@ function videoCueTable(cues, labelOf = () => '') {
 }
 
 // SHOW_CLOCK_TOPIC / PATCHDECK_ID: solo per le prove (orologio simulato, PatchDeck fittizio)
-function startVideoTimeline({ preload = +(process.env.VIDEO_PRELOAD_S ?? 2), getDoc, broadcast, url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', deviceId = process.env.PATCHDECK_ID || 'td-pd-pc-win', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
+function startVideoTimeline({ preload = +(process.env.VIDEO_PRELOAD_S ?? 2), getDoc, paused = () => false, broadcast, url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', deviceId = process.env.PATCHDECK_ID || 'td-pd-pc-win', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
   let mqtt;
   try { mqtt = require('mqtt'); } catch { log('Timeline video: pacchetto mqtt mancante (npm install), disattivata'); return null; }
   const client = mqtt.connect(url, { clientId: `plancia-bridge-video-${process.pid}`, reconnectPeriod: 3000, connectTimeout: 5000 });
@@ -156,6 +156,13 @@ function startVideoTimeline({ preload = +(process.env.VIDEO_PRELOAD_S ?? 2), get
   });
   const send = o => client.publish(`gaia/device/${deviceId}/command`, JSON.stringify(o));
   const timer = setInterval(() => {
+    // la traccia la esegue l'app Show (permesso /api/show/run/native): niente a PatchDeck; alla ripresa
+    // (permesso scaduto) si rimanda tutto lo stato e la tabella
+    if (paused()) {
+      sent = empty(); wasActive = false; tableKey = null;
+      if (status.native !== true) { status = { native: true, active: !!(getDoc() || {}).active, mqtt: client.connected }; broadcast({ type: 'video', state: status, sent: [] }); }
+      return;
+    }
     const doc = getDoc() || {}, active = !!doc.active, now = Date.now();
     publishTable(doc, false);
     const fresh = clockAlive(clock, now);

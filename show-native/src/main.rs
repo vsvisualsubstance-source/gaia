@@ -11,6 +11,7 @@
 
 mod link;
 mod engine_video;
+mod patchdeck;
 mod timeline;
 
 use link::Link;
@@ -304,6 +305,7 @@ fn load_msg(r: Option<&serde_json::Value>) -> String {
 #[derive(Default)]
 struct Native {
     ev: Option<engine_video::EngineVideo>,
+    pd: Option<patchdeck::PatchDeck>,
     /// spenti: le tracce le esegue il bridge
     off: bool,
     lease_at: Option<Instant>,
@@ -316,7 +318,7 @@ thread_local! {
     static NATIVE: RefCell<Native> = RefCell::new(Native::default());
 }
 /// tracce che i motori di qui sanno eseguire
-const NATIVE_KEYS: [&str; 1] = ["engineVideoTimeline"];
+const NATIVE_KEYS: [&str; 2] = ["engineVideoTimeline", "videoTimeline"];
 
 /// 30 volte al secondo: con uno show caricato e i motori accesi, le tracce dello show ai motori di qui
 /// e ogni 3 s il permesso al bridge (10 s: se l'app si ferma, il bridge riprende da solo)
@@ -334,6 +336,15 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
             if let Some(ev) = n.ev.as_mut() {
                 ev.set(&doc);
             }
+        }
+        // PatchDeck segue l'orologio: a ogni giro (10 al secondo), con la traccia presa una volta per giro
+        if on {
+            let doc = l.sh.lock().unwrap().run.as_ref().map(|r| r["videoTimeline"].clone()).unwrap_or_default();
+            if let Some(pd) = n.pd.as_mut() {
+                pd.tick(l, &doc);
+            }
+        } else if let Some(pd) = n.pd.as_mut() {
+            pd.release();
         }
         n.rev = rev;
         n.was_off = !on;
@@ -360,12 +371,18 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
         } else if !on {
             "Tracce eseguite dal bridge della Plancia".to_string()
         } else {
+            let pd = n.pd.as_ref().map(|p| p.status.clone()).unwrap_or_default();
+            let deck = |x: Option<i64>| x.map(|p| p.to_string()).unwrap_or_else(|| "-".into());
             format!(
-                "VIDEO MOTORE eseguito qui: motore {} · {} clip{} · bridge {}",
+                "Eseguite qui · VIDEO MOTORE: motore {} · {} clip{} · PATCHDECK: A {} B {}{}{} · bridge {}",
                 if st.connected { "collegato" } else { "NON collegato" },
                 st.clips,
-                if st.active { "" } else { " (traccia in LIVE)" },
-                if n.lease_ok { "in pausa su questa traccia" } else { "non raggiungibile (va da sola)" }
+                if st.active { "" } else { " (LIVE)" },
+                deck(pd.deck_a),
+                deck(pd.deck_b),
+                if pd.label.is_empty() { String::new() } else { format!(" · {}", pd.label) },
+                if pd.blocked.is_empty() { String::new() } else { format!(" · patch in errore {:?}", pd.blocked) },
+                if n.lease_ok { "in pausa su queste tracce" } else { "non raggiungibile (vanno da sole)" }
             )
         };
         ui.set_native_on(!n.off);
@@ -391,7 +408,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let link: Arc<Link> = Link::start(&bridge, &mqtt, "gaia-show");
     // motori dello show nell'app Show (fase 2): per ora la traccia VIDEO MOTORE
     let engine_url = get("--engine").unwrap_or_else(|| "ws://127.0.0.1:8791".into());
-    NATIVE.with(|n| n.borrow_mut().ev = Some(engine_video::EngineVideo::start(engine_url)));
+    let pd_id = get("--patchdeck").unwrap_or_else(|| "td-pd-pc-win".into());
+    NATIVE.with(|n| {
+        let mut n = n.borrow_mut();
+        n.ev = Some(engine_video::EngineVideo::start(engine_url));
+        n.pd = Some(patchdeck::PatchDeck::new(pd_id));
+    });
     if args.iter().any(|a| a == "--motori-bridge") {
         NATIVE.with(|n| n.borrow_mut().off = true);
     }
