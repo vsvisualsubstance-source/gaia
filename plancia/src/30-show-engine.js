@@ -622,6 +622,8 @@ function timelineBus(a,args,src){
   const seen=new Set();
   for(const w of allW()){if(w.type!=='timeline'||seen.has(w.addr)||!a.startsWith(w.addr+'/'))continue;seen.add(w.addr);
     const s=a.slice(w.addr.length+1),v=+args[0];
+    // sganciata dallo show: il tempo e il play che TD manda per OSC sono dello show, non di questa prova
+    if(src==='remote'&&isShowTimeline(w)&&showDetached())continue;
     if((s==='go'||s==='back')&&v>.5&&!(src==='remote'&&isShowTimeline(w)))tlAct(w,s);
     else if(src==='remote'&&s==='play'){const r=rt(w);r.playing=v>.5;r.last=now()}
     else if(src==='remote'&&s==='time'){rt(w).t=clamp(v,0,w.duration)}
