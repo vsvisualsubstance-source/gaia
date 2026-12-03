@@ -133,6 +133,24 @@ come fa la Console della Plancia nel browser.
 - La forma d'onda allarga la fascia fra il punto più basso e il più alto del brano: i brani
   masterizzati stanno quasi sempre al massimo e altrimenti sarebbe un blocco pieno.
 
+## Codice (3/12)
+
+`console-native/src/`, un file per parte; i moduli si vedono fra loro con `use crate::*`.
+
+| File | Cosa |
+|---|---|
+| `main.rs` | argomenti, finestra, collegamenti, timer del frame |
+| `engine.rs` | collegamento al motore audio (ws), si ricollega da solo |
+| `view.rs` | dallo stato del motore ai dati dei deck e dei canali (nel thread del collegamento) |
+| `decks.rs` | disegno dei deck a 60 fps, hot cue, `apply` dello stato sull'interfaccia |
+| `mode.rs` | LIVE / autoplay / timeline AUDIO, schede del motore |
+| `lib_ui.rs` | libreria, filtri, playlist, lista mostrata |
+| `bridge.rs` | collegamento al bridge della Plancia (libreria, playlist, analisi, cartelle) |
+| `common.rs` | immagini, avvisi, timer con nome |
+| `actions_deck.rs` | tasti dei deck e del mixer |
+| `actions_lib.rs` | tasti di libreria, playlist, analisi, cartelle, modalità, schede |
+| `library.rs` | cache delle analisi: tracce e forme d'onda |
+
 ## Avvio
 
 - **Collegamento "Console Audio"** sul desktop e nel menu Start (cartella Gaia), con l'icona
