@@ -751,7 +751,7 @@ const broadcast = (msg, except) => {
 // seguendo l'orologio dello show. Documento in layout.videoTimeline.
 const videoTimeline = require('./video-timeline').startVideoTimeline({ paused: () => nativeRuns('videoTimeline'), getDoc: () => runLayout()?.videoTimeline, broadcast });
 // Timeline laser (ops/laser): stessa idea, verso il laser gateway. Scene in layout.laserScenes.
-const laserTimeline = require('./laser-timeline').startLaserTimeline({ getDoc: () => runLayout()?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets), broadcast });
+const laserTimeline = require('./laser-timeline').startLaserTimeline({ paused: () => nativeRuns('laserTimeline'), getDoc: () => runLayout()?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets), broadcast });
 // Movimento teste (head-motion-engine.js): scene in layout.headMotions, timeline in
 // layout.headTimeline, /mh/pantilt verso DMX Master sul canale OSC predefinito.
 const headMotion = require('./head-motion-engine').startHeadMotion({ tdId: () => dmxMaster.id(),

@@ -11,6 +11,7 @@
 
 mod link;
 mod engine_video;
+mod laser;
 mod patchdeck;
 mod timeline;
 
@@ -306,6 +307,7 @@ fn load_msg(r: Option<&serde_json::Value>) -> String {
 struct Native {
     ev: Option<engine_video::EngineVideo>,
     pd: Option<patchdeck::PatchDeck>,
+    lz: Option<laser::Laser>,
     /// spenti: le tracce le esegue il bridge
     off: bool,
     lease_at: Option<Instant>,
@@ -318,7 +320,7 @@ thread_local! {
     static NATIVE: RefCell<Native> = RefCell::new(Native::default());
 }
 /// tracce che i motori di qui sanno eseguire
-const NATIVE_KEYS: [&str; 2] = ["engineVideoTimeline", "videoTimeline"];
+const NATIVE_KEYS: [&str; 3] = ["engineVideoTimeline", "videoTimeline", "laserTimeline"];
 
 /// 30 volte al secondo: con uno show caricato e i motori accesi, le tracce dello show ai motori di qui
 /// e ogni 3 s il permesso al bridge (10 s: se l'app si ferma, il bridge riprende da solo)
@@ -345,6 +347,11 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
             }
         } else if let Some(pd) = n.pd.as_mut() {
             pd.release();
+        }
+        match n.lz.as_mut() {
+            Some(lz) if on => lz.tick(l),
+            Some(lz) => lz.release(),
+            None => {}
         }
         n.rev = rev;
         n.was_off = !on;
@@ -374,7 +381,7 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
             let pd = n.pd.as_ref().map(|p| p.status.clone()).unwrap_or_default();
             let deck = |x: Option<i64>| x.map(|p| p.to_string()).unwrap_or_else(|| "-".into());
             format!(
-                "Eseguite qui · VIDEO MOTORE: motore {} · {} clip{} · PATCHDECK: A {} B {}{}{} · bridge {}",
+                "Eseguite qui · VIDEO MOTORE: motore {} · {} clip{} · PATCHDECK: A {} B {}{}{}{} · bridge {}",
                 if st.connected { "collegato" } else { "NON collegato" },
                 st.clips,
                 if st.active { "" } else { " (LIVE)" },
@@ -382,6 +389,10 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
                 deck(pd.deck_b),
                 if pd.label.is_empty() { String::new() } else { format!(" · {}", pd.label) },
                 if pd.blocked.is_empty() { String::new() } else { format!(" · patch in errore {:?}", pd.blocked) },
+                {
+                    let lz = n.lz.as_ref().map(|x| x.status.clone()).unwrap_or_default();
+                    if !lz.gateway { " · LASER: gateway non visto".to_string() } else if lz.label.is_empty() { " · LASER".to_string() } else { format!(" · LASER: {}", lz.label) }
+                },
                 if n.lease_ok { "in pausa su queste tracce" } else { "non raggiungibile (vanno da sole)" }
             )
         };
@@ -409,10 +420,12 @@ fn main() -> Result<(), slint::PlatformError> {
     // motori dello show nell'app Show (fase 2): per ora la traccia VIDEO MOTORE
     let engine_url = get("--engine").unwrap_or_else(|| "ws://127.0.0.1:8791".into());
     let pd_id = get("--patchdeck").unwrap_or_else(|| "td-pd-pc-win".into());
+    let laser_id = get("--laser").unwrap_or_else(|| "laser-ops".into());
     NATIVE.with(|n| {
         let mut n = n.borrow_mut();
         n.ev = Some(engine_video::EngineVideo::start(engine_url));
         n.pd = Some(patchdeck::PatchDeck::new(pd_id));
+        n.lz = Some(laser::Laser::new(laser_id));
     });
     if args.iter().any(|a| a == "--motori-bridge") {
         NATIVE.with(|n| n.borrow_mut().off = true);

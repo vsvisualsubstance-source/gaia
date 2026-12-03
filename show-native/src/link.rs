@@ -90,6 +90,8 @@ pub struct Shared {
     /// rapporto delle patch precaricate, per device
     pub pd_matrix: HashMap<String, Value>,
     pub pd_preload: HashMap<String, Value>,
+    /// cubi del laser gateway (status `laser.cubes`), per device (motore della traccia LASER)
+    pub laser_cubes: HashMap<String, Vec<String>>,
 }
 
 impl Shared {
@@ -434,10 +436,18 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
                             sh.lock().unwrap().catalogs.insert(id.to_string(), v["params"]["show_scene_catalog"].clone());
                         } else if let Some(id) = p.topic.strip_prefix("gaia/device/").and_then(|t| t.strip_suffix("/status")) {
-                            if !id.starts_with("td-dmx-") {
+                            let td = id.starts_with("td-dmx-");
+                            if !td && !id.starts_with("laser") {
                                 continue;
                             }
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            if let Some(cubes) = v["laser"]["cubes"].as_array() {
+                                let ids = cubes.iter().filter_map(|c| c["id"].as_str().map(String::from)).collect();
+                                sh.lock().unwrap().laser_cubes.insert(id.to_string(), ids);
+                            }
+                            if !td {
+                                continue;
+                            }
                             let params = v["params"].as_object().map(|o| o.len()).unwrap_or(0);
                             let td = Td {
                                 services: v["services"].clone(),

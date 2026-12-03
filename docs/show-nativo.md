@@ -124,7 +124,11 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
     td-pd-pc-win>/command`. Segue l'orologio dello show come l'app (UDP, poi MQTT) e va avanti in
     volano fino a 10 minuti se tace. Provato 3/12 con broker e PatchDeck finti: passaggio dal bridge
     (stato completo all'arrivo, bridge zitto) e ritorno al bridge 11 s dopo la chiusura dell'app.
-- **Ancora da portare:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: laser `laser-timeline.js`, audio `audio-timeline.js`, teste
+  - **LASER** (`src/laser.rs`, da `laser-timeline.js` e `laser-compose.js`, stessi test): stato per
+    cubo a strati, al gateway (`--laser`, default laser-ops) prima la scena (composte con le scene
+    dentro, preset master come `render`) poi la modalità; cubi dallo status del gateway. ARMARE resta
+    manuale. Provato 3/12 con broker e gateway finti: passaggio e ritorno al bridge.
+- **Ancora da portare:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: audio `audio-timeline.js`, teste
   `head-motion-engine.js`, chase `chase-engine.js`).
 
 ## Da fare

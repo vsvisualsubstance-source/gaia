@@ -44,7 +44,7 @@ function laserCommands(prev, next, scenes) {
 }
 
 // LASER_ID / SHOW_CLOCK_TOPIC: solo per le prove (gateway di prova, orologio simulato)
-function startLaserTimeline({ getDoc, getScenes, broadcast, url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', deviceId = process.env.LASER_ID || 'laser-ops', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
+function startLaserTimeline({ getDoc, getScenes, broadcast, paused = () => false, url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', deviceId = process.env.LASER_ID || 'laser-ops', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
   let mqtt;
   try { mqtt = require('mqtt'); } catch { log('Timeline laser: pacchetto mqtt mancante (npm install), disattivata'); return null; }
   const client = mqtt.connect(url, { clientId: `plancia-bridge-laser-${process.pid}`, reconnectPeriod: 3000, connectTimeout: 5000 });
@@ -61,6 +61,13 @@ function startLaserTimeline({ getDoc, getScenes, broadcast, url = process.env.PL
   });
   const send = o => client.publish(`gaia/device/${deviceId}/command`, JSON.stringify(o));
   const timer = setInterval(() => {
+    // la traccia la esegue l'app Show (permesso /api/show/run/native): niente al gateway; alla ripresa
+    // si rimanda tutto
+    if (paused()) {
+      sent = {}; wasActive = false;
+      if (status.native !== true) { status = { native: true, active: !!(getDoc() || {}).active, mqtt: client.connected }; broadcast({ type: 'laser', state: status, sent: [] }); }
+      return;
+    }
     const doc = getDoc() || {}, active = !!doc.active, now = Date.now();
     const fresh = clockAlive(clock, now);
     const t = clockUsable(clock, now) ? clockPosition(clock, now) : null;
