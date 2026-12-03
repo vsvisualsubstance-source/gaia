@@ -28,34 +28,11 @@ impl ShowClock {
     pub fn start(port: u16, group: Ipv4Addr, free: bool) -> anyhow::Result<Self> {
         let snap = Arc::new(Mutex::new(None));
         if !free {
-            let sock = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
-            sock.set_reuse_address(true)?;
-            sock.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
-            let sock: UdpSocket = sock.into();
-            // il multicast esce dall'interfaccia che sceglie il mittente (LAN, Hyper-V, Tailscale...):
-            // si entra nel gruppo su tutte, loopback compreso
-            let mut joined = 0;
-            for a in if_addrs::get_if_addrs().unwrap_or_default() {
-                if let std::net::IpAddr::V4(ip) = a.ip() {
-                    if sock.join_multicast_v4(&group, &ip).is_ok() { joined += 1; }
-                }
+            // UDP non disponibile (porta presa: su OPS WSL in modalita' mirrored si riserva un blocco di
+            // porte UDP che a volte la contiene): si va avanti con la riserva MQTT qui sotto
+            if let Err(e) = Self::udp(port, group, snap.clone()) {
+                eprintln!("orologio: UDP {port} non disponibile ({e}): solo MQTT");
             }
-            if joined == 0 { sock.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?; }
-            sock.set_read_timeout(Some(Duration::from_millis(500)))?;
-            let s2 = snap.clone();
-            std::thread::Builder::new().name("orologio".into()).spawn(move || {
-                let mut buf = [0u8; 4096];
-                let mut packets = 0u64;
-                loop {
-                    let Ok(n) = sock.recv(&mut buf) else { continue };
-                    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) else { continue };
-                    let (Some(pos), Some(playing)) = (v["pos"].as_f64(), v["playing"].as_bool()) else { continue };
-                    packets += 1;
-                    let rate = v["rate"].as_f64().unwrap_or(1.0);
-                    let master = v["master"].as_str().unwrap_or("").to_string();
-                    *s2.lock().unwrap() = Some(Snapshot { pos, rate, playing, at: Instant::now(), master, packets, via: "udp" });
-                }
-            })?;
             // riserva: lo stesso stato da MQTT (1/s e a ogni cambio). Vale solo se l'UDP tace da 0,5 s
             // (motore audio senza UDP, o UDP fermato da un firewall)
             let s3 = snap.clone();
@@ -94,6 +71,39 @@ impl ShowClock {
             })?;
         }
         Ok(Self { snap, started: Instant::now(), free })
+    }
+
+    /// stato dal multicast UDP (in un thread); errore se la porta non si apre
+    fn udp(port: u16, group: Ipv4Addr, snap: Arc<Mutex<Option<Snapshot>>>) -> anyhow::Result<()> {
+        let sock = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+        sock.set_reuse_address(true)?;
+        sock.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+        let sock: UdpSocket = sock.into();
+        // il multicast esce dall'interfaccia che sceglie il mittente (LAN, Hyper-V, Tailscale...):
+        // si entra nel gruppo su tutte, loopback compreso
+        let mut joined = 0;
+        for a in if_addrs::get_if_addrs().unwrap_or_default() {
+            if let std::net::IpAddr::V4(ip) = a.ip() {
+                if sock.join_multicast_v4(&group, &ip).is_ok() { joined += 1; }
+            }
+        }
+        if joined == 0 { sock.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?; }
+        sock.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let s2 = snap;
+        std::thread::Builder::new().name("orologio".into()).spawn(move || {
+            let mut buf = [0u8; 4096];
+            let mut packets = 0u64;
+            loop {
+                let Ok(n) = sock.recv(&mut buf) else { continue };
+                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) else { continue };
+                let (Some(pos), Some(playing)) = (v["pos"].as_f64(), v["playing"].as_bool()) else { continue };
+                packets += 1;
+                let rate = v["rate"].as_f64().unwrap_or(1.0);
+                let master = v["master"].as_str().unwrap_or("").to_string();
+                *s2.lock().unwrap() = Some(Snapshot { pos, rate, playing, at: Instant::now(), master, packets, via: "udp" });
+            }
+        })?;
+        Ok(())
     }
 
     /// posizione dell'orologio adesso, in secondi, e da dove viene
