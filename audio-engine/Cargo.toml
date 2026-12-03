@@ -1,17 +1,17 @@
 [package]
 name = "gaia-audio"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }   # thread audio in tempo reale (MMCSS "Pro Audio" su Windows)
 rayon = "1.12.0"
-rumqttc = { version = "0.25.1", default-features = false }
+rumqttc.workspace = true
 rustfft = "6.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json.workspace = true
 symphonia = { version = "0.6.1", features = ["mp3"] }
-tungstenite = "0.30"
+tungstenite.workspace = true
 
 [features]
 # driver ASIO (Windows): Z1 a 4 canali, cuffia nello stesso giro del master (16/11).

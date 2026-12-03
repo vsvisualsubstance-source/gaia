@@ -58,11 +58,10 @@ struct Opts {
     state: PathBuf,
 }
 
-/// cartella del repo dall'eseguibile (video-engine/target/release/gaia-video.exe), se c'e'
+/// cartella del repo dall'eseguibile (target/release/gaia-video.exe del workspace), se c'e'
 fn repo_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let d = exe.parent()?.parent()?.parent()?.parent()?.to_path_buf();
-    d.join("video-engine").is_dir().then_some(d)
+    exe.ancestors().find(|d| d.join("video-engine").is_dir()).map(|d| d.to_path_buf())
 }
 
 fn opts() -> anyhow::Result<Opts> {

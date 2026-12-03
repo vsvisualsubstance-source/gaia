@@ -1,18 +1,15 @@
 [package]
 name = "gaia-show"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-jpeg-decoder = "0.3"
-rumqttc = "0.24"
-serde_json = "1.0.154"
-slint = "1.19.1"
-socket2 = { version = "0.5", features = ["all"] }
-tungstenite = "0.30"
+jpeg-decoder.workspace = true
+rumqttc.workspace = true
+serde_json.workspace = true
+slint.workspace = true
+socket2.workspace = true
+tungstenite.workspace = true
 
 [build-dependencies]
-slint-build = "1.19.1"
-
-[profile.release]
-opt-level = 3
+slint-build.workspace = true

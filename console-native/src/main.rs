@@ -648,11 +648,10 @@ fn default_cache() -> PathBuf {
     if let Ok(c) = std::env::var("GAIA_AUDIO_CACHE") {
         return PathBuf::from(c);
     }
-    // eseguibile in console-native/target/release: la cache del motore e' in audio-engine/cache
+    // eseguibile in target/release del workspace (C:\gaia): la cache del motore e' in audio-engine/cache
     std::env::current_exe()
         .ok()
-        .and_then(|e| Some(e.parent()?.parent()?.parent()?.parent()?.join("audio-engine").join("cache")))
-        .filter(|p| p.is_dir())
+        .and_then(|e| e.ancestors().map(|d| d.join("audio-engine").join("cache")).find(|p| p.is_dir()))
         .unwrap_or_else(|| PathBuf::from(r"C:\gaia\audio-engine\cache"))
 }
 

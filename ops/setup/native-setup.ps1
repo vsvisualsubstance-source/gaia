@@ -52,7 +52,8 @@ $crates = @(
 if (-not $SkipBuild -and $cargo) {
   Say "== Compilazione" Cyan
   foreach ($c in $crates) {
-    $exe = Join-Path $repo "$($c.dir)\target\release\$($c.exe)"
+    # workspace Cargo (Cargo.toml in C:\gaia): tutti gli eseguibili in target\release del repo
+    $exe = Join-Path $repo "target\release\$($c.exe)"
     if ($c.gst -and -not $gst) { Say "$($c.dir): salto, manca GStreamer" Yellow; $ok = $false; continue }
     if (Get-Process ([IO.Path]::GetFileNameWithoutExtension($c.exe)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
       Say "$($c.dir): $($c.exe) e' aperto, non si puo' sovrascrivere: chiuderlo (o fermare il servizio) e rilanciare" Yellow; $ok = $false; continue
@@ -84,8 +85,8 @@ if (-not $NoServices) {
   $id = if (Test-Path $cfgFile) { (Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json).device_id } else { $null }
   if (-not $id) { $id = "ops-$($env:COMPUTERNAME.ToLower())" }
   $gpath = if ($gstBin) { "$gstBin;C:\Windows\System32;C:\Windows" } else { "C:\Windows\System32;C:\Windows" }
-  $vexe = Join-Path $repo 'video-engine\target\release\gaia-video.exe'
-  $aexe = Join-Path $repo 'audio-engine\target\release\gaia-audio.exe'
+  $vexe = Join-Path $repo 'target\release\gaia-video.exe'
+  $aexe = Join-Path $repo 'target\release\gaia-audio.exe'
   $vcmd = @($vexe, '--monitor', 'esterno', '--id', $id, '--log', (Join-Path $repo 'video-engine\video-engine.log'))
   if ($NdiIps) { $vcmd += @('--ndi-ips', $NdiIps) }
   # mix della Console anche al motore video: reattivita' audio (docs/motore-video.md)

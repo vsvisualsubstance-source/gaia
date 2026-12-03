@@ -1,0 +1,25 @@
+# Workspace Rust di Gaia (3/12/2026): motori (audio, video) e app native (Console, Regia, Show).
+# Versioni delle dipendenze comuni e profilo di compilazione in un posto solo, una sola cartella
+# target (C:\gaia\target\release\gaia-*.exe): quello che e' comune si compila una volta.
+[workspace]
+resolver = "3"
+members = ["audio-engine", "video-engine", "console-native", "regia-native", "show-native"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+# comuni
+serde_json = "1.0.154"
+tungstenite = "0.30"
+# broker locale, niente TLS
+rumqttc = { version = "0.25.1", default-features = false }
+socket2 = { version = "0.6.5", features = ["all"] }
+# app native (Slint)
+slint = "1.19.1"
+slint-build = "1.19.1"
+jpeg-decoder = "0.3"
+
+[profile.release]
+opt-level = 3

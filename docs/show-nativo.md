@@ -55,11 +55,11 @@ Plancia (`plancia/dmx-master.js`).
 ## Avvio
 
 ```
-show-native\target\release\gaia-show.exe [--bridge 127.0.0.1:8080] [--mqtt 127.0.0.1:11883] [--finestra]
+target\release\gaia-show.exe [--bridge 127.0.0.1:8080] [--mqtt 127.0.0.1:11883] [--finestra]
 ```
 
 - Parte ingrandita; `--finestra` = misura normale.
-- Compilare: `cd show-native && cargo build --release`. Collegamento sul desktop:
+- Compilare: `cargo build --release -p gaia-show` (workspace Cargo in `C:\gaia`, eseguibile in `target\release`). Collegamento sul desktop:
   `ops/setup/console-shortcut.ps1`. Icona: `show-native/ui/make_icon.py`.
 
 ## Prove (2/12)

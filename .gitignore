@@ -116,3 +116,7 @@ video-gateway-wheels/
 
 # pacchetti show esportati dalla Plancia (plancia/show-package.js)
 /shows/
+
+# Rust: workspace Cargo (Cargo.toml), una sola cartella target
+/target/
+/target-build.log

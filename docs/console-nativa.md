@@ -143,13 +143,13 @@ come fa la Console della Plancia nel browser.
   motore. Funziona con qualunque interfaccia aperta, anche con questa.
 
 ```
-console-native\target\release\gaia-console.exe [--ws ws://127.0.0.1:8790] [--cache C:\gaia\audio-engine\cache]
+target\release\gaia-console.exe [--ws ws://127.0.0.1:8790] [--cache C:\gaia\audio-engine\cache]
 ```
 
 Senza `--cache` usa `GAIA_AUDIO_CACHE`, poi `audio-engine/cache` accanto alla cartella del programma,
 poi `C:\gaia\audio-engine\cache`.
 
-Compilare: `cargo build --release` in `console-native/`. La prima volta ci vogliono circa 7 minuti
+Compilare: `cargo build --release -p gaia-console` (workspace Cargo in `C:\gaia`, eseguibile in `target\release`). La prima volta ci vogliono circa 7 minuti
 (Slint e il suo renderer). Lo stile dei controlli standard è `fluent-dark`, scelto in `build.rs`.
 
 ## Scelte

@@ -167,13 +167,13 @@ monitor 4K: uscita, mapping e mesh funzionano.
 ## Avvio
 
 ```
-regia-native\target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:8080] [--mqtt 127.0.0.1:11883] [--finestra]
+target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:8080] [--mqtt 127.0.0.1:11883] [--finestra]
 ```
 
 - Parte ingrandita, sulla vista MIXER; `--finestra` = misura normale. `--bridge` = Plancia per la
   cartella video.
 - Collegamento "Regia video" sul desktop e nel menu Start: `ops/setup/console-shortcut.ps1`.
-- Compilare: `cargo build --release` in `regia-native/`.
+- Compilare: `cargo build --release -p gaia-regia` (workspace Cargo in `C:\gaia`, eseguibile in `target\release`).
 
 ## Da fare
 

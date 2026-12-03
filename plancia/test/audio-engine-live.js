@@ -3,7 +3,7 @@
 // nessun suono), bridge della prova collegato al motore, pagina nel browser.
 // Due tracce vere su A e B, play, CUE, hot cue, SYNC, mixer: lo stato torna
 // dal motore e la pagina lo mostra. Cue e hot cue su una copia della cache.
-// Salta se mancano il binario (audio-engine/target/release) o l'analisi.
+// Salta se mancano il binario (target/release del workspace) o l'analisi.
 //   node test/audio-engine-live.js
 
 const fs = require('fs');
@@ -14,7 +14,7 @@ const { spawn } = require('child_process');
 const { startPlancia, sleep } = require('./browser-harness');
 
 const ENGINE_DIR = path.join(__dirname, '..', '..', 'audio-engine');
-const BIN = path.join(ENGINE_DIR, 'target', 'release', process.platform === 'win32' ? 'gaia-audio.exe' : 'gaia-audio');
+const BIN = path.join(ENGINE_DIR, '..', 'target', 'release', process.platform === 'win32' ? 'gaia-audio.exe' : 'gaia-audio');
 const CACHE = process.env.AUDIO_CACHE_SRC || path.join(ENGINE_DIR, 'cache');
 const MUSIC = process.env.GAIA_MUSIC || 'C:\\gaia-docker-cfg\\core-node-0\\musica';
 

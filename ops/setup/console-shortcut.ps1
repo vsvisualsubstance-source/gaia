@@ -11,9 +11,9 @@ Da rifare solo se si sposta il repo. Un programma non ancora compilato si salta.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $apps = @(
-  @{ name = 'Console Audio'; exe = 'console-native\target\release\gaia-console.exe'; ico = 'console-native\ui\icon.ico'; desc = 'Gaia: Console Audio nativa (comanda il motore audio)' },
-  @{ name = 'Regia video'; exe = 'regia-native\target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, mixer, uscite e mapping (comanda il motore video)' },
-  @{ name = 'Show'; exe = 'show-native\target\release\gaia-show.exe'; ico = 'show-native\ui\icon.ico'; desc = 'Gaia: lo show dal vivo, timeline, GO, LIVE/TIMELINE per traccia' }
+  @{ name = 'Console Audio'; exe = 'target\release\gaia-console.exe'; ico = 'console-native\ui\icon.ico'; desc = 'Gaia: Console Audio nativa (comanda il motore audio)' },
+  @{ name = 'Regia video'; exe = 'target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, mixer, uscite e mapping (comanda il motore video)' },
+  @{ name = 'Show'; exe = 'target\release\gaia-show.exe'; ico = 'show-native\ui\icon.ico'; desc = 'Gaia: lo show dal vivo, timeline, GO, LIVE/TIMELINE per traccia' }
 )
 $sh = New-Object -ComObject WScript.Shell
 foreach ($a in $apps) {
