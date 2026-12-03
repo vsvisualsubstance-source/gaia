@@ -172,7 +172,10 @@ impl Link {
     /// avvia i tre collegamenti; `who` = nome del client MQTT e "from" dei comandi
     pub fn start(bridge: &str, mqtt: &str, who: &str) -> Arc<Link> {
         let sh = Arc::new(Mutex::new(Shared::default()));
-        udp_clock(sh.clone());
+        // GAIA_CLOCK_UDP=off: solo l'orologio via MQTT (prove con un orologio finto)
+        if std::env::var("GAIA_CLOCK_UDP").as_deref() != Ok("off") {
+            udp_clock(sh.clone());
+        }
         let (host, port) = mqtt.rsplit_once(':').map(|(h, p)| (h.to_string(), p.parse().unwrap_or(11883))).unwrap_or((mqtt.to_string(), 11883));
         let client = mqtt_link(host, port, who, sh.clone());
         let (tx, rx) = mpsc::channel::<String>();

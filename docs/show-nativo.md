@@ -137,7 +137,17 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
     il permesso dell'app Show non esegue la traccia (stato `native`). Provato 3/12 con broker, orologio
     e DMX Master finti: passaggio e ritorno al bridge 10 s dopo la chiusura dell'app, con la scena che
     riparte.
-- **Ancora da portare:** audio `audio-timeline.js`, chase `chase-engine.js`.
+  - **AUDIO** (`src/audio.rs`, da `audio-timeline.js`, stessi test): cue brano/playlist/stop in
+    segmenti sui deck A e B; 10 volte al secondo confronta cosa dovrebbe suonare con lo stato del
+    motore gaia-audio (`--audio`, default ws://127.0.0.1:8790) e corregge (carica, riposiziona,
+    play/pausa, fader, tempo naturale, crossfader al centro). Durate e playlist dalla cache
+    dell'analisi (`--audio-cache`, default `audio-engine/cache` sopra l'eseguibile), lette solo per i
+    brani dello show. Provato 3/12 con il motore audio di prova (porta 8798, `--no-audio`) e un
+    orologio finto: l'app Show prende la traccia a metà brano, fa la dissolvenza A→B, e 10 s dopo la
+    sua chiusura il bridge riprende riallineando i deck.
+- **Ancora da portare:** chase `chase-engine.js`.
+- Prove: `GAIA_CLOCK_UDP=off` fa seguire all'app Show solo l'orologio via MQTT (un orologio finto
+  su un broker di prova).
 
 ## Da fare
 

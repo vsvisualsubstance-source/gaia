@@ -105,7 +105,7 @@ function audioCommands(want, eng, now, pend, ageMs = 0) {
 }
 
 // getDoc: layout.audioTimeline; engine: audio-engine-link; lib: audio-lib
-function startAudioTimeline({ getDoc, engine, lib, broadcast, url = process.env.AUDIO_TL_MQTT || process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
+function startAudioTimeline({ getDoc, engine, lib, broadcast, paused = () => false, url = process.env.AUDIO_TL_MQTT || process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
   let mqtt;
   try { mqtt = require('mqtt'); } catch { log('Timeline audio: pacchetto mqtt mancante (npm install), disattivata'); return null; }
   const client = mqtt.connect(url, { clientId: `plancia-bridge-audio-${process.pid}`, reconnectPeriod: 3000, connectTimeout: 5000 });
@@ -127,6 +127,13 @@ function startAudioTimeline({ getDoc, engine, lib, broadcast, url = process.env.
   refresh();
   const libTimer = setInterval(refresh, 2000);
   const timer = setInterval(() => {
+    // la traccia la esegue l'app Show (permesso /api/show/run/native): niente al motore; alla ripresa
+    // si riparte dallo stato del motore
+    if (paused()) {
+      pend = {}; wasActive = false;
+      if (status.native !== true) { status = { native: true, active: !!(getDoc() || {}).active, engine: engine.up(), label: '', seg: -1, cue: -1, segments: 0 }; broadcast({ type: 'audio_tl', state: status }); }
+      return;
+    }
     const doc = getDoc() || {}, active = !!doc.active, now = Date.now();
     const fresh = clockAlive(clock, now);
     const t = clockUsable(clock, now) ? clockPosition(clock, now) : null;

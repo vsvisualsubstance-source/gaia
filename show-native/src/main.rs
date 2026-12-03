@@ -11,6 +11,7 @@
 
 mod link;
 mod engine_video;
+mod audio;
 mod heads;
 mod laser;
 mod patchdeck;
@@ -310,6 +311,7 @@ struct Native {
     pd: Option<patchdeck::PatchDeck>,
     lz: Option<laser::Laser>,
     hd: Option<heads::Heads>,
+    au: Option<audio::Audio>,
     /// spenti: le tracce le esegue il bridge
     off: bool,
     lease_at: Option<Instant>,
@@ -322,7 +324,7 @@ thread_local! {
     static NATIVE: RefCell<Native> = RefCell::new(Native::default());
 }
 /// tracce che i motori di qui sanno eseguire
-const NATIVE_KEYS: [&str; 4] = ["engineVideoTimeline", "videoTimeline", "laserTimeline", "headTimeline"];
+const NATIVE_KEYS: [&str; 5] = ["engineVideoTimeline", "videoTimeline", "laserTimeline", "headTimeline", "audioTimeline"];
 
 /// 30 volte al secondo: con uno show caricato e i motori accesi, le tracce dello show ai motori di qui
 /// e ogni 3 s il permesso al bridge (10 s: se l'app si ferma, il bridge riprende da solo)
@@ -360,6 +362,11 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
             Some(hd) => hd.release(),
             None => {}
         }
+        match n.au.as_mut() {
+            Some(au) if on => au.tick(l),
+            Some(au) => au.release(),
+            None => {}
+        }
         n.rev = rev;
         n.was_off = !on;
         let run = has_run.then_some(());
@@ -388,7 +395,7 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
             let pd = n.pd.as_ref().map(|p| p.status.clone()).unwrap_or_default();
             let deck = |x: Option<i64>| x.map(|p| p.to_string()).unwrap_or_else(|| "-".into());
             format!(
-                "Eseguite qui · VIDEO MOTORE: motore {} · {} clip{} · PATCHDECK: A {} B {}{}{}{}{} · bridge {}",
+                "Eseguite qui · VIDEO MOTORE: motore {} · {} clip{} · PATCHDECK: A {} B {}{}{}{}{}{} · bridge {}",
                 if st.connected { "collegato" } else { "NON collegato" },
                 st.clips,
                 if st.active { "" } else { " (LIVE)" },
@@ -405,6 +412,11 @@ fn native_tick(ui: &AppWindow, l: &Arc<Link>) {
                     if hd.td_engine { " · TESTE: motore DMX Master".to_string() }
                     else if hd.target.is_empty() { " · TESTE: DMX Master non trovata".to_string() }
                     else if hd.scene.is_empty() { " · TESTE".to_string() } else { format!(" · TESTE: {}", hd.scene) }
+                },
+                {
+                    let au = n.au.as_ref().map(|x| x.status.clone()).unwrap_or_default();
+                    if !au.connected { " · AUDIO: motore NON collegato".to_string() }
+                    else if au.label.is_empty() { " · AUDIO".to_string() } else { format!(" · AUDIO: {}", au.label) }
                 },
                 if n.lease_ok { "in pausa su queste tracce" } else { "non raggiungibile (vanno da sole)" }
             )
@@ -436,12 +448,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let laser_id = get("--laser").unwrap_or_else(|| "laser-ops".into());
     // porta OSC della DMX Master (come OSC_PORT del bridge)
     let osc_port: u16 = get("--osc-port").and_then(|p| p.parse().ok()).unwrap_or(7020);
+    // motore audio gaia-audio e cache dell'analisi (durate dei brani, playlist)
+    let audio_url = get("--audio").unwrap_or_else(|| "ws://127.0.0.1:8790".into());
+    let audio_cache = get("--audio-cache").map(std::path::PathBuf::from).unwrap_or_else(audio::default_cache);
     NATIVE.with(|n| {
         let mut n = n.borrow_mut();
         n.ev = Some(engine_video::EngineVideo::start(engine_url));
         n.pd = Some(patchdeck::PatchDeck::new(pd_id));
         n.lz = Some(laser::Laser::new(laser_id));
         n.hd = Some(heads::Heads::new(osc_port));
+        n.au = Some(audio::Audio::start(audio_url, audio_cache));
     });
     if args.iter().any(|a| a == "--motori-bridge") {
         NATIVE.with(|n| n.borrow_mut().off = true);

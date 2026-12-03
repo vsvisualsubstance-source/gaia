@@ -776,7 +776,7 @@ const audioEngine = require('./audio-engine-link').startAudioEngineLink({
 // diagnostica dei blocchi dei controller (diag.js): MIDI ricevuto, bridge fermo, motore muto
 const diag = require('./diag').startDiag({ engineStateAt: () => audioEngine.stateAt() });
 // Timeline AUDIO: brani e playlist sui deck del motore, seguendo l'orologio dello show (layout.audioTimeline)
-const audioTl = require('./audio-timeline').startAudioTimeline({ getDoc: () => runLayout()?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
+const audioTl = require('./audio-timeline').startAudioTimeline({ paused: () => nativeRuns('audioTimeline'), getDoc: () => runLayout()?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
 // Timeline VIDEO MOTORE: le cue diventano clip a tempo che il motore video esegue da solo (layout.engineVideoTimeline)
 const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ paused: () => nativeRuns('engineVideoTimeline'), getDoc: () => runLayout()?.engineVideoTimeline, broadcast });
 // Autoplay della Console Audio (audio-auto.js): playlist o libreria, in ordine o a caso, indipendente

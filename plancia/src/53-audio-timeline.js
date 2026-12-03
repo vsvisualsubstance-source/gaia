@@ -35,7 +35,7 @@ function paintAudioLane(el,w,D,t){
   const b=el.querySelector('.tl-alive');if(!b)return;
   const on=!!audioDoc().active,txt=on?'TIMELINE':'LIVE';
   if(b.textContent!==txt){b.textContent=txt;b.classList.toggle('is-tl',on);b.classList.toggle('is-live',!on)}
-  const st=G.audioTlSt,msg=!st?'bridge: nessuno stato':!st.engine?'motore audio non collegato':!st.clock?'nessun orologio dello show':
+  const st=G.audioTlSt,msg=!st?'bridge: nessuno stato':st.native?'timeline eseguita dall’app Show':!st.engine?'motore audio non collegato':!st.clock?'nessun orologio dello show':
     on?(st.seg>=0?st.label:'prima della prima cue'):'audio dalla Console';
   const s=el.querySelector('.tl-ast');if(s&&s.textContent!==msg)s.textContent=msg;
   const ph=el.querySelector('.tl-aph');if(ph&&D>0)ph.style.left=Math.max(0,Math.min(1,t/D))*100+'%';
