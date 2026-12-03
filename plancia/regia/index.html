@@ -984,11 +984,11 @@ async function listVideoDevs(ask){try{if(ask){const st=await navigator.mediaDevi
 const onBridge=/^https?:$/.test(location.protocol);
 function fmtSize(b){return b>=1e9?(b/1e9).toFixed(1)+' GB':b>=1e6?Math.round(b/1e6)+' MB':Math.round(b/1e3)+' kB'}
 /* cartella video sul server della Plancia (bridge: /api/video/library, file in /media/video/...) */
-const LIB={files:[],dir:'',ok:false,err:'',at:0,loading:null,bad:new Set()};
+const LIB={files:[],dir:'',roots:[],ok:false,err:'',at:0,loading:null,bad:new Set()};
 function libLoad(force){if(!onBridge)return Promise.resolve(LIB.files);if(LIB.loading)return LIB.loading;
   if(!force&&LIB.at&&performance.now()-LIB.at<15000)return Promise.resolve(LIB.files);
   LIB.loading=fetch('/api/video/library',{cache:'no-store'}).then(r=>r.json()).then(j=>{if(!j.ok)throw new Error(j.error||'errore');
-      const was=LIB.files.map(f=>f.rel+f.mtime).join('|');LIB.files=j.files||[];LIB.dir=j.dir||'';LIB.ok=true;LIB.err='';LIB.at=performance.now();
+      const was=LIB.files.map(f=>f.rel+f.mtime).join('|');LIB.files=j.files||[];LIB.dir=j.dir||'';LIB.roots=j.roots||[];LIB.ok=true;LIB.err='';LIB.at=performance.now();
       if(was!==LIB.files.map(f=>f.rel+f.mtime).join('|')){LIB.bad.clear();if(typeof buildShowEdit==='function')buildShowEdit()}return LIB.files})
     .catch(e=>{LIB.ok=false;LIB.err=e.message||String(e);return LIB.files}).finally(()=>{LIB.loading=null});return LIB.loading}
 const libURL=rel=>'/media/video/'+rel.split('/').map(encodeURIComponent).join('/');
@@ -1019,11 +1019,33 @@ function libRender(){const el=$('#libList');if(!el)return;const q=($('#libQ')||{
   if(!LIB.ok){el.innerHTML=`<p class="hint">Cartella video non leggibile: ${esc(LIB.err||'bridge non raggiungibile')}</p>`;return}
   const fs=LIB.files.filter(f=>!q||f.rel.toLowerCase().includes(q));
   if(!LIB.files.length){el.innerHTML=`<p class="hint">Cartella vuota. Copia video (H.264 mp4 o webm) e immagini in<br><b>${esc(LIB.dir)}</b><br>anche in sottocartelle, poi Aggiorna.</p>`;return}
-  const ch=S.sel+1;let html=`<p class="hint">${esc(LIB.dir)} · ${LIB.files.length} file · canale selezionato CH${ch}</p>`,dir=null;
-  for(const f of fs.slice(0,600)){if(f.folder!==dir){dir=f.folder;html+=`<div class="lbf">${esc(dir||'(cartella principale)')}</div>`}
+  const ch=S.sel+1;let html=`<p class="hint">${esc(LIB.dir)} · ${LIB.files.length} file · canale selezionato CH${ch}</p>`+libRootsHtml(),dir=null;
+  for(const f of fs.slice(0,600)){if(f.folder!==dir){dir=f.folder;const n=fs.filter(x=>x.folder===dir).length;
+      html+=`<div class="lbf">${esc(dir||'(cartella principale)')} <button class="btn sm" data-act="libdir" data-dir="${esc(dir)}" title="Carica tutte le ${n} clip di questa cartella nel canale ${ch}">+ tutte in CH${ch} (${n})</button></div>`}
     const r=esc(f.rel);html+=`<div class="lbr"><span class="lbn" title="${r}">${esc(f.name)}<small>${f.type==='image'?'immagine':'video'} · ${fmtSize(f.size)}</small></span>
       <button class="btn sm" data-act="libch" data-rel="${r}" title="Carica nel canale ${ch} e mettilo in uso">CH${ch}</button><button class="btn sm" data-act="libcue" data-rel="${r}" title="Nuovo cue in scaletta">+ Cue</button><button class="btn sm" data-act="libtl" data-rel="${r}" title="Clip sulla traccia CH${ch} al cursore">+ Timeline</button></div>`}
   if(!fs.length)html+='<p class="hint">Nessun file corrisponde.</p>';el.innerHTML=html}
+/* cartelle in piu' (dischi esterni, 3/12): come le cartelle musica della Console Audio; i file hanno
+   il percorso completo e il motore li apre cosi' */
+function libRootsHtml(){const rs=LIB.roots||[];
+  return `<div class="lbf">Cartelle in più (dischi esterni)</div>${rs.map(r=>`<div class="lbr"><span class="lbn">${esc(r.name)}<small>${esc(r.path)} · ${r.online?`${r.count} file`:'<b style="color:var(--warn,#ffb23e)">disco staccato</b>'}</small></span><button class="btn sm" data-act="librootdel" data-path="${esc(r.path)}">Togli</button></div>`).join('')}
+  <div class="rgbar"><input id="libRootP" placeholder="Percorso, es. E:\\Video show" aria-label="Percorso della cartella"><input id="libRootN" placeholder="Nome (facoltativo)" aria-label="Nome della cartella" style="max-width:160px"><button class="btn sm" data-act="librootadd">Aggiungi cartella</button><button class="btn sm" data-act="libbrowse" data-path="">Sfoglia dischi…</button></div>`}
+/* sfoglia dischi e cartelle della macchina della Plancia per aggiungere una cartella alla libreria */
+function libBrowse(p){fetch('/api/fs/browse?path='+encodeURIComponent(p||''),{cache:'no-store'}).then(r=>r.json()).then(j=>{
+  const m=modal('Sfoglia dischi',`<div class="rgbar"><button class="btn sm" data-act="libbrowse" data-path="${esc(j.parent||'')}"${j.parent==null?' disabled':''}>↑ Su</button><button class="btn sm" data-act="libbrowse" data-path="">Dischi</button><b style="margin-left:8px">${esc(j.path||'Dischi')}</b></div>
+    ${j.ok?'':`<p class="hint">${esc(j.error||'errore')}</p>`}
+    ${j.path?`<p class="hint">${(j.files||[]).length} video e immagini in questa cartella · <button class="btn sm" data-act="librootpick" data-path="${esc(j.path)}">Aggiungi questa cartella alla libreria</button> <button class="btn sm" data-act="libopen">Torna alla cartella video</button></p>`:'<p class="hint">Tocca un disco per aprirlo.</p>'}
+    ${(j.dirs||[]).map(d=>`<div class="lbr"><span class="lbn">▸ ${esc(d.name)}</span><button class="btn sm" data-act="libbrowse" data-path="${esc(d.path)}">Apri</button></div>`).join('')}
+    ${(j.files||[]).slice(0,200).map(f=>`<div class="lbr"><span class="lbn">${esc(f.name)}<small>${f.type==='image'?'immagine':'video'} · ${fmtSize(f.size)}</small></span></div>`).join('')}`,true);
+  m.dataset.k='browse'}).catch(e=>toast('Sfoglia dischi: '+(e.message||e)))}
+function libRootsSave(roots){return fetch('/api/video/roots',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({roots})}).then(r=>r.json())
+  .then(j=>{if(!j.ok)throw new Error(j.error||'errore');LIB.files=j.files||[];LIB.roots=j.roots||[];LIB.at=performance.now();libRender();return j})
+  .catch(e=>toast('Cartelle video: '+(e.message||e)))}
+/* tutte le clip di una cartella nel canale selezionato, una dopo l'altra */
+async function libAddDir(dir){const i=S.sel,fs=LIB.files.filter(f=>f.folder===dir);let ok=0;
+  toast(`CH${i+1}: carico ${fs.length} clip…`);
+  for(const f of fs){try{await libAdd(i,f);ok++}catch(e){/* il motivo lo dice libAdd */}}
+  toast(`CH${i+1}: ${ok} clip di ${dir||'cartella principale'} caricate`)}
 function libAct(a,rel){const f=LIB.files.find(x=>x.rel===rel),i=S.sel;if(!f)return;
   libAdd(i,f).then(k=>{const b=RT[i].bin[k];
     if(a==='libch'){selectClip(i,k);toast(`CH${i+1}: ${f.name}`)}
@@ -1076,6 +1098,14 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   else if(a==='slib'||a==='tllib')openLib();
   else if(a==='libref')libLoad(true).then(libRender);
   else if(a==='libch'||a==='libcue'||a==='libtl')libAct(a,el.dataset.rel);
+  else if(a==='libdir')libAddDir(el.dataset.dir);
+  else if(a==='libbrowse')libBrowse(el.dataset.path);
+  else if(a==='libopen')openLib();
+  else if(a==='librootpick'){const p=el.dataset.path,n=p.replace(/\/+$/,'').split('/').pop();
+    libRootsSave([...(LIB.roots||[]).map(r=>({path:r.path,name:r.name})),{path:p,name:n}]).then(j=>{if(j){toast('Cartella aggiunta: '+n);openLib()}})}
+  else if(a==='librootdel')libRootsSave((LIB.roots||[]).filter(r=>r.path!==el.dataset.path).map(r=>({path:r.path,name:r.name})));
+  else if(a==='librootadd'){const p=($('#libRootP')||{}).value?.trim(),n=($('#libRootN')||{}).value?.trim();if(!p){toast('Scrivi il percorso della cartella');return}
+    libRootsSave([...(LIB.roots||[]).map(r=>({path:r.path,name:r.name})),{path:p,name:n||''}]).then(j=>{if(j)toast('Cartella aggiunta')})}
   else if(a==='ndiref')ndiRender(+$('#rgModal').dataset.ch);
   else if(a==='ndigo'){startNdi(+$('#rgModal').dataset.ch,el.dataset.rel);$('#rgModal').hidden=true}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#rgModal')&&!$('#rgModal').hidden){$('#rgModal').hidden=true;e.stopImmediatePropagation()}},true);

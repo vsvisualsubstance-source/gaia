@@ -48,6 +48,18 @@ Aperta così ha la cartella video, l'orologio dello show e NDI. Aperta come file
   - Se il file non è caricato, Regia lo prende dalla cartella quando il percorso o il nome del file coincidono.
   - Lo fa all'apertura, ogni 30 s se manca qualcosa, e con "Ricarica file mancanti".
   - Così uno show preparato su OPS si riapre sulla touring con gli stessi file nella stessa cartella.
+- **Cartelle in più e dischi esterni (3/12/2026).** In cima alla finestra "Cartella video":
+  - le **cartelle in più** (dischi esterni o altre cartelle della macchina della Plancia), ognuna con
+    lo stato (quanti file, o "disco staccato") e **Togli**; il percorso si scrive o si sceglie con
+    **Sfoglia dischi…** (dischi e cartelle, ↑ Su, "Aggiungi questa cartella alla libreria");
+  - i loro file compaiono nell'elenco col nome della cartella e hanno come percorso quello completo
+    (`E:/Clip/a.mp4`): il bridge li serve solo se stanno in una cartella scelta, il motore video li
+    apre così (`m:E:/...`). Sono le stesse cartelle della Regia nativa;
+  - su ogni cartella **+ tutte in CHn**: carica tutte le sue clip nel canale selezionato, poi si
+    scelgono dal canale.
+  - Endpoint: `POST /api/video/roots {roots:[{path, name}]}` (salvate in `plancia/data/video-roots.json`),
+    `GET /api/fs/browse?path=` (dischi, sottocartelle e video di una cartella, solo nomi);
+    `/api/video/library` ha anche `roots: [{path, name, online, count}]`.
 
 ### NDI
 

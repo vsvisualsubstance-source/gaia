@@ -209,8 +209,16 @@ const SNAP_EVERY: Duration = Duration::from_secs(30);
 struct Sources {
     cams: Vec<String>,
     ndi: Vec<String>,
-    files: Vec<(String, String)>, // rel, tipo
+    files: Vec<(String, String, String)>, // rel, tipo, cartella (per i dischi esterni il nome dato)
     dir: String,
+    /// cartelle in piu' della libreria (dischi esterni): percorso, nome, collegata, quanti file
+    roots: Vec<(String, String, bool, u64)>,
+    /// sfoglia dischi (3/12): cartella aperta ("" = i dischi), quella sopra, cartelle e file, errore
+    browse_path: String,
+    browse_parent: Option<String>,
+    browse_dirs: Vec<(String, String)>,
+    browse_files: Vec<(String, String, String)>,
+    browse_err: String,
     files_err: String,
     loaded: Option<Instant>,
     filter: String,
@@ -787,15 +795,33 @@ fn pick_refresh(ui: &AppWindow) {
         live.push(item("live:test", "Prova dal vivo", "cartello del motore"));
         g.set_live(ModelRc::new(VecModel::from(live)));
         let q = s.filter.to_lowercase();
-        let all: Vec<&(String, String)> = s.files.iter().filter(|f| q.is_empty() || f.0.to_lowercase().contains(&q)).collect();
+        let all: Vec<&(String, String, String)> = s.files.iter().filter(|f| q.is_empty() || f.0.to_lowercase().contains(&q) || f.2.to_lowercase().contains(&q)).collect();
         let files: Vec<PickItem> = all
             .iter()
             .take(400)
-            .map(|(rel, ty)| {
-                let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
-                item(&format!("m:{rel}"), name, &format!("{}{}", if ty == "image" { "immagine" } else { "video" }, if dir.is_empty() { String::new() } else { format!(" · {dir}") }))
+            .map(|(rel, ty, folder)| {
+                let name = rel.rsplit_once('/').map(|x| x.1).unwrap_or(rel);
+                item(&format!("m:{rel}"), name, &format!("{}{}", if ty == "image" { "immagine" } else { "video" }, if folder.is_empty() { String::new() } else { format!(" · {folder}") }))
             })
             .collect();
+        // sfoglia dischi: cartelle (tocco = entra) e video (tocco = nel canale)
+        let mut br: Vec<PickItem> = s.browse_dirs.iter().map(|(n, p)| item(&format!("dir:{p}"), &format!("› {n}"), if s.browse_path.is_empty() { "disco" } else { "cartella" })).collect();
+        br.extend(s.browse_files.iter().map(|(n, p, ty)| item(&format!("m:{p}"), n, if ty == "image" { "immagine" } else { "video" })));
+        g.set_browse_items(ModelRc::new(VecModel::from(br)));
+        g.set_browse_path(if s.browse_path.is_empty() { "Dischi".into() } else { s.browse_path.clone().into() });
+        g.set_browse_can_up(s.browse_parent.is_some());
+        g.set_browse_note(
+            if !s.browse_err.is_empty() {
+                s.browse_err.clone()
+            } else if s.browse_path.is_empty() {
+                "Tocca un disco per aprirlo".into()
+            } else {
+                format!("{} cartelle · {} video e immagini · tocca un video per metterlo nel canale", s.browse_dirs.len(), s.browse_files.len())
+            }
+            .into(),
+        );
+        let in_lib = !s.browse_path.is_empty() && (s.roots.iter().any(|r| s.browse_path.to_lowercase().starts_with(&r.0.replace('\\', "/").to_lowercase())) || s.browse_path.to_lowercase().starts_with(&s.dir.replace('\\', "/").to_lowercase()));
+        g.set_browse_in_lib(in_lib);
         let note = if !s.files_err.is_empty() {
             s.files_err.clone()
         } else if s.loaded.is_none() {
@@ -803,7 +829,13 @@ fn pick_refresh(ui: &AppWindow) {
         } else if s.files.is_empty() {
             format!("Cartella vuota: copia video (mp4, webm) e immagini in {}", s.dir)
         } else {
-            format!("{} · {} file{}", s.dir, all.len(), if all.len() > 400 { " (i primi 400: cerca per restringere)" } else { "" })
+            let off = s.roots.iter().filter(|r| !r.2).map(|r| r.1.clone()).collect::<Vec<_>>();
+            let extra = if s.roots.is_empty() {
+                String::new()
+            } else {
+                format!(" · {} cartelle in più{}", s.roots.len(), if off.is_empty() { String::new() } else { format!(" (staccate: {})", off.join(", ")) })
+            };
+            format!("{} · {} file{}{}", s.dir, all.len(), if all.len() > 400 { " (i primi 400: cerca per restringere)" } else { "" }, extra)
         };
         g.set_files_note(note.into());
         g.set_files(ModelRc::new(VecModel::from(files)));
@@ -822,7 +854,21 @@ fn fetch_files(host: String, ui: slint::Weak<AppWindow>) {
                     Some(v) if v["ok"].as_bool() == Some(true) => {
                         s.files = v["files"]
                             .as_array()
-                            .map(|a| a.iter().filter_map(|f| Some((f["rel"].as_str()?.to_string(), f["type"].as_str().unwrap_or("video").to_string()))).collect())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|f| Some((f["rel"].as_str()?.to_string(), f["type"].as_str().unwrap_or("video").to_string(), f["folder"].as_str().unwrap_or("").to_string())))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        s.roots = v["roots"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|r| {
+                                        Some((r["path"].as_str()?.to_string(), r["name"].as_str().unwrap_or("").to_string(), r["online"].as_bool().unwrap_or(false), r["count"].as_u64().unwrap_or(0)))
+                                    })
+                                    .collect()
+                            })
                             .unwrap_or_default();
                         s.dir = v["dir"].as_str().unwrap_or("").into();
                         s.files_err.clear();
@@ -836,13 +882,76 @@ fn fetch_files(host: String, ui: slint::Weak<AppWindow>) {
     });
 }
 
+/// cartella di un disco dal bridge (/api/fs/browse): "" = i dischi
+fn fetch_browse(host: String, path: String, ui: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        let enc: String = path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/:".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let r = http_get(&host, &format!("/api/fs/browse?path={enc}"));
+        let _ = ui.upgrade_in_event_loop(move |ui| {
+            SRC.with(|s| {
+                let mut s = s.borrow_mut();
+                match r {
+                    Some(v) if v["ok"].as_bool() == Some(true) => {
+                        s.browse_path = v["path"].as_str().unwrap_or("").into();
+                        s.browse_parent = v["parent"].as_str().map(String::from);
+                        let pair = |x: &Value| Some((x["name"].as_str()?.to_string(), x["path"].as_str()?.to_string()));
+                        s.browse_dirs = v["dirs"].as_array().map(|a| a.iter().filter_map(pair).collect()).unwrap_or_default();
+                        s.browse_files = v["files"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(|x| Some((x["name"].as_str()?.to_string(), x["path"].as_str()?.to_string(), x["type"].as_str().unwrap_or("video").to_string()))).collect())
+                            .unwrap_or_default();
+                        s.browse_err.clear();
+                    }
+                    Some(v) => s.browse_err = format!("{}: {}", v["path"].as_str().unwrap_or(""), v["error"].as_str().unwrap_or("errore")),
+                    None => s.browse_err = format!("Plancia non raggiungibile ({host}): non si possono sfogliare i dischi"),
+                }
+            });
+            pick_refresh(&ui);
+        });
+    });
+}
+
+/// aggiunge la cartella aperta alle cartelle in piu' della libreria (le stesse della Regia web)
+fn add_root(host: String, ui: slint::Weak<AppWindow>) {
+    let (path, mut roots) = SRC.with(|s| {
+        let s = s.borrow();
+        (s.browse_path.clone(), s.roots.iter().map(|r| json!({ "path": r.0, "name": r.1 })).collect::<Vec<_>>())
+    });
+    if path.is_empty() {
+        return;
+    }
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(&path).to_string();
+    roots.push(json!({ "path": path, "name": name }));
+    std::thread::spawn(move || {
+        let r = http_req(&host, "POST", "/api/video/roots", Some(&json!({ "roots": roots }).to_string()));
+        let host2 = host.clone();
+        let _ = ui.upgrade_in_event_loop(move |ui| {
+            match r {
+                Some(v) if v["ok"].as_bool() == Some(true) => {
+                    ui.set_info(format!("Cartella aggiunta alla libreria video: {name}").into());
+                    fetch_files(host2, ui.as_weak());
+                }
+                Some(v) => err(&ui, format!("Cartella non aggiunta: {}", v["error"].as_str().unwrap_or("errore"))),
+                None => err(&ui, "Plancia non raggiungibile: cartella non aggiunta".into()),
+            }
+        });
+    });
+}
+
 /// GET http semplice verso il bridge (127.0.0.1): corpo JSON (come la Console Audio)
 fn http_get(host: &str, path: &str) -> Option<Value> {
+    http_req(host, "GET", path, None)
+}
+
+fn http_req(host: &str, method: &str, path: &str, body: Option<&str>) -> Option<Value> {
     use std::io::{Read, Write};
     let addr = host.parse().ok()?;
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+    match body {
+        Some(b) => write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).ok()?,
+        None => write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?,
+    }
     let mut buf = Vec::new();
     s.read_to_end(&mut buf).ok()?;
     let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
@@ -954,9 +1063,41 @@ fn mix_callbacks(ui: &AppWindow, bridge: String) {
             }
         }
     });
+    g.on_browse({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move |p| fetch_browse(bridge.clone(), p.to_string(), w.clone())
+    });
+    g.on_browse_open({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || {
+            let p = SRC.with(|s| s.borrow().browse_path.clone());
+            fetch_browse(bridge.clone(), p, w.clone())
+        }
+    });
+    g.on_browse_up({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || {
+            let up = SRC.with(|s| s.borrow().browse_parent.clone()).unwrap_or_default();
+            fetch_browse(bridge.clone(), up, w.clone())
+        }
+    });
+    g.on_browse_add_root({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || add_root(bridge.clone(), w.clone())
+    });
     g.on_pick({
         let w = w.clone();
+        let bridge = bridge.clone();
         move |i, k| {
+            // sfoglia dischi: una cartella si apre, non va nel canale
+            if let Some(p) = k.strip_prefix("dir:") {
+                fetch_browse(bridge.clone(), p.to_string(), w.clone());
+                return;
+            }
             mix_act(&w, |m| m.set_ch(i as usize, "src", json!(k.as_str())));
             THUMBS.with(|t| t.borrow_mut().remove(&(i as usize)));
             if let Some(ui) = w.upgrade() {

@@ -59,3 +59,22 @@ test('Range: 206 con il pezzo chiesto, 416 fuori misura, 404 se manca', async ()
   assert.strictEqual((await run(dir, 'Atto 1/scena 10.mp4', { range: 'bytes=5000-' })).code, 416);
   assert.strictEqual((await run(dir, 'manca.mp4')).code, 404);
 });
+
+test('cartelle in piu (dischi esterni): elenco, file serviti, disco staccato', async () => {
+  const { setRoots, roots } = require('../video-lib');
+  const main = tmpLib(), ext = tmpLib(), gone = path.join(os.tmpdir(), 'regia-disco-staccato-' + Date.now());
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'regia-roots-')), 'video-roots.json');
+  await setRoots([{ path: ext, name: 'Disco E' }, { path: gone, name: 'Disco F' }, { path: main }], file);
+  // la cartella principale non si aggiunge due volte (ma qui main non e' la DIR del modulo: resta)
+  assert.equal((await roots(file)).length, 3);
+  const r = await list(main, file, true);
+  const extFiles = r.files.filter(f => f.ext);
+  assert.ok(extFiles.length >= 3 && extFiles.every(f => /^[A-Za-z]:\//.test(f.rel) && f.folder.startsWith('Disco E') || f.folder.startsWith(path.basename(main))));
+  const disco = r.roots.find(x => x.name === 'Disco E'), staccato = r.roots.find(x => x.name === 'Disco F');
+  assert.ok(disco.online && disco.count === 3 && !staccato.online && staccato.count === 0);
+  // un file del disco si serve col suo percorso; uno fuori dalle cartelle scelte no
+  const one = extFiles.find(f => f.name === 'logo.png' && f.folder === 'Disco E');
+  assert.equal((await run(main, one.rel)).code, 200);
+  assert.equal(resolve(path.join(os.tmpdir(), 'altro.mp4').split(path.sep).join('/'), main), null);
+  assert.throws(() => require('../video-lib').cleanRoots([{ path: 'relativa/no' }]));
+});

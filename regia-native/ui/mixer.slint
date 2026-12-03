@@ -95,6 +95,17 @@ export global Mix {
     in property <[PickItem]> files;
     in property <string> files-note;
     in property <string> pick-cur;
+    // sfoglia dischi (3/12): 0 = libreria video della Plancia, 1 = dischi e cartelle della macchina
+    in-out property <int> pick-mode: 0;
+    in property <[PickItem]> browse-items;
+    in property <string> browse-path;
+    in property <string> browse-note;
+    in property <bool> browse-can-up;
+    in property <bool> browse-in-lib;
+    callback browse(string);
+    callback browse-open();
+    callback browse-up();
+    callback browse-add-root();
 
     callback fader(int, float);
     callback auto(int);
@@ -773,12 +784,17 @@ component Picker inherits Rectangle {
                     HorizontalLayout {
                         spacing: 6px;
                         height: 32px;
-                        Section { text: "Cartella video"; vertical-alignment: center; }
-                        LineEdit { placeholder-text: "cerca…"; horizontal-stretch: 1; edited(t) => { Mix.filter(t); } }
+                        Btn { text: "Libreria video"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: Mix.pick-mode == 0; on-color: Theme.warn; clicked => { Mix.pick-mode = 0; } }
+                        Btn { text: "Sfoglia dischi"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: Mix.pick-mode == 1; on-color: Theme.warn; clicked => { Mix.pick-mode = 1; Mix.browse-open(); } }
+                    }
+                    if Mix.pick-mode == 0: HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        LineEdit { placeholder-text: "cerca per nome o cartella…"; horizontal-stretch: 1; edited(t) => { Mix.filter(t); } }
                         Btn { text: "Aggiorna"; width: 84px; min-height: 30px; font-size: 12px; clicked => { Mix.reload-files(); } }
                     }
-                    Text { text: Mix.files-note; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
-                    ScrollView {
+                    if Mix.pick-mode == 0: Text { text: Mix.files-note; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                    if Mix.pick-mode == 0: ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
                             spacing: 4px;
@@ -786,6 +802,29 @@ component Picker inherits Rectangle {
                             for f in Mix.files: PickBtn { it: f; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
                         }
                     }
+                    if Mix.pick-mode == 1: HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        Btn { text: "↑ Su"; width: 64px; min-height: 30px; font-size: 12px; enabled: Mix.browse-can-up; clicked => { Mix.browse-up(); } }
+                        Btn { text: "Dischi"; width: 70px; min-height: 30px; font-size: 12px; clicked => { Mix.browse(""); } }
+                        Text { text: Mix.browse-path; color: Theme.fg; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                    }
+                    if Mix.pick-mode == 1: Text { text: Mix.browse-note; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                    if Mix.pick-mode == 1: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 4px;
+                            padding-right: 12px;
+                            for f in Mix.browse-items: PickBtn { it: f; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
+                        }
+                    }
+                    if Mix.pick-mode == 1 && Mix.browse-path != "Dischi" && !Mix.browse-in-lib: Btn {
+                        text: "Aggiungi questa cartella alla libreria video";
+                        min-height: 32px;
+                        font-size: 12px;
+                        clicked => { Mix.browse-add-root(); }
+                    }
+                    if Mix.pick-mode == 1 && Mix.browse-in-lib: Text { text: "Questa cartella è già nella libreria video."; color: Theme.dim; font-size: 11px; }
                 }
             }
         }

@@ -60,6 +60,13 @@ dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce da
   restano a Regia chiusa e dopo un riavvio. La miniatura del canale si rifà quando cambiano.
   Provati sul motore di prova (2/12): scala, inversione, rumore, rotazione colore, azzera, riavvio
   della Regia.
+- **Video da dischi esterni** (3/12): nella scelta della sorgente due schede. **Libreria video**: la
+  cartella video della Plancia più le **cartelle in più** (dischi esterni o altre cartelle), con il
+  nome della cartella accanto a ogni file; se un disco è staccato lo dice la nota. **Sfoglia dischi**:
+  dischi e cartelle della macchina della Plancia (↑ Su, Dischi); tocco su una cartella = la apre, su
+  un video o un'immagine = va nel canale (il motore lo apre dal suo percorso, `m:E:/...`); **Aggiungi
+  questa cartella alla libreria video** la mette tra le cartelle in più (le stesse della Regia web).
+  Provato (3/12) con il disco E: (cartella "Resolume clip": mp4 1080p aperto con la decodifica hardware).
 - **Scene** (2/12): nel pannello del mix 8 scene come la Regia web, tasti **Z X C V B N M ,**: tocco
   = richiamo nel tempo della transizione (la scena verde è l'ultima richiamata, blu le piene). **REC**
   poi una scena = salva la foto di adesso (crossfader, master, transizione e per ogni canale fader,

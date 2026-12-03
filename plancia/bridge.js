@@ -497,10 +497,26 @@ const server = http.createServer((req, res) => {
     // pagina. Un video di un altro sito senza CORS "sporca" la tela del Render e il browser non la
     // registra piu' (⏺ vuoto). Solo http(s), solo video, Range inoltrato (salti nel video).
     videoProxy(req, res);
-  } else if (req.url.split('?')[0] === '/api/video/library') {
-    // cartella video di Regia (video-lib.js): elenco dei file
+  } else if (req.url.split('?')[0] === '/api/fs/browse') {
+    // sfoglia dischi e cartelle per scegliere video o cartelle della libreria (video-lib.js, 3/12)
     const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
-    videoLib.list().then(files => reply(200, { ok: true, dir: videoLib.DIR, files }), err => reply(500, { ok: false, error: err.message }));
+    const p = new URL(req.url, 'http://x').searchParams.get('path') || '';
+    videoLib.browse(p).then(r => reply(200, { ok: true, ...r }), err => reply(200, { ok: false, path: p, error: err.code === 'ENOENT' ? 'cartella non trovata' : err.code === 'EPERM' || err.code === 'EACCES' ? 'cartella non leggibile' : err.message }));
+  } else if (req.url.split('?')[0] === '/api/video/roots' && req.method === 'POST') {
+    // cartelle video in piu' (dischi esterni, 3/12): {roots: [{path, name}]} -> elenco aggiornato
+    const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 32768) req.destroy(); });
+    req.on('end', () => {
+      let j; try { j = JSON.parse(body || '{}'); } catch { return reply(400, { ok: false, error: 'JSON non valido' }); }
+      videoLib.setRoots(j.roots).then(() => videoLib.list(undefined, undefined, true))
+        .then(({ files, roots }) => { reply(200, { ok: true, dir: videoLib.DIR, files, roots }); broadcast({ type: 'video_library_changed' }); },
+              err => reply(400, { ok: false, error: err.message }));
+    });
+  } else if (req.url.split('?')[0] === '/api/video/library') {
+    // cartella video di Regia (video-lib.js): elenco dei file, anche delle cartelle in piu'
+    const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    videoLib.list(undefined, undefined, true).then(({ files, roots }) => reply(200, { ok: true, dir: videoLib.DIR, files, roots }), err => reply(500, { ok: false, error: err.message }));
   } else if (req.url.startsWith('/media/video/') && (req.method === 'GET' || req.method === 'HEAD')) {
     let rel = null;
     try { rel = decodeURIComponent(req.url.split('?')[0].slice('/media/video/'.length)); } catch { /* sotto: 404 */ }
