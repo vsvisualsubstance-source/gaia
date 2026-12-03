@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+jpeg-decoder = "0.3"
 rumqttc = "0.24"
 serde_json = "1.0.154"
 slint = "1.19.1"

@@ -77,6 +77,10 @@ pub struct Shared {
     /// catalogo delle scene per DMX Master: `show_scene_catalog` dal topic
     /// `gaia/devices/<id>/show_scenes` (non sta nello status)
     pub catalogs: HashMap<String, Value>,
+    /// miniature delle patch di PatchDeck (gaia/devices/<id>/patch_thumb/<n>): JPEG per patch, e quante
+    /// ne sono arrivate (cresce: chi le mostra rilegge quelle che mancavano)
+    pub pd_thumbs: HashMap<u64, Vec<u8>>,
+    pub pd_rev: u64,
 }
 
 impl Shared {
@@ -136,6 +140,8 @@ impl Shared {
 
 pub struct Link {
     pub sh: Arc<Mutex<Shared>>,
+    /// indirizzo del bridge della Plancia (ip:porta), per le richieste http (miniature)
+    pub bridge: String,
     mqtt: rumqttc::Client,
     bridge_tx: Mutex<Sender<String>>,
     client_rev: AtomicI64,
@@ -154,7 +160,39 @@ impl Link {
         let client = mqtt_link(host, port, who, sh.clone());
         let (tx, rx) = mpsc::channel::<String>();
         bridge_link(bridge.to_string(), sh.clone(), rx);
-        Arc::new(Link { sh, mqtt: client, bridge_tx: Mutex::new(tx), client_rev: AtomicI64::new(0) })
+        Arc::new(Link { sh, bridge: bridge.to_string(), mqtt: client, bridge_tx: Mutex::new(tx), client_rev: AtomicI64::new(0) })
+    }
+
+    /// GET http verso il bridge: il corpo (immagini); None se non risponde o non e' 200
+    pub fn get_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        use std::io::{Read, Write};
+        use std::net::ToSocketAddrs;
+        let addr = self.bridge.to_socket_addrs().ok()?.next()?;
+        let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+        s.set_read_timeout(Some(Duration::from_secs(15))).ok()?;
+        write!(s, "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", self.bridge).ok()?;
+        let mut buf = Vec::new();
+        s.read_to_end(&mut buf).ok()?;
+        let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+        if !head.starts_with("http/1.1 200") {
+            return None;
+        }
+        let body = buf[i + 4..].to_vec();
+        if !head.contains("transfer-encoding: chunked") {
+            return Some(body);
+        }
+        let (mut out, mut p) = (Vec::new(), 0);
+        while let Some(e) = body[p..].windows(2).position(|w| w == b"\r\n") {
+            let n = usize::from_str_radix(String::from_utf8_lossy(&body[p..p + e]).trim(), 16).ok()?;
+            if n == 0 {
+                break;
+            }
+            let a = p + e + 2;
+            out.extend_from_slice(body.get(a..a + n)?);
+            p = a + n + 2;
+        }
+        Some(out)
     }
 
     pub fn publish(&self, topic: &str, v: &Value) -> bool {
@@ -233,6 +271,32 @@ fn udp_clock(sh: Arc<Mutex<Shared>>) {
         .expect("thread orologio");
 }
 
+/// base64 standard (le miniature di PatchDeck); None se non e' valido
+pub fn b64(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        acc = (acc << 6) | val(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
 fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumqttc::Client {
     let mut o = rumqttc::MqttOptions::new(format!("{who}-{}", std::process::id()), host, port);
     o.set_keep_alive(Duration::from_secs(10));
@@ -248,6 +312,7 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                         let _ = sub.try_subscribe(CLOCK_STATE, rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/device/+/status", rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/devices/+/show_scenes", rumqttc::QoS::AtMostOnce);
+                        let _ = sub.try_subscribe("gaia/devices/+/patch_thumb/+", rumqttc::QoS::AtMostOnce);
                         sh.lock().unwrap().mqtt_ok = true;
                     }
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
@@ -260,6 +325,15 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                             let mut s = sh.lock().unwrap();
                             if s.clock.as_ref().is_none_or(|c| c.via != "UDP" || !c.fresh()) {
                                 s.clock = Some(Clock { st: v, at: Instant::now(), via: "MQTT" });
+                            }
+                        } else if p.topic.starts_with("gaia/devices/") && p.topic.contains("/patch_thumb/") {
+                            // {patch, label, mime, data: base64}
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            let n = v["patch"].as_u64().or_else(|| p.topic.rsplit('/').next().and_then(|x| x.parse().ok()));
+                            if let (Some(n), Some(b)) = (n, v["data"].as_str().and_then(b64)) {
+                                let mut s = sh.lock().unwrap();
+                                s.pd_thumbs.insert(n, b);
+                                s.pd_rev += 1;
                             }
                         } else if let Some(id) = p.topic.strip_prefix("gaia/devices/").and_then(|t| t.strip_suffix("/show_scenes")) {
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
@@ -360,6 +434,13 @@ mod tests {
         // solo progetti: il layout non cambia
         s.on_bridge(&json!({ "type": "shared_patch", "patch": { "projects": [] } }));
         assert_eq!(s.layout_rev, 2);
+    }
+
+    #[test]
+    fn base64() {
+        assert_eq!(b64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(b64("YQ==").unwrap(), b"a");
+        assert!(b64("a$b").is_none());
     }
 
     #[test]

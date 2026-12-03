@@ -24,6 +24,8 @@ pub struct Block {
     pub t0: f64,
     pub t1: f64,
     pub label: String,
+    /// miniatura come sfondo (3/12): "src:<sorgente del motore video>" o "pd:<patch di PatchDeck>", o ""
+    pub thumb: String,
 }
 
 #[derive(Clone, Debug)]
@@ -75,18 +77,23 @@ pub fn parse_cues(text: &str) -> Vec<Cue> {
 }
 
 /// blocchi da cue ordinate: fino alla cue dopo, o a `until` se prima
-fn blocks(cues: &[(f64, Option<f64>, String)], dur: f64) -> Vec<Block> {
-    let mut s: Vec<&(f64, Option<f64>, String)> = cues.iter().filter(|c| c.0.is_finite()).collect();
+type Cue4 = (f64, Option<f64>, String, String);
+
+fn blocks(cues: &[Cue4], dur: f64) -> Vec<Block> {
+    let mut s: Vec<&Cue4> = cues.iter().filter(|c| c.0.is_finite()).collect();
     s.sort_by(|a, b| a.0.total_cmp(&b.0));
     (0..s.len())
         .map(|i| {
-            let (t, until, label) = s[i];
+            let (t, until, label, thumb) = s[i];
             let next = s.get(i + 1).map(|n| n.0).unwrap_or(dur.max(*t));
             let end = until.filter(|u| *u > *t && *u < next).unwrap_or(next);
-            Block { t0: *t, t1: end, label: label.clone() }
+            Block { t0: *t, t1: end, label: label.clone(), thumb: thumb.clone() }
         })
         .collect()
 }
+
+/// generatori del motore video (hanno una miniatura fatta una volta, plancia/thumbs)
+const GENS: [&str; 11] = ["plasma", "tunnel", "gradient", "bars", "grid", "particles", "noise", "strobe", "testcard", "solid", "black"];
 
 fn arr(v: &Value) -> &[Value] {
     v.as_array().map(|a| a.as_slice()).unwrap_or(&[])
@@ -132,14 +139,14 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
     let lab = |c: &Value, d: String| c["label"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or(d);
 
     let mut lanes = Vec::new();
-    let luci: Vec<(f64, Option<f64>, String)> = cues.iter().map(|c| (c.t, None, if c.scene.is_empty() || c.scene == c.name { c.name.clone() } else { format!("{} · {}", c.name, c.scene) })).collect();
+    let luci: Vec<Cue4> = cues.iter().map(|c| (c.t, None, if c.scene.is_empty() || c.scene == c.name { c.name.clone() } else { format!("{} · {}", c.name, c.scene) }, String::new())).collect();
     lanes.push(Lane { id: "luci", name: "LUCI", blocks: blocks(&luci, duration), toggle: Toggle::Td("show_active", false), doc_active: None });
 
     let chase: Vec<_> = list("chaseTimeline")
         .iter()
         .map(|c| {
             let id = c["chase"].as_str().unwrap_or("");
-            (time(c), until(c), if id == "off" { "■ Fermo".into() } else { name_by_id(&l["chases"], id).unwrap_or_else(|| "?".into()) })
+            (time(c), until(c), if id == "off" { "■ Fermo".into() } else { name_by_id(&l["chases"], id).unwrap_or_else(|| "?".into()) }, String::new())
         })
         .collect();
     lanes.push(Lane { id: "chase", name: "SEQUENZE", blocks: blocks(&chase, duration), toggle: Toggle::Td("show_mute_chases", true), doc_active: None });
@@ -148,13 +155,19 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
         .iter()
         .map(|c| {
             let n: Vec<String> = arr(&c["effects"]).iter().filter_map(|e| e.as_str()).map(|id| name_by_id(&l["lightFx"], id).unwrap_or_else(|| "?".into())).collect();
-            (time(c), until(c), if n.is_empty() { "Nessuno".into() } else { n.join(" + ") })
+            (time(c), until(c), if n.is_empty() { "Nessuno".into() } else { n.join(" + ") }, String::new())
         })
         .collect();
     lanes.push(Lane { id: "fx", name: "EFFETTI", blocks: blocks(&fx, duration), toggle: Toggle::Td("show_mute_effects", true), doc_active: None });
 
     let doc_lane = |id: &'static str, name: &'static str, key: &'static str, label: &dyn Fn(&Value) -> String| {
-        let b: Vec<_> = list(key).iter().map(|c| (time(c), until(c), label(c))).collect();
+        // miniature: clip e generatori del motore video, patch di PatchDeck
+        let thumb = |c: &Value| match id {
+            "vmotore" => c["src"].as_str().filter(|x| x.starts_with("m:") || GENS.contains(x)).map(|x| format!("src:{x}")).unwrap_or_default(),
+            "video" => c["patch"].as_u64().filter(|n| *n > 0).map(|n| format!("pd:{n}")).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let b: Vec<_> = list(key).iter().map(|c| (time(c), until(c), label(c), thumb(c))).collect();
         Lane { id, name, blocks: blocks(&b, duration), toggle: Toggle::Doc(key), doc_active: Some(doc(key)["active"].as_bool().unwrap_or(false)) }
     };
     lanes.push(doc_lane("motion", "TESTE MOV.", "headTimeline", &|c| {

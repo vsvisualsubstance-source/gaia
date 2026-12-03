@@ -33,6 +33,7 @@ struct App {
     note_at: Option<Instant>,
     shown_now: Vec<Option<usize>>,
     shown_cue: i64,
+    built_pd: u64,
     // scene: quella preparata come PROSSIMA (indice di DMX Master), fade scelto qui, ultima mostrata
     scene_sel: Option<i64>,
     scene_fade: f64,
@@ -46,6 +47,11 @@ thread_local! {
     static LANES: Rc<VecModel<LaneRow>> = Rc::new(VecModel::default());
     static BLOCKS: Rc<VecModel<BlockRow>> = Rc::new(VecModel::default());
     static CUES: Rc<VecModel<CueRow>> = Rc::new(VecModel::default());
+    /// miniature dei blocchi: chiave (timeline.rs Block.thumb) -> immagine; chieste (una volta)
+    static THUMBS: RefCell<std::collections::HashMap<String, slint::Image>> = RefCell::new(Default::default());
+    static ASKED: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
+    static THUMB_RX: RefCell<Option<std::sync::mpsc::Receiver<(String, Option<(u32, u32, Vec<u8>)>)>>> = const { RefCell::new(None) };
+    static THUMB_TX: RefCell<Option<std::sync::mpsc::Sender<(String, Option<(u32, u32, Vec<u8>)>)>>> = const { RefCell::new(None) };
     static SCENES: Rc<VecModel<SceneRow>> = Rc::new(VecModel::default());
 }
 
@@ -60,6 +66,42 @@ fn say(s: impl Into<String>) {
         a.note = s.into();
         a.note_at = Some(Instant::now());
     });
+}
+
+/// JPEG -> RGBA (miniature)
+fn jpeg_rgba(b: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut d = jpeg_decoder::Decoder::new(b);
+    let px = d.decode().ok()?;
+    let info = d.info()?;
+    let rgba: Vec<u8> = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l, 255]).collect(),
+        _ => return None,
+    };
+    Some((info.width as u32, info.height as u32, rgba))
+}
+
+/// chiede le miniature che mancano: clip e generatori dalla Plancia, patch di PatchDeck dal broker.
+/// Arrivano decodificate su THUMB_RX; una patch non ancora arrivata si richiede quando ne arrivano altre
+fn ask_thumbs(link: &std::sync::Arc<Link>, keys: Vec<String>) {
+    let Some(tx) = THUMB_TX.with(|t| t.borrow().clone()) else { return };
+    for k in keys {
+        if k.is_empty() || ASKED.with(|a| !a.borrow_mut().insert(k.clone())) {
+            continue;
+        }
+        let (l, tx) = (link.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let bytes = if let Some(src) = k.strip_prefix("src:") {
+                let enc: String = src.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+                l.get_bytes(&format!("/api/video/thumb?src={enc}"))
+            } else if let Some(n) = k.strip_prefix("pd:").and_then(|n| n.parse::<u64>().ok()) {
+                l.sh.lock().unwrap().pd_thumbs.get(&n).cloned()
+            } else {
+                None
+            };
+            let _ = tx.send((k, bytes.as_deref().and_then(jpeg_rgba)));
+        });
+    }
 }
 
 /// righello: un segno ogni 5/10/15/30/60/120/300 s, al massimo 12
@@ -90,7 +132,8 @@ fn sync<T: Clone + PartialEq + 'static>(m: &VecModel<T>, rows: Vec<T>) {
 }
 
 /// 30 volte al secondo: testina, tempo, cosa sta andando; tracce rifatte se cambia il progetto
-fn tick(ui: &AppWindow, link: &Link) {
+fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
+    let link: &Link = link_arc;
     let sh = link.sh.lock().unwrap();
     let clock = sh.clock.clone();
     APP.with(|a| {
@@ -130,6 +173,38 @@ fn tick(ui: &AppWindow, link: &Link) {
         let note = if !sh.bridge_ok { "Plancia (bridge) non raggiungibile: niente tracce".to_string() } else { a.note.clone() };
         ui.set_note(note.into());
 
+        // miniature arrivate: si rifanno i blocchi; patch di PatchDeck nuove: si richiedono quelle mancate
+        let mut got = false;
+        THUMB_RX.with(|r| {
+            if let Some(rx) = r.borrow().as_ref() {
+                while let Ok((k, px)) = rx.try_recv() {
+                    match px {
+                        Some((w, h, rgba)) => {
+                            let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+                            buf.make_mut_bytes().copy_from_slice(&rgba);
+                            THUMBS.with(|t| t.borrow_mut().insert(k, slint::Image::from_rgba8(buf)));
+                            got = true;
+                        }
+                        // patch non ancora arrivata dal broker: si potra' richiedere
+                        None if k.starts_with("pd:") => {
+                            ASKED.with(|a| a.borrow_mut().remove(&k));
+                        }
+                        None => {}
+                    }
+                }
+            }
+        });
+        if a.built_pd != sh.pd_rev {
+            a.built_pd = sh.pd_rev;
+            ASKED.with(|x| x.borrow_mut().retain(|k| !k.starts_with("pd:") || THUMBS.with(|t| t.borrow().contains_key(k))));
+            got = true;
+        }
+        if rebuild || got {
+            ask_thumbs(link_arc, a.show.lanes.iter().flat_map(|l| l.blocks.iter().map(|b| b.thumb.clone())).collect());
+        }
+        if got {
+            a.shown_now.clear();
+        }
         // in onda per traccia
         let now: Vec<Option<usize>> = (0..a.show.lanes.len()).map(|i| a.show.now(i, t)).collect();
         if rebuild || now != a.shown_now {
@@ -151,12 +226,17 @@ fn tick(ui: &AppWindow, link: &Link) {
                 .enumerate()
                 .flat_map(|(i, l)| {
                     let on = now[i];
-                    l.blocks.iter().enumerate().map(move |(k, b)| BlockRow {
-                        lane: i as i32,
-                        x: (b.t0 / d) as f32,
-                        w: ((b.t1 - b.t0) / d) as f32,
-                        label: b.label.clone().into(),
-                        on: on == Some(k),
+                    l.blocks.iter().enumerate().map(move |(k, b)| {
+                        let img = THUMBS.with(|t| t.borrow().get(&b.thumb).cloned());
+                        BlockRow {
+                            lane: i as i32,
+                            x: (b.t0 / d) as f32,
+                            w: ((b.t1 - b.t0) / d) as f32,
+                            label: b.label.clone().into(),
+                            on: on == Some(k),
+                            has_img: img.is_some(),
+                            img: img.unwrap_or_default(),
+                        }
                     })
                 })
                 .collect();
@@ -248,6 +328,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_scenes(SCENES.with(|m| ModelRc::from(m.clone())));
     APP.with(|a| a.borrow_mut().scene_fade = -1.0);
     let link: Arc<Link> = Link::start(&bridge, &mqtt, "gaia-show");
+    let (ttx, trx) = std::sync::mpsc::channel();
+    THUMB_TX.with(|t| *t.borrow_mut() = Some(ttx));
+    THUMB_RX.with(|t| *t.borrow_mut() = Some(trx));
 
     let cmd = |l: &Arc<Link>, action: &'static str, value: Option<serde_json::Value>| {
         if !l.clock_cmd(action, value) {
