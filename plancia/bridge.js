@@ -501,6 +501,13 @@ const server = http.createServer((req, res) => {
     // fotogramma di una clip per i blocchi della timeline (video-thumbs.js, 3/12): src "m:<rel>" della
     // libreria o "m:<percorso completo>" scelto sfogliando i dischi (solo file video o immagine)
     const src = new URL(req.url, 'http://x').searchParams.get('src') || '';
+    // generatori del motore video: immagini fatte una volta col motore (plancia/thumbs/gen-<nome>.jpg)
+    if (/^[a-z]+$/.test(src)) {
+      const f = path.join(__dirname, 'thumbs', `gen-${src}.jpg`);
+      if (fs.existsSync(f)) { res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=86400' }); fs.createReadStream(f).pipe(res); }
+      else { res.writeHead(404); res.end(); }
+      return;
+    }
     const rel = src.startsWith('m:') ? src.slice(2) : '';
     let abs = rel ? videoLib.resolve(rel) : null;
     if (!abs && /^[A-Za-z]:\//.test(rel) && videoLib.typeOf(rel)) abs = path.resolve(rel);
