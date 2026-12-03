@@ -292,6 +292,7 @@ function tdTimelineRequest(doc){
   });
 }
 async function sendTimelineToTD(w){
+  if(G.showRun&&!showLinked()){showError(`Show in corso ("${G.showRun.name}") e progetto diverso: la Plancia è sganciata, ⇪ TD bloccato. Per mandarlo: 🎬 In show → Aggiorna lo show con questo progetto.`);return}
   const{doc,notes}=timelineToTD(w);
   const list=a=>'\n• '+a.join('\n• ');
   try{
@@ -514,6 +515,8 @@ function showClockCues(){
   }).filter(c=>c&&!isChaseCue(c));
 }
 function showClockCommand(w,action,value){
+  // show caricato dall'app Show: l'orologio lo comanda lei (3/12/2026)
+  if(G.showRun){showError(`Show in corso ("${G.showRun.name}"): l'orologio si comanda dall'app Show.`);return false}
   const sample=showClockSample();
   if(!sample||!showClockFresh(sample)){showError('Orologio TD non raggiungibile: comando non inviato.');return false}
   if(sample.source==='mqtt'){

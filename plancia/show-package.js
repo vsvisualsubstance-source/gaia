@@ -144,4 +144,29 @@ async function placeMedia(pkg, file, { videoFile, audioFile }) {
   return { ok, moved, missing, mediaDir: remap.size ? mdir : null };
 }
 
-module.exports = { DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia };
+// IMPRONTA dello show (3/12/2026): la parte che va in scena, per sapere se il progetto aperto nella
+// Plancia e' identico allo show caricato (Plancia "agganciata") o no ("sganciata": niente ⇪ TD).
+// Timeline per DMX Master (senza nome, rev e campi d'invio) e cue delle tracce del bridge, senza gli
+// interruttori LIVE/TIMELINE. STESSO CODICE in src/50-bridge-sync.js (showSigOf): tenerli uguali.
+const SIG_DOCS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'engineVideoTimeline', 'headTimeline'];
+function stableStr(v) {
+  if (Array.isArray(v)) return '[' + v.map(stableStr).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}';
+  return JSON.stringify(v ?? null);
+}
+function hash53(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function showSig(layout, td) {
+  const t = td && typeof td === 'object' ? { ...td } : null;
+  if (t) for (const k of ['name', 'base_rev', 'dry_run', 'force', 'source']) delete t[k];
+  const docs = {};
+  for (const k of SIG_DOCS) { const d = layout?.[k]; if (d && typeof d === 'object') { const { active, engine, ...rest } = d; docs[k] = rest; } }
+  return hash53(stableStr({ td: t, docs }));
+}
+
+module.exports = { showSig, stableStr, hash53, DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia };

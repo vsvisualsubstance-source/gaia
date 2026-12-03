@@ -24,7 +24,7 @@ function connect(){
   if(m.type==='midi_in'){midiFromBridge(m);devMidiIn(m);return}     // MIDI in ingresso (eseguito dal bridge)
   if(m.type==='audio_state'){auApplyState(m);AU.lastState=m;lfAudio(m);if(renderRec?.audio)recAudioSync(renderRec.audio,m);return}  // motore audio gaia-audio (Console Audio)
   if(m.type==='audio_tl'){G.audioTlSt=m.state||null;return}  // timeline audio eseguita dal bridge
-  if(m.type==='show_run'){G.showRun=m.name||null;showRunChip();return}   // show caricato nel bridge (show-package.js)
+  if(m.type==='show_run'){G.showRun=m.name?{name:m.name,sig:m.sig||null,file:m.file||null}:null;showRunChip();return}   // show caricato nel bridge (show-package.js)
   if(m.type==='show_loaded'){const n=m.media?.missing?.length||0;
     showInfo(`Show "${m.name}" caricato (progetto ${m.project}) · timeline luci: ${m.td}`+(n?` · ${n} file mancanti`:''));return}   // pacchetto show (show-package.js)
   if(m.type==='engine_vtl'){const was=!!(G.evTlSt&&G.evTlSt.engine);G.evTlSt=m.state||null;if(was!==!!(G.evTlSt&&G.evTlSt.engine))refreshShowTimelines();return}  // timeline del motore video
@@ -164,15 +164,67 @@ function log(dir,m){
 }
 
 /* show caricato nel bridge (3/12/2026): le timeline del bridge eseguono lui, non il progetto aperto
-   qui. Un'etichetta in basso lo ricorda; toccandola si scarica (si torna a seguire questo progetto). */
+   qui. La Plancia e' AGGANCIATA solo se il progetto aperto e' identico allo show (stessa impronta);
+   se no e' SGANCIATA: ⇪ TD bloccato. L'orologio dello show, con uno show caricato, lo comanda solo
+   l'app Show. Le modifiche entrano nello show solo con "Aggiorna lo show con questo progetto". */
+const SHOW_SIG_DOCS=['videoTimeline','laserTimeline','audioTimeline','engineVideoTimeline','headTimeline'];
+// STESSO CODICE di plancia/show-package.js (stableStr, hash53, showSig): tenerli uguali
+function showStableStr(v){
+  if(Array.isArray(v))return'['+v.map(showStableStr).join(',')+']';
+  if(v&&typeof v==='object')return'{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+showStableStr(v[k])).join(',')+'}';
+  return JSON.stringify(v??null);
+}
+function showHash53(str){
+  let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<str.length;i++){const c=str.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677)}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return(4294967296*(2097151&h2)+(h1>>>0)).toString(36);
+}
+function showSigOf(layout,td){
+  const t=td&&typeof td==='object'?{...td}:null;
+  if(t)for(const k of['name','base_rev','dry_run','force','source'])delete t[k];
+  const docs={};
+  for(const k of SHOW_SIG_DOCS){const d=layout?.[k];if(d&&typeof d==='object'){const{active,engine,...rest}=d;docs[k]=rest}}
+  return showHash53(showStableStr({td:t,docs}));
+}
+// documento per DMX Master del progetto aperto (come all'esportazione), o null
+function showTdDoc(){
+  const w=(L.pages||[]).flatMap(p=>p.widgets||[]).find(x=>x.type==='timeline'&&isShowTimeline(x));
+  if(!w)return null;const{doc}=timelineToTD(w);delete doc.base_rev;return doc;
+}
+let _showSigCache={k:null,v:null};
+function showLinked(){
+  if(!G.showRun)return true;
+  const k=`${clientRevision}:${sharedRevision}:${tdSceneCatalog().length}`;
+  if(_showSigCache.k!==k||_showSigCache.L!==L){let v=null;try{v=showSigOf(L,showTdDoc())}catch{v=null}_showSigCache={k,L,v}}
+  return!!G.showRun.sig&&_showSigCache.v===G.showRun.sig;
+}
 function showRunChip(){
   let el=document.getElementById('showRunChip');
-  if(!G.showRun){el?.remove();return}
+  if(!G.showRun){el?.remove();clearInterval(showRunChip.t);showRunChip.t=0;return}
   if(!el){el=document.createElement('button');el.id='showRunChip';el.className='btn sm';
-    el.style.cssText='position:fixed;left:10px;bottom:10px;z-index:60;background:#16301f;border:1px solid #4fd18b;color:#d8ffe8';
-    el.onclick=async()=>{if(!await uiConfirm(`Scaricare lo show "${G.showRun}"? Le timeline (PatchDeck, laser, audio, motore video, teste) torneranno a seguire il progetto aperto nella Plancia.`,{ok:'Scarica'}))return;
-      fetch('/api/show/unload',{method:'POST'}).catch(()=>showError('Bridge non raggiungibile'))};
-    document.body.appendChild(el)}
-  el.textContent=`🎬 In show: ${G.showRun}`;
-  el.title='Show caricato dall’app Show: le timeline del bridge eseguono il pacchetto, non il progetto aperto qui. Tocca per scaricarlo.';
+    el.style.cssText='position:fixed;left:10px;bottom:10px;z-index:60';
+    el.onclick=showRunMenu;document.body.appendChild(el)}
+  if(!showRunChip.t)showRunChip.t=setInterval(showRunChip,2000);   // il progetto cambia: si ricontrolla
+  const linked=showLinked();
+  el.style.background=linked?'#16301f':'#3a2a10';el.style.border=`1px solid ${linked?'#4fd18b':'#ffb23e'}`;el.style.color=linked?'#d8ffe8':'#ffe2b0';
+  const txt=linked?`🎬 In show: ${G.showRun.name} · 🔗 agganciata`:`🎬 In show: ${G.showRun.name} · ⛓ sganciata`;
+  if(el.textContent!==txt)el.textContent=txt;
+  el.title=linked?'Il progetto aperto è identico allo show caricato dall’app Show. Tocca per le opzioni.':
+    'Il progetto aperto è diverso dallo show caricato: la Plancia non manda niente allo show (⇪ TD bloccato). Tocca per aggiornare lo show con questo progetto o per scaricarlo.';
+}
+async function showRunMenu(){
+  const linked=showLinked();
+  const pick=await uiChoose(`Show in corso: "${G.showRun.name}" · ${linked?'Plancia agganciata (progetto identico)':'Plancia sganciata (progetto diverso)'}`,[
+    {label:'⟳ Aggiorna lo show con questo progetto',value:'update',off:linked},
+    {label:'⏏ Scarica lo show (le timeline tornano a seguire la Plancia)',value:'unload',cls:'danger'}],
+    {hint:'L’orologio dello show, con uno show caricato, si comanda dall’app Show.'});
+  if(pick==='update'){
+    if(!await uiConfirm(`Sostituire lo show "${G.showRun.name}" con il progetto aperto "${L._projectName||'senza nome'}"? La timeline va subito a DMX Master e le tracce del bridge cambiano.`,{ok:'Aggiorna lo show'}))return;
+    showExport({name:G.showRun.name,media:false,load:true});
+  }else if(pick==='unload'){
+    if(!await uiConfirm(`Scaricare lo show "${G.showRun.name}"? Le timeline (PatchDeck, laser, audio, motore video, teste) torneranno a seguire il progetto aperto nella Plancia.`,{ok:'Scarica'}))return;
+    fetch('/api/show/unload',{method:'POST'}).catch(()=>showError('Bridge non raggiungibile'));
+  }
 }

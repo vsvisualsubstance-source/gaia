@@ -47,12 +47,13 @@ function projExport(id){
    timeline delle luci gia' pronta per DMX Master (scene per nome, dal catalogo di TD) e, a scelta,
    la copia dei file video e audio. Il bridge lo salva nella cartella degli show; l'app Show (o
    "Carica show" qui) lo apre come progetto e manda la timeline a DMX Master. */
-async function showExport(){
+// opt (Aggiorna lo show, 50-bridge-sync.js): {name, media:false, load:true} senza domande
+async function showExport(opt=null){
   const w=(L.pages||[]).flatMap(p=>p.widgets||[]).find(x=>x.type==='timeline'&&isShowTimeline(x));
   let td=null,notes=[];
   if(w){const r=timelineToTD(w);td=r.doc;notes=r.notes||[];delete td.base_rev}
   if(w&&!tdSceneCatalog().length&&!await uiConfirm('DMX Master non manda il catalogo delle scene: le cue andranno per numero di scena, non per nome. Esporto lo stesso?'))return;
-  const how=await uiChoose(`Esporta lo show "${L._projectName||'senza nome'}"`,[
+  const how=opt?(opt.media?'media':'ref'):await uiChoose(`Esporta lo show "${L._projectName||'senza nome'}"`,[
     {label:'Solo riferimenti ai file (pacchetto piccolo)',value:'ref'},
     {label:'Con la copia dei file video e audio usati',value:'media'}],
     {hint:'Il pacchetto va nella cartella degli show, accanto alla Plancia: lo apre l\'app Show nativa. Con la copia, i file vanno in una cartella "<nome>-media" accanto.'});
@@ -61,13 +62,17 @@ async function showExport(){
   await new Promise(r=>setTimeout(r,400));
   showInfo(how==='media'?'Esporto lo show e copio i file… (può volerci qualche minuto)':'Esporto lo show…');
   try{
-    const pkg={format:'gaia-show',version:1,name:L._projectName||'Show',layout:projSnapshot(),td};
+    const pkg={format:'gaia-show',version:1,name:opt?.name||L._projectName||'Show',layout:projSnapshot(),td};
     const r=await fetch('/api/show/export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pkg,media:how==='media'})}).then(x=>x.json());
     if(!r.ok)throw new Error(r.error||'errore del bridge');
     const mb=b=>(b/1048576).toFixed(b>1e7?0:1)+' MB';
     showInfo(`Show "${r.name}" esportato (${mb(r.size)}, ${r.media} file usati${how==='media'?`, ${r.copied} copiati · ${mb(r.bytes)}`:''}).`+
       (r.missing.length?` Mancano su questa macchina: ${r.missing.slice(0,4).join(', ')}${r.missing.length>4?'…':''}.`:'')+
       (notes.length?` Parametri non mandati a TD: ${notes.slice(0,3).join('; ')}.`:''));
+    if(opt?.load){
+      const l=await fetch('/api/show/load',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({file:r.file.split(/[\\/]/).pop()})}).then(x=>x.json());
+      if(!l.ok)throw new Error(l.error||'caricamento non riuscito');
+    }
   }catch(e){showError('Esporta show: '+e.message)}
 }
 function projImportFile(done){

@@ -96,6 +96,13 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   (`/api/show/run/active`). **SCARICA** (app Show, o l'etichetta nella Plancia) torna a seguire il
   progetto aperto. Il pacchetto compare anche fra i progetti della Plancia (`SHOW · <nome>`), per
   ritoccarlo e riesportarlo.
+- **Plancia agganciata o sganciata:** il bridge tiene l'impronta dello show (timeline per DMX Master e
+  cue delle tracce, senza gli interruttori LIVE / TIMELINE; `showSig` in `show-package.js`, stesso
+  codice nella pagina). Se il progetto aperto ha la stessa impronta la Plancia è **agganciata**, se no
+  è **sganciata** e ⇪ TD è bloccato. Con uno show caricato l'orologio si comanda solo dall'app Show
+  (trasporto della Plancia bloccato). Per portare le modifiche nello show: etichetta "🎬 In show" →
+  **Aggiorna lo show con questo progetto** (riesporta con lo stesso nome e ricarica). Le modifiche al
+  contenuto delle scene laser o delle teste non cambiano l'impronta (solo le cue).
 - **Fase 2:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: PatchDeck
   `video-timeline.js`, laser `laser-timeline.js`, audio `audio-timeline.js`, teste
   `head-motion-engine.js`, chase `chase-engine.js`, invio al motore video `engine-video-timeline.js`).

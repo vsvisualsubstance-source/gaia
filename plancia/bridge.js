@@ -200,7 +200,7 @@ const SHOW_RUN_FILE = path.join(path.dirname(STATE_FILE), 'show-run.json');
 let showRun = null;
 try { const j = JSON.parse(fs.readFileSync(SHOW_RUN_FILE, 'utf8')); if (j && j.layout && typeof j.layout === 'object') showRun = j; } catch { /* nessuno show caricato */ }
 function runLayout() { return showRun ? showRun.layout : persistedState?.layout; }
-const showRunMsg = () => JSON.stringify({ type: 'show_run', name: showRun?.name || null, rev: showRun?.rev || 0, file: showRun?.file || null });
+const showRunMsg = () => JSON.stringify({ type: 'show_run', name: showRun?.name || null, rev: showRun?.rev || 0, file: showRun?.file || null, sig: showRun?.sig || null });
 function setShowRun(run) {
   showRun = run;
   if (run) fs.promises.writeFile(SHOW_RUN_FILE + '.tmp', JSON.stringify(run)).then(() => fs.promises.rename(SHOW_RUN_FILE + '.tmp', SHOW_RUN_FILE)).catch(e => console.error('show-run:', e.message));
@@ -257,6 +257,7 @@ function showRoute(req, res) {
 // seguono), timeline mandata a DMX Master. Il layout di prima resta in data/layout-before-show.json
 async function loadShow(fileName) {
   const { pkg, file } = await showPkg.readShow(fileName);
+  const sig = showPkg.showSig(pkg.layout, pkg.td);   // prima di ricollocare i file: come nel progetto della Plancia
   const media = await showPkg.placeMedia(pkg, file, showMedia);
   if (media.mediaDir) {
     const list = await videoLib.roots();
@@ -275,7 +276,7 @@ async function loadShow(fileName) {
   const lay = { ...pkg.layout, _projectId: id };
   const projects = (sharedState.projects || []).filter(x => x.id !== id).concat([{ id, name: 'SHOW · ' + pkg.name, updated: Date.now() }]);
   applySharedPatch({ projects, projectData: { set: { [id]: lay }, del: [] } }, null, 0);
-  setShowRun({ name: pkg.name, file: path.basename(file), project: id, rev: (showRun?.rev || 0) + 1, loaded: new Date().toISOString(), layout: lay });
+  setShowRun({ name: pkg.name, file: path.basename(file), project: id, rev: (showRun?.rev || 0) + 1, loaded: new Date().toISOString(), sig, td: pkg.td || null, layout: lay });
   // la timeline delle luci in DMX Master (come ⇪ TD dalla Plancia, senza base_rev: si sostituisce)
   let td = 'assente nel pacchetto';
   if (pkg.td && Array.isArray(pkg.td.cues)) {

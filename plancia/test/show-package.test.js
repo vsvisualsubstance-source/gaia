@@ -47,3 +47,19 @@ test('esporta con la copia dei file, elenca e ricolloca su un\'altra macchina', 
   assert.ok(m.missing.some(x => x.type === 'audio' && x.copy));
   await assert.rejects(sp.readShow('../state.json', dir));
 });
+
+test('impronta dello show: uguale nel bridge e nella pagina, senza gli interruttori', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', '50-bridge-sync.js'), 'utf8');
+  const a = src.indexOf('const SHOW_SIG_DOCS'), b = src.indexOf('// documento per DMX Master');
+  assert.ok(a > 0 && b > a);
+  const ctx = {}; vm.runInNewContext(src.slice(a, b) + ';this.f=showSigOf', ctx);
+  const s1 = sp.showSig(layout, td);
+  assert.strictEqual(ctx.f(JSON.parse(JSON.stringify(layout)), { ...td }), s1);
+  // interruttori LIVE/TIMELINE, nome, rev: non contano
+  const l2 = JSON.parse(JSON.stringify(layout)); l2.engineVideoTimeline.active = false; l2.headTimeline = undefined;
+  assert.strictEqual(sp.showSig(l2, { ...td, name: 'altro', base_rev: 'y' }), s1);
+  // una cue spostata si'
+  l2.laserTimeline.cues[0].time = 3;
+  assert.notStrictEqual(sp.showSig(l2, td), s1);
+});
