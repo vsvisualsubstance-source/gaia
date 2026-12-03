@@ -62,6 +62,8 @@ pub struct Td {
     pub seen: Instant,
     /// scena attiva: `show_active_scene` (indice o {index, scene})
     pub active_scene: Value,
+    /// IP per l'OSC (status `ip`, se no `tailscale_ip`; "" = non noto)
+    pub ip: String,
 }
 
 /// stato condiviso tra i thread e l'interfaccia
@@ -454,6 +456,7 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                                 params,
                                 seen: Instant::now(),
                                 active_scene: v["params"]["show_active_scene"].clone(),
+                                ip: v["ip"].as_str().filter(|s| s.parse::<std::net::Ipv4Addr>().is_ok()).or(v["tailscale_ip"].as_str()).unwrap_or("").to_string(),
                             };
                             sh.lock().unwrap().td.insert(id.to_string(), td);
                         }

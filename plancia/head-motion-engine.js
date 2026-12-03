@@ -22,7 +22,7 @@ function headMotionAt(cues, t) {
   return { cue, scene };
 }
 
-function startHeadMotion({ getDoc, getScenes, sendOsc, broadcast, rate = 30, url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', tdId = 'td-dmx-win', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
+function startHeadMotion({ getDoc, getScenes, sendOsc, broadcast, paused = () => false, rate = 30, url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', tdId = 'td-dmx-win', clockTopic = process.env.SHOW_CLOCK_TOPIC || 'gaia/show/clock/state', log = console.log }) {
   let mqtt = null, client = null, clock = null;
   try { mqtt = require('mqtt'); } catch { log('Movimento teste: pacchetto mqtt mancante, solo prova dal vivo'); }
   if (mqtt) {
@@ -41,8 +41,12 @@ function startHeadMotion({ getDoc, getScenes, sendOsc, broadcast, rate = 30, url
     const now = Date.now(), doc = getDoc() || {}, scenes = getScenes() || [];
     const fresh = clockAlive(clock, now), tClock = clockUsable(clock, now) ? clockPosition(clock, now) : null;
     let sc = null, t = 0, bpm = +doc.bpm || 120, cue = -1, source = 'off';
+    // la traccia la esegue l'app Show (permesso /api/show/run/native): qui solo la prova dal vivo;
+    // alla ripresa la scena ricomincia (/mh/select/all)
+    const native = !live && paused();
+    if (native) source = 'native';
     if (live) { sc = live.scene; t = (now - live.startedAt) / 1000; bpm = live.bpm || bpm; source = 'live'; }
-    else if (doc.active && doc.engine === 'ops' && tClock != null) {   // col motore di DMX Master la traccia la esegue TD
+    else if (!native && doc.active && doc.engine === 'ops' && tClock != null) {   // col motore di DMX Master la traccia la esegue TD
       const at = headMotionAt(doc.cues, tClock); cue = at.cue;
       sc = at.scene ? scenes.find(s => s.id === at.scene) || null : null; t = tClock; source = 'timeline';
     }

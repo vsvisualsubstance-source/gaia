@@ -46,6 +46,7 @@ function hmStatusText(){
   if(st.td)return st.source==='live'?`▶ ${st.scene?.name||''} · dal vivo (DMX Master)`:st.source==='timeline'?`▶ ${st.scene?.name||''} · timeline (DMX Master)`:'fermo · motore DMX Master';
   if(st.source==='live')return`▶ ${st.scene?.name||''} · prova dal vivo`;
   if(st.source==='timeline'&&st.scene)return`▶ ${st.scene.name} · timeline`;
+  if(st.source==='native')return'timeline eseguita dall’app Show';
   return st.active?(st.clock?'timeline: nessun movimento ora':'timeline: nessun orologio dello show'):'fermo';
 }
 // ---- widget: la libreria delle scene di movimento

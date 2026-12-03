@@ -754,7 +754,7 @@ const videoTimeline = require('./video-timeline').startVideoTimeline({ paused: (
 const laserTimeline = require('./laser-timeline').startLaserTimeline({ paused: () => nativeRuns('laserTimeline'), getDoc: () => runLayout()?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets), broadcast });
 // Movimento teste (head-motion-engine.js): scene in layout.headMotions, timeline in
 // layout.headTimeline, /mh/pantilt verso DMX Master sul canale OSC predefinito.
-const headMotion = require('./head-motion-engine').startHeadMotion({ tdId: () => dmxMaster.id(),
+const headMotion = require('./head-motion-engine').startHeadMotion({ tdId: () => dmxMaster.id(), paused: () => nativeRuns('headTimeline'),
   getDoc: () => runLayout()?.headTimeline, getScenes: () => runLayout()?.headMotions || [], broadcast,
   sendOsc: (address, args) => { const to = routeOf(address, 'default'); if (to) udp.send(encode(address, args), to.port, to.host, () => {}); }
 });

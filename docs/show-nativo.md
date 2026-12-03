@@ -128,8 +128,16 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
     cubo a strati, al gateway (`--laser`, default laser-ops) prima la scena (composte con le scene
     dentro, preset master come `render`) poi la modalità; cubi dallo status del gateway. ARMARE resta
     manuale. Provato 3/12 con broker e gateway finti: passaggio e ritorno al bridge.
-- **Ancora da portare:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: audio `audio-timeline.js`, teste
-  `head-motion-engine.js`, chase `chase-engine.js`).
+  - **TESTE** (`src/heads.rs`, da `src/63-head-motion.js` e `head-motion-engine.js`, stessi test): solo
+    con `headTimeline.engine = 'ops'` (col motore DMX Master la traccia è nella show_timeline di TD).
+    All'avvio di una scena `/mh/select/all` e, se la scena lo dice, `heads_speed` via MQTT; poi
+    `/mh/pantilt [x, y]` della testa 0 a ogni giro (30 al secondo) quando cambia. L'OSC va diretto in
+    UDP alla DMX Master accesa (IP dal suo status, 127.0.0.1 se è questa macchina; porta `--osc-port`,
+    default 7020), senza passare dal bridge. La prova dal vivo dalla Plancia resta del bridge, che con
+    il permesso dell'app Show non esegue la traccia (stato `native`). Provato 3/12 con broker, orologio
+    e DMX Master finti: passaggio e ritorno al bridge 10 s dopo la chiusura dell'app, con la scena che
+    riparte.
+- **Ancora da portare:** audio `audio-timeline.js`, chase `chase-engine.js`.
 
 ## Da fare
 
