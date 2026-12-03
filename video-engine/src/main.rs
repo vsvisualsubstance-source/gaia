@@ -118,6 +118,10 @@ struct App {
     wins_rev: u64,                    // outputs_rev applicato alle finestre
     forced_window: bool,
     pv_want: HashMap<String, (f64, u32)>, // anteprime chieste: chiave -> (al secondo, larghezza)
+    // chi le chiede ("from" del comando: Regia nativa, Regia web, Plancia...): ognuno ha le sue e
+    // pv_want e' l'unione di quelle non scadute, cosi' una Plancia che guarda il programma sul LED
+    // wall non toglie le anteprime alla Regia (3/12/2026)
+    pv_req: HashMap<String, (HashMap<String, (f64, u32)>, Instant)>,
     pv_until: Instant,                     // valgono fino a qui (le interfacce le richiedono ogni secondo)
     pv_last: HashMap<String, Instant>,
     jpeg_tx: mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,
@@ -293,14 +297,16 @@ impl App {
         }
         if cmd == "preview" {
             // {cmd:"preview", want:{pgm:15, A:[6,320], c0:5, ...}}: chiave -> al secondo, o [al secondo, larghezza]
-            self.pv_want.clear();
+            let mut mine = HashMap::new();
             if let Some(w) = v["want"].as_object() {
                 for (k, x) in w {
                     let (fps, pw) = match x { Value::Array(a) => (a.first().and_then(|f| f.as_f64()).unwrap_or(5.0), a.get(1).and_then(|f| f.as_u64()).unwrap_or(320) as u32), _ => (x.as_f64().unwrap_or(5.0), 320) };
-                    if k == "pgm" || k == "A" || k == "B" || k.strip_prefix('c').is_some_and(|n| n.parse::<usize>().is_ok()) { self.pv_want.insert(k.clone(), (fps.clamp(0.5, 30.0), pw)); }
+                    if k == "pgm" || k == "A" || k == "B" || k.strip_prefix('c').is_some_and(|n| n.parse::<usize>().is_ok()) { mine.insert(k.clone(), (fps.clamp(0.5, 30.0), pw.clamp(32, 1920))); }
                 }
             }
-            self.pv_until = Instant::now() + Duration::from_secs(3);
+            let until = Instant::now() + Duration::from_secs(3);
+            self.pv_req.insert(v["from"].as_str().unwrap_or("").chars().take(64).collect(), (mine, until));
+            self.pv_until = self.pv_until.max(until);
             return;
         }
         if cmd == "rec.start" {
@@ -475,6 +481,8 @@ impl App {
         // anteprime da preparare in questo frame (ognuna col suo ritmo)
         let now_i = Instant::now();
         let mut pv: Vec<(String, u32)> = Vec::new();
+        self.pv_req.retain(|_, (_, u)| now_i < *u);
+        self.pv_want = merge_wants(self.pv_req.values().map(|(w, _)| w));
         if now_i < self.pv_until {
             for (k, (fps, pw)) in &self.pv_want {
                 if self.pv_last.get(k).is_none_or(|t| now_i.duration_since(*t).as_secs_f64() >= 1.0 / fps) {
@@ -737,6 +745,32 @@ impl ApplicationHandler for App {
     }
 }
 
+/// anteprime di piu' richiedenti: per chiave il ritmo e la larghezza piu' alti
+fn merge_wants<'a>(reqs: impl Iterator<Item = &'a HashMap<String, (f64, u32)>>) -> HashMap<String, (f64, u32)> {
+    let mut out: HashMap<String, (f64, u32)> = HashMap::new();
+    for w in reqs {
+        for (k, (fps, pw)) in w {
+            let e = out.entry(k.clone()).or_insert((*fps, *pw));
+            *e = (e.0.max(*fps), e.1.max(*pw));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod pv_tests {
+    use super::*;
+    #[test]
+    fn anteprime_di_piu_richiedenti() {
+        let a: HashMap<String, (f64, u32)> = [("pgm".to_string(), (12.0, 640)), ("c0".to_string(), (2.0, 256))].into();
+        let b: HashMap<String, (f64, u32)> = [("pgm".to_string(), (8.0, 960))].into();
+        let m = merge_wants([&a, &b].into_iter());
+        assert_eq!(m["pgm"], (12.0, 960));
+        assert_eq!(m["c0"], (2.0, 256));
+        assert_eq!(m.len(), 2);
+    }
+}
+
 fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -863,7 +897,7 @@ fn main() -> anyhow::Result<()> {
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
         text_tx, text_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,

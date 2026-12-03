@@ -28,7 +28,7 @@ function mappingFromR3d(id){
   return MP.r3d[id]?.corners||null}
 function mappingCard(name){let c=MP.card.get(name);if(!c){c=document.createElement('canvas');c.width=640;c.height=360;drawTestCard(c.getContext('2d'),0,0,640,360,name);MP.card.set(name,c)}return c}
 function mappingSource(f){const src=f.sourceType||'procedural';
-  if(src==='url'||src==='ndi'){const v=wallVideoPlayers.get(f.id)?.video;if(v&&v.readyState>=2&&v.videoWidth)return{el:v,live:true}}
+  if(WALL_LIVE_SRC.includes(src)){const v=wallVideoPlayers.get(f.id)?.video;if(v&&v.readyState>=2&&v.videoWidth)return{el:v,live:true}}
   return{el:mappingCard(f.name||'PROIETTORE'),live:false,why:src==='procedural'?'':wallPreviewMessage(f)}}
 function mappingMsg(el,txt){const m=el.querySelector('.mp-msg');if(m&&m.textContent!==txt)m.textContent=txt}
 function mappingBar(w){

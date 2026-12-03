@@ -24,7 +24,7 @@ Coordinate normalizzate dell'uscita del proiettore: 0,0 = in alto a sinistra, 1,
 ## La pagina Mapping
 
 - **Proiettore:** quelli del Palco.
-- **Anteprima:** la sorgente del proiettore (NDI o URL dal Video Service, oppure l'immagine di prova) deformata con WebGL, coi punti sopra.
+- **Anteprima:** la sorgente del proiettore (NDI o URL dal Video Service, l'uscita del motore video nativo, oppure l'immagine di prova) deformata con WebGL, coi punti sopra.
 - **Corner pin:** trascina i 4 angoli; trascinando fuori dai punti si sposta tutto.
 - **Mesh:** da 2×2 a 8×8 punti, per superfici non piane.
 - **Tastiera:** frecce 1 px, Maiusc + frecce 10 px, Tab punto successivo.

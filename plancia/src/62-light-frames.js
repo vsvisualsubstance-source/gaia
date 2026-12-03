@@ -74,7 +74,7 @@ function lfMediaPaint(t,level){
   for(const f of M.els){
     const [x,y,w,h]=M.tiles[f.id],src=f.sourceType||'procedural',wall=f.type==='wall',aspect=wall?(f.w||6)/(f.h||3.5):16/9;
     g.globalCompositeOperation='source-over';g.fillStyle='#000';g.fillRect(x,y,w,h);
-    if(src==='url'||src==='ndi'){lfCover(g,wallVideoPlayers.get(f.id)?.video,x,y,w,h,aspect,wall?ledParams(f).b:1);continue}
+    if(WALL_LIVE_SRC.includes(src)){lfCover(g,wallVideoPlayers.get(f.id)?.video,x,y,w,h,aspect,wall?ledParams(f).b:1);continue}
     if(src!=='procedural')continue;
     g.save();g.beginPath();g.rect(x,y,w,h);g.clip();g.globalCompositeOperation='lighter';
     if(wall){const {live,b,c}=ledParams(f),cols=36;drawLedProcedural(g,x,y,w,h,cols,Math.max(8,Math.round(cols/aspect)),c,b,live,t,level,w/cols*.12)}

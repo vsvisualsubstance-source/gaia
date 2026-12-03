@@ -165,7 +165,14 @@ rilegge senza aspettare la GPU, le comprime in JPEG in un thread a parte e le ma
 binari `[lunghezza chiave][chiave][JPEG]`, solo ai client che le hanno chieste; a un client lento va
 solo l'ultima per chiave. Con le anteprime la Regia non compone più niente da sola (programma, bus,
 miniature dei canali, uscite ed editor del mapping partono dalle immagini del motore): il suo lavoro
-per frame scende da 4,8 a 1,4 ms (prova del 30/11). Senza anteprime da 1,5 s torna a comporre nel
+per frame scende da 4,8 a 1,4 ms (prova del 30/11).
+
+**Più richiedenti (3/12/2026).** Ogni richiesta porta `from` (`regia-nativa`, `regia-web`,
+`plancia-<id>`): il motore tiene le richieste di ciascuno per 3 s e fa l'unione (per chiave il ritmo e
+la larghezza più alti), così la Plancia che mostra il programma su un LED wall o un proiettore del
+Palco (sorgente **Motore video**, `sourceType:"engine"`, riferimento vuoto = `pgm`, oppure `A`, `B`,
+`c0`…) non toglie le anteprime alla Regia. Senza `from` vale come un richiedente unico (motori e Regie
+vecchie). Senza anteprime da 1,5 s torna a comporre nel
 browser. 
 
 **Tempo dei video senza il browser.** Con le immagini dal motore l'elemento `<video>` della Regia

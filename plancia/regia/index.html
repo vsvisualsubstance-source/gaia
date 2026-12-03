@@ -1163,7 +1163,7 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
     /* canali: un fermo immagine, non video dal vivo; si rifà quando cambia la sorgente e ogni 30 s
        (le anteprime costano al motore e alla scheda video, condivisa con TouchDesigner) */
     m.ch.forEach((c,i)=>{const th=document.getElementById('th'+i),k='c'+i,s=ENG.snap[k];if(!th||!th.offsetParent)return;
-      if(!s||s.src!==c.src||now-s.at>30000){want[k]=[2,240];ENG.snapAsk[k]=c.src}});engSend({cmd:'preview',want})}
+      if(!s||s.src!==c.src||now-s.at>30000){want[k]=[2,240];ENG.snapAsk[k]=c.src}});engSend({cmd:'preview',from:'regia-web',want})}
   m.ch.forEach((c,i)=>{if(!c.src.startsWith('x:')||S.ch[i].fader<=.001)return;const k=i+'|'+c.src;if(ENG.warned.has(k))return;ENG.warned.add(k);
     toast(c.src==='x:file'?`CH${i+1}: il file non è nella cartella video, sul motore resta nero. Caricalo dalla cartella video.`:`CH${i+1}: "${c.src.slice(2)}" non c'è ancora nel motore, sull'uscita resta nero.`)})}
 function engConnect(){if(!onBridge||ENG.ws)return;let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`)}catch(e){return}

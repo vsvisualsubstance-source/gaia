@@ -1870,7 +1870,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let src = a.sel.and_then(|id| a.out(id)).map(|o| o.src.clone()).unwrap_or_else(|| "pgm".into());
                     want.insert(src, json!([12, 640]));
                 }
-                a.send(json!({"cmd": "preview", "want": want}));
+                a.send(json!({"cmd": "preview", "from": "regia-nativa", "want": want}));
             })
         }
     });

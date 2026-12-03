@@ -84,9 +84,13 @@ function lamp(g,x,y,r,col,a){const gr=g.createRadialGradient(x,y,0,x,y,r);
   gr.addColorStop(0,rgba(col,a));gr.addColorStop(.16,rgba(col,a*.92));gr.addColorStop(.3,rgba(col,a*.32));
   gr.addColorStop(.55,rgba(col,a*.08));gr.addColorStop(1,rgba(col,0));g.fillStyle=gr;g.fillRect(x-r,y-r,r*2,r*2)}
 const wallVideoPlayers=new Map();
+// sorgenti video dal vivo dei LED wall e dei proiettori: URL, NDI (Video Service), motore video nativo
+const WALL_LIVE_SRC=['url','ndi','engine'];
+function wallLiveSrc(f){const s=f.sourceType||'procedural';return WALL_LIVE_SRC.includes(s)&&(s==='engine'||!!f.sourceRef?.trim())}
 function wallPreviewMessage(f,state=wallVideoPlayers.get(f.id)){
   if(f.sourceType==='procedural'||!f.sourceType)return f.type==='projector'?'Immagine di prova (barre colorate e nome).':'Contenuto LED procedurale.';
-  if(f.sourceType!=='url'&&f.sourceType!=='ndi')return`${f.sourceType.toUpperCase()}: preview in attesa del Video Service.`;
+  if(f.sourceType==='engine'&&!engvKey(f.sourceRef))return'Motore video: scrivi pgm (programma), A, B o c0…c7 (canale), oppure lascia vuoto per il programma.';
+  if(!WALL_LIVE_SRC.includes(f.sourceType))return`${f.sourceType.toUpperCase()}: preview in attesa del Video Service.`;
   if(f.sourceType==='url'&&!f.sourceRef?.trim())return'Inserisci un URL diretto HTTP(S) a un video MP4/WebM.';
   if(f.sourceType==='ndi'&&!f.sourceRef?.trim())return'Inserisci il nome esatto della sorgente NDI (vedi "Cerca sorgenti NDI").';
   if(!state)return'Preview disponibile nella vista Render.';
@@ -102,13 +106,64 @@ function setWallPreviewState(f,state,status,message){
   }
 }
 function disposeWallVideo(state){
+  if(state.kind==='engine'){engvRelease(state);return}
   if(state.pc){try{state.pc.close()}catch{}}
   if(state.previewId&&state.gatewayUrl)fetch(`${state.gatewayUrl}/api/previews/${state.previewId}`,{method:'DELETE'}).catch(()=>{});
   if(!state.video)return;
   state.video.pause();state.video.srcObject=null;state.video.removeAttribute('src');state.video.load();
 }
 function createWallVideoState(f){
-  return f.sourceType==='ndi'?createWallNdiState(f):createWallUrlState(f);
+  const s=f.sourceType==='engine'?createWallEngineState(f):f.sourceType==='ndi'?createWallNdiState(f):createWallUrlState(f);
+  s.kind=f.sourceType;return s;
+}
+/* 3/12/2026: il motore video nativo (video-engine, GStreamer) come sorgente: quello che esce dal
+   motore (pgm = programma, A/B = i due lati del mixer, cN = un canale) visto sul LED wall o sul
+   proiettore del Palco. Una sola connessione per pagina al motore attraverso il bridge
+   (ws://<plancia>/video-engine), che manda i fotogrammi JPEG delle anteprime ([lunghezza][chiave][JPEG]);
+   ogni chiave finisce in una tela che si disegna come un <video> (readyState, videoWidth). Il motore
+   unisce le richieste di chi le fa ("from"), cosi' le anteprime delle Regie restano. */
+const ENGV={ws:null,users:new Map(),cv:new Map(),got:new Map(),busy:new Set(),timer:0,retry:0,
+  from:'plancia-'+Math.random().toString(36).slice(2,8)};
+function engvKey(ref){const k=String(ref||'').trim()||'pgm';return /^(pgm|A|B|c\d{1,2})$/.test(k)?k:null}
+function engvCanvas(k){let c=ENGV.cv.get(k);
+  if(!c){c=document.createElement('canvas');c.width=16;c.height=9;c.readyState=0;c.videoWidth=0;c.videoHeight=0;ENGV.cv.set(k,c)}return c}
+function createWallEngineState(f){
+  const raw=String(f.sourceRef||'').trim(),key=engvKey(raw);
+  const state={raw,key,status:'loading',message:'Collegamento al motore video…',video:null};
+  if(!key){state.status='invalid';state.message=wallPreviewMessage(f);return state}
+  state.f=f;state.video=engvCanvas(key);ENGV.users.set(state,key);engvStart();return state;
+}
+function engvRelease(state){ENGV.users.delete(state);if(!ENGV.users.size)engvStop()}
+function engvStop(){clearInterval(ENGV.timer);ENGV.timer=0;clearTimeout(ENGV.retry);ENGV.retry=0;
+  const ws=ENGV.ws;ENGV.ws=null;if(ws){ws.onclose=null;try{ws.send(JSON.stringify({cmd:'preview',from:ENGV.from,want:{}}))}catch{}try{ws.close()}catch{}}}
+function engvStatus(status,message,key){
+  for(const [st,k] of ENGV.users)if((!key||k===key)&&(st.status!==status||st.message!==message))setWallPreviewState(st.f,st,status,message)}
+function engvStart(){
+  if(!ENGV.timer)ENGV.timer=setInterval(engvTick,1000);
+  if(ENGV.ws||ENGV.retry||typeof WebSocket!=='function')return;
+  let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`)}catch{return}
+  ENGV.ws=ws;ws.binaryType='arraybuffer';
+  ws.onopen=()=>{engvTick();engvStatus('buffering','Motore video collegato, in attesa dell\'immagine…')};
+  ws.onclose=()=>{if(ENGV.ws!==ws)return;ENGV.ws=null;
+    engvStatus('error','Motore video non raggiungibile (spento o in riavvio): riprovo…');
+    if(ENGV.users.size)ENGV.retry=setTimeout(()=>{ENGV.retry=0;if(ENGV.users.size)engvStart()},3000)};
+  ws.onmessage=e=>{if(typeof e.data==='string')return;
+    const u=new Uint8Array(e.data),n=u[0],key=new TextDecoder().decode(u.subarray(1,1+n));
+    if(ENGV.busy.has(key)||![...ENGV.users.values()].includes(key))return;   // una decodifica per volta
+    ENGV.busy.add(key);
+    createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(bmp=>{
+      const c=engvCanvas(key);if(c.width!==bmp.width||c.height!==bmp.height){c.width=bmp.width;c.height=bmp.height}
+      c.getContext('2d').drawImage(bmp,0,0);bmp.close?.();c.readyState=4;c.videoWidth=c.width;c.videoHeight=c.height;
+      ENGV.got.set(key,Date.now());engvStatus('live',`Motore video: ${key==='pgm'?'programma':key} in diretta (anteprima ~12 al secondo).`,key);
+    }).catch(()=>{}).finally(()=>ENGV.busy.delete(key))};
+}
+function engvTick(){
+  const ws=ENGV.ws;if(!ws||ws.readyState!==1)return;
+  const want={};for(const k of ENGV.users.values())want[k]=[12,640];
+  try{ws.send(JSON.stringify({cmd:'preview',from:ENGV.from,want}))}catch{}
+  const now=Date.now();for(const k of new Set(ENGV.users.values())){const t=ENGV.got.get(k)||0;
+    if(now-t>3000){const c=ENGV.cv.get(k);if(c)c.readyState=0;
+      engvStatus('buffering',k==='pgm'||k==='A'||k==='B'?'Motore video collegato ma nessuna immagine: il motore è fermo o va aggiornato.':`Motore video: nessuna immagine dal canale ${k}.`,k)}}
 }
 function createWallUrlState(f){
   const raw=f.sourceRef.trim(),state={raw,status:'loading',message:'Avvio preview…',video:null};
@@ -194,10 +249,10 @@ async function pickNdiSource(f){
   }catch(err){alert('Video Service non raggiungibile: '+err.message)}
 }
 function syncWallVideoPlayers(fixtures){
-  const wanted=new Map(fixtures.filter(f=>(f.type==='wall'||f.type==='projector')&&f.enabled!==false&&(f.sourceType==='url'||f.sourceType==='ndi')&&f.sourceRef?.trim()).map(f=>[f.id,f]));
+  const wanted=new Map(fixtures.filter(f=>(f.type==='wall'||f.type==='projector')&&f.enabled!==false&&wallLiveSrc(f)).map(f=>[f.id,f]));
   for(const [id,state] of wallVideoPlayers){
     const f=wanted.get(id);
-    if(f&&state.raw===f.sourceRef.trim()&&(f.sourceType==='ndi')===!!state.pc)continue;
+    if(f&&state.raw===String(f.sourceRef||'').trim()&&state.kind===f.sourceType)continue;
     disposeWallVideo(state);wallVideoPlayers.delete(id);
   }
   for(const f of wanted.values()){
@@ -207,7 +262,7 @@ function syncWallVideoPlayers(fixtures){
 }
 function retryWallVideo(f){
   const old=wallVideoPlayers.get(f.id);if(old){disposeWallVideo(old);wallVideoPlayers.delete(f.id)}
-  if(f.enabled!==false&&(f.sourceType==='url'||f.sourceType==='ndi')&&f.sourceRef?.trim()){
+  if(f.enabled!==false&&wallLiveSrc(f)){
     const state=createWallVideoState(f);wallVideoPlayers.set(f.id,state);
   }
 }
@@ -312,7 +367,7 @@ function drawRender(g,W,H,t,level,w){
     const cols=36,rows=Math.max(8,Math.round(cols*(wy1-wy0)/(wx1-wx0))),pw=(wx1-wx0)/cols,ph=(wy1-wy0)/rows;
     const {live,b,c}=ledParams(wallF);
     let avg=0;
-    if(wallF.sourceType==='url'||wallF.sourceType==='ndi'){
+    if(WALL_LIVE_SRC.includes(wallF.sourceType)){
       const preview=wallVideoPlayers.get(wallF.id);
       g.fillStyle='#101319';g.fillRect(wx0,wy0,wx1-wx0,wy1-wy0);
       if(!drawVideoCover(g,preview?.video,wx0,wy0,wx1-wx0,wy1-wy0,clamp(b))){

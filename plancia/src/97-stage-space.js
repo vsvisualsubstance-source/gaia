@@ -148,7 +148,7 @@ function drawProjectorPlot(g,f,x,y,s,col,selected,X,Y){
 // immagine del proiettore nel rettangolo: video (URL/NDI, se arrivato) o procedurale; false = niente da mostrare
 function projectorPaint(g,f,x,y,w,h,t,level=.5,gap=.6){
   const src=f.sourceType||'procedural';
-  if(src==='url'||src==='ndi'){g.save();g.globalCompositeOperation='source-over';g.fillStyle='#000';g.fillRect(x,y,w,h);g.restore();return drawVideoCover(g,wallVideoPlayers.get(f.id)?.video,x,y,w,h,1)}
+  if(WALL_LIVE_SRC.includes(src)){g.save();g.globalCompositeOperation='source-over';g.fillStyle='#000';g.fillRect(x,y,w,h);g.restore();return drawVideoCover(g,wallVideoPlayers.get(f.id)?.video,x,y,w,h,1)}
   if(src!=='procedural')return false;
   drawTestCard(g,x,y,w,h,f.name);return true}
 // "Immagine di prova" del proiettore (sorgente procedurale): barre colorate, cerchio, nome. Sempre
