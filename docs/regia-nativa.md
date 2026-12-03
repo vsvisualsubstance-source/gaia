@@ -175,6 +175,21 @@ target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:808
 - Collegamento "Regia video" sul desktop e nel menu Start: `ops/setup/console-shortcut.ps1`.
 - Compilare: `cargo build --release -p gaia-regia` (workspace Cargo in `C:\gaia`, eseguibile in `target\release`).
 
+## Codice (3/12)
+
+`regia-native/src`, una parte dell'interfaccia per file; i collegamenti allo show nel crate `gaia-link`:
+
+| file | cosa |
+|---|---|
+| `main.rs` | avvio, timer, richieste delle anteprime |
+| `engine.rs` | collegamento al motore video: `send`, stato e anteprime in entrata, girati alle parti |
+| `bridge.rs` | richieste HTTP al bridge della Plancia |
+| `outputs.rs` | uscite e mapping: stato, uscite in onda, editor, tasti (`mapping.rs` geometria, `raster.rs` disegno) |
+| `mixer_ui.rs` | pannello del mixer: righe, monitor e miniature, tasti (`mixer.rs` logica e comandi) |
+| `sources.rs` | sorgenti per i canali: dal vivo, cartella video, dischi |
+| `showview.rs` | vista SHOW |
+| `common.rs` | immagini, modelli fissi, timer con nome, avvisi |
+
 ## Da fare
 
 - reattività all'audio (dal motore audio o da un ingresso, da scegliere per show), testo;

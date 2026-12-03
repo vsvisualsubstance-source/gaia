@@ -1,0 +1,584 @@
+//! Pannello del mixer (global Mix di ui/mixer.slint): righe dei canali, monitor e miniature,
+//! effetti, testo, reattivita' audio, scene, e cosa fanno i tasti. La logica del mixer (stato,
+//! comandi al motore) e' in mixer.rs; qui solo dallo stato all'interfaccia e ritorno.
+
+use crate::mixer::{self, Mixer};
+use crate::{AppWindow, AudRow, ChanRow, FxRow, Mix, TxtRow, common, engine, sources};
+use serde_json::{Value, json};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+thread_local! {
+    static MIX: RefCell<Mixer> = RefCell::new(Mixer::default());
+    /// righe dei canali: modello fisso (le righe si cambiano, non si ricreano: un fader sotto il dito resta)
+    static CH_MODEL: Rc<VecModel<ChanRow>> = Rc::new(VecModel::default());
+    static THUMBS: RefCell<HashMap<usize, slint::Image>> = RefCell::new(HashMap::new());
+    /// miniature dei canali come fermo immagine: sorgente chiesta e (sorgente, quando) dell'ultima arrivata
+    static SNAPS: RefCell<HashMap<usize, (String, Instant)>> = RefCell::new(HashMap::new());
+    static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
+    /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
+    static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
+    static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
+}
+
+/// ogni quanto si rifà il fermo immagine di un canale che non ha cambiato sorgente
+const SNAP_EVERY: Duration = Duration::from_secs(30);
+
+/// lo stato del mixer, in prestito
+pub fn with<R>(f: impl FnOnce(&mut Mixer) -> R) -> R {
+    MIX.with(|m| f(&mut m.borrow_mut()))
+}
+
+/// stato del motore: mixer e formato dell'uscita
+pub fn adopt(ui: &AppWindow, v: &Value) {
+    with(|m| m.adopt(v));
+    if let Some((w, h)) = v["res"].as_str().and_then(|r| r.split_once('x')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) {
+        if w > 0.0 && h > 0.0 {
+            ui.global::<Mix>().set_aspect(w / h);
+        }
+    }
+    if let Some(r) = v["res"].as_str() {
+        ui.global::<Mix>().set_res(r.into());
+    }
+}
+
+/// anteprime da chiedere per il mixer: programma, bus e fermi immagine dei canali
+pub fn preview_wants(want: &mut serde_json::Map<String, Value>) {
+    want.insert("pgm".into(), json!([15, 640]));
+    want.insert("A".into(), json!([8, 400]));
+    want.insert("B".into(), json!([8, 400]));
+    // canali: non video dal vivo ma un fermo immagine, chiesto quando cambia la sorgente
+    // e ogni SNAP_EVERY (costa al motore e alla scheda video, condivisa con TouchDesigner)
+    // la chiave e' sorgente + effetti: cambiati gli effetti si rifa' il fermo immagine
+    let srcs: Vec<String> = with(|m| m.chans.iter().map(|c| format!("{}|{:?}", c.src, c.fx)).collect());
+    for (i, src) in srcs.into_iter().enumerate() {
+        let due = SNAPS.with(|s| s.borrow().get(&i).is_none_or(|(got, at)| *got != src || at.elapsed() >= SNAP_EVERY));
+        if due {
+            want.insert(format!("c{i}"), json!([2, 256]));
+            SNAP_ASK.with(|a| a.borrow_mut().insert(i, src));
+        }
+    }
+}
+
+/// righe dei canali e controlli del mix, dallo stato del mixer
+pub fn refresh(ui: &AppWindow) {
+    let g = ui.global::<Mix>();
+    MIX.with(|m| {
+        let m = m.borrow();
+        let rows: Vec<ChanRow> = THUMBS.with(|t| {
+            let t = t.borrow();
+            m.chans
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ChanRow {
+                    i: i as i32,
+                    src: mixer::src_label(&c.src).into(),
+                    status: c.status.clone().into(),
+                    info: c.info.clone().into(),
+                    bus: c.bus.clone().into(),
+                    blend_index: mixer::index_of(&mixer::BLENDS, &c.blend) as i32,
+                    fit_index: mixer::index_of(&mixer::FITS, &c.fit) as i32,
+                    looping: c.looping,
+                    is_file: mixer::is_file(&c.src),
+                    is_gen: mixer::is_gen(&c.src),
+                    is_text: c.src == "text",
+                    hue: c.hue as f32,
+                    fader: c.fader as f32,
+                    fading: c.fader_to.is_some(),
+                    on_air: m.on_air(i),
+                    bad: c.status.starts_with("errore") || c.src.starts_with("x:") || c.status.starts_with("non supportato"),
+                    thumb: t.get(&i).cloned().unwrap_or_default(),
+                    has_thumb: t.contains_key(&i),
+                    fx_on: m.fx_on(i) || m.aud_on(i),
+                })
+                .collect()
+        });
+        CH_MODEL.with(|cm| common::model_sync(cm, rows));
+        g.set_trans_index(mixer::index_of(&mixer::TRANS, &m.trans) as i32);
+        g.set_tblend_index(mixer::index_of(&mixer::BLENDS, &m.tblend) as i32);
+        // pannello Effetti del canale aperto
+        // reattivita' audio
+        let srcs = mixer::audio_sources(&m.mics);
+        let mut si = srcs.iter().position(|x| x.0 == m.aud_src);
+        let mut labels: Vec<SharedString> = srcs.iter().map(|x| SharedString::from(x.1.as_str())).collect();
+        if si.is_none() {
+            // ingresso scelto ma non trovato adesso (staccato): resta in elenco
+            labels.push(format!("{} (non trovato)", m.aud_src.trim_start_matches("in:")).into());
+            si = Some(labels.len() - 1);
+        }
+        if g.get_aud_src_opts().row_count() != labels.len() || (0..labels.len()).any(|k| g.get_aud_src_opts().row_data(k).as_ref() != Some(&labels[k])) {
+            g.set_aud_src_opts(ModelRc::new(VecModel::from(labels)));
+        }
+        g.set_aud_src_index(si.unwrap_or(0) as i32);
+        g.set_aud_env(ModelRc::new(VecModel::from(m.aud_env.iter().map(|x| *x as f32).collect::<Vec<_>>())));
+        g.set_aud_ok(m.aud_ok);
+        g.set_aud_note(m.aud_note.clone().into());
+        g.set_aud_gain(m.aud_gain as f32);
+        g.set_aud_release(m.aud_release as f32);
+        g.set_aud_beat(m.aud_beat as f32);
+        let fc0 = g.get_fx_ch();
+        if fc0 >= 0 {
+            if let Some(c) = m.chans.get(fc0 as usize) {
+                AUD_MODEL.with(|am| {
+                    for (k, t) in mixer::ATGT.iter().enumerate() {
+                        let r = AudRow { label: t.1.into(), band: c.aud[k].0 as i32, amount: c.aud[k].1 as f32 };
+                        if k < am.row_count() {
+                            if am.row_data(k).as_ref() != Some(&r) {
+                                am.set_row_data(k, r);
+                            }
+                        } else {
+                            am.push(r);
+                        }
+                    }
+                });
+            }
+        }
+        // pannello Testo del canale aperto
+        let tc = g.get_txt_ch();
+        if tc >= 0 {
+            match m.chans.get(tc as usize).filter(|c| c.src == "text") {
+                None => g.set_txt_ch(-1),
+                Some(c) => {
+                    let t = &c.txt;
+                    let s = |k: &str, d: &str| t[k].as_str().unwrap_or(d).to_string();
+                    let f = |k: &str, d: f64| t[k].as_f64().unwrap_or(d) as f32;
+                    g.set_txt(TxtRow {
+                        font_index: mixer::TFONTS.iter().position(|x| *x == s("font", "Barlow Condensed")).unwrap_or(0) as i32,
+                        bold: t["w"].as_u64().unwrap_or(700) >= 600,
+                        size: f("size", 12.0),
+                        lh: f("lh", 1.15),
+                        col: s("col", "#ffffff").into(),
+                        ol: f("ol", 0.0),
+                        olc: s("olc", "#000000").into(),
+                        bg_index: mixer::TBG.iter().position(|x| x.0 == s("bg", "none")).unwrap_or(0) as i32,
+                        bgc: s("bgc", "#000000").into(),
+                        align: s("align", "center").into(),
+                        valign: s("valign", "middle").into(),
+                        anim_index: mixer::TANIM.iter().position(|x| x.0 == s("anim", "none")).unwrap_or(0) as i32,
+                        up: t["up"].as_bool().unwrap_or(false),
+                    });
+                }
+            }
+        }
+        g.set_scene_full(ModelRc::new(VecModel::from(m.scene_full.to_vec())));
+        g.set_scene_last(m.scene_last.map(|k| k as i32).unwrap_or(-1));
+        g.set_scene_running(m.scene_running);
+        g.set_scene_rec(m.scene_rec);
+        g.set_scene_clear(m.scene_clear);
+        g.set_tl_active(m.tl_active);
+        g.set_tl_clips(m.tl_clips as i32);
+        g.set_tl_now(m.tl_now.clone().into());
+        g.set_tl_fx_on(m.tl_fx_on);
+        g.set_tl_fx_set(m.tl_fx_set());
+        let fc = g.get_fx_ch();
+        if fc >= m.chans.len() as i32 {
+            g.set_fx_ch(-1);
+        } else if fc >= 0 || fc == -2 {
+            let vals = if fc == -2 { m.tl_fx } else { m.chans[fc as usize].fx };
+            FX_MODEL.with(|fm| {
+                for (k, f) in mixer::FX.iter().enumerate() {
+                    let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: vals[k] as f32, text: mixer::fx_text(k, vals[k]).into() };
+                    if k < fm.row_count() {
+                        if fm.row_data(k).as_ref() != Some(&r) {
+                            fm.set_row_data(k, r);
+                        }
+                    } else {
+                        fm.push(r);
+                    }
+                }
+            });
+        }
+        g.set_xf(m.xf as f32);
+        g.set_xf_fading(m.xf_to.is_some());
+        g.set_master(m.master as f32);
+        g.set_master_fading(m.master_to.is_some());
+        g.set_blackout(m.blackout);
+        g.set_web(m.web);
+        g.set_fade_time(m.fade_time as f32);
+    });
+}
+
+/// anteprima arrivata: monitor del mixer o miniatura di un canale
+pub fn preview(ui: &AppWindow, key: &str, w: usize, h: usize, rgba: &[u8]) {
+    let g = ui.global::<Mix>();
+    let im = || common::img(rgba.to_vec(), w, h);
+    match key {
+        "pgm" => {
+            g.set_pgm(im());
+            g.set_has_pgm(true);
+        }
+        "A" => {
+            g.set_bus_a(im());
+            g.set_has_a(true);
+        }
+        "B" => {
+            g.set_bus_b(im());
+            g.set_has_b(true);
+        }
+        k => {
+            let Some(i) = k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()) else { return };
+            let image = im();
+            if let Some(src) = SNAP_ASK.with(|a| a.borrow().get(&i).cloned()) {
+                SNAPS.with(|s| s.borrow_mut().insert(i, (src, Instant::now())));
+            }
+            THUMBS.with(|t| t.borrow_mut().insert(i, image.clone()));
+            CH_MODEL.with(|cm| {
+                if let Some(mut r) = cm.row_data(i) {
+                    r.thumb = image;
+                    r.has_thumb = true;
+                    cm.set_row_data(i, r);
+                }
+            });
+        }
+    }
+}
+
+/// comando del mixer: aggiorna lo stato qui, lo manda al motore, ridisegna
+fn mix_act(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut Mixer) -> Option<Value>) {
+    let msg = MIX.with(|m| f(&mut m.borrow_mut()));
+    if let Some(v) = msg {
+        engine::send(v);
+    }
+    if let Some(ui) = w.upgrade() {
+        refresh(&ui);
+    }
+}
+
+/// callback del mixer (global Mix)
+pub fn wire(ui: &AppWindow, bridge: String) {
+    let g = ui.global::<Mix>();
+    let w = ui.as_weak();
+    g.set_chans(CH_MODEL.with(|cm| ModelRc::from(cm.clone())));
+    g.set_trans_opts(ModelRc::new(VecModel::from(mixer::TRANS.iter().map(|t| SharedString::from(t.1)).collect::<Vec<_>>())));
+    g.set_blend_opts(ModelRc::new(VecModel::from(mixer::BLENDS.iter().map(|t| SharedString::from(t.1)).collect::<Vec<_>>())));
+    g.set_fit_opts(ModelRc::new(VecModel::from(mixer::FITS.iter().map(|t| SharedString::from(t.1)).collect::<Vec<_>>())));
+    g.on_fader({
+        let w = w.clone();
+        move |i, v| mix_act(&w, |m| m.set_fader(i as usize, v as f64))
+    });
+    g.on_auto({
+        let w = w.clone();
+        move |i| mix_act(&w, |m| m.auto_ch(i as usize))
+    });
+    g.on_bus({
+        let w = w.clone();
+        move |i, b| mix_act(&w, |m| m.set_ch(i as usize, "bus", json!(b.as_str())))
+    });
+    g.on_blend({
+        let w = w.clone();
+        move |i, k| {
+            mix_act(&w, |m| m.set_ch(i as usize, "blend", json!(mixer::BLENDS.get(k.max(0) as usize)?.0)));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_fit({
+        let w = w.clone();
+        move |i, k| {
+            mix_act(&w, |m| m.set_ch(i as usize, "fit", json!(mixer::FITS.get(k.max(0) as usize)?.0)));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_toggle_loop({
+        let w = w.clone();
+        move |i| {
+            mix_act(&w, |m| {
+                let l = !m.chans.get(i as usize)?.looping;
+                m.set_ch(i as usize, "loop", json!(l))
+            })
+        }
+    });
+    g.on_hue({
+        let w = w.clone();
+        move |i, v| mix_act(&w, |m| m.set_ch(i as usize, "hue", json!(v.round())))
+    });
+    g.on_open_pick({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            ui.global::<Mix>().set_pick_ch(i);
+            sources::pick_refresh(&ui);
+            // la cartella si rilegge se e' vecchia di 15 s (come la Regia web)
+            if sources::with(|s| s.loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(15))) {
+                sources::fetch_files(bridge.clone(), w.clone());
+            }
+        }
+    });
+    g.on_reload_files({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || sources::fetch_files(bridge.clone(), w.clone())
+    });
+    g.on_filter({
+        let w = w.clone();
+        move |t| {
+            sources::with(|s| s.filter = t.to_string());
+            if let Some(ui) = w.upgrade() {
+                sources::pick_refresh(&ui);
+            }
+        }
+    });
+    g.on_browse({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move |p| sources::fetch_browse(bridge.clone(), p.to_string(), w.clone())
+    });
+    g.on_browse_open({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || {
+            let p = sources::with(|s| s.browse_path.clone());
+            sources::fetch_browse(bridge.clone(), p, w.clone())
+        }
+    });
+    g.on_browse_up({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || {
+            let up = sources::with(|s| s.browse_parent.clone()).unwrap_or_default();
+            sources::fetch_browse(bridge.clone(), up, w.clone())
+        }
+    });
+    g.on_browse_add_root({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move || sources::add_root(bridge.clone(), w.clone())
+    });
+    g.on_pick({
+        let w = w.clone();
+        let bridge = bridge.clone();
+        move |i, k| {
+            // sfoglia dischi: una cartella si apre, non va nel canale
+            if let Some(p) = k.strip_prefix("dir:") {
+                sources::fetch_browse(bridge.clone(), p.to_string(), w.clone());
+                return;
+            }
+            mix_act(&w, |m| m.set_ch(i as usize, "src", json!(k.as_str())));
+            THUMBS.with(|t| t.borrow_mut().remove(&(i as usize)));
+            if let Some(ui) = w.upgrade() {
+                ui.global::<Mix>().set_pick_ch(-1);
+                refresh(&ui);
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_xf({
+        let w = w.clone();
+        move |v| mix_act(&w, |m| Some(m.set_xf(v as f64)))
+    });
+    g.on_cut({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.cut()))
+    });
+    g.on_auto_x({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.auto_x()))
+    });
+    g.on_set_master({
+        let w = w.clone();
+        move |v| mix_act(&w, |m| Some(m.set_master(v as f64)))
+    });
+    g.on_ftb({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.ftb()))
+    });
+    g.on_set_trans({
+        let w = w.clone();
+        move |t, b| {
+            mix_act(&w, |m| Some(m.set_trans(mixer::TRANS.get(t.max(0) as usize)?.0, mixer::BLENDS.get(b.max(0) as usize)?.0)));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.set_fx_rows(FX_MODEL.with(|fm| ModelRc::from(fm.clone())));
+    g.set_aud_rows(AUD_MODEL.with(|am| ModelRc::from(am.clone())));
+    g.set_aud_band_opts(ModelRc::new(VecModel::from(mixer::ABANDS.iter().map(|b| SharedString::from(b.1)).collect::<Vec<_>>())));
+    g.set_txt_font_opts(ModelRc::new(VecModel::from(mixer::TFONTS.iter().map(|x| SharedString::from(*x)).collect::<Vec<_>>())));
+    g.set_txt_anim_opts(ModelRc::new(VecModel::from(mixer::TANIM.iter().map(|x| SharedString::from(x.1)).collect::<Vec<_>>())));
+    g.set_txt_bg_opts(ModelRc::new(VecModel::from(mixer::TBG.iter().map(|x| SharedString::from(x.1)).collect::<Vec<_>>())));
+    g.set_txt_presets(ModelRc::new(VecModel::from(mixer::text_presets().iter().map(|x| SharedString::from(x.0)).collect::<Vec<_>>())));
+    g.on_open_txt({
+        let w = w.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let g = ui.global::<Mix>();
+            if g.get_txt_ch() == i {
+                g.set_txt_ch(-1);
+            } else {
+                g.set_fx_ch(-1);
+                g.set_txt_ch(i);
+                // il testo da scrivere si prende solo all'apertura: mentre si scrive non lo riporta indietro lo stato
+                let t = MIX.with(|m| m.borrow().chans.get(i.max(0) as usize).and_then(|c| c.txt["t"].as_str().map(String::from)).unwrap_or_default());
+                g.set_txt_text(t.into());
+            }
+            refresh(&ui);
+        }
+    });
+    let txt_send = |w: &slint::Weak<AppWindow>, keys: Value| {
+        let Some(ui) = w.upgrade() else { return };
+        let i = ui.global::<Mix>().get_txt_ch();
+        if i >= 0 {
+            mix_act(w, |m| m.set_txt(i as usize, keys));
+        }
+    };
+    g.on_txt_edited({
+        let w = w.clone();
+        move |t| txt_send(&w, json!({ "t": t.as_str() }))
+    });
+    g.on_set_txt({
+        let w = w.clone();
+        move |k, v| txt_send(&w, json!({ k.as_str(): v.as_str() }))
+    });
+    g.on_set_txt_num({
+        let w = w.clone();
+        move |k, v| {
+            let val = match k.as_str() {
+                "anim" => json!(mixer::TANIM.get(v as usize).map(|x| x.0).unwrap_or("none")),
+                "bg" => json!(mixer::TBG.get(v as usize).map(|x| x.0).unwrap_or("none")),
+                "up" => json!(v > 0.5),
+                "w" => json!(v as u32),
+                _ => json!((v as f64 * 100.0).round() / 100.0),
+            };
+            txt_send(&w, json!({ k.as_str(): val }));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_txt_preset({
+        let w = w.clone();
+        move |k| {
+            if let Some((_, keys)) = mixer::text_presets().get(k.max(0) as usize).cloned() {
+                txt_send(&w, keys);
+            }
+        }
+    });
+    g.on_scene_hit({
+        let w = w.clone();
+        move |k| {
+            mix_act(&w, |m| m.scene_hit(k.max(0) as usize));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_scene_rec_toggle({
+        let w = w.clone();
+        move || {
+            mix_act(&w, |m| {
+                m.scene_rec = !m.scene_rec;
+                m.scene_clear = false;
+                None
+            })
+        }
+    });
+    g.on_scene_clear_toggle({
+        let w = w.clone();
+        move || {
+            mix_act(&w, |m| {
+                m.scene_clear = !m.scene_clear;
+                m.scene_rec = false;
+                None
+            })
+        }
+    });
+    g.on_set_aud_src({
+        let w = w.clone();
+        move |k| {
+            mix_act(&w, |m| {
+                let src = mixer::audio_sources(&m.mics).get(k.max(0) as usize).map(|x| x.0.clone())?;
+                m.set_audio("src", json!(src))
+            });
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_audio({
+        let w = w.clone();
+        move |k, v| mix_act(&w, |m| m.set_audio(k.as_str(), json!((v as f64 * 1000.0).round() / 1000.0)))
+    });
+    g.on_set_aud_band({
+        let w = w.clone();
+        move |i, k, b| {
+            mix_act(&w, |m| m.set_aud(i.max(0) as usize, k.max(0) as usize, Some(b.max(0) as usize), None));
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_set_aud_amount({
+        let w = w.clone();
+        move |i, k, v| mix_act(&w, |m| m.set_aud(i.max(0) as usize, k.max(0) as usize, None, Some(v as f64)))
+    });
+    g.on_open_fx({
+        let w = w.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let g = ui.global::<Mix>();
+            g.set_fx_ch(if g.get_fx_ch() == i { -1 } else { i });
+            g.set_txt_ch(-1);
+            refresh(&ui);
+        }
+    });
+    g.on_set_fx({
+        let w = w.clone();
+        move |i, k, v| mix_act(&w, |m| if i == -2 { m.set_tl_fx(k.max(0) as usize, v as f64) } else { m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64) })
+    });
+    g.on_fx_reset({
+        let w = w.clone();
+        move |i| mix_act(&w, |m| if i == -2 { Some(m.tl_fx_reset()) } else { m.fx_reset(i.max(0) as usize) })
+    });
+    g.on_tl_fx_toggle({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.toggle_tl_fx()))
+    });
+    g.on_set_res({
+        move |w, h| {
+            engine::send(json!({"cmd": "regia.model", "res": {"w": w, "h": h}}));
+        }
+    });
+    g.on_set_fade({
+        let w = w.clone();
+        move |v| {
+            mix_act(&w, |m| {
+                m.fade_time = ((v as f64).clamp(0.0, 60.0) * 10.0).round() / 10.0;
+                None
+            })
+        }
+    });
+    g.on_add_ch({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.count(m.chans.len() + 1)))
+    });
+    g.on_del_ch({
+        let w = w.clone();
+        move || {
+            mix_act(&w, |m| Some(m.count(m.chans.len().saturating_sub(1))));
+            THUMBS.with(|t| {
+                let n = MIX.with(|m| m.borrow().chans.len());
+                t.borrow_mut().retain(|k, _| *k < n);
+            });
+        }
+    });
+    g.on_blackout_off({
+        let w = w.clone();
+        move || mix_act(&w, |_| Some(json!({ "cmd": "blackout", "on": false })))
+    });
+    ui.on_mix_key({
+        let w = w.clone();
+        move |k| {
+            if let Ok(n) = k.parse::<usize>() {
+                mix_act(&w, |m| m.auto_ch(n.checked_sub(1)?));
+            }
+        }
+    });
+}
