@@ -4,7 +4,7 @@
 //! tablet (load_x<n>_<a|b>, deck_a/deck_b, deck_mix, effetti). Il bridge, finche' l'app Show ha il
 //! permesso per `videoTimeline`, non manda niente.
 
-use crate::link::Link;
+use gaia_link::link::Link;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -243,7 +243,7 @@ impl PatchDeck {
             let body = json!({ "active": active, "preload_s": self.preload, "table": cue_table(cues, &label_of) });
             let key = body.to_string();
             if key != self.table_key {
-                let mut msg = json!({ "v": 1, "ts": crate::link::now_ms() as u64, "device_id": self.device, "active": active, "preload_s": self.preload });
+                let mut msg = json!({ "v": 1, "ts": gaia_link::link::now_ms() as u64, "device_id": self.device, "active": active, "preload_s": self.preload });
                 for (k, v) in body["table"].as_object().unwrap() {
                     msg[k] = v.clone();
                 }

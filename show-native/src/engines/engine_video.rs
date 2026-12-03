@@ -94,7 +94,7 @@ impl EngineVideo {
                         want = Some(m);
                     }
                     if ws.is_none() && Instant::now() >= next_try {
-                        ws = crate::link::ws_connect(&url);
+                        ws = gaia_link::link::ws_connect(&url);
                         if let Some(w) = ws.as_mut() {
                             if let tungstenite::stream::MaybeTlsStream::Plain(s) = w.get_mut() {
                                 let _ = s.set_read_timeout(Some(Duration::from_millis(5)));

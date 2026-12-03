@@ -43,6 +43,7 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
 |---|---|
 | posizione dell'orologio | UDP 47810 dal master (motore audio, 50 al secondo, unicast e multicast 239.255.42.99); se tace da 2 s, `gaia/show/clock/state` su MQTT (solo se di adesso) |
 | codice comune | crate `gaia-link`: `link.rs` (orologio, broker, bridge) e `timeline.rs` (tracce): li usa anche la vista SHOW della Regia video |
+| codice dell'app | `engines/` motori dello show (senza interfaccia), `state.rs` stato, `view.rs` dai dati alle righe e ai testi (funzioni pure), `screen.rs` aggiornamento 30/s, `actions.rs` tasti, `main.rs` avvio |
 | comandi all'orologio | MQTT `gaia/show/clock/command` `{action: toggle / stop / seek / go / back / cue, value}` (docs/show-clock.md) |
 | tracce e cue | bridge della Plancia `ws://127.0.0.1:8080/`: `hello` (layout), poi `shared_patch` / `shared_update` |
 | LIVE / TIMELINE delle tracce del progetto | `shared_patch` al bridge (`layout.set.<traccia>.active`) |
@@ -114,21 +115,21 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   `/api/show/run` = tracce in mano all'app Show). Se il bridge non risponde, l'app Show legge lo show
   caricato da `plancia/data/show-run.json` (o `GAIA_SHOW_RUN`) e va avanti da sola. Scheda SHOW:
   interruttore **APP SHOW / BRIDGE** (`--motori-bridge` per partire col bridge).
-  - **VIDEO MOTORE** (`src/engine_video.rs`, da `engine-video-timeline.js`): clip a tempo al motore
+  - **VIDEO MOTORE** (`src/engines/engine_video.rs`, da `engine-video-timeline.js`): clip a tempo al motore
     video (`tl.set`, `--engine ws://127.0.0.1:8791`), rimandate a ogni ricollegamento. Provato
     3/12: passaggio al permesso, motore riavviato senza bridge (clip rimandate dall'app Show), app
     Show chiusa (il bridge riprende).
-  - **VIDEO PatchDeck** (`src/patchdeck.rs`, da `video-timeline.js`, stessi test): stato a strati,
+  - **VIDEO PatchDeck** (`src/engines/patchdeck.rs`, da `video-timeline.js`, stessi test): stato a strati,
     dissolvenze con deck_mix, precarica 2 s sul deck nascosto, patch in errore, tabella delle patch
     retained (`gaia/show/video/cue_table`); comandi a `gaia/device/<--patchdeck, default
     td-pd-pc-win>/command`. Segue l'orologio dello show come l'app (UDP, poi MQTT) e va avanti in
     volano fino a 10 minuti se tace. Provato 3/12 con broker e PatchDeck finti: passaggio dal bridge
     (stato completo all'arrivo, bridge zitto) e ritorno al bridge 11 s dopo la chiusura dell'app.
-  - **LASER** (`src/laser.rs`, da `laser-timeline.js` e `laser-compose.js`, stessi test): stato per
+  - **LASER** (`src/engines/laser.rs`, da `laser-timeline.js` e `laser-compose.js`, stessi test): stato per
     cubo a strati, al gateway (`--laser`, default laser-ops) prima la scena (composte con le scene
     dentro, preset master come `render`) poi la modalità; cubi dallo status del gateway. ARMARE resta
     manuale. Provato 3/12 con broker e gateway finti: passaggio e ritorno al bridge.
-  - **TESTE** (`src/heads.rs`, da `src/63-head-motion.js` e `head-motion-engine.js`, stessi test): solo
+  - **TESTE** (`src/engines/heads.rs`, da `src/63-head-motion.js` e `head-motion-engine.js`, stessi test): solo
     con `headTimeline.engine = 'ops'` (col motore DMX Master la traccia è nella show_timeline di TD).
     All'avvio di una scena `/mh/select/all` e, se la scena lo dice, `heads_speed` via MQTT; poi
     `/mh/pantilt [x, y]` della testa 0 a ogni giro (30 al secondo) quando cambia. L'OSC va diretto in
@@ -137,7 +138,7 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
     il permesso dell'app Show non esegue la traccia (stato `native`). Provato 3/12 con broker, orologio
     e DMX Master finti: passaggio e ritorno al bridge 10 s dopo la chiusura dell'app, con la scena che
     riparte.
-  - **AUDIO** (`src/audio.rs`, da `audio-timeline.js`, stessi test): cue brano/playlist/stop in
+  - **AUDIO** (`src/engines/audio.rs`, da `audio-timeline.js`, stessi test): cue brano/playlist/stop in
     segmenti sui deck A e B; 10 volte al secondo confronta cosa dovrebbe suonare con lo stato del
     motore gaia-audio (`--audio`, default ws://127.0.0.1:8790) e corregge (carica, riposiziona,
     play/pausa, fader, tempo naturale, crossfader al centro). Durate e playlist dalla cache

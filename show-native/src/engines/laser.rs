@@ -4,7 +4,7 @@
 //! scena (le composte con le scene dentro, il preset master come "render") poi la modalita'. ARMARE
 //! resta manuale. Il bridge, finche' l'app Show ha il permesso per `laserTimeline`, non manda niente.
 
-use crate::link::Link;
+use gaia_link::link::Link;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

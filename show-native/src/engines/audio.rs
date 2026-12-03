@@ -6,7 +6,7 @@
 //! solo per i brani che lo show usa. Il bridge, finche' l'app Show ha il permesso per
 //! `audioTimeline`, non manda niente al motore.
 
-use crate::link::Link;
+use gaia_link::link::Link;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -281,7 +281,7 @@ fn engine_thread(url: String, rx: mpsc::Receiver<Vec<Value>>, st: Arc<Mutex<EngS
                 if ws.is_none() {
                     batch.clear(); // senza motore i comandi non valgono: si ricalcolano dal suo stato
                     if Instant::now() >= next_try {
-                        ws = crate::link::ws_connect(&url);
+                        ws = gaia_link::link::ws_connect(&url);
                         if let Some(w) = ws.as_mut() {
                             if let tungstenite::stream::MaybeTlsStream::Plain(s) = w.get_mut() {
                                 let _ = s.set_read_timeout(Some(Duration::from_millis(5)));

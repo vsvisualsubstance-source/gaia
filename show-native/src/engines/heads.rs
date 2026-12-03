@@ -6,7 +6,7 @@
 //! DMX Master la traccia sta nella show_timeline di TD. Il bridge, finche' l'app Show ha il permesso
 //! per `headTimeline`, non esegue la traccia (la prova dal vivo dalla Plancia resta sua).
 
-use crate::link::Link;
+use gaia_link::link::Link;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::UdpSocket;
