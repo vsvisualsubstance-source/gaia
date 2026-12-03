@@ -3,7 +3,7 @@
 # target (C:\gaia\target\release\gaia-*.exe): quello che e' comune si compila una volta.
 [workspace]
 resolver = "3"
-members = ["audio-engine", "video-engine", "console-native", "regia-native", "show-native"]
+members = ["audio-engine", "video-engine", "console-native", "regia-native", "show-native", "gaia-link"]
 
 [workspace.package]
 version = "0.1.0"

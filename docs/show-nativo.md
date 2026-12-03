@@ -42,7 +42,7 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
 | cosa | da / verso |
 |---|---|
 | posizione dell'orologio | UDP 47810 dal master (motore audio, 50 al secondo, unicast e multicast 239.255.42.99); se tace da 2 s, `gaia/show/clock/state` su MQTT (solo se di adesso) |
-| codice comune | `show-native/src/link.rs` (orologio, broker, bridge) e `timeline.rs` (tracce): li usa anche la vista SHOW della Regia video |
+| codice comune | crate `gaia-link`: `link.rs` (orologio, broker, bridge) e `timeline.rs` (tracce): li usa anche la vista SHOW della Regia video |
 | comandi all'orologio | MQTT `gaia/show/clock/command` `{action: toggle / stop / seek / go / back / cue, value}` (docs/show-clock.md) |
 | tracce e cue | bridge della Plancia `ws://127.0.0.1:8080/`: `hello` (layout), poi `shared_patch` / `shared_update` |
 | LIVE / TIMELINE delle tracce del progetto | `shared_patch` al bridge (`layout.set.<traccia>.active`) |

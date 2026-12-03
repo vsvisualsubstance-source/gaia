@@ -9,14 +9,13 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod link;
 mod engine_video;
 mod audio;
 mod heads;
 mod laser;
 mod patchdeck;
-mod timeline;
 
+use gaia_link::{link, timeline};
 use link::Link;
 use serde_json::json;
 use slint::{Model, ModelRc, VecModel};

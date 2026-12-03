@@ -4,11 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-jpeg-decoder.workspace = true
-rumqttc.workspace = true
+gaia-link = { path = "../gaia-link" }
 serde_json.workspace = true
 slint.workspace = true
-socket2.workspace = true
 tungstenite.workspace = true
 
 [build-dependencies]

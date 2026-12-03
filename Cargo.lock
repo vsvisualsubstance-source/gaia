@@ -1666,15 +1666,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "gaia-regia"
+name = "gaia-link"
 version = "0.1.0"
 dependencies = [
  "jpeg-decoder",
  "rumqttc",
  "serde_json",
+ "socket2",
+ "tungstenite",
+]
+
+[[package]]
+name = "gaia-regia"
+version = "0.1.0"
+dependencies = [
+ "gaia-link",
+ "jpeg-decoder",
+ "serde_json",
  "slint",
  "slint-build",
- "socket2",
  "tungstenite",
 ]
 
@@ -1682,12 +1692,10 @@ dependencies = [
 name = "gaia-show"
 version = "0.1.0"
 dependencies = [
- "jpeg-decoder",
- "rumqttc",
+ "gaia-link",
  "serde_json",
  "slint",
  "slint-build",
- "socket2",
  "tungstenite",
 ]
 

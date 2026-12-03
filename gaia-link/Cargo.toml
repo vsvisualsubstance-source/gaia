@@ -1,0 +1,11 @@
+[package]
+name = "gaia-link"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jpeg-decoder.workspace = true
+rumqttc.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tungstenite.workspace = true

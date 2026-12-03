@@ -17,14 +17,8 @@
 mod mapping;
 mod mixer;
 mod raster;
-// vista SHOW: stessi collegamenti e stesse tracce dell'app Show (show-native)
-// (scene e OSC servono solo all'app Show)
-#[allow(dead_code)]
-#[path = "../../show-native/src/link.rs"]
-mod link;
-#[allow(dead_code)]
-#[path = "../../show-native/src/timeline.rs"]
-mod timeline;
+// vista SHOW: stessi collegamenti e stesse tracce dell'app Show (crate gaia-link)
+use gaia_link::{link, timeline};
 
 use mapping::Map;
 use serde_json::{Value, json};
@@ -1335,7 +1329,7 @@ struct SvState {
 
 thread_local! {
     static SV: RefCell<SvState> = RefCell::new(SvState::default());
-    /// miniature dei blocchi della vista SHOW (come l'app Show: show-native/src/link.rs Thumbs)
+    /// miniature dei blocchi della vista SHOW (come l'app Show: gaia-link link::Thumbs)
     static SV_LOADER: RefCell<link::Thumbs> = RefCell::new(link::Thumbs::default());
     static SV_THUMBS: RefCell<HashMap<String, slint::Image>> = RefCell::new(HashMap::new());
 }

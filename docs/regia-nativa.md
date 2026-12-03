@@ -13,7 +13,7 @@ Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda 
 ## Vista SHOW (2/12)
 
 La timeline dello show semplificata per chi fa la regia video (tutte le tracce: app Show,
-docs/show-nativo.md, stesso codice: `show-native/src/link.rs` e `timeline.rs`). Trasporto (play /
+docs/show-nativo.md, stesso codice: crate `gaia-link` (`link.rs` e `timeline.rs`)). Trasporto (play /
 pausa, STOP con conferma, BACK, GO, salto dal righello), la cue luci in onda e quella dopo, la
 traccia LUCI in sola lettura (per sapere dove si è), VIDEO (PatchDeck) e VIDEO MOTORE con LIVE /
 TIMELINE (secondo tocco di conferma) e l'opzione "Effetti sulla timeline del motore". Orologio in UDP
