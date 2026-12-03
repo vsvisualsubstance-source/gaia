@@ -24,7 +24,9 @@ function evSrcText(src){
 function evLaneHtml(w,D){
   const cues=[...evDoc().cues].sort((a,b)=>a.time-b.time);
   const blocks=cues.map((c,i)=>{const nx=cues[i+1]?.time??D,u=+c.until,e=Number.isFinite(u)&&u>c.time&&u<nx?u:(c.src==='stop'?Math.min(nx,c.time+Math.max(.5,+c.fade||0)):nx);
-    return`<div class="tl-blk tl-vblk" data-ci="${evDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(.4,(e-c.time)/D*100)}%;--ic:${c.src==='stop'?'#5d6573':'#b98cff'}"><span>${esc(c.label||evSrcText(c.src))}</span><em>${esc(c.label?evSrcText(c.src):(c.fade?`dissolvenza ${c.fade} s`:''))}</em><i class="tl-rz"></i></div>`}).join('');
+    // 3/12: un fotogramma della clip come sfondo (come le scene delle luci); generatori e dal vivo no
+    const th=String(c.src||'').startsWith('m:')?`/api/video/thumb?src=${encodeURIComponent(c.src)}`:'';
+    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${evDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(.4,(e-c.time)/D*100)}%;--ic:${c.src==='stop'?'#5d6573':'#b98cff'}${th?`;--th:url('${th}')`:''}"><span>${esc(c.label||evSrcText(c.src))}</span><em>${esc(c.label?evSrcText(c.src):(c.fade?`dissolvenza ${c.fade} s`:''))}</em><i class="tl-rz"></i></div>`}).join('');
   return`<div class="tl-trk"><div class="tl-vhead"><span class="k">VIDEO MOTORE</span>
     <button class="tl-live tl-evlive" data-act="evlive"${w.readonly?' disabled':''} title="VIDEO MOTORE · TIMELINE: il motore video mostra i clip di questa traccia seguendo l'orologio dello show, sopra il mix della Regia. LIVE: la traccia non si vede">—</button>
     ${w.readonly?'':'<button class="tl-vcue" data-act="evcue" title="Elenco delle cue del motore video">CUE</button>'}

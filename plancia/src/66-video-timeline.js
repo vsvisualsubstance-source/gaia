@@ -37,7 +37,9 @@ function paintVideoPreload(el){
 function videoLaneHtml(w,D){
   const cues=[...videoDoc().cues].sort((a,b)=>a.time-b.time);
   const blocks=cues.map((c,i)=>{const e=cues[i+1]?.time??D;
-    return`<div class="tl-blk tl-vblk" data-ci="${videoDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(0,e-c.time)/D*100}%;--ic:${c.deck==='B'?SWATCH[4]:SWATCH[1]}"><span>${c.patch?`<i data-vp="${+c.patch}" class="vp-w">${vpBadge(c.patch)}</i>`:''}${esc(c.label||'Video')}</span><em>${esc(videoCueText(c))}</em></div>`}).join('');
+    // 3/12: miniatura della patch di PatchDeck come sfondo (patch_thumb), come le scene delle luci
+    const th=c.patch?pdPatchInfo(c.patch).img:'';
+    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${videoDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(0,e-c.time)/D*100}%;--ic:${c.deck==='B'?SWATCH[4]:SWATCH[1]}${th?`;--th:url('${th}')`:''}"><span>${c.patch?`<i data-vp="${+c.patch}" class="vp-w">${vpBadge(c.patch)}</i>`:''}${esc(c.label||'Video')}</span><em>${esc(videoCueText(c))}</em></div>`}).join('');
   return`<div class="tl-trk"><div class="tl-vhead"><span class="k">VIDEO</span>
     <button class="tl-live tl-vlive" data-act="vlive"${w.readonly?' disabled':''} title="VIDEO · TIMELINE: PatchDeck segue la timeline (la esegue il bridge su OPS). LIVE: comandi tu dal tablet">—</button>
     ${w.readonly?'':'<button class="tl-vcue" data-act="vcue" title="Elenco delle cue video">CUE</button>'}

@@ -497,6 +497,18 @@ const server = http.createServer((req, res) => {
     // pagina. Un video di un altro sito senza CORS "sporca" la tela del Render e il browser non la
     // registra piu' (⏺ vuoto). Solo http(s), solo video, Range inoltrato (salti nel video).
     videoProxy(req, res);
+  } else if (req.url.split('?')[0] === '/api/video/thumb') {
+    // fotogramma di una clip per i blocchi della timeline (video-thumbs.js, 3/12): src "m:<rel>" della
+    // libreria o "m:<percorso completo>" scelto sfogliando i dischi (solo file video o immagine)
+    const src = new URL(req.url, 'http://x').searchParams.get('src') || '';
+    const rel = src.startsWith('m:') ? src.slice(2) : '';
+    let abs = rel ? videoLib.resolve(rel) : null;
+    if (!abs && /^[A-Za-z]:\//.test(rel) && videoLib.typeOf(rel)) abs = path.resolve(rel);
+    if (!abs) { res.writeHead(404); res.end(); return; }
+    require('./video-thumbs').thumb(abs).then(file => {
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=86400' });
+      fs.createReadStream(file).pipe(res);
+    }, () => { res.writeHead(404); res.end(); });
   } else if (req.url.split('?')[0] === '/api/fs/browse') {
     // sfoglia dischi e cartelle per scegliere video o cartelle della libreria (video-lib.js, 3/12)
     const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
