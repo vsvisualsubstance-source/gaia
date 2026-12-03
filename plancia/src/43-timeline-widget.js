@@ -15,7 +15,7 @@ registerWidget('timeline',{addrLabel:'Indirizzo base OSC',
     if($('#fReadonly')){$('#fReadonly').checked=!!w.readonly;$('#fReadonly').onchange=e=>{w.readonly=e.target.checked;save();refresh(w)}}
     if($('#fTLDmxDevice'))$('#fTLDmxDevice').addEventListener('change',e=>{w.dmxDevice=e.target.value;save();renderInsp()})}},
   size:[10,3],label:'Timeline',showsValue:false,
-  inner(w){const cues=timelineCues(w),D=timelineDuration(w),controlled=isShowTimeline(w)&&showClock.authority;
+  inner(w){const cues=timelineCues(w),D=timelineDuration(w),controlled=clockFollow(w);
       const sample=controlled?showClockSample():null,available=!!sample&&showClockFresh(sample),locked=controlled&&!available;
       const step=[5,10,15,30,60,120,300].find(s=>D/s<=12)||600; let ticks='';
       for(let t=0;t<D;t+=step)ticks+=`<span style="left:${t/D*100}%">${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}</span>`;
@@ -46,7 +46,7 @@ registerWidget('timeline',{addrLabel:'Indirizzo base OSC',
       const lane=e.target.closest('.tl-lane'); if(!lane)return;
       const block=e.target.closest('.tl-blk');
       if(block){
-        if(isShowTimeline(w)&&showClock.authority){
+        if(clockFollow(w)){
           e.preventDefault();
           const cue=timelineCues(w)[+block.dataset.k];
           if(cue)showClockCommand(w,'cue',cue.index||(+block.dataset.k+1));
@@ -79,8 +79,8 @@ registerWidget('timeline',{addrLabel:'Indirizzo base OSC',
       el.querySelectorAll('.tl-vst').forEach(s=>{const on=s.textContent.startsWith('▶');if(s.classList.contains('run')!==on)s.classList.toggle('run',on)});
       const tap=el.querySelector('.tl-tap b');if(tap&&tap.textContent!==String(liveBpm()))tap.textContent=liveBpm();
       el.querySelectorAll('.tl-lane>.tl-ph').forEach(p=>p.style.left=r.t/D*100+'%');paintChaseLane(el,w,D,r.t);paintFxLane(el,w,D,r.t);paintHeadMotionLane(el,w,D,r.t);paintVideoLane(el,w,D,r.t);paintLaserLane(el,w,D,r.t);paintAudioLane(el,w,D,r.t);paintEngineVideoLane(el,w,D,r.t);el.querySelector('.tl-tc').textContent=tc(r.t);
-      const sample=isShowTimeline(w)&&showClock.authority?showClockSample():null;
-      const controlled=isShowTimeline(w)&&showClock.authority,locked=controlled&&(!sample||!showClockFresh(sample));
+      const sample=clockFollow(w)?showClockSample():null;
+      const controlled=clockFollow(w),locked=controlled&&(!sample||!showClockFresh(sample));
       el.querySelector('[data-act="start"]').disabled=locked;
       el.querySelector('[data-act="play"]').disabled=locked;
       el.querySelector('[data-act="stop"]').disabled=locked;

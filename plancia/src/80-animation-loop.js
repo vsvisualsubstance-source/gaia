@@ -9,7 +9,7 @@ function loop(){
   // timeline
   const seen=new Set();showPlaying=false;
   for(const w of allW()){if(w.type!=='timeline'||seen.has(w.addr))continue;seen.add(w.addr);const r=rt(w);
-    if(isShowTimeline(w)&&showClock.authority){
+    if(clockFollow(w)){
       const sample=showClockSample(),position=showClockPosition(sample);
       if(position!=null)r.t=position;
       r.playing=!!sample&&showClockFresh(sample)&&!!sample.state.playing;
@@ -20,12 +20,12 @@ function loop(){
       continue;
     }
     const cues=parseCues(w);
-    if(r.playing){r.t+=dt;if(r.t>=w.duration){if(r.loop){r.t=0;r.cue=-1}else{r.t=w.duration;r.playing=false;fire(w.addr+'/play',[0],w.oscChannel)}}
+    if(r.playing)tlDry(w,()=>{r.t+=dt;if(r.t>=w.duration){if(r.loop){r.t=0;r.cue=-1}else{r.t=w.duration;r.playing=false;fire(w.addr+'/play',[0],w.oscChannel)}}
       const i=cueAt(cues,r.t);if(i!==r.cue){r.cue=i;if(i>=0)fireCue(w,i)}
       if(n-r.sent>100){r.sent=n;fire(w.addr+'/time',[+r.t.toFixed(2)],w.oscChannel)}
-      showPlaying=true;showBpm=w.bpm||120}
+      showPlaying=true;showBpm=w.bpm||120});
     if(r.playing||seen.size===1)showT=r.t}
-  if(showClock.authority){
+  if(showClock.authority&&!showDetached()){
     const sample=showClockSample(),position=showClockPosition(sample);
     if(position!=null)showT=position;
     showPlaying=!!sample&&showClockFresh(sample)&&!!sample.state.playing;

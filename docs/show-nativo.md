@@ -103,6 +103,10 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   (trasporto della Plancia bloccato). Per portare le modifiche nello show: etichetta "🎬 In show" →
   **Aggiorna lo show con questo progetto** (riesporta con lo stesso nome e ricarica). Le modifiche al
   contenuto delle scene laser o delle teste non cambiano l'impronta (solo le cue).
+  Da sganciata la timeline dello show della Plancia va **in prova**: non segue l'orologio dello show,
+  play / stop / salti sono suoi, la testina, i widget e il Render si muovono, ma niente esce verso TD
+  (`FIRE_DRY` in `fire()`, niente parametri DMX V8); gli interruttori LIVE / TIMELINE e i muti di DMX
+  Master si usano dall'app Show.
 - **Fase 2:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: PatchDeck
   `video-timeline.js`, laser `laser-timeline.js`, audio `audio-timeline.js`, teste
   `head-motion-engine.js`, chase `chase-engine.js`, invio al motore video `engine-video-timeline.js`).

@@ -83,5 +83,7 @@ function flush(){raf=0; for(const w of queue.values()){
 } queue.clear()}
 function set(w,v){if(w.value===v)return; w.value=v; paint(elOf(w.id),w); send(w)}
 function setXY(w,x,y){w.value=x;w.valueY=y;paint(elOf(w.id),w);send(w)}
-function fire(address,args,channel){const m={type:'osc',address,args,channel:channel||'default'};emit(m);applyWidgets(m,null)}
+// FIRE_DRY: timeline sganciata dallo show (tlDry, 30-show-engine.js): solo i widget della pagina
+let FIRE_DRY=false;
+function fire(address,args,channel){const m={type:'osc',address,args,channel:channel||'default'};if(!FIRE_DRY)emit(m);applyWidgets(m,null)}
 function bus(a,args,src){model(a,args);timelineBus(a,args,src)}

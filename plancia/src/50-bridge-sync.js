@@ -209,10 +209,10 @@ function showRunChip(){
   if(!showRunChip.t)showRunChip.t=setInterval(showRunChip,2000);   // il progetto cambia: si ricontrolla
   const linked=showLinked();
   el.style.background=linked?'#16301f':'#3a2a10';el.style.border=`1px solid ${linked?'#4fd18b':'#ffb23e'}`;el.style.color=linked?'#d8ffe8':'#ffe2b0';
-  const txt=linked?`🎬 In show: ${G.showRun.name} · 🔗 agganciata`:`🎬 In show: ${G.showRun.name} · ⛓ sganciata`;
+  const txt=linked?`🎬 In show: ${G.showRun.name} · 🔗 agganciata`:`🎬 In show: ${G.showRun.name} · ⛓ sganciata · timeline in prova`;
   if(el.textContent!==txt)el.textContent=txt;
   el.title=linked?'Il progetto aperto è identico allo show caricato dall’app Show. Tocca per le opzioni.':
-    'Il progetto aperto è diverso dallo show caricato: la Plancia non manda niente allo show (⇪ TD bloccato). Tocca per aggiornare lo show con questo progetto o per scaricarlo.';
+    'Il progetto aperto è diverso dallo show caricato: la Plancia non manda niente allo show (⇪ TD bloccato) e la sua timeline va in prova, senza seguire l’orologio e senza mandare niente a TD. Tocca per aggiornare lo show con questo progetto o per scaricarlo.';
 }
 async function showRunMenu(){
   const linked=showLinked();

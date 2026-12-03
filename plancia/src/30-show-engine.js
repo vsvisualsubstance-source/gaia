@@ -225,6 +225,13 @@ const tdTimelineDoc=()=>{const d=G.tdTimeline||tdParams().show_timeline;return d
 // (contratto vecchio) resta come prima.
 function tdOwnsTimeline(w){const d=tdTimelineDoc();if(!d)return true;return!!w?.tdBaseRev&&d.rev===w.tdBaseRev}
 const tdFollows=w=>isShowTimeline(w)&&showClock.authority&&tdOwnsTimeline(w);
+// 3/12/2026: show caricato dall'app Show e progetto aperto diverso (showLinked, 50-bridge-sync.js):
+// la timeline dello show della Plancia e' SGANCIATA, non segue l'orologio dello show ma va per conto
+// suo, in PROVA: la testina, i widget e il Render si muovono, ma niente esce verso TD (FIRE_DRY)
+const showDetached=()=>!!G.showRun&&typeof showLinked==='function'&&!showLinked();
+const clockFollow=w=>isShowTimeline(w)&&showClock.authority&&!showDetached();
+// i comandi di una timeline sganciata restano nella pagina
+function tlDry(w,fn){if(!(isShowTimeline(w)&&showDetached()))return fn();const was=FIRE_DRY;FIRE_DRY=true;try{return fn()}finally{FIRE_DRY=was}}
 // Editor aperto sulla timeline di TD (CUE_ED: widget + rev da cui parte +
 // modifiche locali). Rev nuova sul topic: senza modifiche l'editor si
 // ricarica da solo, con modifiche avvisa (nota TD 31, flusso punto 1).
@@ -451,7 +458,7 @@ function fireCue(w,i){
   const idx=cueSceneIndex(c);
   if(idx!=null)fire('/dmx/scene',[idx],w.oscChannel);
   else if(c.sceneId!=null)showError(`Cue "${c.name}": la scena "${c.sceneId}" non esiste in DMX Master.`);
-  if(c.params.length){
+  if(c.params.length&&!FIRE_DRY){   // timeline sganciata dallo show: niente verso DMX V8
     c.params.forEach(p=>{
       const device=w.dmxDevice||devIds('dmx').find(id=>devParams(id).some(meta=>meta.n===p.param));
       if(!device){showError(`Timeline: nessun device DMX V8 pubblica il parametro "${p.param}".`);return}
@@ -559,7 +566,8 @@ function refreshTdSceneWidgets(){
 function refreshShowTimelines(){
   for(const w of page().widgets)if(w.type==='timeline'&&isShowTimeline(w))refresh(w);
 }
-function seek(w,t,quietCue){if(isShowTimeline(w)&&showClock.authority){showClockCommand(w,'seek',clamp(t,0,timelineDuration(w)));return}
+function seek(w,t,quietCue){return tlDry(w,()=>seekIn(w,t,quietCue))}
+function seekIn(w,t,quietCue){if(clockFollow(w)){showClockCommand(w,'seek',clamp(t,0,timelineDuration(w)));return}
   const r=rt(w),cues=parseCues(w);r.t=clamp(t,0,w.duration);const i=cueAt(cues,r.t);
   if(i!==r.cue){r.cue=i;if(!quietCue&&i>=0)fireCue(w,i)} fire(w.addr+'/time',[+r.t.toFixed(2)],w.oscChannel)}
 // Live/Timeline = servizio show_active di DMX Master (nota TD 40): spento,
@@ -587,8 +595,12 @@ async function playShowClock(w){
   }
   showClockCommand(w,'play');
 }
-function tlAct(w,act){if(act==='piexport'){openPiExport();return}if(act==='mute-fx'||act==='mute-chase'){tlMuteToggle(act.slice(5));return}if(act==='chase-stop'){chaseStop();showInfo('Sequenza fermata: ora le cue LUCI della timeline comandano le scene.');return}if(act==='live'){toggleShowActive();return}if(act==='vlive'){toggleVideoActive();return}if(act==='vcue'){openVideoCueEditor(w);return}if(act==='llive'){toggleLaserActive();return}if(act==='mlive'){toggleHeadMotionActive();return}if(act==='ccue'){openChaseCueEditor(w);return}if(act==='csend'){chaseSendTimeline(w);return}if(act==='tlmenu'){tlMenu(w);return}if(act==='fcue'){openFxCueEditor(w);return}if(act==='tap'){const b=tapTempo();if(b)showInfo(`Tempo: ${b} BPM`);return}if(act==='mcue'){openHeadMotionCueEditor(w);return}if(act==='lcue'){openLaserCueEditor(w);return}if(act==='alive'){toggleAudioActive();return}if(act==='evlive'){toggleEngineVideoActive();return}if(act==='evcue'){openEngineVideoCueEditor(w);return}if(act==='acue'){openAudioCueEditor(w);return}const r=rt(w),cues=parseCues(w);
-  if(isShowTimeline(w)&&showClock.authority){
+function tlAct(w,act){
+  // sganciata dallo show: gli interruttori di DMX Master (LIVE / TIMELINE, muti) sono dello show
+  if(isShowTimeline(w)&&showDetached()&&['live','mute-fx','mute-chase'].includes(act)){showError(`Show in corso ("${G.showRun.name}"): questi interruttori si usano dall'app Show.`);return}
+  return tlDry(w,()=>tlActIn(w,act))}
+function tlActIn(w,act){if(act==='piexport'){openPiExport();return}if(act==='mute-fx'||act==='mute-chase'){tlMuteToggle(act.slice(5));return}if(act==='chase-stop'){chaseStop();showInfo('Sequenza fermata: ora le cue LUCI della timeline comandano le scene.');return}if(act==='live'){toggleShowActive();return}if(act==='vlive'){toggleVideoActive();return}if(act==='vcue'){openVideoCueEditor(w);return}if(act==='llive'){toggleLaserActive();return}if(act==='mlive'){toggleHeadMotionActive();return}if(act==='ccue'){openChaseCueEditor(w);return}if(act==='csend'){chaseSendTimeline(w);return}if(act==='tlmenu'){tlMenu(w);return}if(act==='fcue'){openFxCueEditor(w);return}if(act==='tap'){const b=tapTempo();if(b)showInfo(`Tempo: ${b} BPM`);return}if(act==='mcue'){openHeadMotionCueEditor(w);return}if(act==='lcue'){openLaserCueEditor(w);return}if(act==='alive'){toggleAudioActive();return}if(act==='evlive'){toggleEngineVideoActive();return}if(act==='evcue'){openEngineVideoCueEditor(w);return}if(act==='acue'){openAudioCueEditor(w);return}const r=rt(w),cues=parseCues(w);
+  if(clockFollow(w)){
     const sample=showClockSample();
     if(act==='edit-cues'){openCueEditor(w);return}
     if(act==='loop'){showError('Il clock TD non espone ancora un comando loop.');return}
