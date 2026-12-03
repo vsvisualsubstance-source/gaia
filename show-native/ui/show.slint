@@ -98,6 +98,9 @@ export component AppWindow inherits Window {
     in property <string> show-msg;
     callback shows-refresh();
     callback show-load(string);
+    callback show-unload();
+    // nome dello show caricato nel bridge ("" = si segue il progetto aperto nella Plancia)
+    in property <string> run-name;
     callback scene-pick(int);
     callback scene-go();
     callback scene-back();
@@ -133,7 +136,7 @@ export component AppWindow inherits Window {
             height: 22px;
             spacing: 18px;
             Text { text: "SHOW"; color: Theme.warn; font-size: 16px; font-weight: 800; vertical-alignment: center; }
-            Text { text: root.project != "" ? "Progetto: " + root.project : "Progetto: (dal bridge della Plancia)"; color: Theme.fg; font-size: 13px; vertical-alignment: center; }
+            Text { text: root.run-name != "" ? "🎬 SHOW: " + root.run-name : root.project != "" ? "Progetto aperto nella Plancia: " + root.project : "Progetto: (dal bridge della Plancia)"; color: root.run-name != "" ? Theme.ok : Theme.fg; font-size: 13px; font-weight: root.run-name != "" ? 800 : 400; vertical-alignment: center; }
             Dot { ok: root.bridge-ok; text: "Plancia"; }
             Dot { ok: root.clock-ok; text: "Orologio " + root.clock-via + (root.master != "" ? " · " + root.master : ""); }
             Dot { ok: root.mqtt-ok; text: "Broker"; }
@@ -298,6 +301,13 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         spacing: 6px;
                         Text { text: "Show esportati dalla Plancia (Progetti → 🎬 Esporta show). CARICA = apre il progetto, timeline luci a DMX Master, le altre tracce le esegue il bridge."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                        if root.run-name != "": HorizontalLayout {
+                            height: 40px;
+                            spacing: 8px;
+                            Text { text: "In show: " + root.run-name + " · la Plancia può aprire altri progetti senza toccarlo"; color: Theme.ok; font-size: 11px; font-weight: 700; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                            ConfirmBtn { label: "SCARICA"; ask: "SCARICA? tocca ancora"; width: 110px; font-size: 11px; confirmed => { root.show-unload(); } }
+                        }
+                        if root.run-name == "": Text { text: "Nessuno show caricato: si segue il progetto aperto nella Plancia."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
                         if root.show-msg != "": Text { text: root.show-msg; color: Theme.warn; font-size: 11px; wrap: word-wrap; }
                         ScrollView {
                             vertical-stretch: 1;

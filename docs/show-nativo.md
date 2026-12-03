@@ -89,6 +89,13 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   macchina ma sono nella copia accanto al pacchetto si riscrivono verso la copia (e la cartella va fra
   quelle video); i file che mancano del tutto si segnalano. I brani audio copiati non si ricollegano
   ancora da soli: vanno aggiunti alla libreria musicale.
+- **Show in corso:** il pacchetto caricato è uno slot a parte nel bridge (`data/show-run.json`, resta dopo
+  un riavvio). Le timeline del bridge eseguono lui e l'app Show (e la vista SHOW della Regia) mostrano
+  lui, qualunque progetto si apra nella Plancia per lavorarci; nella Plancia un'etichetta "🎬 In show"
+  lo ricorda. Gli interruttori LIVE / TIMELINE dell'app Show cambiano lo show caricato
+  (`/api/show/run/active`). **SCARICA** (app Show, o l'etichetta nella Plancia) torna a seguire il
+  progetto aperto. Il pacchetto compare anche fra i progetti della Plancia (`SHOW · <nome>`), per
+  ritoccarlo e riesportarlo.
 - **Fase 2:** le timeline eseguite dall'app Show, senza bridge (motori da portare in Rust: PatchDeck
   `video-timeline.js`, laser `laser-timeline.js`, audio `audio-timeline.js`, teste
   `head-motion-engine.js`, chase `chase-engine.js`, invio al motore video `engine-video-timeline.js`).

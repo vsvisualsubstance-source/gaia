@@ -24,6 +24,7 @@ function connect(){
   if(m.type==='midi_in'){midiFromBridge(m);devMidiIn(m);return}     // MIDI in ingresso (eseguito dal bridge)
   if(m.type==='audio_state'){auApplyState(m);AU.lastState=m;lfAudio(m);if(renderRec?.audio)recAudioSync(renderRec.audio,m);return}  // motore audio gaia-audio (Console Audio)
   if(m.type==='audio_tl'){G.audioTlSt=m.state||null;return}  // timeline audio eseguita dal bridge
+  if(m.type==='show_run'){G.showRun=m.name||null;showRunChip();return}   // show caricato nel bridge (show-package.js)
   if(m.type==='show_loaded'){const n=m.media?.missing?.length||0;
     showInfo(`Show "${m.name}" caricato (progetto ${m.project}) · timeline luci: ${m.td}`+(n?` · ${n} file mancanti`:''));return}   // pacchetto show (show-package.js)
   if(m.type==='engine_vtl'){const was=!!(G.evTlSt&&G.evTlSt.engine);G.evTlSt=m.state||null;if(was!==!!(G.evTlSt&&G.evTlSt.engine))refreshShowTimelines();return}  // timeline del motore video
@@ -160,4 +161,18 @@ function log(dir,m){
   const t=`${m.address}  ${m.args.map(a=>typeof a==='number'?fmt(a):a).join('  ')}`;
   const cell=dir==='out'?$('#cOut'):$('#cIn'); (dir==='out'?$('#mOut'):$('#mIn')).textContent=t;
   cell.classList.add('flash'); clearTimeout(cell._t); cell._t=setTimeout(()=>cell.classList.remove('flash'),90);
+}
+
+/* show caricato nel bridge (3/12/2026): le timeline del bridge eseguono lui, non il progetto aperto
+   qui. Un'etichetta in basso lo ricorda; toccandola si scarica (si torna a seguire questo progetto). */
+function showRunChip(){
+  let el=document.getElementById('showRunChip');
+  if(!G.showRun){el?.remove();return}
+  if(!el){el=document.createElement('button');el.id='showRunChip';el.className='btn sm';
+    el.style.cssText='position:fixed;left:10px;bottom:10px;z-index:60;background:#16301f;border:1px solid #4fd18b;color:#d8ffe8';
+    el.onclick=async()=>{if(!await uiConfirm(`Scaricare lo show "${G.showRun}"? Le timeline (PatchDeck, laser, audio, motore video, teste) torneranno a seguire il progetto aperto nella Plancia.`,{ok:'Scarica'}))return;
+      fetch('/api/show/unload',{method:'POST'}).catch(()=>showError('Bridge non raggiungibile'))};
+    document.body.appendChild(el)}
+  el.textContent=`🎬 In show: ${G.showRun}`;
+  el.title='Show caricato dall’app Show: le timeline del bridge eseguono il pacchetto, non il progetto aperto qui. Tocca per scaricarlo.';
 }

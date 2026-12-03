@@ -250,6 +250,11 @@ pub fn toggle(link: &crate::link::Link, l: &Lane) -> Result<(), &'static str> {
             let on = link.sh.lock().unwrap().td_service(svc).ok_or("Stato di DMX Master non disponibile")?;
             link.td_set(svc, !on)
         }
+        // show caricato: l'interruttore e' quello dello show nel bridge, non del progetto aperto
+        Toggle::Doc(key) if link.sh.lock().unwrap().run.is_some() => {
+            let r = link.json("/api/show/run/active", Some(&json!({ "key": key, "on": l.doc_active != Some(true) })), 5).ok_or("Plancia (bridge) non raggiungibile")?;
+            if r["ok"] == true { Ok(()) } else { Err("Lo show caricato non accetta il cambio") }
+        }
         Toggle::Doc(key) => {
             let layout = link.sh.lock().unwrap().layout.clone();
             link.patch_layout(doc_patch(&layout, key, l.doc_active != Some(true)))

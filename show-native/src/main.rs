@@ -100,12 +100,12 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
     APP.with(|a| {
         let mut a = a.borrow_mut();
         // orologio con la timeline di un altro progetto: si mostra quella del progetto (come la Plancia)
-        let follows = timeline::clock_follows(&sh.layout, clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or(""));
+        let follows = timeline::clock_follows(sh.show_layout(), clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or(""));
         let len = if follows { clock.as_ref().map(|c| c.f("length")).unwrap_or(0.0) } else { 0.0 };
         let td_sig = format!("{:?}", ["show_active", "show_mute_chases", "show_mute_effects"].map(|s| sh.td_service(s)));
         let rebuild = a.built_rev != sh.layout_rev || (a.built_len - len).abs() > 1e-6 || a.built_td != td_sig;
         if rebuild {
-            a.show = timeline::from_layout(&sh.layout, len);
+            a.show = timeline::from_layout(sh.show_layout(), len);
             a.built_rev = sh.layout_rev;
             a.built_len = len;
             a.built_td = td_sig;
@@ -113,6 +113,7 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
             a.shown_cue = -2;
             ui.set_ticks(ModelRc::new(VecModel::from(ticks(a.show.duration))));
             ui.set_project(a.show.project.clone().into());
+            ui.set_run_name(sh.run_name.clone().into());
         }
         let ok = clock.as_ref().is_some_and(|c| c.fresh());
         let t = clock.as_ref().map(|c| c.pos()).unwrap_or(0.0);
@@ -199,7 +200,7 @@ fn tick(ui: &AppWindow, link_arc: &std::sync::Arc<Link>) {
 
         // scaletta delle scene del progetto, scena attiva da DMX Master
         let (all, active) = sh.scenes();
-        a.scene_list = timeline::setlist(&sh.layout, &all);
+        a.scene_list = timeline::setlist(sh.show_layout(), &all);
         a.scene_active = active;
         let next = scene_next(&a);
         let sig = format!("{:?}|{active:?}|{next:?}|{}", a.scene_list, all.len());
@@ -415,6 +416,21 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     ui.on_shows_refresh(refresh.clone());
+    ui.on_show_unload({
+        let w = ui.as_weak();
+        let l = link.clone();
+        move || {
+            let (w, l) = (w.clone(), l.clone());
+            std::thread::spawn(move || {
+                let r = l.json("/api/show/unload", Some(&json!({})), 10);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        ui.set_show_msg(if r.is_some_and(|v| v["ok"] == true) { "Show scaricato: si torna a seguire il progetto aperto nella Plancia".into() } else { "Plancia (bridge) non raggiungibile: show non scaricato".into() });
+                    }
+                });
+            });
+        }
+    });
     ui.on_show_load({
         let w = ui.as_weak();
         let l = link.clone();

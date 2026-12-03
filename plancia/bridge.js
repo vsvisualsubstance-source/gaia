@@ -193,6 +193,22 @@ function applySharedPatch(patch, ws, clientRevision) {
 }
 // ── pacchetti SHOW (show-package.js, 3/12/2026) ─────────────────────────
 const showPkg = require('./show-package');
+// SHOW IN CORSO: il pacchetto caricato e' uno slot a parte. Le timeline del bridge (PatchDeck, laser,
+// audio, motore video, teste) eseguono lui e l'app Show mostra lui, qualunque progetto si apra nella
+// Plancia per lavorarci. Finche' non si scarica (anche dopo un riavvio: data/show-run.json).
+const SHOW_RUN_FILE = path.join(path.dirname(STATE_FILE), 'show-run.json');
+let showRun = null;
+try { const j = JSON.parse(fs.readFileSync(SHOW_RUN_FILE, 'utf8')); if (j && j.layout && typeof j.layout === 'object') showRun = j; } catch { /* nessuno show caricato */ }
+function runLayout() { return showRun ? showRun.layout : persistedState?.layout; }
+const showRunMsg = () => JSON.stringify({ type: 'show_run', name: showRun?.name || null, rev: showRun?.rev || 0, file: showRun?.file || null });
+function setShowRun(run) {
+  showRun = run;
+  if (run) fs.promises.writeFile(SHOW_RUN_FILE + '.tmp', JSON.stringify(run)).then(() => fs.promises.rename(SHOW_RUN_FILE + '.tmp', SHOW_RUN_FILE)).catch(e => console.error('show-run:', e.message));
+  else fs.promises.rm(SHOW_RUN_FILE, { force: true }).catch(() => {});
+  const m = showRunMsg();
+  for (const c of wss.clients) if (c.readyState === 1) c.send(m);
+}
+const RUN_KEYS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'engineVideoTimeline', 'headTimeline'];
 const showMedia = {
   // clip su un disco (m:E:/...): il motore le apre anche fuori dalle cartelle video scelte
   videoFile: rel => /^[A-Za-z]:\//.test(rel) ? (videoLib.typeOf(rel) && fs.existsSync(rel) ? path.resolve(rel) : null) : videoLib.resolve(rel),
@@ -217,6 +233,22 @@ function showRoute(req, res) {
     });
   } else if (p === '/api/show/load' && req.method === 'POST') {
     body(4096, j => loadShow(j.file).then(r => reply(200, { ok: true, ...r }), fail));
+  } else if (p === '/api/show/run' && req.method === 'GET') {
+    reply(200, showRun ? { ok: true, ...showRun } : { ok: true, name: null, rev: 0 });
+  } else if (p === '/api/show/unload' && req.method === 'POST') {
+    setShowRun(null);
+    reply(200, { ok: true });
+  } else if (p === '/api/show/run/active' && req.method === 'POST') {
+    // interruttore LIVE / TIMELINE di una traccia dello show caricato (app Show)
+    body(4096, j => {
+      if (!showRun) return reply(409, { ok: false, error: 'nessuno show caricato' });
+      if (!RUN_KEYS.includes(j.key)) return reply(400, { ok: false, error: 'traccia sconosciuta' });
+      const d = showRun.layout[j.key] && typeof showRun.layout[j.key] === 'object' ? { ...showRun.layout[j.key] } : { cues: [] };
+      d.active = !!j.on;
+      if (j.key === 'headTimeline' && j.on) d.engine = 'ops';
+      setShowRun({ ...showRun, layout: { ...showRun.layout, [j.key]: d }, rev: showRun.rev + 1 });
+      reply(200, { ok: true });
+    });
   } else {
     reply(404, { ok: false, error: 'non trovato' });
   }
@@ -238,12 +270,12 @@ async function loadShow(fileName) {
     const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(url));
     if (m) await fs.promises.writeFile(thumbFile(k), Buffer.from(m[1], 'base64'));
   }
-  if (sharedState.layout) await fs.promises.writeFile(path.join(path.dirname(STATE_FILE), 'layout-before-show.json'), JSON.stringify(sharedState.layout));
+  // nell'elenco dei progetti della Plancia (per ritoccarlo), senza aprirlo: il progetto aperto non cambia
   const id = 'show-' + showPkg.slug(pkg.name).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40);
   const lay = { ...pkg.layout, _projectId: id };
   const projects = (sharedState.projects || []).filter(x => x.id !== id).concat([{ id, name: 'SHOW · ' + pkg.name, updated: Date.now() }]);
-  const del = Object.keys(sharedState.layout || {}).filter(k => !(k in lay));
-  applySharedPatch({ layout: { set: lay, del }, projects, projectData: { set: { [id]: lay }, del: [] } }, null, 0);
+  applySharedPatch({ projects, projectData: { set: { [id]: lay }, del: [] } }, null, 0);
+  setShowRun({ name: pkg.name, file: path.basename(file), project: id, rev: (showRun?.rev || 0) + 1, loaded: new Date().toISOString(), layout: lay });
   // la timeline delle luci in DMX Master (come ⇪ TD dalla Plancia, senza base_rev: si sostituisce)
   let td = 'assente nel pacchetto';
   if (pkg.td && Array.isArray(pkg.td.cues)) {
@@ -703,13 +735,13 @@ const broadcast = (msg, except) => {
 };
 // Timeline video di PatchDeck: la esegue il bridge (sempre acceso su OPS),
 // seguendo l'orologio dello show. Documento in layout.videoTimeline.
-const videoTimeline = require('./video-timeline').startVideoTimeline({ getDoc: () => persistedState?.layout?.videoTimeline, broadcast });
+const videoTimeline = require('./video-timeline').startVideoTimeline({ getDoc: () => runLayout()?.videoTimeline, broadcast });
 // Timeline laser (ops/laser): stessa idea, verso il laser gateway. Scene in layout.laserScenes.
-const laserTimeline = require('./laser-timeline').startLaserTimeline({ getDoc: () => persistedState?.layout?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(persistedState?.layout?.laserScenes, persistedState?.layout?.laserPresets), broadcast });
+const laserTimeline = require('./laser-timeline').startLaserTimeline({ getDoc: () => runLayout()?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets), broadcast });
 // Movimento teste (head-motion-engine.js): scene in layout.headMotions, timeline in
 // layout.headTimeline, /mh/pantilt verso DMX Master sul canale OSC predefinito.
 const headMotion = require('./head-motion-engine').startHeadMotion({ tdId: () => dmxMaster.id(),
-  getDoc: () => persistedState?.layout?.headTimeline, getScenes: () => persistedState?.layout?.headMotions || [], broadcast,
+  getDoc: () => runLayout()?.headTimeline, getScenes: () => runLayout()?.headMotions || [], broadcast,
   sendOsc: (address, args) => { const to = routeOf(address, 'default'); if (to) udp.send(encode(address, args), to.port, to.host, () => {}); }
 });
 // Controlli dal vivo del laser (/laser/fx, /laser/flash, /laser/blackout): comandi al
@@ -717,7 +749,7 @@ const headMotion = require('./head-motion-engine').startHeadMotion({ tdId: () =>
 const { laserLiveCommand } = require('./laser-live');
 const LASER_CMD_TOPIC = `gaia/device/${process.env.LASER_ID || 'laser-ops'}/command`;
 function laserLive(address, args) {
-  const cmd = laserLiveCommand(address, args, require('./laser-compose').scenesWithPresets(persistedState?.layout?.laserScenes, persistedState?.layout?.laserPresets));
+  const cmd = laserLiveCommand(address, args, require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets));
   if (!cmd) return false;
   if (!cmd.skip && midiMqtt) midiMqtt.publish(LASER_CMD_TOPIC, JSON.stringify(cmd));
   return true;
@@ -730,9 +762,9 @@ const audioEngine = require('./audio-engine-link').startAudioEngineLink({
 // diagnostica dei blocchi dei controller (diag.js): MIDI ricevuto, bridge fermo, motore muto
 const diag = require('./diag').startDiag({ engineStateAt: () => audioEngine.stateAt() });
 // Timeline AUDIO: brani e playlist sui deck del motore, seguendo l'orologio dello show (layout.audioTimeline)
-const audioTl = require('./audio-timeline').startAudioTimeline({ getDoc: () => persistedState?.layout?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
+const audioTl = require('./audio-timeline').startAudioTimeline({ getDoc: () => runLayout()?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
 // Timeline VIDEO MOTORE: le cue diventano clip a tempo che il motore video esegue da solo (layout.engineVideoTimeline)
-const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ getDoc: () => persistedState?.layout?.engineVideoTimeline, broadcast });
+const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ getDoc: () => runLayout()?.engineVideoTimeline, broadcast });
 // Autoplay della Console Audio (audio-auto.js): playlist o libreria, in ordine o a caso, indipendente
 // dalla timeline; se la traccia AUDIO sta guidando i deck (accesa e orologio vivo) aspetta
 const audioAuto = require('./audio-auto').startAudioAuto({ engine: audioEngine, lib: audioLib, broadcast,
@@ -745,7 +777,7 @@ const clockReport = require('./clock-health').startClockReport({ id: 'bridge-' +
 const audioPlayed = require('./audio-played').startAudioPlayed({ engine: audioEngine, broadcast, file: path.join(path.dirname(STATE_FILE), 'audio-played.json') });
 // Controller DJ (Traktor Kontrol Z1) sulla Console Audio: comandi al motore, LED dallo stato
 const audioMidi = require('./audio-midi').startAudioMidi({ engine: audioEngine, timed: diag.timed, note: diag.note,
-  z1Out: () => (typeof midiPorts === 'undefined' ? null : midiPorts.available().find(n => devCfgLib.roleOf(n, devCfg) === 'z1') || null), isTimeline: () => !!persistedState?.layout?.audioTimeline?.active || audioAuto.active() });
+  z1Out: () => (typeof midiPorts === 'undefined' ? null : midiPorts.available().find(n => devCfgLib.roleOf(n, devCfg) === 'z1') || null), isTimeline: () => !!runLayout()?.audioTimeline?.active || audioAuto.active() });
 const chase = require('./chase-engine').startChase({ broadcast, tdId: () => dmxMaster.id(),
   sendOsc: (address, args) => { const to = routeOf(address, 'default'); if (to) udp.send(encode(address, args), to.port, to.host, () => {}); }
 });
@@ -799,6 +831,7 @@ wss.on('connection', (ws, req) => {
   // la pagina dice quale revisione ha gia' (dall'HTML): se e' l'ultima, niente stato nel hello
   const rev = +new URL(req.url, 'http://x').searchParams.get('rev');
   ws.send(hello(Number.isSafeInteger(rev) && rev > 0 ? rev : null));
+  ws.send(showRunMsg());
   ws.send(JSON.stringify({ type: 'midi_ports', inputs: midiPorts.ports() }));
   audioLib.playlists().then(playlists => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'audio_playlists', playlists })); });
   ws.send(JSON.stringify({ type: 'audio_auto', state: audioAuto.state() }));

@@ -1389,14 +1389,14 @@ fn sv_tick(ui: &AppWindow, l: &std::sync::Arc<link::Link>) {
     let clock = sh.clock.clone();
     let ok = clock.as_ref().is_some_and(|c| c.fresh());
     let t = clock.as_ref().map(|c| c.pos()).unwrap_or(0.0);
-    let follows = timeline::clock_follows(&sh.layout, clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or(""));
+    let follows = timeline::clock_follows(sh.show_layout(), clock.as_ref().and_then(|c| c.st["name"].as_str()).unwrap_or(""));
     let len = if follows { clock.as_ref().map(|c| c.f("length")).unwrap_or(0.0) } else { 0.0 };
     SV.with(|v| {
         let mut v = v.borrow_mut();
         let sig = format!("{}|{len}|{:?}", sh.layout_rev, sh.td_service("show_active"));
         let rebuilt = v.built != sig;
         if rebuilt {
-            v.show = timeline::from_layout(&sh.layout, len);
+            v.show = timeline::from_layout(sh.show_layout(), len);
             v.built = sig;
             let d = v.show.duration;
             let step = [5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0].into_iter().find(|s| d / s <= 12.0).unwrap_or(600.0);

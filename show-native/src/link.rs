@@ -81,9 +81,18 @@ pub struct Shared {
     /// ne sono arrivate (cresce: chi le mostra rilegge quelle che mancavano)
     pub pd_thumbs: HashMap<u64, Vec<u8>>,
     pub pd_rev: u64,
+    /// SHOW IN CORSO (3/12/2026): il pacchetto caricato nel bridge (/api/show/run). Se c'e', si mostra
+    /// lui e non il progetto aperto nella Plancia: le timeline del bridge eseguono lui
+    pub run: Option<Value>,
+    pub run_name: String,
+    pub run_rev: u64,
 }
 
 impl Shared {
+    /// il layout dello show da mostrare: lo show caricato, se c'e', se no il progetto aperto
+    pub fn show_layout(&self) -> &Value {
+        self.run.as_ref().unwrap_or(&self.layout)
+    }
     /// la DMX Master accesa: tra quelle vive (2 minuti) quella con piu' parametri (dmx-master.js)
     pub fn dmx(&self) -> Option<(&String, &Td)> {
         let live = |t: &Td| t.seen.elapsed() < Duration::from_secs(120);
@@ -170,42 +179,11 @@ impl Link {
 
     /// richiesta JSON al bridge (GET senza corpo, POST con): la risposta, anche se e' un errore
     pub fn json(&self, path: &str, body: Option<&Value>, timeout_s: u64) -> Option<Value> {
-        let b = body.map(|v| v.to_string().into_bytes());
-        let (_, out) = self.http(if b.is_some() { "POST" } else { "GET" }, path, b.as_deref(), timeout_s)?;
-        serde_json::from_slice(&out).ok()
+        bridge_json(&self.bridge, path, body, timeout_s)
     }
 
-    /// http/1.1 minimo verso il bridge: (codice, corpo)
     fn http(&self, method: &str, path: &str, body: Option<&[u8]>, timeout_s: u64) -> Option<(u16, Vec<u8>)> {
-        use std::io::{Read, Write};
-        use std::net::ToSocketAddrs;
-        let addr = self.bridge.to_socket_addrs().ok()?.next()?;
-        let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
-        s.set_read_timeout(Some(Duration::from_secs(timeout_s))).ok()?;
-        let b = body.unwrap_or(&[]);
-        let ct = if body.is_some() { "Content-Type: application/json\r\n" } else { "" };
-        write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{ct}Content-Length: {}\r\nConnection: close\r\n\r\n", self.bridge, b.len()).ok()?;
-        s.write_all(b).ok()?;
-        let mut buf = Vec::new();
-        s.read_to_end(&mut buf).ok()?;
-        let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
-        let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-        let code: u16 = head.split_whitespace().nth(1)?.parse().ok()?;
-        let body = buf[i + 4..].to_vec();
-        if !head.contains("transfer-encoding: chunked") {
-            return Some((code, body));
-        }
-        let (mut out, mut p) = (Vec::new(), 0);
-        while let Some(e) = body[p..].windows(2).position(|w| w == b"\r\n") {
-            let n = usize::from_str_radix(String::from_utf8_lossy(&body[p..p + e]).trim(), 16).ok()?;
-            if n == 0 {
-                break;
-            }
-            let a = p + e + 2;
-            out.extend_from_slice(body.get(a..a + n)?);
-            p = a + n + 2;
-        }
-        Some((code, out))
+        bridge_http(&self.bridge, method, path, body, timeout_s)
     }
 
     pub fn publish(&self, topic: &str, v: &Value) -> bool {
@@ -475,6 +453,48 @@ pub fn ws_connect(url: &str) -> Option<tungstenite::WebSocket<tungstenite::strea
     Some(ws)
 }
 
+
+/// richiesta JSON al bridge (GET senza corpo, POST con)
+pub fn bridge_json(bridge: &str, path: &str, body: Option<&Value>, timeout_s: u64) -> Option<Value> {
+    let b = body.map(|v| v.to_string().into_bytes());
+    let (_, out) = bridge_http(bridge, if b.is_some() { "POST" } else { "GET" }, path, b.as_deref(), timeout_s)?;
+    serde_json::from_slice(&out).ok()
+}
+
+/// http/1.1 minimo verso il bridge: (codice, corpo)
+fn bridge_http(bridge: &str, method: &str, path: &str, body: Option<&[u8]>, timeout_s: u64) -> Option<(u16, Vec<u8>)> {
+    use std::io::{Read, Write};
+    use std::net::ToSocketAddrs;
+    let addr = bridge.to_socket_addrs().ok()?.next()?;
+
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(timeout_s))).ok()?;
+    let b = body.unwrap_or(&[]);
+    let ct = if body.is_some() { "Content-Type: application/json\r\n" } else { "" };
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: {}\r\n{ct}Content-Length: {}\r\nConnection: close\r\n\r\n", bridge, b.len()).ok()?;
+    s.write_all(b).ok()?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).ok()?;
+    let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+    let code: u16 = head.split_whitespace().nth(1)?.parse().ok()?;
+    let body = buf[i + 4..].to_vec();
+    if !head.contains("transfer-encoding: chunked") {
+        return Some((code, body));
+    }
+    let (mut out, mut p) = (Vec::new(), 0);
+    while let Some(e) = body[p..].windows(2).position(|w| w == b"\r\n") {
+        let n = usize::from_str_radix(String::from_utf8_lossy(&body[p..p + e]).trim(), 16).ok()?;
+        if n == 0 {
+            break;
+        }
+        let a = p + e + 2;
+        out.extend_from_slice(body.get(a..a + n)?);
+        p = a + n + 2;
+    }
+    Some((code, out))
+}
+
 fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>) {
     std::thread::Builder::new()
         .name("plancia".into())
@@ -498,6 +518,30 @@ fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>)
                         Ok(tungstenite::Message::Text(t)) => {
                             let t = t.as_str();
                             // il bridge manda molto altro (audio, osc...): qui solo lo stato condiviso
+                            // e lo show caricato
+                            if t.contains("\"type\":\"show_run\"") {
+                                let Ok(v) = serde_json::from_str::<Value>(t) else { continue };
+                                let rev = v["rev"].as_u64().unwrap_or(0);
+                                if v["name"].is_null() {
+                                    let mut g = sh.lock().unwrap();
+                                    if g.run.is_some() {
+                                        g.run = None;
+                                        g.run_name.clear();
+                                        g.run_rev = 0;
+                                        g.layout_rev += 1;
+                                    }
+                                } else if rev != sh.lock().unwrap().run_rev {
+                                    // il layout dello show (qualche MB) per http, non nel canale
+                                    if let Some(r) = bridge_json(&addr, "/api/show/run", None, 20).filter(|r| r["layout"].is_object()) {
+                                        let mut g = sh.lock().unwrap();
+                                        g.run = Some(r["layout"].clone());
+                                        g.run_name = r["name"].as_str().unwrap_or("").to_string();
+                                        g.run_rev = r["rev"].as_u64().unwrap_or(rev);
+                                        g.layout_rev += 1;
+                                    }
+                                }
+                                continue;
+                            }
                             if !(t.contains("\"type\":\"hello\"") || t.contains("\"type\":\"shared_")) {
                                 continue;
                             }
