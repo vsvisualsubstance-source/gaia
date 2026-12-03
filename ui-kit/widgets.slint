@@ -1,6 +1,6 @@
 // Componenti comuni delle interfacce native di Gaia (Console Audio, Regia video): tema scuro e
-// controlli fatti per il touch. Copiati dalla Console Audio (console-native/ui/console.slint) l'1/12;
-// la Console passera' a questo file al prossimo giro.
+// controlli fatti per il touch. Nati nella Console Audio, dal 3/12 tutte le app native (Console,
+// Regia, Show) li importano da qui: si cambiano in un posto solo.
 
 export global Theme {
     out property <color> bg: #15181d;
@@ -103,6 +103,7 @@ export component Knob inherits Rectangle {
     }
 }
 
+// fader verticale 0..1: si trascina il cappello dal punto in cui si tocca (niente salti)
 export component VFader inherits Rectangle {
     in property <float> value;
     in property <float> home: 1;
@@ -147,6 +148,7 @@ export component VFader inherits Rectangle {
     }
 }
 
+// fader orizzontale lo..hi (crossfader, tempo)
 export component HFader inherits Rectangle {
     in property <float> value;
     in property <float> lo: -1;

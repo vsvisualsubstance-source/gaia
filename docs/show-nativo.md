@@ -145,10 +145,14 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
     brani dello show. Provato 3/12 con il motore audio di prova (porta 8798, `--no-audio`) e un
     orologio finto: l'app Show prende la traccia a metà brano, fa la dissolvenza A→B, e 10 s dopo la
     sua chiusura il bridge riprende riallineando i deck.
-- **Ancora da portare:** chase `chase-engine.js`.
+- Il chase non serve allo show: la traccia CHASE va nella show_timeline di TD (pacchetto) e la
+  esegue DMX Master. `chase-engine.js` nel bridge e' solo il chase dal vivo dal tablet.
 - Prove: `GAIA_CLOCK_UDP=off` fa seguire all'app Show solo l'orologio via MQTT (un orologio finto
   su un broker di prova).
 
 ## Da fare
 
 - tracce nascoste o mostrate come nella Plancia; zoom della timeline per show lunghi.
+- chase dal vivo senza Plancia: `chase-engine.js` (53 righe, `/dmx/fade` + `/dmx/scene` a ogni step,
+  indice dal catalogo show_scenes) in un'app nativa, probabilmente la Regia: elenco chase, play/stop,
+  BPM/TAP.
