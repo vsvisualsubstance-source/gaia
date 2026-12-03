@@ -151,7 +151,7 @@
     "audio": {
       "priority": "high",
       "cmd": [
-        "C:\\gaia\\audio-engine\\target\\release\\gaia-audio.exe",
+        "C:\\gaia\\target\\release\\gaia-audio.exe",
         "serve",
         "--cache",
         "C:\\gaia\\audio-engine\\cache"
