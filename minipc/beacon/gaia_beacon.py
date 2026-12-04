@@ -69,6 +69,16 @@ def _local_ip_towards(peer_ip: str) -> str:
         return socket.gethostbyname(socket.gethostname())
 
 
+def say(msg: str):
+    # scritte che non fanno cadere il beacon (4/12/2026): riavviato l'agent, il beacon resta acceso
+    # (adottato) ma il suo stdout e' la pipe del vecchio agent, chiusa: print alzava OSError e il
+    # beacon usciva al primo DISCOVER
+    try:
+        print(msg, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def main():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     # Windows (OPS/touring, 20/11): niente SO_REUSEADDR, che li' lascerebbe partire un secondo beacon
@@ -76,7 +86,7 @@ def main():
     if os.name != "nt":
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("0.0.0.0", BEACON_PORT))
-    print(f"[Beacon] In ascolto su UDP {BEACON_PORT}, broker annunciato sulla porta {MQTT_PORT}", flush=True)
+    say(f"[Beacon] In ascolto su UDP {BEACON_PORT}, broker annunciato sulla porta {MQTT_PORT}")
 
     while True:
         try:
@@ -96,9 +106,9 @@ def main():
         }
         try:
             sock.sendto(json.dumps(reply).encode(), addr)
-            print(f"[Beacon] DISCOVER da {addr[0]}:{addr[1]} -> risposto {reply['mqtt_host']}:{MQTT_PORT}", flush=True)
+            say(f"[Beacon] DISCOVER da {addr[0]}:{addr[1]} -> risposto {reply['mqtt_host']}:{MQTT_PORT}")
         except OSError as e:
-            print(f"[Beacon] Errore risposta a {addr}: {e}", flush=True)
+            say(f"[Beacon] Errore risposta a {addr}: {e}")
 
 
 if __name__ == "__main__":
