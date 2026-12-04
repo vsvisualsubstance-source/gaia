@@ -50,6 +50,9 @@ pub struct ServeOpts {
     pub clock_udp: String,
 }
 
+/// secondi senza callback dalla scheda prima di riaprirla (lo stato arriva 15 volte al secondo)
+const STALL_S: f64 = 3.0;
+
 type Clients = Arc<Mutex<Vec<Sender<String>>>>;
 
 fn broadcast(clients: &Clients, s: &str) {
@@ -1006,9 +1009,15 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
     }
     println!("gaia-audio in ascolto su ws://127.0.0.1:{} (musica {}, cache {})", o.port, o.root.display(), o.cache.display());
 
+    // ultimo stato arrivato dal motore: lo manda solo render(), cioe' il callback della scheda (o il
+    // clock interno). Vedi "scheda muta" qui sotto
+    let mut last_state = Instant::now();
     loop {
         match orx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Out::State(s)) => broadcast(&clients, &state_json(s, &info, &cue_info, &tap_info, &vban_info, vban_q.as_ref(), vin.as_ref(), video_in.as_ref())),
+            Ok(Out::State(s)) => {
+                last_state = Instant::now();
+                broadcast(&clients, &state_json(s, &info, &cue_info, &tap_info, &vban_info, vban_q.as_ref(), vin.as_ref(), video_in.as_ref()))
+            }
             Ok(Out::SaveCues { id, cue, hot }) => {
                 if let Err(e) = save_cues(&o.cache, &id, cue, &hot) {
                     error_msg(&clients, &format!("punti della traccia non salvati: {e}"));
@@ -1074,6 +1083,22 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
             info.ok = false;
             info.error = Some(e);
             retry_at = Instant::now() + Duration::from_secs(5);
+            if !null_run.swap(true, Ordering::Relaxed) {
+                null_clock(engine.clone(), null_run.clone(), vban_q.clone(), vban_rate.clone());
+            }
+        }
+        // scheda muta (4/12/2026, due volte): Windows smette di chiamare il callback senza dare errore
+        // (un attimo di USB della Z1 mentre si puliva attorno al PC). Il motore restava acceso ma
+        // senza suono ne' stato, Console ferma, fino al riavvio a mano. Se dalla scheda non arriva
+        // niente da STALL_S si chiude e si riapre come per un errore, col clock interno nel frattempo:
+        // i deck restano carichi
+        if stream.is_some() && !null_run.load(Ordering::Relaxed) && last_state.elapsed() > Duration::from_secs_f64(STALL_S) {
+            eprintln!("uscita audio: la scheda non chiede audio da {:.1} s (nessun errore da Windows): la riapro", last_state.elapsed().as_secs_f64());
+            stream = None;
+            info.ok = false;
+            info.error = Some("scheda muta, riapro".into());
+            retry_at = Instant::now() + Duration::from_secs(1);
+            last_state = Instant::now();
             if !null_run.swap(true, Ordering::Relaxed) {
                 null_clock(engine.clone(), null_run.clone(), vban_q.clone(), vban_rate.clone());
             }
