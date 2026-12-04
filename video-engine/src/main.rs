@@ -16,6 +16,17 @@
 //!                 "off" = si scarta); --audio-name NOME del flusso (default "Video"). audio.rs
 //! Esc chiude solo in finestra o nella prova: a schermo intero durante lo show una tastiera non lo ferma.
 
+// Scritte che non fanno mai cadere il motore (come gaia-audio): riavviato l'agent, il motore resta
+// acceso (adottato) ma il suo stdout e' la pipe del vecchio agent, che non c'e' piu'. Con i println!
+// di std la prima riga dopo (stato ogni 60 s, un collegamento) faceva uscire il motore: proiettore
+// nero e watchdog che lo rilanciava (4/12/2026). Valgono in tutti i moduli dichiarati qui sotto.
+macro_rules! println {
+    ($($t:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stdout(), $($t)*); }};
+}
+macro_rules! eprintln {
+    ($($t:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($t)*); }};
+}
+
 mod audio;
 mod audio_in;
 mod text;

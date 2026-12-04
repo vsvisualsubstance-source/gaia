@@ -103,6 +103,7 @@ video-gateway/*.log
 media/
 # file locali e di esercizio (17/11): restano su disco, fuori da git
 ops/agent/agent.log.*
+ops/agent/dumps/
 ops/agent/gaia_core.json
 ops/agent/mqtt_override.json
 ops/agent/services.local*.json

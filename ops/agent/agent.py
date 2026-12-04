@@ -35,6 +35,7 @@ import threading
 import time
 import urllib.request
 import hashlib
+import base64
 from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
@@ -650,7 +651,11 @@ def _start_service(key: str) -> bool:
 
         def drain(p, svc):
             for line in p.stdout:
-                print(f"[{svc}] {line.decode(errors='replace').rstrip()}")
+                text = line.decode(errors='replace').rstrip()
+                # collegamenti del controllo di salute (_health_loop): non vanno nel log
+                if _health_ports and any(text.endswith(f":{port}") for port in _health_ports) and "collegato" in text:
+                    continue
+                print(f"[{svc}] {text}")
         threading.Thread(target=drain, args=(proc, key), daemon=True).start()
         return True
     finally:
@@ -1156,6 +1161,145 @@ def _watchdog_fast_loop():
                 time.sleep(min(30, 2 * fails))
 
 
+# ── Controllo di salute dei motori (4/12/2026) ─────────────────────────
+# Un processo vivo ma bloccato (motore audio il 4/12: thread tutti in attesa, nessuno stato alla
+# Console per minuti) per il watchdog "gira" e non si tocca. Per i servizi con "health_ws" nel
+# manifest ({"url": "ws://127.0.0.1:8790", "timeout": 3, "fails": 3, "grace": 20}) ogni
+# HEALTH_INTERVAL secondi ci si collega al WebSocket e si aspetta un messaggio: dopo "fails"
+# controlli falliti di fila si salva un minidump del processo (per capire dove si e' bloccato) e
+# si riavvia il servizio. Vale anche con watchdog spento: un motore bloccato non e' uno chiuso a mano.
+HEALTH_INTERVAL = 5.0
+HEALTH_DUMPS_DIR = os.path.join(_DIR, "dumps")
+HEALTH_DUMPS_KEEP = 3
+_health_fails: dict = {}
+_health_seen_at: dict = {}   # key -> monotonic della prima volta visto acceso (periodo di grazia)
+_health_ports: list = []     # porte locali degli ultimi controlli: le loro righe "collegato" non si stampano
+
+
+def _remember_health_port(port: int):
+    _health_ports.append(port)
+    del _health_ports[:-8]
+
+
+def _ws_alive(url: str, timeout: float) -> bool:
+    """Collegamento WebSocket minimo (niente librerie): handshake, poi almeno un byte di messaggio
+    entro timeout. I motori mandano lo stato da soli piu' volte al secondo."""
+    m = re.match(r"ws://([^:/]+):(\d+)(/.*)?$", url)
+    if not m:
+        return True
+    host, port, path = m.group(1), int(m.group(2)), m.group(3) or "/"
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            _remember_health_port(s.getsockname()[1])
+            # chiave di 16 byte casuali in base64 (RFC 6455): i motori rifiutano le altre
+            key = base64.b64encode(os.urandom(16)).decode()
+            s.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
+                       f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = s.recv(4096)
+                if not chunk:
+                    return False
+                buf += chunk
+            if b" 101 " not in buf.split(b"\r\n", 1)[0]:
+                return False
+            rest = buf.split(b"\r\n\r\n", 1)[1]
+            return bool(rest) or bool(s.recv(64))
+    except OSError:
+        return False
+
+
+def _health_pid(key: str) -> int | None:
+    with _procs_lock:
+        p = _procs.get(key)
+        if p is not None and p.poll() is None:
+            # cmd lanciato direttamente (niente shell): il PID del Popen e' il motore
+            return p.pid
+    return _adopted_pids.get(key) or _find_os_pid(key)
+
+
+def _write_minidump(key: str, pid: int) -> str | None:
+    """Minidump con memoria completa (MiniDumpWriteDump di dbghelp) + copia di .exe e .pdb accanto,
+    perche' una ricompilazione li sovrascrive. Si tengono gli ultimi HEALTH_DUMPS_KEEP."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        os.makedirs(HEALTH_DUMPS_DIR, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        base = os.path.join(HEALTH_DUMPS_DIR, f"{key}-{stamp}")
+        k32, dbg = ctypes.windll.kernel32, ctypes.windll.dbghelp
+        k32.OpenProcess.restype = wintypes.HANDLE
+        h = k32.OpenProcess(0x0400 | 0x0010, False, pid)  # QUERY_INFORMATION | VM_READ
+        if not h:
+            print(f"[Salute] {key}: OpenProcess({pid}) fallito ({ctypes.GetLastError()})")
+            return None
+        try:
+            with open(base + ".dmp", "wb") as f:
+                hf = msvcrt.get_osfhandle(f.fileno())
+                # MiniDumpWithFullMemory | MiniDumpWithHandleData | MiniDumpWithThreadInfo
+                ok = dbg.MiniDumpWriteDump(wintypes.HANDLE(h), pid, wintypes.HANDLE(hf), 0x2 | 0x4 | 0x1000, None, None, None)
+        finally:
+            k32.CloseHandle(wintypes.HANDLE(h))
+        if not ok:
+            print(f"[Salute] {key}: MiniDumpWriteDump fallito ({ctypes.GetLastError()})")
+            return None
+        try:
+            exe = psutil.Process(pid).exe()
+            import shutil
+            shutil.copy2(exe, base + ".exe")
+            pdb = os.path.join(os.path.dirname(exe), os.path.basename(exe)[:-4].replace("-", "_") + ".pdb")
+            if os.path.exists(pdb):
+                shutil.copy2(pdb, base + ".pdb")
+        except Exception as e:
+            print(f"[Salute] {key}: copia di exe/pdb non riuscita: {e}")
+        # solo gli ultimi dump di questo servizio
+        mine = sorted(n for n in os.listdir(HEALTH_DUMPS_DIR) if n.startswith(key + "-") and n.endswith(".dmp"))
+        for old in mine[:-HEALTH_DUMPS_KEEP]:
+            for ext in (".dmp", ".exe", ".pdb"):
+                try:
+                    os.remove(os.path.join(HEALTH_DUMPS_DIR, old[:-4] + ext))
+                except OSError:
+                    pass
+        return base + ".dmp"
+    except Exception as e:
+        print(f"[Salute] {key}: minidump non riuscito: {e}")
+        return None
+
+
+def _health_loop():
+    while _running:
+        time.sleep(HEALTH_INTERVAL)
+        with _cfg_lock:
+            services = dict(_cfg.get("services", {}))
+        for key, defn in _SERVICE_DEFS.items():
+            hc = defn.get("health_ws")
+            if not hc or not services.get(key, {}).get("enabled") or not _is_running(key):
+                _health_fails.pop(key, None)
+                _health_seen_at.pop(key, None)
+                continue
+            now = time.monotonic()
+            seen = _health_seen_at.setdefault(key, now)
+            if now - seen < float(hc.get("grace", 20)):
+                continue
+            if _ws_alive(hc["url"], float(hc.get("timeout", 3))):
+                if _health_fails.pop(key, None):
+                    print(f"[Salute] {key}: risponde di nuovo")
+                continue
+            fails = _health_fails.get(key, 0) + 1
+            _health_fails[key] = fails
+            print(f"[Salute] {key}: nessuna risposta da {hc['url']} (#{fails})")
+            if fails < int(hc.get("fails", 3)):
+                continue
+            pid = _health_pid(key)
+            dump = _write_minidump(key, pid) if pid else None
+            print(f"[Salute] {key}: bloccato, riavvio" + (f" (dump {dump})" if dump else ""))
+            _restart_service(key)
+            _health_fails.pop(key, None)
+            _health_seen_at.pop(key, None)
+            _notify_telegram(f"⚠️ \"{key}\" bloccato su {_cfg.get('device_id')}: riavviato" + (" (dump salvato)" if dump else "") + ".")
+
+
 # ── Apply initial config ──────────────────────────────────────────────
 def apply_initial_config():
     with _cfg_lock:
@@ -1284,6 +1428,7 @@ def main():
     # cambiare via set_config senza un redeploy/restart dell'agent.
     threading.Thread(target=_watchdog_loop, daemon=True).start()
     threading.Thread(target=_watchdog_fast_loop, daemon=True).start()
+    threading.Thread(target=_health_loop, daemon=True).start()
 
     last_hb = 0
     while _running:
