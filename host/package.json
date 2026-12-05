@@ -1,0 +1,19 @@
+{
+  "name": "gaia-host",
+  "version": "0.1.0",
+  "description": "Avviatore di una macchina Gaia Show: broker MQTT, bridge della Plancia e motori",
+  "main": "host.js",
+  "scripts": {
+    "start": "node host.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "aedes": "^1.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "mqtt": "^5.16.1"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
