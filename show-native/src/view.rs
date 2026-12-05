@@ -161,7 +161,10 @@ pub fn load_msg(r: Option<&Value>) -> String {
     let n = |k: &str| m[k].as_array().map(|a| a.len()).unwrap_or(0);
     let mut s = format!("Show \"{}\" caricato · timeline luci: {}", v["name"].as_str().unwrap_or("?"), v["td"].as_str().unwrap_or("?"));
     if n("moved") > 0 {
-        s += &format!(" · {} clip dalla copia accanto al pacchetto", n("moved"));
+        s += &format!(" · {} file dalla copia accanto al pacchetto", n("moved"));
+    }
+    if n("playlists") > 0 {
+        s += &format!(" · {} playlist aggiunte", n("playlists"));
     }
     if n("missing") > 0 {
         let names: Vec<String> = m["missing"].as_array().unwrap().iter().take(3).map(|x| x["name"].as_str().or(x["ref"].as_str()).unwrap_or("?").to_string()).collect();
@@ -238,4 +241,22 @@ mod tests {
         let v = serde_json::json!({ "ok": true, "name": "S", "td": "mandata", "media": { "missing": [{ "name": "a.mp4" }] } });
         assert_eq!(load_msg(Some(&v)), "Show \"S\" caricato · timeline luci: mandata · MANCANO 1 file: a.mp4");
     }
+}
+
+/// testo per un parametro dell'indirizzo (indirizzi e nomi di file)
+pub fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// avanzamento dell'importazione di uno show (GET /api/show/import), in una riga
+pub fn import_msg(st: &Value) -> String {
+    let file = st["file"].as_str().unwrap_or("?").trim_end_matches(".gaiashow.json");
+    let mb = |k: &str| st[k].as_f64().unwrap_or(0.0) / 1_048_576.0;
+    if let Some(e) = st["error"].as_str() {
+        return format!("Importazione di \"{file}\" non riuscita: {e}");
+    }
+    if st["running"] == true {
+        return format!("Importo \"{file}\": {}/{} file · {:.0}/{:.0} MB", st["done"].as_u64().unwrap_or(0), st["total"].as_u64().unwrap_or(0), mb("bytes"), mb("totalBytes"));
+    }
+    format!("Show \"{file}\" importato ({:.0} MB): CARICA per aprirlo", mb("totalBytes"))
 }

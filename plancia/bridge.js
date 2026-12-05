@@ -193,6 +193,7 @@ function applySharedPatch(patch, ws, clientRevision) {
 }
 // ── pacchetti SHOW (show-package.js, 3/12/2026) ─────────────────────────
 const showPkg = require('./show-package');
+const showImport = require('./show-import');
 // SHOW IN CORSO: il pacchetto caricato e' uno slot a parte. Le timeline del bridge (PatchDeck, laser,
 // audio, motore video, teste) eseguono lui e l'app Show mostra lui, qualunque progetto si apra nella
 // Plancia per lavorarci. Finche' non si scarica (anche dopo un riavvio: data/show-run.json).
@@ -215,9 +216,22 @@ const nativeRuns = key => !!showRun && (nativeLease.get(key) || 0) > Date.now();
 const RUN_KEYS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'engineVideoTimeline', 'headTimeline'];
 const showMedia = {
   // clip su un disco (m:E:/...): il motore le apre anche fuori dalle cartelle video scelte
-  videoFile: rel => /^[A-Za-z]:\//.test(rel) ? (videoLib.typeOf(rel) && fs.existsSync(rel) ? path.resolve(rel) : null) : videoLib.resolve(rel),
+  // solo se il file c'e' davvero: su un'altra macchina il clip relativo va preso dalla copia
+  videoFile: rel => {
+    const f = /^[A-Za-z]:\//.test(rel) ? (videoLib.typeOf(rel) ? path.resolve(rel) : null) : videoLib.resolve(rel);
+    return f && fs.existsSync(f) ? f : null;
+  },
   audioFile: async id => (await audioLib.trackFile(id)).file,
 };
+// un file intero in risposta (pacchetti e file degli show per le altre macchine)
+function sendFile(res, file, type) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'file non trovato' })); return; }
+    res.writeHead(200, { 'content-type': type, 'content-length': st.size, 'cache-control': 'no-store' });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
 function showRoute(req, res) {
   const p = req.url.split('?')[0];
   const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
@@ -231,9 +245,32 @@ function showRoute(req, res) {
     showPkg.listShows().then(shows => reply(200, { ok: true, dir: showPkg.DIR, shows }), fail);
   } else if (p === '/api/show/export' && req.method === 'POST') {
     body(96 * 1024 * 1024, j => {
-      audioLib.playlists().then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(),
+      audioLib.playlists().then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(), analysisDir: audioLib.CACHE,
         thumb: async k => { try { return await fs.promises.readFile(thumbFile(k)); } catch { return null; } } }))
         .then(r => reply(200, { ok: true, ...r }), fail);
+    });
+  } else if (p === '/api/show/pkg' && req.method === 'GET') {
+    // show da un'altra macchina (show-import.js): pacchetto, elenco dei file copiati, un file
+    let f; try { f = path.join(showPkg.DIR, showImport.pkgName(new URL(req.url, 'http://x').searchParams.get('file'))); } catch (e) { return fail(e); }
+    sendFile(res, f, 'application/json');
+  } else if (p === '/api/show/files' && req.method === 'GET') {
+    showImport.mediaFiles(new URL(req.url, 'http://x').searchParams.get('file')).then(files => reply(200, { ok: true, files }), fail);
+  } else if (p === '/api/show/media' && req.method === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    let f; try { f = showImport.mediaPath(q.get('file'), q.get('rel')); } catch (e) { return fail(e); }
+    sendFile(res, f, 'application/octet-stream');
+  } else if (p === '/api/show/remote' && req.method === 'GET') {
+    // elenco degli show della Plancia di un altro PC (?from=indirizzo)
+    showImport.remoteList(new URL(req.url, 'http://x').searchParams.get('from')).then(r => reply(200, { ok: true, ...r }), fail);
+  } else if (p === '/api/show/import' && req.method === 'GET') {
+    reply(200, { ok: true, ...showImport.status() });
+  } else if (p === '/api/show/import' && req.method === 'POST') {
+    // {from, file}: dalla rete; {path}: da un file. Risponde subito, l'avanzamento in show_import (ws) e GET
+    body(8192, j => {
+      const onProgress = st => broadcast({ type: 'show_import', ...st });
+      const run = j.path ? showImport.importLocal(j.path, { onProgress }) : showImport.importRemote(j.from, j.file, { onProgress });
+      run.then(r => broadcast({ type: 'show_import', running: false, ok: true, ...r }), e => console.log('Import show: ' + e.message));
+      reply(200, { ok: true, started: true });
     });
   } else if (p === '/api/show/load' && req.method === 'POST') {
     body(4096, j => loadShow(j.file).then(r => reply(200, { ok: true, ...r }), fail));
@@ -272,10 +309,29 @@ async function loadShow(fileName) {
   const { pkg, file } = await showPkg.readShow(fileName);
   const sig = showPkg.showSig(pkg.layout, pkg.td);   // prima di ricollocare i file: come nel progetto della Plancia
   const media = await showPkg.placeMedia(pkg, file, showMedia);
+  // brani copiati con il pacchetto (show da un'altra macchina): analisi nella cache, cartella fra
+  // quelle della musica; playlist della traccia AUDIO che qui mancano
+  if (media.audio.length) {
+    await showPkg.installAudio(media.audio, audioLib.CACHE);
+    const roots = await audioLib.musicRoots();
+    // una cartella sola per tutti gli show (le cartelle musica sono al massimo 20)
+    const showsDir = path.resolve(showPkg.DIR).toLowerCase() + path.sep;
+    if (!roots.some(r => showsDir.startsWith(path.resolve(r.path).toLowerCase() + path.sep))) {
+      await audioLib.saveMusicRoots([...roots, { path: showPkg.DIR, name: 'Show importati' }]);
+    }
+    await audioLib.library(true);
+    broadcast({ type: 'audio_roots_changed' });
+  }
+  const pl = showPkg.mergePlaylists(await audioLib.playlists(), pkg.playlists);
+  if (pl.added.length) broadcast({ type: 'audio_playlists', playlists: await audioLib.savePlaylists(pl.list) });
+  media.playlists = pl.added;
+  delete media.audio;
   if (media.mediaDir) {
+    // una cartella sola per tutti gli show (le cartelle video sono al massimo 20)
     const list = await videoLib.roots();
-    if (!list.some(r => path.resolve(r.path).toLowerCase() === path.resolve(media.mediaDir).toLowerCase())) {
-      await videoLib.setRoots([...list, { path: media.mediaDir, name: 'Show ' + pkg.name }]);
+    const under = d => (path.resolve(media.mediaDir).toLowerCase() + path.sep).startsWith(path.resolve(d).toLowerCase() + path.sep);
+    if (!list.some(r => under(r.path))) {
+      await videoLib.setRoots([...list, { path: showPkg.DIR, name: 'Show importati' }]);
       broadcast({ type: 'video_library_changed' });
     }
   }

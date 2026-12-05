@@ -98,10 +98,10 @@ fn scenes(ui: &AppWindow, link: &Arc<Link>) {
 
 /// richiesta al bridge in un thread (la copia dei file e la scrittura del progetto possono prendere
 /// qualche secondo), risposta all'interfaccia
-fn bridge_call(ui: &AppWindow, l: &Arc<Link>, path: &'static str, body: Option<Value>, secs: u64, done: impl FnOnce(&AppWindow, Option<Value>) + Send + 'static) {
-    let (w, l) = (ui.as_weak(), l.clone());
+fn bridge_call(ui: &AppWindow, l: &Arc<Link>, path: impl Into<String>, body: Option<Value>, secs: u64, done: impl FnOnce(&AppWindow, Option<Value>) + Send + 'static) {
+    let (w, l, path) = (ui.as_weak(), l.clone(), path.into());
     std::thread::spawn(move || {
-        let r = l.json(path, body.as_ref(), secs);
+        let r = l.json(&path, body.as_ref(), secs);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = w.upgrade() {
                 done(&ui, r);
@@ -110,19 +110,26 @@ fn bridge_call(ui: &AppWindow, l: &Arc<Link>, path: &'static str, body: Option<V
     });
 }
 
+/// show di questa macchina; `say` = la cartella nel messaggio (non dopo un'importazione: resta l'esito)
+fn local_list(ui: &AppWindow, l: &Arc<Link>, say: bool) {
+    bridge_call(ui, l, "/api/show/list", None, 20, move |ui, r| match r.as_ref().filter(|v| v["ok"] == true) {
+        Some(v) => {
+            let rows: Vec<PkgRow> = v["shows"].as_array().map(|a| a.iter().map(view::show_row).collect()).unwrap_or_default();
+            ui.set_shows(ModelRc::new(VecModel::from(rows)));
+            if say {
+                ui.set_show_msg(format!("Cartella: {}", v["dir"].as_str().unwrap_or("?")).into());
+            }
+        }
+        None => ui.set_show_msg("Plancia (bridge) non raggiungibile: elenco degli show non disponibile".into()),
+    });
+}
+
 /// scheda SHOW: pacchetti esportati dalla Plancia (plancia/show-package.js)
 fn shows(ui: &AppWindow, link: &Arc<Link>) {
     let (w, l) = (ui.as_weak(), link.clone());
     ui.on_shows_refresh(move || {
         let Some(ui) = w.upgrade() else { return };
-        bridge_call(&ui, &l, "/api/show/list", None, 20, |ui, r| match r.as_ref().filter(|v| v["ok"] == true) {
-            Some(v) => {
-                let rows: Vec<PkgRow> = v["shows"].as_array().map(|a| a.iter().map(view::show_row).collect()).unwrap_or_default();
-                ui.set_shows(ModelRc::new(VecModel::from(rows)));
-                ui.set_show_msg(format!("Cartella: {}", v["dir"].as_str().unwrap_or("?")).into());
-            }
-            None => ui.set_show_msg("Plancia (bridge) non raggiungibile: elenco degli show non disponibile".into()),
-        });
+        local_list(&ui, &l, true);
     });
     let (w, l) = (ui.as_weak(), link.clone());
     ui.on_show_unload(move || {
@@ -139,4 +146,126 @@ fn shows(ui: &AppWindow, link: &Arc<Link>) {
             ui.set_show_msg(view::load_msg(r.as_ref()).into());
         });
     });
+    imports(ui, link);
+}
+
+/// show dalla Plancia di un altro PC: elenco dei suoi show, importazione dalla rete o da un file; il
+/// bridge di questa macchina copia (plancia/show-import.js), qui si segue l'avanzamento
+fn imports(ui: &AppWindow, link: &Arc<Link>) {
+    // indirizzo dell'ultima importazione, se il bridge la ricorda
+    bridge_call(ui, link, "/api/show/import", None, 5, |ui, r| {
+        if let Some(f) = r.as_ref().and_then(|v| v["from"].as_str()).filter(|f| f.starts_with("http")) {
+            ui.set_import_from(f.trim_start_matches("http://").into());
+        }
+    });
+    let (w, l) = (ui.as_weak(), link.clone());
+    ui.on_remote_list(move |from| {
+        let Some(ui) = w.upgrade() else { return };
+        let from = from.trim().to_string();
+        if from.is_empty() {
+            ui.set_show_msg("Scrivi l'indirizzo del PC con la Plancia (es. 192.168.1.10)".into());
+            return;
+        }
+        ui.set_show_msg(format!("Chiedo gli show a {from}…").into());
+        let path = format!("/api/show/remote?from={}", view::enc(&from));
+        bridge_call(&ui, &l, path, None, 20, move |ui, r| match r.as_ref().filter(|v| v["ok"] == true) {
+            Some(v) => {
+                let rows: Vec<PkgRow> = v["shows"].as_array().map(|a| a.iter().map(view::show_row).collect()).unwrap_or_default();
+                ui.set_show_msg(if rows.is_empty() { format!("{from}: nessuno show esportato").into() } else { "".into() });
+                ui.set_remote_shows(ModelRc::new(VecModel::from(rows)));
+            }
+            None => {
+                ui.set_remote_shows(ModelRc::default());
+                ui.set_show_msg(format!("{from} non risponde: {}", r.as_ref().and_then(|v| v["error"].as_str()).unwrap_or("Plancia non raggiungibile")).into());
+            }
+        });
+    });
+    let (w, l) = (ui.as_weak(), link.clone());
+    ui.on_remote_import(move |from, file| {
+        let Some(ui) = w.upgrade() else { return };
+        start_import(&ui, &l, json!({ "from": from.trim(), "file": file.to_string() }));
+    });
+    let (w, l) = (ui.as_weak(), link.clone());
+    ui.on_import_file(move || {
+        let (w, l) = (w.clone(), l.clone());
+        // la finestra di scelta di Windows, senza bloccare l'interfaccia
+        std::thread::spawn(move || {
+            let Some(path) = pick_file() else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = w.upgrade() {
+                    start_import(&ui, &l, json!({ "path": path }));
+                }
+            });
+        });
+    });
+}
+
+fn start_import(ui: &AppWindow, l: &Arc<Link>, body: Value) {
+    if ui.get_importing() {
+        return;
+    }
+    ui.set_importing(true);
+    ui.set_show_msg("Importo lo show…".into());
+    let (w, l, l2) = (ui.as_weak(), l.clone(), l.clone());
+    std::thread::spawn(move || {
+        let ui_do = |f: Box<dyn FnOnce(&AppWindow) + Send>| {
+            let w = w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = w.upgrade() {
+                    f(&ui);
+                }
+            });
+        };
+        let started = l.json("/api/show/import", Some(&body), 10);
+        if !started.as_ref().is_some_and(|v| v["ok"] == true) {
+            let e = started.as_ref().and_then(|v| v["error"].as_str()).unwrap_or("Plancia (bridge) non raggiungibile").to_string();
+            ui_do(Box::new(move |ui| {
+                ui.set_importing(false);
+                ui.set_show_msg(format!("Importazione non partita: {e}").into());
+            }));
+            return;
+        }
+        let mut miss = 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let Some(st) = l.json("/api/show/import", None, 5) else {
+                miss += 1;
+                if miss > 10 {
+                    ui_do(Box::new(|ui| {
+                        ui.set_importing(false);
+                        ui.set_show_msg("Bridge non raggiungibile durante l'importazione".into());
+                    }));
+                    return;
+                }
+                continue;
+            };
+            miss = 0;
+            let msg = view::import_msg(&st);
+            let running = st["running"] == true;
+            let l2 = l2.clone();
+            ui_do(Box::new(move |ui| {
+                ui.set_show_msg(msg.into());
+                if !running {
+                    ui.set_importing(false);
+                    local_list(ui, &l2, false);
+                }
+            }));
+            if !running {
+                return;
+            }
+        }
+    });
+}
+
+/// finestra "Apri" di Windows per un pacchetto .gaiashow.json (PowerShell: nessuna libreria in piu')
+fn pick_file() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms;               $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Show da importare';               $d.Filter = 'Show Gaia (*.gaiashow.json)|*.gaiashow.json';               if ($d.ShowDialog() -eq 'OK') { $d.FileName }";
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", ps])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .ok()?;
+    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!p.is_empty()).then_some(p)
 }

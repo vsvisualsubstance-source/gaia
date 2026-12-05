@@ -81,15 +81,27 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   Master (scene per nome, dal catalogo di TD) e manda il progetto al bridge (`POST /api/show/export`,
   `plancia/show-package.js`), che lo salva in `C:\gaia\shows\<nome>.gaiashow.json` (`GAIA_SHOWS` per
   un'altra cartella) con le anteprime delle scene luci e laser e l'elenco dei file usati (clip del
-  motore video, brani e playlist dell'audio). Scelta **con la copia dei file**: video e audio vanno in
-  `<nome>-mediaideo|audio` accanto al pacchetto, da portare insieme su un'altra macchina.
+  motore video, brani e playlist dell'audio). Le playlist usate dalla traccia AUDIO viaggiano nel
+  pacchetto. Scelta **con la copia dei file**: video, audio e analisi dei brani (con cue e hot cue) vanno
+  in `<nome>-media/video`, `/audio`, `/analysis` accanto al pacchetto.
+- **Da un altro PC (5/12/2026, `plancia/show-import.js`):** app Show → scheda **SHOW**:
+  - **rete:** indirizzo del PC con la Plancia (es. `192.168.1.10`, porta 8080 se manca) → **ELENCO** →
+    **IMPORTA**. Il bridge di questa macchina scarica dal bridge dell'altra (`GET /api/show/files`,
+    `/api/show/media`, `/api/show/pkg`) prima i file e poi il pacchetto; i file già presenti con la
+    stessa misura non si riscaricano, quindi dopo un'interruzione basta rilanciare;
+  - **file:** **APRI FILE…** sceglie un `.gaiashow.json` (chiavetta, cartella condivisa); si copiano lui e
+    la cartella `-media` accanto. Il percorso è di questa macchina: serve il bridge in locale;
+  - avanzamento: `POST /api/show/import` (`{from, file}` o `{path}`) risponde subito; l'avanzamento è in
+    `GET /api/show/import` e nel messaggio ws `show_import`. Poi **CARICA** come sempre.
 - **Carica:** app Show → scheda **SHOW** → **CARICA** (`POST /api/show/load`). Il bridge apre il pacchetto
   come progetto `SHOW · <nome>` (il layout di prima resta in `plancia/data/layout-before-show.json`),
   manda la timeline a DMX Master (come ⇪ TD, senza controllo di rev) e da lì le tracce PatchDeck,
   laser, audio, motore video e teste le esegue lui, come sempre. Le clip che non ci sono su questa
-  macchina ma sono nella copia accanto al pacchetto si riscrivono verso la copia (e la cartella va fra
-  quelle video); i file che mancano del tutto si segnalano. I brani audio copiati non si ricollegano
-  ancora da soli: vanno aggiunti alla libreria musicale.
+  macchina ma sono nella copia accanto al pacchetto si riscrivono verso la copia; i file che mancano del
+  tutto si segnalano. I brani che non ci sono si prendono dalla copia: l'analisi va nella cache di questa
+  macchina con il percorso della copia (cue e hot cue se qui non ci sono). Le playlist che qui mancano si
+  aggiungono, quelle con lo stesso id restano come sono. La cartella degli show entra una volta sola fra
+  le cartelle video e musica (ne sono ammesse al massimo 20).
 - **Show in corso:** il pacchetto caricato è uno slot a parte nel bridge (`data/show-run.json`, resta dopo
   un riavvio). Le timeline del bridge eseguono lui e l'app Show (e la vista SHOW della Regia) mostrano
   lui, qualunque progetto si apra nella Plancia per lavorarci; nella Plancia un'etichetta "🎬 In show"

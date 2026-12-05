@@ -9,8 +9,11 @@
 //
 // File: <cartella>/<nome>.gaiashow.json = {format:'gaia-show', version:1, name, exported, host,
 //   layout, td, thumbs:{'scene:<id>'|'laser:<id>': 'data:image/jpeg;base64,...'},
-//   media:[{type:'video'|'audio', ref, file, size, copy?}]}
+//   media:[{type:'video'|'audio', ref, file, size, copy?, analysis?}], playlists:[...]}
 //   ref: per il video la sorgente del motore ("m:<rel o assoluto>"), per l'audio l'id del brano.
+//   5/12: con la copia dei file anche l'analisi dei brani (BPM, griglia, forma d'onda: "analysis/<id>.json"
+//   e i punti "<id>.cues.json"), e nel pacchetto le playlist usate dalla traccia AUDIO: su un'altra
+//   macchina i brani suonano subito, senza rianalisi, e le cue "playlist" trovano la loro playlist.
 const fs = require('fs');
 const path = require('path');
 
@@ -30,6 +33,12 @@ function mediaRefs(layout, playlists = []) {
     if (s.kind === 'playlist') for (const id of (playlists.find(p => p.id === s.id)?.tracks || [])) audio.add(String(id));
   }
   return { video: [...video], audio: [...audio] };
+}
+
+// playlist usate dalla traccia AUDIO (per id)
+function usedPlaylists(layout, playlists = []) {
+  const ids = new Set((layout?.audioTimeline?.cues || []).filter(c => c?.src?.kind === 'playlist' && c.src.id).map(c => String(c.src.id)));
+  return playlists.filter(p => ids.has(p.id));
 }
 
 // chiavi delle anteprime (come show-native/src/timeline.rs Block.thumb)
@@ -62,12 +71,13 @@ async function resolveMedia(refs, { videoFile, audioFile }) {
 }
 
 // esporta: pkg dalla pagina, completato qui (anteprime, file usati, copia dei file se media)
-async function exportShow(pkg, { media = false, dir = DIR, videoFile, audioFile, playlists = [], thumb, host = '' } = {}) {
+async function exportShow(pkg, { media = false, dir = DIR, videoFile, audioFile, playlists = [], thumb, host = '', analysisDir = null } = {}) {
   if (!validPackage(pkg)) throw new Error('pacchetto show non valido');
   const name = String(pkg.name || pkg.layout._projectName || 'Show').trim().slice(0, 120) || 'Show';
   await fs.promises.mkdir(dir, { recursive: true });
   const file = fileOf(name, dir);
-  const out = { format: 'gaia-show', version: 1, name, exported: new Date().toISOString(), host, layout: pkg.layout, td: pkg.td || null, thumbs: {}, media: [] };
+  const out = { format: 'gaia-show', version: 1, name, exported: new Date().toISOString(), host, layout: pkg.layout, td: pkg.td || null, thumbs: {}, media: [],
+    playlists: usedPlaylists(pkg.layout, playlists) };
   for (const k of thumbKeys(out)) {
     const jpg = thumb ? await thumb(k) : null;
     if (jpg) out.thumbs[k] = 'data:image/jpeg;base64,' + jpg.toString('base64');
@@ -86,6 +96,17 @@ async function exportShow(pkg, { media = false, dir = DIR, videoFile, audioFile,
       try { same = (await fs.promises.stat(dst)).size === m.size; } catch { /* non c'e' */ }
       if (!same) { await fs.promises.copyFile(m.file, dst); copied++; bytes += m.size || 0; }
       m.copy = rel;
+      // analisi del brano accanto (e i suoi punti, se ci sono)
+      if (m.type === 'audio' && analysisDir) {
+        const a = path.join(analysisDir, m.ref + '.json');
+        if (fs.existsSync(a)) {
+          await fs.promises.mkdir(path.join(mdir, 'analysis'), { recursive: true });
+          await fs.promises.copyFile(a, path.join(mdir, 'analysis', m.ref + '.json'));
+          const c = path.join(analysisDir, m.ref + '.cues.json');
+          if (fs.existsSync(c)) await fs.promises.copyFile(c, path.join(mdir, 'analysis', m.ref + '.cues.json'));
+          m.analysis = `analysis/${m.ref}.json`;
+        }
+      }
     }
   }
   // senza i percorsi di questa macchina: sull'altra non valgono
@@ -126,7 +147,7 @@ async function readShow(file, dir = DIR) {
 // prima di aprirlo: ogni file c'e' su questa macchina? Se no e c'e' la copia accanto al pacchetto,
 // le clip del motore video si riscrivono verso la copia (m:<assoluto>; la cartella va fra quelle video)
 async function placeMedia(pkg, file, { videoFile, audioFile }) {
-  const mdir = mediaDirOf(file), ok = [], moved = [], missing = [];
+  const mdir = mediaDirOf(file), ok = [], moved = [], missing = [], audio = [];
   const remap = new Map();
   for (const m of pkg.media || []) {
     let here = null;
@@ -134,6 +155,13 @@ async function placeMedia(pkg, file, { videoFile, audioFile }) {
     else { try { here = await audioFile(m.ref); } catch { here = null; } }
     if (here) { ok.push(m.ref); continue; }
     const copy = m.copy ? path.join(mdir, ...m.copy.split('/')) : null;
+    // brano: copia + analisi accanto al pacchetto = si installa l'analisi (con il percorso della copia)
+    const analysis = m.analysis ? path.join(mdir, ...m.analysis.split('/')) : null;
+    if (copy && fs.existsSync(copy) && m.type === 'audio' && analysis && fs.existsSync(analysis)) {
+      const cues = analysis.replace(/[.]json$/, '.cues.json');
+      audio.push({ id: m.ref, file: copy, analysis, cues: fs.existsSync(cues) ? cues : null });
+      moved.push(m.ref); continue;
+    }
     if (copy && fs.existsSync(copy) && m.type === 'video') { remap.set(m.ref, 'm:' + copy.replace(/\\/g, '/')); moved.push(m.ref); continue; }
     missing.push({ type: m.type, ref: m.ref, name: m.name || null, copy: copy && fs.existsSync(copy) ? copy : null });
   }
@@ -141,7 +169,34 @@ async function placeMedia(pkg, file, { videoFile, audioFile }) {
     const cues = pkg.layout?.engineVideoTimeline?.cues || [];
     for (const c of cues) if (remap.has(c.src)) c.src = remap.get(c.src);
   }
-  return { ok, moved, missing, mediaDir: remap.size ? mdir : null };
+  return { ok, moved, missing, mediaDir: remap.size ? mdir : null, audio, audioDir: audio.length ? path.join(mdir, 'audio') : null };
+}
+
+// brani del pacchetto nella cache delle analisi di questa macchina: l'analisi col percorso della copia
+// (assoluto, come per le cartelle musica in piu') e i punti se qui non ci sono. I brani gia'
+// analizzati qui con il file al suo posto non arrivano fin qui (placeMedia li trova)
+async function installAudio(list, cacheDir) {
+  await fs.promises.mkdir(cacheDir, { recursive: true });
+  let n = 0;
+  for (const a of list || []) {
+    if (!/^[0-9a-f]{16}$/.test(a.id)) continue;
+    const j = JSON.parse(await fs.promises.readFile(a.analysis, 'utf8'));
+    j.path = a.file.split(path.sep).join('/');
+    const dst = path.join(cacheDir, a.id + '.json');
+    await fs.promises.writeFile(dst + '.tmp', JSON.stringify(j));
+    await fs.promises.rename(dst + '.tmp', dst);
+    const cues = path.join(cacheDir, a.id + '.cues.json');
+    if (a.cues && !fs.existsSync(cues)) await fs.promises.copyFile(a.cues, cues);
+    n++;
+  }
+  return n;
+}
+
+// playlist del pacchetto che qui mancano (per id): quelle che ci sono gia' restano come sono
+function mergePlaylists(local, fromPkg) {
+  const have = new Set((local || []).map(p => p.id));
+  const add = (fromPkg || []).filter(p => p && p.id && !have.has(p.id));
+  return { list: [...(local || []), ...add], added: add.map(p => p.name || p.id) };
 }
 
 // IMPRONTA dello show (3/12/2026): la parte che va in scena, per sapere se il progetto aperto nella
@@ -169,4 +224,4 @@ function showSig(layout, td) {
   return hash53(stableStr({ td: t, docs }));
 }
 
-module.exports = { showSig, stableStr, hash53, DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia };
+module.exports = { showSig, stableStr, hash53, DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, usedPlaylists, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia, installAudio, mergePlaylists };

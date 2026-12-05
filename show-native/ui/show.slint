@@ -2,7 +2,7 @@
 // preparano nella Plancia (web); qui si fa andare lo show: trasporto, GO, LIVE/TIMELINE per traccia.
 // Dati e comandi in src/main.rs (orologio dello show, bridge della Plancia, MQTT).
 
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
 
 export struct LaneRow {
@@ -99,6 +99,13 @@ export component AppWindow inherits Window {
     callback shows-refresh();
     callback show-load(string);
     callback show-unload();
+    // show dalla Plancia di un altro PC (plancia/show-import.js): indirizzo, suoi show, importazione
+    in-out property <string> import-from;
+    in property <[PkgRow]> remote-shows;
+    in property <bool> importing;
+    callback remote-list(string);
+    callback remote-import(string, string);
+    callback import-file();
     // nome dello show caricato nel bridge ("" = si segue il progetto aperto nella Plancia)
     in property <string> run-name;
     // motori nell'app Show (fase 2): acceso, stato
@@ -318,12 +325,44 @@ export component AppWindow inherits Window {
                             Text { text: root.native-text; color: root.native-on ? Theme.fg : Theme.dim; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
                             ConfirmBtn { label: root.native-on ? "APP SHOW" : "BRIDGE"; ask: root.native-on ? "→ BRIDGE?" : "→ APP SHOW?"; width: 110px; font-size: 11px; confirmed => { root.native-toggle(); } }
                         }
-                        if root.show-msg != "": Text { text: root.show-msg; color: Theme.warn; font-size: 11px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            height: 34px;
+                            spacing: 6px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                placeholder-text: "PC con la Plancia (es. 192.168.1.10)";
+                                text <=> root.import-from;
+                                accepted(t) => { root.remote-list(t); }
+                            }
+                            Btn { text: "ELENCO"; width: 80px; font-size: 11px; clicked => { root.remote-list(root.import-from); } }
+                            Btn { text: "APRI FILE…"; width: 96px; font-size: 11px; clicked => { root.import-file(); } }
+                        }
+                        if root.show-msg != "": Text { text: root.show-msg; color: root.importing ? Theme.fg : Theme.warn; font-size: 11px; wrap: word-wrap; }
                         ScrollView {
                             vertical-stretch: 1;
                             VerticalLayout {
                             spacing: 4px;
                             padding-right: 12px;
+                            if root.remote-shows.length > 0: Text { text: "Sul PC " + root.import-from + " (IMPORTA = copia pacchetto e file su questa macchina)"; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                            for s in root.remote-shows: Rectangle {
+                                height: 52px;
+                                border-radius: 5px;
+                                background: #0f1620;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                HorizontalLayout {
+                                    padding: 6px;
+                                    padding-left: 8px;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text { text: s.name; color: Theme.fg; font-size: 13px; font-weight: 700; overflow: elide; }
+                                        Text { text: s.info; color: Theme.dim; font-size: 10px; overflow: elide; }
+                                    }
+                                    Btn { text: "IMPORTA"; width: 110px; font-size: 11px; clicked => { if !root.importing { root.remote-import(root.import-from, s.file); } } }
+                                }
+                            }
+                            if root.remote-shows.length > 0: Text { text: "Su questa macchina"; color: Theme.dim; font-size: 10px; }
                             for s in root.shows: Rectangle {
                                 height: 52px;
                                 border-radius: 5px;
