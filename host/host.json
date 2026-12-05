@@ -2,7 +2,7 @@
   "_nota": "Servizi di una macchina Gaia Show (host.js). Segnaposti: {root} cartella dell'installazione, {node} il Node che fa girare l'avviatore, {id} nome della macchina, {gst} cartella bin di GStreamer, {data} dati della macchina. Le modifiche di una macchina vanno in {data}/host.local.json (stessa forma: id, broker, env, services.<nome>.<campo>, enabled:false per spegnere), non qui.",
   "control": { "host": "127.0.0.1", "port": 8797 },
   "broker": { "tcp": 11883, "ws": 19001, "host": "0.0.0.0" },
-  "env": { "GAIA_MUSIC": "{root}\\musica", "GAIA_DEVICE_ID": "{id}" },
+  "env": { "GAIA_MUSIC": "{root}\\musica", "GAIA_DEVICE_ID": "{id}", "GAIA_AUDIO_EXE": "{root}\\target\\release\\gaia-audio.exe" },
   "services": {
     "bridge": {
       "cmd": "{node}",

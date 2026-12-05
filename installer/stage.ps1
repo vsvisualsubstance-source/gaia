@@ -1,0 +1,88 @@
+<#
+Prepara la cartella dist\stage per il Setup.exe di Gaia Show e, con -Setup,
+compila il Setup con Inno Setup (installer\gaia-show.iss). Tutto quello che produce sta in dist\ (fuori da git). La cartella ricalca C:\gaia: plancia, host, target\release, node.
+
+  powershell -NoProfile -ExecutionPolicy Bypass -File C:\gaia\installer\stage.ps1 -Setup
+
+Prima: cargo build --release (gli exe si prendono da target\release cosi' come sono) e in
+dist\downloads lo zip di Node 24 per Windows x64, l'installatore di GStreamer (msvc x86_64) e
+vc_redist.x64.exe (vedi docs/gaia-show-setup.md).
+#>
+param([switch]$Setup)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path $PSScriptRoot
+$dist = Join-Path $repo 'dist'
+$dl = Join-Path $dist 'downloads'
+$stage = Join-Path $dist 'stage'
+
+function Need($p, $what) { if (-not (Test-Path $p)) { throw "Manca $what ($p)" } }
+
+$nodeZip = Get-ChildItem $dl -Filter 'node-v24*-win-x64.zip' | Sort-Object Name | Select-Object -Last 1
+Need $nodeZip.FullName 'lo zip di Node 24'
+$gst = Get-ChildItem $dl -Filter 'gstreamer-1.0-msvc-x86_64-*.exe' | Sort-Object Name | Select-Object -Last 1
+Need $gst.FullName "l'installatore di GStreamer"
+Need (Join-Path $dl 'vc_redist.x64.exe') 'vc_redist.x64.exe'
+$exes = 'gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia'
+foreach ($e in $exes) { Need (Join-Path $repo "target\release\$e.exe") "$e.exe (cargo build --release)" }
+
+# solo la cartella di preparazione di questo script
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory $stage | Out-Null
+
+# sorgenti tracciati da git (niente dati, log e prove locali)
+Push-Location $repo
+$files = git ls-files plancia host | Where-Object { $_ -notmatch '^(plancia|host)/test/' -and $_ -notmatch '\.(bat|md)$' }
+Pop-Location
+foreach ($f in $files) {
+  $dst = Join-Path $stage $f
+  New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+  Copy-Item (Join-Path $repo $f) $dst
+}
+"sorgenti: $($files.Count) file"
+
+# dipendenze di produzione e pagina della Plancia
+foreach ($d in 'plancia', 'host') {
+  Push-Location (Join-Path $stage $d)
+  npm ci --omit=dev --no-audit --no-fund --loglevel=error
+  if ($LASTEXITCODE) { throw "npm ci in $d non riuscito" }
+  Pop-Location
+}
+Push-Location (Join-Path $stage 'plancia')
+node build-app.js | Out-Null
+if ($LASTEXITCODE) { throw 'build-app.js non riuscito' }
+Pop-Location
+
+# Node portatile: solo node.exe e licenza (npm non serve sulla macchina dello show)
+$tmp = Join-Path $dist 'node-tmp'
+if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+Expand-Archive $nodeZip.FullName $tmp
+$nd = Get-ChildItem $tmp -Directory | Select-Object -First 1
+New-Item -ItemType Directory (Join-Path $stage 'node') | Out-Null
+Copy-Item (Join-Path $nd.FullName 'node.exe'), (Join-Path $nd.FullName 'LICENSE') (Join-Path $stage 'node')
+Remove-Item -Recurse -Force $tmp
+"node: $($nodeZip.Name)"
+
+# programmi e icone
+$rel = Join-Path $stage 'target\release'
+New-Item -ItemType Directory -Force $rel | Out-Null
+foreach ($e in $exes) { Copy-Item (Join-Path $repo "target\release\$e.exe") $rel }
+$ico = Join-Path $stage 'icons'
+New-Item -ItemType Directory $ico | Out-Null
+Copy-Item (Join-Path $repo 'console-native\ui\icon.ico') (Join-Path $ico 'console.ico')
+Copy-Item (Join-Path $repo 'regia-native\ui\icon.ico') (Join-Path $ico 'regia.ico')
+Copy-Item (Join-Path $repo 'show-native\ui\icon.ico') (Join-Path $ico 'show.ico')
+Copy-Item (Join-Path $repo 'video-engine\fonts') (Join-Path $stage 'video-engine\fonts') -Recurse
+
+# versione: quella del workspace + data
+$ver = (Select-String -Path (Join-Path $repo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+$commit = (git -C $repo rev-parse --short HEAD).Trim()
+"$ver $commit $(Get-Date -Format s)" | Set-Content -Encoding utf8 (Join-Path $stage 'VERSION.txt')
+$size = (Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+"stage pronto: {0:N0} MB, versione {1} ({2})" -f $size, $ver, $commit
+
+if ($Setup) {
+  $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+  Need $iscc 'Inno Setup 6 (winget install JRSoftware.InnoSetup)'
+  & $iscc "/DAppVer=$ver" "/DCommit=$commit" "/DGstExe=$($gst.Name)" (Join-Path $PSScriptRoot 'gaia-show.iss')
+  if ($LASTEXITCODE) { throw 'Inno Setup non riuscito' }
+}
