@@ -42,6 +42,7 @@ import paho.mqtt.client as mqtt
 import psutil
 import net_resolve
 import discovery
+import control_page
 
 # ── Singleton lock (msvcrt invece di fcntl — non esiste su Windows) ──────────
 _DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1368,6 +1369,29 @@ signal.signal(signal.SIGINT,  _handle_signal)
 
 
 # ── Main ──────────────────────────────────────────────────────────────
+def _page_services() -> list:
+    return [k for k in _SERVICE_DEFS if k != "camera"]  # la camera la gestisce il ref-count
+
+
+def _page_status() -> dict:
+    with _cfg_lock:
+        svc_cfg = dict(_cfg.get("services", {}))
+        watchdog = _cfg.get("watchdog", WATCHDOG_DEFAULT)
+    services = [{"name": k, "enabled": bool(svc_cfg.get(k, {}).get("enabled")),
+                 "running": _svc_status(k) == "active"} for k in _page_services()]
+    services.sort(key=lambda s: not (s["enabled"] or s["running"]))
+    return {"id": _cfg["device_id"], "mqtt": f"{MQTT_HOST}:{MQTT_PORT}",
+            "connected": bool(_mqtt and _mqtt.is_connected()), "watchdog": watchdog, "services": services}
+
+
+def _start_control_page():
+    """Pagina locale dei servizi (control_page.py): http://127.0.0.1:8796/"""
+    port = os.getenv("AGENT_PAGE_PORT", "8796")
+    if port.lower() == "off":
+        return
+    control_page.start(int(port), _page_status, _safe_handle_command, _page_services)
+
+
 def main():
     global _cfg, _mqtt, MQTT_HOST
 
@@ -1429,6 +1453,7 @@ def main():
     threading.Thread(target=_watchdog_loop, daemon=True).start()
     threading.Thread(target=_watchdog_fast_loop, daemon=True).start()
     threading.Thread(target=_health_loop, daemon=True).start()
+    _start_control_page()
 
     last_hb = 0
     while _running:
