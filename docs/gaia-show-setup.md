@@ -23,6 +23,13 @@ TouchDesigner non è compreso.
 - Disinstallazione: ferma l'avviatore, toglie programmi e regole del firewall; show, musica, dati e
   log restano in `C:\GaiaShow`.
 
+**DMX Master (TouchDesigner), se gira sulla stessa macchina:** prenderlo dal kit sul Drive
+aggiornato o da TD4DMX `main`, mai da una copia vecchia: serve `show_clock.py` 1.5 o più nuovo
+(dal 13/11). Le versioni vecchie non si mettono in riserva e litigano col motore audio (Play che
+si ferma ogni secondo; note TD4Gaia touring 5, 78, 79). `Clockrole = master`; aperto il progetto,
+`Clockstatus` deve dire "riserva di <nome della macchina>-audio". Ingressi audio A e B di DMX
+Master su CABLE Output, scelti di nuovo sulla macchina.
+
 Dopo l'installazione, per una macchina diversa dal solito (scheda audio, niente sipario...):
 `C:\GaiaShow\data\host.local.json`, vedi [gaia-show-host.md](gaia-show-host.md).
 
