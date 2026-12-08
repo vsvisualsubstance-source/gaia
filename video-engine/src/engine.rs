@@ -168,7 +168,9 @@ fn pull_one(id: usize, c: &mut Chan, extra: &[usize], playing_clock: bool, put: 
         c.has_frame = true;
         c.new_frames += 1;
     }
-    if c.cfg.sync == Sync::Clock && playing_clock && !p.is_still() {
+    // dal vivo (NDI, webcam) non ha una posizione nel tempo: niente scarto dall'orologio (8/12/2026,
+    // le clip NDI della timeline davano ~480 ms fissi nel log)
+    if c.cfg.sync == Sync::Clock && playing_clock && !p.is_still() && !p.live {
         if let Some(cur) = c.current {
             let t = if c.cfg.looping { c.time } else { c.time.min(p.duration) };
             let e = ((t - cur) * 1000.0).abs();
