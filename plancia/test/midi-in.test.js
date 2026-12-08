@@ -59,8 +59,8 @@ test('PANIC: lights blackout over OSC + laser blackout over MQTT, once per press
   assert.deepEqual(midiActions(normalize('noteon', { channel: 0, note: 60, velocity: 127 }), L, st).osc, []);   // tenuto premuto
   midiActions(normalize('noteoff', { channel: 0, note: 60, velocity: 0 }), L, st);
   assert.equal(midiActions(normalize('noteon', { channel: 0, note: 60, velocity: 127 }), L, st).osc.length, 1);  // di nuovo
-  assert.deepEqual(midiActions(normalize('cc', { channel: 0, controller: 64, value: 127 }), L, st).mqtt, [{ topic: 'gaia/show/clock/command', payload: { action: 'go' } }]);
-  assert.deepEqual(midiActions(normalize('cc', { channel: 0, controller: 65, value: 127 }), L, st).mqtt, [{ topic: 'gaia/show/clock/command', payload: { action: 'back' } }]);
+  assert.deepEqual(midiActions(normalize('cc', { channel: 0, controller: 64, value: 127 }), L, st).mqtt, [{ topic: 'gaia/show/clock/command', payload: { action: 'go', from: 'bridge-midi' } }]);
+  assert.deepEqual(midiActions(normalize('cc', { channel: 0, controller: 65, value: 127 }), L, st).mqtt, [{ topic: 'gaia/show/clock/command', payload: { action: 'back', from: 'bridge-midi' } }]);
 });
 
 test('no layout or unmapped message: nothing happens', () => {

@@ -81,7 +81,7 @@ function midiActions(m, layout, state, { laserId = 'laser-ops', clockTopic = 'ga
     if (a === 'panic') {
       out.osc.push({ address: '/dmx/blackout', args: [1], channel: 'default' });
       out.mqtt.push({ topic: `gaia/device/${laserId}/command`, payload: { action: 'blackout' } });
-    } else out.mqtt.push({ topic: clockTopic, payload: { action: a } });
+    } else out.mqtt.push({ topic: clockTopic, payload: { action: a, from: 'bridge-midi' } });
   }
   return out;
 }

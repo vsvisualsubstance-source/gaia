@@ -528,7 +528,7 @@ function showClockCommand(w,action,value){
   if(!sample||!showClockFresh(sample)){showError('Orologio TD non raggiungibile: comando non inviato.');return false}
   if(sample.source==='mqtt'){
     if(!G.ok){showError('Broker Gaia non collegato: comando clock non inviato.');return false}
-    const command={action};if(value!==undefined)command.value=value;
+    const command={action,from:showClock.id};if(value!==undefined)command.value=value;   // from: chi ha mandato il comando (log del motore)
     return gPub(SHOW_CLOCK_COMMAND,command);
   }
   const osc=(address,args)=>emit({type:'osc',address,args,channel:w.oscChannel||'default'});
