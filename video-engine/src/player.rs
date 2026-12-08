@@ -134,9 +134,11 @@ impl Player {
                 let asink = if feed.is_some() {
                     format!("audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate={},channels=2 ! appsink name=asink sync=false async=false max-buffers=50 drop=true", crate::audio::RATE)
                 } else { "fakesink sync=false async=false".to_string() };
+                // ritardo minimo (8/12/2026): coda di ndisrc a 2 (default 10, 333 ms a 30 fps dopo un
+                // intoppo) e una sola immagine nella coda video
                 // ghost pad solo per l'uscita video, a mano: quelle automatiche agganciavano anche
                 // l'ingresso della coda audio (ancora scollegato) e l'audio NDI poi non si collegava
-                let b = gst::parse::bin_from_description(&format!("ndisrc {target} ! ndisrcdemux name=d d.video ! queue name=vq max-size-buffers=2 leaky=downstream d.audio ! queue ! {asink}"), false)?;
+                let b = gst::parse::bin_from_description(&format!("ndisrc {target} max-queue-length=2 ! ndisrcdemux name=d d.video ! queue name=vq max-size-buffers=1 leaky=downstream d.audio ! queue ! {asink}"), false)?;
                 let vsrc = b.by_name("vq").and_then(|q| q.static_pad("src")).context("coda video")?;
                 b.add_pad(&gst::GhostPad::with_target(&vsrc)?)?;
                 if let (Some(f), Some(a)) = (&feed, b.by_name("asink").and_then(|e| e.downcast::<gst_app::AppSink>().ok())) {
