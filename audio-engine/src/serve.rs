@@ -372,7 +372,8 @@ fn handle_text(ctx: &Arc<Ctx>, text: &str) {
     }
     if v.get("cmd").and_then(Value::as_str) == Some("net.rtt") {
         // giro VBAN Console -> Controller -> qui (rtt.rs): risultato nello stato (inputs[lights_in].rtt) e nel log
-        let r = crate::rtt::PROBE.measure();
+        let dump = v.get("dump").and_then(Value::as_bool).unwrap_or(false).then(|| std::env::temp_dir().join("gaia-rtt.json"));
+        let r = crate::rtt::PROBE.measure(dump.as_deref());
         println!("rete: giro VBAN {r}");
         broadcast(&ctx.clients, &json!({"type": "net_rtt", "result": r}).to_string());
         return;
