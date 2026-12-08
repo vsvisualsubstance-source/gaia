@@ -54,6 +54,28 @@ L'installazione ricalca `C:\gaia` (`plancia`, `target\release`, `audio-engine\ca
 Segnaposti: `{root}` installazione, `{node}`, `{id}` (nome della macchina in minuscolo se manca),
 `{gst}` bin di GStreamer, `{data}`, `{PATH}`. `"broker": false` per non accenderlo.
 
+## Modalità LiveShow (`host/liveshow.js`, 8/12/2026)
+
+Come sull'agent di touring e OPS (docs/agent-windows-contract.md): durante uno show restano accesi
+solo i servizi che servono.
+- **Configurazione** `liveshow` in host.json, per macchina in host.local.json:
+  - `stop`: servizi dell'avviatore da spegnere;
+  - `close`: programmi da chiudere, per percorso completo dell'exe (solo quelli con quel percorso).
+    Default: Ollama nella sua cartella standard (`{localappdata}\Programs\Ollama`);
+  - `docker`: container da fermare.
+- **Accesa** spegne, chiude e ferma solo quello che è acceso. **Spenta** rimette solo quello che
+  aveva tolto lei; i programmi li riapre con la loro riga di comando di prima.
+- **Stato** in `data/host.liveshow.json`: resta dopo un riavvio (i servizi spenti non ripartono,
+  i container ripartiti con Docker si rifermano).
+- **Comandi**: riquadro LiveShow nella pagina 8797 (`POST /liveshow {on}`), oppure MQTT
+  `{"action":"liveshow","value":true|false}` su `gaia/device/all/command` (tutte le macchine,
+  touring compresa) o `gaia/device/<id>-host/command`.
+- **MQTT**: l'avviatore si collega a `mqtt` (default il broker di questa macchina) e pubblica lo
+  stato trattenuto su `gaia/device/<id>-host/status`; la Plancia mostra "Gaia · LIVE SHOW".
+- **Portatile accanto alla touring** (host.local.json): `"mqtt": "mqtt://<ip touring>:11883"` per
+  ricevere i comandi dalla rete dello show, e `"liveshow": {"stop": ["audio"]}` se l'orologio lo
+  fa la touring (un secondo motore audio prio 2 farebbe da secondo master).
+
 ## Prove
 
 `cd host && npm test`: broker TCP → WebSocket con trattenuti, servizio che cade e riparte, spento,

@@ -9,11 +9,11 @@
   },
   "dependencies": {
     "aedes": "^1.2.0",
+    "mqtt": "^5.17.0",
     "ws": "^8.18.0"
   },
-  "devDependencies": {
-    "mqtt": "^5.16.1"
+  "engines": {
+    "node": ">=20"
   },
-  "engines": { "node": ">=20" },
   "license": "MIT"
 }

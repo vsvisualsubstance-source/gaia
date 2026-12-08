@@ -131,3 +131,55 @@ test('avviatore intero: stato, comandi, uno solo, fermata', async () => {
     assert.match(fs.readFileSync(path.join(root, 'logs', 'host.log'), 'utf8'), /fermo tutto/);
   } finally { try { host.kill(); } catch { /* gia' uscito */ } }
 });
+
+test('liveshow: spegne e rimette solo quello che aveva spento, anche dopo un riavvio', async () => {
+  const { LiveShow } = require('../liveshow');
+  const dir = tmp(), file = path.join(dir, 'host.liveshow.json'), logs = [];
+  const opts = { logDir: dir, log: () => {}, find: async () => [], kill: async pid => { try { process.kill(pid); } catch { /* chiuso */ } } };
+  const defs = {
+    audio: { cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] },
+    extra: { cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], enabled: false },
+    video: { cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] },
+  };
+  const exe = 'C:/Prog/ollama.exe', running = { ollama: [{ pid: 4242, cmdline: '"C:/Prog/ollama.exe" serve' }] };
+  const killed = [], launched = [], dk = { ui: true }, dlog = [];
+  const procOps = { find: async e => (e === exe ? running.ollama : []), kill: async pid => { killed.push(pid); running.ollama = []; }, launch: c => launched.push(c) };
+  const dockerOps = { running: async c => !!dk[c], stop: async c => { dk[c] = false; dlog.push('stop ' + c); return { ok: true }; }, start: async c => { dk[c] = true; dlog.push('start ' + c); return { ok: true }; } };
+  const conf = { stop: ['audio', 'extra', 'nessuno'], close: [exe, 'relativo.exe'], docker: ['ui', 'spento', 'x y'] };
+
+  const sup = new Supervisor(defs, opts);
+  await sup.startAll();
+  try {
+    const live = new LiveShow({ conf, sup, file, log: m => logs.push(m), procOps, dockerOps });
+    assert.deepStrictEqual([live.stopList, live.closeList, live.dockerList], [['audio', 'extra'], [exe], ['ui', 'spento']]);
+    let st = await live.set(true);
+    assert.strictEqual(st.on, true);
+    assert.deepStrictEqual(st.stopped, ['audio']);          // extra era gia' spento: non si riaccendera'
+    assert.deepStrictEqual(st.closed, [exe]);
+    assert.deepStrictEqual(st.docker_stopped, ['ui']);       // spento non girava
+    assert.deepStrictEqual(killed, [4242]);
+    assert.strictEqual(sup.get('audio').status().running, false);
+    assert.strictEqual(sup.get('video').status().running, true);
+
+    // riavvio dell'avviatore: lo stato resta, audio non riparte
+    await sup.stopAll();
+    const sup2 = new Supervisor(defs, opts);
+    const live2 = new LiveShow({ conf, sup: sup2, file, log: () => {}, procOps, dockerOps });
+    live2.applyBeforeStart();
+    await sup2.startAll();
+    assert.strictEqual(sup2.get('audio').status().running, false);
+    assert.strictEqual(sup2.get('video').status().running, true);
+    dk.ui = true;                                            // Docker riavviato
+    await live2.afterStart();
+    assert.strictEqual(dk.ui, false);
+
+    st = await live2.set(false);
+    assert.strictEqual(st.on, false);
+    assert.strictEqual(sup2.get('audio').status().running, true);
+    assert.strictEqual(sup2.get('extra').status().running, false);
+    assert.deepStrictEqual(launched, ['"C:/Prog/ollama.exe" serve']);
+    assert.strictEqual(dk.ui, true);
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).on, false);
+    await sup2.stopAll();
+  } finally { await sup.stopAll(); }
+});

@@ -1,6 +1,12 @@
 {
   "_nota": "Servizi di una macchina Gaia Show (host.js). Segnaposti: {root} cartella dell'installazione, {node} il Node che fa girare l'avviatore, {id} nome della macchina, {gst} cartella bin di GStreamer, {data} dati della macchina. Le modifiche di una macchina vanno in {data}/host.local.json (stessa forma: id, broker, env, services.<nome>.<campo>, enabled:false per spegnere), non qui.",
   "control": { "host": "127.0.0.1", "port": 8797 },
+  "_nota_liveshow": "Modalita' LiveShow (liveshow.js): stop = servizi dell'avviatore da spegnere, close = programmi da chiudere (percorso completo dell'exe, solo quelli), docker = container. Spenta rimette solo quello che aveva spento lei. Per macchina in host.local.json (es. portatile accanto alla touring: \"stop\": [\"audio\"], \"mqtt\": \"mqtt://<touring>:11883\" per ricevere i comandi da li').",
+  "liveshow": {
+    "stop": [],
+    "close": ["{localappdata}\\Programs\\Ollama\\ollama app.exe", "{localappdata}\\Programs\\Ollama\\ollama.exe"],
+    "docker": []
+  },
   "broker": { "tcp": 11883, "ws": 19001, "host": "0.0.0.0" },
   "env": { "GAIA_MUSIC": "{root}\\musica", "GAIA_DEVICE_ID": "{id}", "GAIA_AUDIO_EXE": "{root}\\target\\release\\gaia-audio.exe" },
   "services": {
