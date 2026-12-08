@@ -370,6 +370,25 @@ fn handle_text(ctx: &Arc<Ctx>, text: &str) {
         }
         return;
     }
+    if v.get("cmd").and_then(Value::as_str) == Some("net.rtt") {
+        // giro VBAN Console -> Controller -> qui (rtt.rs): risultato nello stato (inputs[lights_in].rtt) e nel log
+        let r = crate::rtt::PROBE.measure();
+        println!("rete: giro VBAN {r}");
+        broadcast(&ctx.clients, &json!({"type": "net_rtt", "result": r}).to_string());
+        return;
+    }
+    if v.get("cmd").and_then(Value::as_str) == Some("lights.buffer") {
+        // riserva dell'ingresso VBAN delle luci in ms (default 40): al volo, senza riavvio
+        match (&ctx.vin, v.get("ms").and_then(Value::as_u64)) {
+            (Some(i), Some(ms)) => {
+                i.set_target_ms(ms as u32);
+                println!("luci: riserva ingresso VBAN {} ms", i.target_ms());
+            }
+            (None, _) => error_msg(&ctx.clients, "Ingresso VBAN non configurato nel motore (opzione --vban-in)."),
+            (_, None) => error_msg(&ctx.clients, "lights.buffer: serve ms (numero)"),
+        }
+        return;
+    }
     if v.get("cmd").and_then(Value::as_str) == Some("lights.source") {
         // sorgente della copia per le luci: mix della Console o audio dalla rete (VBAN in)
         match (&ctx.vin, v.get("value").and_then(Value::as_str)) {
@@ -795,7 +814,8 @@ fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputI
         json!({"kind": "vban", "role": "lights_in", "device": format!("VBAN \"{name}\" :{}", i.port),
             "ok": st.fresh, "from": st.from.map(|a| a.ip().to_string()), "other": st.other.map(|a| a.ip().to_string()), "stream": st.name, "rate": st.rate,
             "level": (st.level * 1000.0).round() / 1000.0, "lost": st.lost, "underruns": st.underruns,
-            "source": if st.net { "net" } else { "console" }, "using": if st.net && st.fresh { "net" } else { "console" }})
+            "source": if st.net { "net" } else { "console" }, "using": if st.net && st.fresh { "net" } else { "console" },
+            "buffer_ms": i.target_ms(), "rtt": crate::rtt::PROBE.last.lock().ok().and_then(|l| l.clone())})
     });
     let video = video_in.map(|i| {
         let st = i.status(Instant::now());
@@ -842,6 +862,7 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
         Some(spec) => {
             let (name, port) = crate::vban_in::parse_spec(spec)?;
             let i = crate::vban_in::Input::new(&name, port, o.lights_net);
+            i.set_probe(true);
             match crate::vban_in::start(i.clone()) {
                 Ok(()) => {
                     println!("rete: ingresso VBAN \"{}\" sulla porta {port}, luci da {}", if name.is_empty() { "*" } else { &name }, if o.lights_net { "rete" } else { "Console" });

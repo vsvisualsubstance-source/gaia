@@ -148,6 +148,7 @@ pub fn start(q: Queue, targets: Vec<SocketAddr>, name: String, rate: Arc<Mutex<f
                 } else {
                     break;
                 }
+                crate::rtt::PROBE.sent(std::time::Instant::now(), &buf);
                 let p = packet(&name, idx, counter, &buf);
                 counter = counter.wrapping_add(1);
                 for t in &targets {

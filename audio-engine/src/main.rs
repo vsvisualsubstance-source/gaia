@@ -46,6 +46,7 @@ mod decode;
 mod dsp;
 mod engine;
 mod library;
+mod rtt;
 mod serve;
 mod vban;
 mod vban_in;

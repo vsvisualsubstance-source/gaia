@@ -96,6 +96,10 @@ pub struct Input {
     /// true = luci dalla rete (se viva), false = dalla Console
     net: AtomicBool,
     peak: AtomicU32,
+    /// riserva della coda in ms (lights.buffer, default TARGET_S)
+    target_ms: AtomicU32,
+    /// inviluppo per la misura del giro (rtt.rs): solo l'ingresso delle luci
+    probe: AtomicBool,
     pub filter: String,
     pub port: u16,
 }
@@ -121,6 +125,8 @@ impl Input {
             ring: Mutex::new(Ring { buf: VecDeque::new(), rate: 0.0, frac: 0.0, primed: false, last_rx: None, from: None, other: None, name: String::new(), packets: 0, lost: 0, underruns: 0, next_counter: None }),
             net: AtomicBool::new(net),
             peak: AtomicU32::new(0),
+            target_ms: AtomicU32::new((TARGET_S * 1000.0) as u32),
+            probe: AtomicBool::new(false),
             filter: if f == "*" { String::new() } else { f.to_string() },
             port,
         })
@@ -128,6 +134,17 @@ impl Input {
 
     pub fn set_net(&self, on: bool) {
         self.net.store(on, Ordering::Relaxed);
+    }
+
+    /// riserva della coda (ms, 5..500): meno = meno ritardo, ma con una rete che balla piu' vuoti
+    pub fn set_target_ms(&self, ms: u32) {
+        self.target_ms.store(ms.clamp(5, 500), Ordering::Relaxed);
+    }
+    pub fn target_ms(&self) -> u32 {
+        self.target_ms.load(Ordering::Relaxed)
+    }
+    pub fn set_probe(&self, on: bool) {
+        self.probe.store(on, Ordering::Relaxed);
     }
 
     pub fn wants_net(&self) -> bool {
@@ -161,6 +178,9 @@ impl Input {
             r.lost += p.counter.wrapping_sub(n).min(1000) as u64;
         }
         r.next_counter = Some(p.counter.wrapping_add(1));
+        if self.probe.load(Ordering::Relaxed) {
+            crate::rtt::PROBE.received(now, &p.stereo);
+        }
         let pk = p.stereo.iter().fold(0f32, |m, s| m.max(s.abs())).min(1.0);
         self.peak.fetch_max(pk.to_bits(), Ordering::Relaxed);
         r.buf.extend(p.stereo.iter().copied());
@@ -186,7 +206,7 @@ impl Input {
         if r.rate <= 0.0 || r.last_rx.is_none_or(|t| now.duration_since(t).as_secs_f64() > STALE_S) {
             return false;
         }
-        let target = TARGET_S * r.rate;
+        let target = self.target_ms() as f64 / 1000.0 * r.rate;
         let fill = (r.buf.len() / 2) as f64;
         if !r.primed && fill >= target {
             r.primed = true;
