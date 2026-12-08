@@ -39,6 +39,7 @@ mod curtain;
 mod devices;
 mod mapping;
 mod monitors;
+mod ndi_preview;
 mod ws;
 
 use serde_json::{Value, json};
@@ -135,6 +136,7 @@ struct App {
     pv_until: Instant,                     // valgono fino a qui (le interfacce le richiedono ogni secondo)
     pv_last: HashMap<String, Instant>,
     jpeg_tx: mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,
+    ndi_pv: ndi_preview::NdiPreviews, // anteprime "ndi:<nome>" (ndi_preview.rs)
     canvas_tx: mpsc::SyncSender<(usize, Vec<u8>)>,
     recorder: Option<rec::Recorder>, // registrazione in corso (o in chiusura)
     rec_stopping: bool,
@@ -274,6 +276,8 @@ impl App {
             let src = self.sources.lock().unwrap();
             s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams, "mics": src.mics });
         }
+        // anteprime NDI (ndi_preview.rs): la Plancia le chiede al motore se c'e' questo campo
+        s["ndi_previews"] = self.ndi_pv.status();
         {
             let (ok, err, from) = self.audio_in.status();
             s["audio_in"]["ok"] = json!(ok);
@@ -311,7 +315,8 @@ impl App {
             if let Some(w) = v["want"].as_object() {
                 for (k, x) in w {
                     let (fps, pw) = match x { Value::Array(a) => (a.first().and_then(|f| f.as_f64()).unwrap_or(5.0), a.get(1).and_then(|f| f.as_u64()).unwrap_or(320) as u32), _ => (x.as_f64().unwrap_or(5.0), 320) };
-                    if k == "pgm" || k == "A" || k == "B" || k.strip_prefix('c').is_some_and(|n| n.parse::<usize>().is_ok()) { mine.insert(k.clone(), (fps.clamp(0.5, 30.0), pw.clamp(32, 1920))); }
+                    let ndi = k.strip_prefix(ndi_preview::PREFIX).is_some_and(|n| !n.is_empty() && k.len() <= 200);
+                    if ndi || k == "pgm" || k == "A" || k == "B" || k.strip_prefix('c').is_some_and(|n| n.parse::<usize>().is_ok()) { mine.insert(k.clone(), (fps.clamp(0.5, 30.0), pw.clamp(32, 1920))); }
                 }
             }
             let until = Instant::now() + Duration::from_secs(3);
@@ -493,8 +498,17 @@ impl App {
         let mut pv: Vec<(String, u32)> = Vec::new();
         self.pv_req.retain(|_, (_, u)| now_i < *u);
         self.pv_want = merge_wants(self.pv_req.values().map(|(w, _)| w));
+        // NDI: ricevitori solo per l'anteprima, i fotogrammi li manda GStreamer al suo ritmo
+        let ndi_want: HashMap<String, (f64, u32)> = if now_i < self.pv_until {
+            self.pv_want.iter().filter(|(k, _)| k.starts_with(ndi_preview::PREFIX)).map(|(k, v)| (k.clone(), *v)).collect()
+        } else { HashMap::new() };
+        if !ndi_want.is_empty() || self.ndi_pv.busy() {
+            let srcs = self.sources.lock().unwrap().ndi.clone();
+            for l in self.ndi_pv.sync(&ndi_want, &srcs) { self.line(&l); }
+        }
         if now_i < self.pv_until {
             for (k, (fps, pw)) in &self.pv_want {
+                if k.starts_with(ndi_preview::PREFIX) { continue; }
                 if self.pv_last.get(k).is_none_or(|t| now_i.duration_since(*t).as_secs_f64() >= 1.0 / fps) {
                     self.pv_last.insert(k.clone(), now_i);
                     pv.push((k.clone(), *pw));
@@ -907,7 +921,7 @@ fn main() -> anyhow::Result<()> {
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), jpeg_tx, canvas_tx, canvas_rx,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
         text_tx, text_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,

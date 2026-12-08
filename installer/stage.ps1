@@ -7,8 +7,13 @@ compila il Setup con Inno Setup (installer\gaia-show.iss). Tutto quello che prod
 Prima: cargo build --release (gli exe si prendono da target\release cosi' come sono) e in
 dist\downloads lo zip di Node 24 per Windows x64, l'installatore di GStreamer (msvc x86_64) e
 vc_redist.x64.exe (vedi docs/gaia-show-setup.md).
+
+-Bin: cartella degli exe, se non target\release. Su una macchina con i motori accesi (touring) il
+.exe in uso non si puo' sovrascrivere: si compila a parte e si passa quella cartella
+  cargo build --release --target-dir C:\gaia\target\setup
+  ... stage.ps1 -Setup -Bin C:\gaia\target\setup\release
 #>
-param([switch]$Setup)
+param([switch]$Setup, [string]$Bin)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $dist = Join-Path $repo 'dist'
@@ -23,7 +28,8 @@ $gst = Get-ChildItem $dl -Filter 'gstreamer-1.0-msvc-x86_64-*.exe' | Sort-Object
 Need $gst.FullName "l'installatore di GStreamer"
 Need (Join-Path $dl 'vc_redist.x64.exe') 'vc_redist.x64.exe'
 $exes = 'gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia'
-foreach ($e in $exes) { Need (Join-Path $repo "target\release\$e.exe") "$e.exe (cargo build --release)" }
+if (-not $Bin) { $Bin = Join-Path $repo 'target\release' }
+foreach ($e in $exes) { Need (Join-Path $Bin "$e.exe") "$e.exe (cargo build --release)" }
 
 # solo la cartella di preparazione di questo script
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -65,7 +71,7 @@ Remove-Item -Recurse -Force $tmp
 # programmi e icone
 $rel = Join-Path $stage 'target\release'
 New-Item -ItemType Directory -Force $rel | Out-Null
-foreach ($e in $exes) { Copy-Item (Join-Path $repo "target\release\$e.exe") $rel }
+foreach ($e in $exes) { Copy-Item (Join-Path $Bin "$e.exe") $rel }
 $ico = Join-Path $stage 'icons'
 New-Item -ItemType Directory $ico | Out-Null
 Copy-Item (Join-Path $repo 'console-native\ui\icon.ico') (Join-Path $ico 'console.ico')

@@ -63,7 +63,9 @@ function startEngineVideoTimeline({ getDoc, broadcast, paused = () => false, url
       if (m.type !== 'state') return;
       const tl = m.tl || {};
       st = { engine: true, active: !!tl.active, clips: tl.clips || 0,
-        on: (tl.on || []).map(x => ({ label: x.label, src: x.src, status: x.status })), sources: m.sources || { ndi: [], cams: [] } };
+        on: (tl.on || []).map(x => ({ label: x.label, src: x.src, status: x.status })), sources: m.sources || { ndi: [], cams: [] },
+        // anteprime NDI fatte dal motore (8/12/2026, video-engine/src/ndi_preview.rs): null = motore che non le sa fare
+        ndiPv: m.ndi_previews || null };
       bc(false);
     });
     sock.on('close', () => {

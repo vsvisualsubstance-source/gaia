@@ -106,15 +106,24 @@ function setWallPreviewState(f,state,status,message){
   }
 }
 function disposeWallVideo(state){
-  if(state.kind==='engine'){engvRelease(state);return}
+  if(state.engv){engvRelease(state);return}
   if(state.pc){try{state.pc.close()}catch{}}
   if(state.previewId&&state.gatewayUrl)fetch(`${state.gatewayUrl}/api/previews/${state.previewId}`,{method:'DELETE'}).catch(()=>{});
   if(!state.video)return;
   state.video.pause();state.video.srcObject=null;state.video.removeAttribute('src');state.video.load();
 }
 function createWallVideoState(f){
-  const s=f.sourceType==='engine'?createWallEngineState(f):f.sourceType==='ndi'?createWallNdiState(f):createWallUrlState(f);
+  const s=f.sourceType==='engine'?createWallEngineState(f):f.sourceType==='ndi'?(engvNdi()?createWallEngineNdiState(f):createWallNdiState(f)):createWallUrlState(f);
   s.kind=f.sourceType;return s;
+}
+// 8/12/2026: le sorgenti NDI le apre il motore video solo per l'anteprima (video-engine/src/ndi_preview.rs),
+// cosi' non serve il Video Service (che nelle installazioni Gaia Show non c'e'). Un motore vecchio, senza
+// "ndi_previews" nello stato, lascia la strada di prima
+const engvNdi=()=>!!(G.evTlSt?.engine&&G.evTlSt.ndiPv);
+function createWallEngineNdiState(f){
+  const raw=String(f.sourceRef||'').trim(),key='ndi:'+raw;
+  const state={raw,key,engv:true,status:'loading',message:`Motore video: apro la sorgente NDI "${raw}"…`,video:null,f};
+  state.video=engvCanvas(key);ENGV.users.set(state,key);engvStart();return state;
 }
 /* 3/12/2026: il motore video nativo (video-engine, GStreamer) come sorgente: quello che esce dal
    motore (pgm = programma, A/B = i due lati del mixer, cN = un canale) visto sul LED wall o sul
@@ -131,7 +140,7 @@ function createWallEngineState(f){
   const raw=String(f.sourceRef||'').trim(),key=engvKey(raw);
   const state={raw,key,status:'loading',message:'Collegamento al motore video…',video:null};
   if(!key){state.status='invalid';state.message=wallPreviewMessage(f);return state}
-  state.f=f;state.video=engvCanvas(key);ENGV.users.set(state,key);engvStart();return state;
+  state.f=f;state.engv=true;state.video=engvCanvas(key);ENGV.users.set(state,key);engvStart();return state;
 }
 function engvRelease(state){ENGV.users.delete(state);if(!ENGV.users.size)engvStop()}
 function engvStop(){clearInterval(ENGV.timer);ENGV.timer=0;clearTimeout(ENGV.retry);ENGV.retry=0;
@@ -154,7 +163,7 @@ function engvStart(){
     createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(bmp=>{
       const c=engvCanvas(key);if(c.width!==bmp.width||c.height!==bmp.height){c.width=bmp.width;c.height=bmp.height}
       c.getContext('2d').drawImage(bmp,0,0);bmp.close?.();c.readyState=4;c.videoWidth=c.width;c.videoHeight=c.height;
-      ENGV.got.set(key,Date.now());engvStatus('live',`Motore video: ${key==='pgm'?'programma':key} in diretta (anteprima ~12 al secondo).`,key);
+      ENGV.got.set(key,Date.now());engvStatus('live',key.startsWith('ndi:')?`NDI "${key.slice(4)}" in diretta dal motore video (anteprima ~12 al secondo).`:`Motore video: ${key==='pgm'?'programma':key} in diretta (anteprima ~12 al secondo).`,key);
     }).catch(()=>{}).finally(()=>ENGV.busy.delete(key))};
 }
 function engvTick(){
@@ -163,6 +172,8 @@ function engvTick(){
   try{ws.send(JSON.stringify({cmd:'preview',from:ENGV.from,want}))}catch{}
   const now=Date.now();for(const k of new Set(ENGV.users.values())){const t=ENGV.got.get(k)||0;
     if(now-t>3000){const c=ENGV.cv.get(k);if(c)c.readyState=0;
+      if(k.startsWith('ndi:')){const why=G.evTlSt?.ndiPv?.[k.slice(4)];
+        engvStatus('buffering',`NDI "${k.slice(4)}": nessuna immagine${why&&why!=='ok'?` (${why})`:''}. Controlla che la sorgente sia accesa e visibile al motore (Regia → sorgenti NDI).`,k);continue}
       engvStatus('buffering',k==='pgm'||k==='A'||k==='B'?'Motore video collegato ma nessuna immagine: il motore è fermo o va aggiornato.':`Motore video: nessuna immagine dal canale ${k}.`,k)}}
 }
 function createWallUrlState(f){
@@ -239,6 +250,14 @@ function createWallNdiState(f){
   return state;
 }
 async function pickNdiSource(f){
+  // le sorgenti trovate dal motore video (stesso elenco della Regia), se il motore fa le anteprime NDI
+  if(engvNdi()){
+    const names=(G.evTlSt.sources?.ndi||[]).map(n=>n.name).filter(Boolean);
+    if(!names.length){alert('Il motore video non vede nessuna sorgente NDI in questo momento.');return}
+    const pick=names.length===1?names[0]:await uiChoose('Sorgenti NDI trovate dal motore video',names.map(s=>({label:s,value:s})));
+    if(pick&&names.includes(pick)){val2('#feSourceRef',pick);$('#feSourceRef').dispatchEvent(new Event('input'))}
+    return;
+  }
   const gatewayUrl=videoGatewayUrl();
   if(!gatewayUrl){alert('Nessun Video Service configurato per questo profilo di rete.');return}
   try{
@@ -252,7 +271,8 @@ function syncWallVideoPlayers(fixtures){
   const wanted=new Map(fixtures.filter(f=>(f.type==='wall'||f.type==='projector')&&f.enabled!==false&&wallLiveSrc(f)).map(f=>[f.id,f]));
   for(const [id,state] of wallVideoPlayers){
     const f=wanted.get(id);
-    if(f&&state.raw===String(f.sourceRef||'').trim()&&state.kind===f.sourceType)continue;
+    // NDI: si riapre se nel frattempo e' cambiato chi la fa (stato del motore arrivato dopo, motore aggiornato)
+    if(f&&state.raw===String(f.sourceRef||'').trim()&&state.kind===f.sourceType&&(f.sourceType!=='ndi'||!!state.engv===engvNdi()))continue;
     disposeWallVideo(state);wallVideoPlayers.delete(id);
   }
   for(const f of wanted.values()){

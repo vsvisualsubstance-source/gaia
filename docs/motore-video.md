@@ -167,6 +167,15 @@ solo l'ultima per chiave. Con le anteprime la Regia non compone più niente da s
 miniature dei canali, uscite ed editor del mapping partono dalle immagini del motore): il suo lavoro
 per frame scende da 4,8 a 1,4 ms (prova del 30/11).
 
+**Anteprime NDI (8/12/2026, `src/ndi_preview.rs`).** Con la chiave `ndi:<nome>` (nome come nell'elenco
+`sources.ndi`, oppure `ip:porta`) il motore apre un ricevitore NDI solo per l'anteprima, anche se la
+sorgente non è in nessun canale: flusso ridotto del mittente (`bandwidth=0`), RGBA alla larghezza e al
+ritmo chiesti, poi la stessa coda JPEG delle altre anteprime. Senza GPU e senza toccare il giro di
+disegno. Si chiude 5 s dopo l'ultima richiesta, e se cade si riapre dopo 5 s. Lo stato ha
+`ndi_previews` (nome -> "ok" / "in attesa" / errore). La Plancia lo usa per proiettori e LED wall con
+sorgente NDI (prima passava dal Video Service, che nelle installazioni Gaia Show non c'è). Provato con
+una sorgente NDI di GStreamer: 12 al secondo a 640×360, anche attraverso il bridge.
+
 **Più richiedenti (3/12/2026).** Ogni richiesta porta `from` (`regia-nativa`, `regia-web`,
 `plancia-<id>`): il motore tiene le richieste di ciascuno per 3 s e fa l'unione (per chiave il ritmo e
 la larghezza più alti), così la Plancia che mostra il programma su un LED wall o un proiettore del
