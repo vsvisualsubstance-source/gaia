@@ -681,6 +681,7 @@ button{cursor:pointer}
 .au-vfader{flex:none;width:28px;writing-mode:vertical-lr;direction:rtl;min-height:0}
 .au-xf{display:flex;align-items:center;gap:6px;font:700 13px var(--display);color:var(--dim)}
 .au-xf input{flex:1}
+.au-xf .au-xfc{min-width:86px;font-size:11px}.au-xf .au-xfc.warn{color:var(--warn,#ffb020);border-color:var(--warn,#ffb020)}.au-xf input.au-dim{opacity:.35}
 .au-libbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .au-auto{display:inline-flex;gap:6px;align-items:center;min-width:0}
 .au-modes{display:inline-flex;gap:8px;align-items:center}

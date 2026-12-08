@@ -83,6 +83,29 @@ pub enum HotOp {
     Clear,
 }
 
+/// curve del crossfader (8/12/2026): escluso, pesante (taglio secco da scratch), armonico (potenza costante)
+pub const XF_OFF: u8 = 0;
+pub const XF_CUT: u8 = 1;
+pub const XF_SMOOTH: u8 = 2;
+/// pesante: il deck si chiude solo nell'ultimo XF_CUT_W della corsa
+const XF_CUT_W: f64 = 0.05;
+
+/// guadagno del deck k (0 = A, 1 = B) col crossfader in x (-1..1)
+pub fn xf_gain(curve: u8, x: f64, k: usize) -> f64 {
+    let t = ((x + 1.0) / 2.0).clamp(0.0, 1.0); // 0 = tutto A, 1 = tutto B
+    match curve {
+        XF_OFF => 1.0,
+        XF_CUT => {
+            let d = if k == 0 { 1.0 - t } else { t };
+            (d / XF_CUT_W).min(1.0)
+        }
+        _ => {
+            let a = t * std::f64::consts::FRAC_PI_2;
+            if k == 0 { a.cos() } else { a.sin() }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MixVals {
     pub gain: Option<f64>,
@@ -93,6 +116,8 @@ pub struct MixVals {
     pub fader: Option<f64>,
     pub cue: Option<bool>,
     pub xfader: Option<f64>,
+    /// curva del crossfader: 0 escluso, 1 pesante (taglio secco), 2 armonico (potenza costante)
+    pub xf_curve: Option<f64>,
     pub master: Option<f64>,
     pub cue_mix: Option<f64>,
     pub cue_level: Option<f64>,
@@ -189,6 +214,7 @@ pub struct Snapshot {
     pub decks: [DeckState; 2],
     pub mix: [StripState; 2],
     pub xfader: f64,
+    pub xf_curve: u8,
     pub master_level: f64,
     pub cue_mix: f64,
     pub cue_level: f64,
@@ -384,6 +410,7 @@ pub struct Engine {
     strips: [Strip; 2],
     master: usize,
     xfader: f64,
+    xf_curve: u8,
     master_level: f64,
     cue_mix: f64,
     cue_level: f64,
@@ -436,6 +463,7 @@ impl Engine {
             strips: [Strip::new(fs), Strip::new(fs)],
             master: 0,
             xfader: 0.0,
+            xf_curve: XF_SMOOTH,
             master_level: 0.9,
             cue_mix: 0.5,
             cue_level: 0.8,
@@ -647,6 +675,7 @@ impl Engine {
             s.update_eq(self.fs);
         }
         if let Some(x) = f(v.xfader, -1.0, 1.0) { self.xfader = x }
+        if let Some(x) = f(v.xf_curve, 0.0, 2.0) { self.xf_curve = x.round() as u8 }
         if let Some(x) = f(v.master, 0.0, 1.0) { self.master_level = x }
         if let Some(x) = f(v.cue_mix, 0.0, 1.0) { self.cue_mix = x }
         if let Some(x) = f(v.cue_level, 0.0, 1.0) { self.cue_level = x }
@@ -902,6 +931,7 @@ impl Engine {
             decks: [deck(&self.decks[0]), deck(&self.decks[1])],
             mix: [self.strips[0].state(), self.strips[1].state()],
             xfader: self.xfader,
+            xf_curve: self.xf_curve,
             master_level: self.master_level,
             cue_mix: self.cue_mix,
             cue_level: self.cue_level,
@@ -925,10 +955,9 @@ impl Engine {
         s
     }
 
-    /// crossfader a potenza costante: -1 = tutto A, +1 = tutto B
+    /// crossfader: -1 = tutto A, +1 = tutto B, con la curva scelta (xf_curve)
     fn xgain(&self, k: usize) -> f64 {
-        let x = (self.xfader + 1.0) / 2.0 * std::f64::consts::FRAC_PI_2;
-        if k == 0 { x.cos() } else { x.sin() }
+        xf_gain(self.xf_curve, self.xfader, k)
     }
 
     /// riempie `out` (interleaved, `channels` canali; stereo sui primi due)
@@ -1533,6 +1562,22 @@ mod tests {
         assert!(!e.decks[1].playing && e.decks[1].pos == 3.0, "si ferma a fine traccia");
         e.command(Cmd::HotCue(1, 2, HotOp::Go));
         assert_eq!(e.decks[1].pos, 1.0);
+    }
+
+    #[test]
+    fn curve_del_crossfader() {
+        // armonico: potenza costante, -3 dB al centro
+        assert!((xf_gain(XF_SMOOTH, 0.0, 0) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9);
+        assert!((xf_gain(XF_SMOOTH, -1.0, 1)).abs() < 1e-9);
+        // pesante: pieni fino al fondo, chiusi agli estremi
+        assert_eq!(xf_gain(XF_CUT, 0.0, 0), 1.0);
+        assert_eq!(xf_gain(XF_CUT, 0.8, 0), 1.0);
+        assert_eq!(xf_gain(XF_CUT, 1.0, 0), 0.0);
+        assert_eq!(xf_gain(XF_CUT, -1.0, 1), 0.0);
+        assert!(xf_gain(XF_CUT, 0.95, 0) > 0.0 && xf_gain(XF_CUT, 0.95, 0) < 1.0);
+        // escluso: sempre pieni
+        assert_eq!(xf_gain(XF_OFF, 1.0, 0), 1.0);
+        assert_eq!(xf_gain(XF_OFF, -1.0, 1), 1.0);
     }
 
     #[test]

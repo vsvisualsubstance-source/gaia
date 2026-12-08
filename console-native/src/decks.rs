@@ -247,6 +247,7 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
         if k == 0 { ui.set_strip_a(sv) } else { ui.set_strip_b(sv) }
     }
     ui.set_xfader(v.xfader);
+    ui.set_xf_curve(v.xf_curve);
     ui.set_master(v.master);
     ui.set_cue_mix(v.cue_mix);
     ui.set_cue_level(v.cue_level);

@@ -87,6 +87,7 @@ fn mix_vals(v: &Value) -> MixVals {
         fader: n("fader"),
         cue: v.get("cue").and_then(Value::as_bool),
         xfader: n("xfader"),
+        xf_curve: n("xf_curve"),
         master: n("master"),
         cue_mix: n("cue_mix"),
         cue_level: n("cue_level"),
@@ -829,7 +830,7 @@ fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputI
     json!({
         "type": "audio_state", "t": s.t, "master": s.master,
         "decks": {"A": da, "B": db},
-        "mix": {"A": ma, "B": mb, "xfader": s.xfader, "master": s.master_level, "cue_mix": s.cue_mix, "cue_level": s.cue_level, "line": s.line},
+        "mix": {"A": ma, "B": mb, "xfader": s.xfader, "xf_curve": s.xf_curve, "master": s.master_level, "cue_mix": s.cue_mix, "cue_level": s.cue_level, "line": s.line},
         "meters": {"master": s.master_meter, "master_l": s.master_l, "master_r": s.master_r, "limiter_db": s.limiter_db, "headphones": s.headphones_meter},
         "headphones": s.headphones,
         "outputs": std::iter::once(json!({"kind": if out.ok { "wasapi" } else { "none" }, "role": "master", "device": out.device, "rate": out.rate, "ok": out.ok, "error": out.error}))

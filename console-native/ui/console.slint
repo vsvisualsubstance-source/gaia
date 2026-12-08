@@ -412,6 +412,8 @@ export component AppWindow inherits Window {
     in property <StripView> strip-a;
     in property <StripView> strip-b;
     in property <float> xfader;
+    // curva del crossfader: 0 escluso, 1 pesante, 2 armonico (pulsante accanto al crossfader)
+    in property <int> xf-curve: 2;
     in property <float> master;
     in property <float> cue-mix;
     in property <float> cue-level;
@@ -687,8 +689,17 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 6px;
+                        Btn {
+                            text: root.xf-curve == 0 ? "X OFF" : root.xf-curve == 1 ? "PESANTE" : "ARMONICO";
+                            width: 86px;
+                            font-size: 11px;
+                            on: root.xf-curve != 0;
+                            on-color: root.xf-curve == 1 ? Theme.warn : Theme.ok;
+                            // giro: armonico -> pesante -> escluso -> armonico
+                            clicked => { root.mix-set("", "xf_curve", root.xf-curve == 2 ? 1 : root.xf-curve == 1 ? 0 : 2); }
+                        }
                         Text { text: "A"; color: Theme.a; font-weight: 700; vertical-alignment: center; }
-                        HFader { horizontal-stretch: 1; value: root.xfader; changed(v) => { root.mix-set("", "xfader", v); } }
+                        HFader { horizontal-stretch: 1; opacity: root.xf-curve == 0 ? 0.35 : 1; value: root.xfader; changed(v) => { root.mix-set("", "xfader", v); } }
                         Text { text: "B"; color: Theme.b; font-weight: 700; vertical-alignment: center; }
                     }
                 }

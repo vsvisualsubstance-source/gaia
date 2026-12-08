@@ -18,7 +18,7 @@ const auDeck=()=>({track:null,wave:null,overImg:null,pos:0,playing:false,tempo:0
 const AU_ZOOMS=[1,2,4,8,16,32];           // secondi visibili nella forma d'onda del deck
 const auCh=()=>({gain:1,hi:0,mid:0,lo:0,filter:0,fader:1,cue:false,meter:0});
 const AU={tracks:[],playlists:[],libState:'',live:false,liveAt:0,out:null,meterM:0,phones:null,last:0,master:'A',
-  decks:{A:auDeck(),B:auDeck()},mix:{A:auCh(),B:auCh(),xfader:0,master:.9,cue_mix:.5,cue_level:.8,line:.8,line_on:true},
+  decks:{A:auDeck(),B:auDeck()},mix:{A:auCh(),B:auCh(),xfader:0,xf_curve:2,master:.9,cue_mix:.5,cue_level:.8,line:.8,line_on:true},
   lib:{q:'',folder:'',sort:'folder',dir:1,target:'A',view:'',lastPl:''}};
 
 /* ----- libreria (dal bridge) ----- */
@@ -60,7 +60,7 @@ function auApplyState(s){
     const id=sd.track||null;
     if(id!==(d.track?.id||null)&&!d.loading){if(!id)Object.assign(d,{track:null,wave:null,overImg:null});else auFetchTrack(k,id)}
     if(s.mix?.[k])Object.assign(AU.mix[k],s.mix[k])}
-  for(const f of['xfader','master','cue_mix','cue_level'])if(s.mix?.[f]!=null)AU.mix[f]=s.mix[f];
+  for(const f of['xfader','xf_curve','master','cue_mix','cue_level'])if(s.mix?.[f]!=null)AU.mix[f]=s.mix[f];
   // striscia VIDEO (1/12): audio delle sorgenti NDI dal motore video, in VBAN; c'e' solo se il motore ha l'ingresso
   const ln=s.mix?.line;AU.line=ln?{fader:+ln.fader,on:!!ln.on,meter:+ln.meter||0,input:(s.inputs||[]).find(o=>o.role==='video_in')||null}:null;
   if(ln){AU.mix.line=+ln.fader;AU.mix.line_on=!!ln.on}
@@ -139,8 +139,12 @@ function auStep(now){
     // meter del canale prima del fader (come sui mixer DJ e nel motore); in uscita conta anche fader e crossfader
     ch.meter=Math.max(lv*ch.gain,ch.meter*.86);ch.out=lv*ch.gain*auXGain(k)*ch.fader}
 }
-// crossfader a potenza costante: -1 = tutto A, +1 = tutto B
-function auXGain(k){const x=(AU.mix.xfader+1)/2;return k==='A'?Math.cos(x*Math.PI/2):Math.sin(x*Math.PI/2)}
+// crossfader: -1 = tutto A, +1 = tutto B; curva xf_curve come il motore (engine.rs xf_gain):
+// 0 escluso, 1 pesante (si chiude nell'ultimo 5%), 2 armonico (potenza costante)
+const AU_XF=[['X OFF','Crossfader escluso: A e B sempre pieni'],['PESANTE','Taglio secco: pieni fino in fondo, si chiudono solo agli estremi'],['ARMONICO','Potenza costante: dissolvenza morbida, -3 dB al centro']];
+function auXGain(k){const x=Math.min(1,Math.max(0,(AU.mix.xfader+1)/2)),c=AU.mix.xf_curve??2;
+  if(c===0)return 1;if(c===1)return Math.min(1,(k==='A'?1-x:x)/.05);
+  return k==='A'?Math.cos(x*Math.PI/2):Math.sin(x*Math.PI/2)}
 
 /* ----- comandi: un posto solo, poi al motore vero o a quello simulato ----- */
 function auCmd(c){
@@ -366,7 +370,7 @@ function auMixerHtml(){
     <div class="au-strip au-line" hidden title="Audio delle sorgenti NDI dal motore video: segue l'immagine (fader del canale, crossfader A/B, master video)"><b class="au-letter">V</b>
       <div class="au-fadcol"><div class="au-fadrow"><canvas class="au-meter" data-ch="V"></canvas><input class="au-vfader" type="range" min="0" max="1" step="0.01" value="0.8" data-au-r="mix" data-key="line" title="VIDEO: volume dell'audio NDI"></div>
       <button class="au-btn au-hp" data-au="lineon" title="VIDEO acceso/spento">ON</button></div></div></div>
-    <label class="au-xf"><span>A</span><input type="range" min="-1" max="1" step="0.01" value="0" data-au-r="mix" data-key="xfader" title="Crossfader (doppio tocco: centro)"><span>B</span></label></div>`}
+    <label class="au-xf"><button class="au-btn au-xfc" data-au="xfcurve" title="Curva del crossfader">ARMONICO</button><span>A</span><input type="range" min="-1" max="1" step="0.01" value="0" data-au-r="mix" data-key="xfader" title="Crossfader (doppio tocco: centro)"><span>B</span></label></div>`}
 function auPaintMixer(el){
   const box=el.querySelector('.au-mixer');if(!box)return;
   box.querySelectorAll('.au-meter').forEach(cv=>{const g=auCanvas(cv),W=cv.width,H=cv.height;if(!W)return;
@@ -382,6 +386,10 @@ function auPaintMixer(el){
   if(lv){lv.hidden=!ln;box.querySelector('.au-strips').classList.toggle('has-line',!!ln);
     if(ln){const b=lv.querySelector('[data-au=lineon]'),inp=ln.input;b.classList.toggle('on',ln.on);b.classList.toggle('off',!ln.on);b.textContent=ln.on?'ON':'OFF';
       const t=`Audio delle sorgenti NDI dal motore video (segue l'immagine). ${inp?.ok?`Arriva: ${Math.round(inp.rate/1000)} kHz${inp.lost?`, ${inp.lost} pacchetti persi`:''}`:'Nessun audio NDI in onda adesso'}`;if(lv.title!==t)lv.title=t}}
+  // curva del crossfader: giro armonico -> pesante -> escluso
+  const xc=box.querySelector('[data-au=xfcurve]');if(xc){const c=AU.mix.xf_curve??2,[t,h]=AU_XF[c]||AU_XF[2];
+    if(xc.textContent!==t){xc.textContent=t;xc.title='Curva del crossfader: '+h+' (tocca per cambiare)'}xc.classList.toggle('on',c!==0);xc.classList.toggle('warn',c===1);
+    box.querySelector('.au-xf input')?.classList.toggle('au-dim',c===0)}
   // 🎧: senza canali cuffia sull'uscita del motore (scheda a 2 canali) il preascolto non si sente
   const noPh=AU.live&&AU.phones===false;
   box.querySelectorAll('[data-au=chcue]').forEach(b=>{b.classList.toggle('on',AU.mix[b.dataset.ch].cue);b.classList.toggle('na',noPh);
@@ -693,6 +701,7 @@ function auDown(e,el,w){
       if(list.length>=6)auGridEdit(k,'bpm',b)}else showInfo(`TAP: ${list.length} colp${list.length===1?'o':'i'}… continua`)}
   else if(a==='jump')auCmd({cmd:'deck.jump',deck:k,dir:+b.dataset.v});
   else if(a==='seek'){const d=AU.decks[k],r=b.getBoundingClientRect();if(d.track)auCmd({cmd:'deck.seek',deck:k,pos:(e.clientX-r.left)/r.width*d.track.seconds})}
+  else if(a==='xfcurve'){const c=AU.mix.xf_curve??2;auCmd({cmd:'mix.set',values:{xf_curve:c===2?1:c===1?0:2}})}
   else if(a==='lineon')auCmd({cmd:'mix.set',values:{line_on:!AU.mix.line_on}});
   else if(a==='chcue'){const ch=b.dataset.ch;auCmd({cmd:'mix.set',ch,values:{cue:!AU.mix[ch].cue}})}
   else if(a==='load')auLoad(b.dataset.deck,b.dataset.id);
