@@ -10,7 +10,10 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const NDI_REFRESH: Duration = Duration::from_secs(30);
+const NDI_WARMUP: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Default)]
 pub struct Sources {
@@ -38,13 +41,39 @@ pub fn start() -> Shared {
     let _ = std::thread::Builder::new().name("dispositivi".into()).spawn(move || {
         if gst::init().is_err() { return; }
         let mon = gst::DeviceMonitor::new();
-        mon.add_filter(Some("Source/Network"), None);
         mon.add_filter(Some("Video/Source"), None);
         mon.add_filter(Some("Audio/Source"), None);
         if mon.start().is_err() { return; }
+        // NDI a parte e rifatto da capo ogni NDI_REFRESH (8/12/2026): il plugin tiene una sorgente gia'
+        // vista con l'indirizzo di allora, anche se il mittente poi si annuncia su un'altra scheda o
+        // porta (portatile su 169.254.x, poi su 192.168.1.73: il motore restava sul vecchio). Il monitor
+        // nuovo sostituisce il vecchio dopo NDI_WARMUP, se ha trovato qualcosa o il vecchio e' vuoto.
+        let ndi_mon = || -> Option<gst::DeviceMonitor> {
+            let m = gst::DeviceMonitor::new();
+            m.add_filter(Some("Source/Network"), None);
+            m.start().ok().map(|_| m)
+        };
+        let mut ndi = ndi_mon();
+        let mut fresh: Option<(gst::DeviceMonitor, Instant)> = None;
+        let mut last_fresh = Instant::now();
         loop {
+            if fresh.is_none() && last_fresh.elapsed() >= NDI_REFRESH {
+                last_fresh = Instant::now();
+                fresh = ndi_mon().map(|m| (m, Instant::now()));
+            }
+            if fresh.as_ref().is_some_and(|(_, t)| t.elapsed() >= NDI_WARMUP) {
+                let (m, _) = fresh.take().unwrap();
+                let old_n = ndi.as_ref().map(|o| o.devices().len()).unwrap_or(0);
+                if !m.devices().is_empty() || old_n == 0 {
+                    if let Some(o) = ndi.replace(m) { o.stop(); }
+                } else {
+                    m.stop();
+                }
+            }
             let mut s = Sources::default();
-            for d in mon.devices() {
+            let mut all: Vec<gst::Device> = mon.devices().into_iter().collect();
+            if let Some(n) = &ndi { all.extend(n.devices()); }
+            for d in all {
                 let class = d.device_class();
                 if class.contains("Network") {
                     let p = d.properties();
