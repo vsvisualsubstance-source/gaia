@@ -174,6 +174,17 @@ CAMERA_CONSUMERS = tuple(_manifest.get("camera_consumers", []))
 # avvio, poi cambialo dal vivo con {"action":"set_config","watchdog":bool}.
 WATCHDOG_DEFAULT = bool(_manifest.get("watchdog", False))
 
+# Modalita' LiveShow (8/12/2026): durante uno show la macchina tiene accesi solo i servizi che
+# servono. "liveshow" nel manifest (services.json, o services.local.json per macchina):
+#   {"stop": [servizi dell'agent da spegnere], "docker": [container da fermare]}
+# Accesa: spegne quelli accesi (come "disable": il watchdog non li rilancia) e ferma i container.
+# Spenta: riaccende solo quelli che aveva spento lei. Stato in agent_config.json ("liveshow"),
+# quindi resta dopo un riavvio. Comando MQTT {"action":"liveshow","value":true|false} (anche su
+# gaia/device/all/command: tutte le macchine insieme) o il pulsante della pagina 8796.
+_LIVESHOW = _manifest.get("liveshow") or {}
+LIVESHOW_STOP = [k for k in _LIVESHOW.get("stop", []) if k in _SERVICE_DEFS and k != "camera"]
+LIVESHOW_DOCKER = [c for c in _LIVESHOW.get("docker", []) if isinstance(c, str) and re.fullmatch(r"[\w.-]+", c)]
+
 CONFIG_FILE = os.path.join(_DIR, "agent_config.json")
 
 # File di override opzionale per il broker (2026-10-13, pilot "Gaia
@@ -333,7 +344,7 @@ def load_config() -> dict:
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, encoding="utf-8") as f:
             saved = json.load(f)
-        base.update({k: saved[k] for k in ("device_id", "stanza", "name", "updated", "shutdown_at", "watchdog", "osc_landmarks") if k in saved})
+        base.update({k: saved[k] for k in ("device_id", "stanza", "name", "updated", "shutdown_at", "watchdog", "osc_landmarks", "liveshow") if k in saved})
         for svc in _SERVICE_DEFS:
             if svc == "camera":
                 continue
@@ -728,6 +739,100 @@ def _restart_service(key: str) -> bool:
     return _start_service(key)
 
 
+# ── Modalita' LiveShow (vedi LIVESHOW_STOP sopra) ─────────────────────
+_liveshow_lock = threading.Lock()
+
+
+def _docker_exe() -> str:
+    import shutil
+    return shutil.which("docker") or r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"
+
+
+def _docker(*args, timeout: float = 60) -> tuple:
+    try:
+        r = subprocess.run([_docker_exe(), *args], capture_output=True, text=True, timeout=timeout,
+                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        return r.returncode == 0, (r.stdout or r.stderr or "").strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def _docker_running(name: str) -> bool:
+    ok, out = _docker("inspect", "-f", "{{.State.Running}}", name, timeout=20)
+    return ok and out == "true"
+
+
+def _liveshow_state() -> dict:
+    with _cfg_lock:
+        ls = dict(_cfg.get("liveshow") or {})
+    return {"on": bool(ls.get("on")), "since": ls.get("since"),
+            "stopped": ls.get("stopped", []), "docker_stopped": ls.get("docker_stopped", []),
+            "stop": LIVESHOW_STOP, "docker": LIVESHOW_DOCKER}
+
+
+def _set_liveshow(on: bool):
+    with _liveshow_lock:
+        with _cfg_lock:
+            ls = dict(_cfg.get("liveshow") or {})
+        stopped = list(ls.get("stopped", [])) if ls.get("on") else []
+        dstopped = list(ls.get("docker_stopped", [])) if ls.get("on") else []
+        if on:
+            # prima si segna lo stato (un riavvio a meta' sa cosa rimettere), poi si spegne
+            for svc in LIVESHOW_STOP:
+                with _cfg_lock:
+                    svcs = _cfg.setdefault("services", {})
+                    was = bool(svcs.get(svc, {}).get("enabled"))
+                    svcs.setdefault(svc, {})["enabled"] = False
+                if was and svc not in stopped:
+                    stopped.append(svc)
+            with _cfg_lock:
+                _cfg["liveshow"] = {"on": True, "since": ls.get("since") if ls.get("on") else datetime.now().isoformat(timespec="seconds"),
+                                    "stopped": stopped, "docker_stopped": dstopped}
+                _sync_camera(_cfg["services"])
+            save_config(_cfg)
+            for svc in LIVESHOW_STOP:
+                if _is_running(svc):
+                    print(f"[LiveShow] spengo {svc}")
+                    _stop_service(svc)
+            for c in LIVESHOW_DOCKER:
+                if _docker_running(c):
+                    ok, out = _docker("stop", c)
+                    print(f"[LiveShow] docker stop {c}: {'ok' if ok else out}")
+                    if ok and c not in dstopped:
+                        dstopped.append(c)
+            with _cfg_lock:
+                _cfg["liveshow"]["docker_stopped"] = dstopped
+            save_config(_cfg)
+            print(f"[LiveShow] ACCESA: spenti {stopped or '-'}, container {dstopped or '-'}")
+        else:
+            with _cfg_lock:
+                for svc in stopped:
+                    _cfg.setdefault("services", {}).setdefault(svc, {})["enabled"] = True
+                _cfg["liveshow"] = {"on": False}
+                _sync_camera(_cfg["services"])
+            save_config(_cfg)
+            for c in dstopped:
+                ok, out = _docker("start", c)
+                print(f"[LiveShow] docker start {c}: {'ok' if ok else out}")
+            for svc in stopped:
+                print(f"[LiveShow] riaccendo {svc}")
+                _start_service(svc)
+            print(f"[LiveShow] SPENTA: riaccesi {stopped or '-'}, container {dstopped or '-'}")
+
+
+def _liveshow_on_boot():
+    """LiveShow accesa al riavvio dell'agent: i servizi sono gia' 'spenti' nella config, i container
+    pero' possono essere ripartiti (Docker riavviato): si rifermano."""
+    st = _liveshow_state()
+    if not st["on"]:
+        return
+    print(f"[LiveShow] accesa dal {st['since']}")
+    for c in st["docker_stopped"]:
+        if _docker_running(c):
+            ok, out = _docker("stop", c)
+            print(f"[LiveShow] docker stop {c} (riavvio): {'ok' if ok else out}")
+
+
 # ── Camera come dipendenza ref-contata di yolo/mediapipe ──────────────
 # Stessa logica di pi/agent/agent.py (CAMERA_CONSUMERS/_sync_camera): la
 # webcam e' esclusiva (vedi ops/memory/ops-test-risultati.md), quindi non va
@@ -816,6 +921,7 @@ def _publish_status():
         "config":       svc_cfg,
         "shutdown_at":  shutdown_at,
         "watchdog":     watchdog,
+        "liveshow":     {k: v for k, v in _liveshow_state().items() if k in ("on", "since", "stopped")},
         "osc_landmarks": osc_landmarks,
         "uptime":       _get_uptime(),
         "ts":           int(time.time() * 1000),
@@ -946,6 +1052,9 @@ def _handle_command(cmd: dict):
 
     elif action == "restart" and service:
         _restart_service(service)
+
+    elif action == "liveshow":
+        _set_liveshow(bool(cmd.get("value", cmd.get("on", True))))
 
     elif action == "set_config":
         stanza_changed = False
@@ -1381,7 +1490,8 @@ def _page_status() -> dict:
                  "running": _svc_status(k) == "active"} for k in _page_services()]
     services.sort(key=lambda s: not (s["enabled"] or s["running"]))
     return {"id": _cfg["device_id"], "mqtt": f"{MQTT_HOST}:{MQTT_PORT}",
-            "connected": bool(_mqtt and _mqtt.is_connected()), "watchdog": watchdog, "services": services}
+            "connected": bool(_mqtt and _mqtt.is_connected()), "watchdog": watchdog, "services": services,
+            "liveshow": _liveshow_state()}
 
 
 def _start_control_page():
@@ -1454,6 +1564,7 @@ def main():
     threading.Thread(target=_watchdog_fast_loop, daemon=True).start()
     threading.Thread(target=_health_loop, daemon=True).start()
     _start_control_page()
+    threading.Thread(target=_liveshow_on_boot, daemon=True).start()
 
     last_hb = 0
     while _running:

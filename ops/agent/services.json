@@ -5,6 +5,8 @@
   "watchdog": false,
   "device_id": "ops-silvermini2",
   "stanza": "soggiorno",
+  "_nota_liveshow": "Modalita' LiveShow (8/12/2026, _set_liveshow in agent.py): servizi da spegnere e container docker da fermare durante uno show; spenta, riaccende solo quelli che aveva spento lei. Su OPS solo Ollama: Node-RED li' serve (welcome, Telegram). Ogni macchina la cambia in services.local.json.",
+  "liveshow": {"stop": ["ollama"], "docker": []},
   "services": {
     "camera": {
       "cmd": [

@@ -328,6 +328,7 @@ button{cursor:pointer}
 .ga-in input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:9px 11px;font-size:14px;user-select:text;-webkit-user-select:text}
 .ga-in button{background:var(--mc);border:0;border-radius:6px;padding:0 16px;font-weight:600;color:#14110c}
 .pill.sim i{background:var(--accent)}
+.pill.live{border-color:#ff9f43;color:#ff9f43}
 .netg{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) 84px;gap:6px 8px;align-items:center}
 .netg b{font-size:11px;color:var(--dim);font-weight:500;letter-spacing:.04em}
 .netg>span{font-size:13px}.netg em{display:block;font-style:normal;font-size:11px;color:var(--dim)}

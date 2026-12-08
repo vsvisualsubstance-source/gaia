@@ -167,8 +167,11 @@ function nrConnect(){
 }
 function gStatus(){
   const p=$('#gconn');if(!p)return;p.classList.toggle('on',G.ok);p.classList.toggle('sim',!G.ok&&G.sim);
-  const full=G.ok?`Gaia · ${net().name} · ${G.host}`:G.sim?'Gaia · simulazione':GC.on?'Gaia · offline':'Gaia · spenta';
-  $('#gconnTxt').textContent=G.ok?'Gaia':full;p.title=full;
+  // macchine in modalita' LiveShow (agent Windows, 8/12/2026: servizi non da show spenti)
+  const live=G.ok?Object.entries(G.devices).filter(([,d])=>d?.liveshow?.on&&devAge(d)<180000).map(([id])=>id):[];
+  p.classList.toggle('live',live.length>0);
+  const full=(G.ok?`Gaia · ${net().name} · ${G.host}`:G.sim?'Gaia · simulazione':GC.on?'Gaia · offline':'Gaia · spenta')+(live.length?` · LIVE SHOW: ${live.join(', ')}`:'');
+  $('#gconnTxt').textContent=G.ok?(live.length?'Gaia · LIVE SHOW':'Gaia'):full;p.title=full;
 }
 function gChat(who,text,room){
   text=String(text||'').trim();if(!text)return;
@@ -347,7 +350,7 @@ onMqtt('gaia/device/+/status',(p,seg,obj)=>{if(obj){const old=tdParamsBefore(seg
   if(p.last_error&&typeof p.last_error==='object'){const prev=G.devices[seg[2]]?._errTs,e=p.last_error;p._errTs=e.ts;
     // stesso errore ripubblicato: stessa stringa di prima (chi aspetta un errore NUOVO non lo scambia per nuovo)
     p.last_error=prev===e.ts?G.devices[seg[2]].last_error:lastErrorText(e)}
-  G.devices[seg[2]]=p;
+  const wasLive=!!G.devices[seg[2]]?.liveshow?.on;G.devices[seg[2]]=p;if(wasLive!==!!p.liveshow?.on)gStatus();
   mergeTdState(seg[2]);tdParamsChanged(seg[2],old)}});
 // struttura su topic retained con rev (nota TD 47): si fonde nei params del device
 for(const name of TD_STATE_TOPICS)onMqtt('gaia/devices/+/'+name,(p,seg,obj)=>{

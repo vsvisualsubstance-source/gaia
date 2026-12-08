@@ -238,3 +238,19 @@ ref-count e il fix del polling, ma **non** discovery/watchdog/
 `shutdown_at`/rotazione log. Nessuna delle due aveva SSH garantito da
 uno script ripetibile. Unificati in questo giro: entrambe hanno ora
 l'intero set di capacità sopra, differenziato solo da `services.json`.
+
+## Modalità LiveShow (8/12/2026)
+
+Durante uno show la macchina tiene accesi solo i servizi che servono.
+- **Profilo** nel manifest, per macchina in `services.local.json`:
+  `"liveshow": {"stop": [servizi dell'agent], "docker": [container]}`.
+  Default in `services.json`: solo `ollama`. Touring: Ollama, servizi AI e il container
+  `gaia-portable-nodered`; Mosquitto resta, è il broker dello show.
+- **Accesa**: spegne quelli accesi della lista come un `disable` (il watchdog non li rilancia)
+  e ferma i container. **Spenta**: riaccende solo quelli che aveva spento lei.
+- **Comando**: MQTT `{"action":"liveshow","value":true|false}` su `gaia/device/<id>/command`
+  (o `gaia/device/all/command`: tutte le macchine), oppure il riquadro LiveShow della pagina
+  `http://127.0.0.1:8796/`.
+- **Stato**: `liveshow` {on, since, stopped} nello status dell'agent, in `agent_config.json` (resta
+  dopo un riavvio: i container ripartiti con Docker si rifermano). La Plancia mostra
+  "Gaia · LIVE SHOW" in arancione.
