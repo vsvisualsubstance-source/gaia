@@ -3,7 +3,7 @@
 // Dati e comandi in src/main.rs (orologio dello show, bridge della Plancia, MQTT).
 
 import { ScrollView, LineEdit } from "std-widgets.slint";
-import { Theme, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
+import { Theme, Btn, ConfirmBtn, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
 
 export struct LaneRow {
     name: string,
@@ -64,6 +64,12 @@ component Dot inherits HorizontalLayout {
 
 export component AppWindow inherits Window {
     title: "Gaia · Show";
+    // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
+    in property <string> app-version;
+    in property <bool> has-licenses;
+    in-out property <bool> info-open: false;
+    callback open-site();
+    callback open-licenses();
     icon: @image-url("icon.png");
     preferred-width: 1600px;
     preferred-height: 900px;
@@ -152,6 +158,7 @@ export component AppWindow inherits Window {
             Dot { ok: root.clock-ok; text: "Orologio " + root.clock-via + (root.master != "" ? " · " + root.master : ""); }
             Dot { ok: root.mqtt-ok; text: "Broker"; }
             Text { text: root.note; color: Theme.bad; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            InfoBtn { clicked => { root.info-open = true; } }
         }
         // trasporto
         HorizontalLayout {
@@ -468,5 +475,16 @@ export component AppWindow inherits Window {
             }
         }
         Text { text: "Tasti: Spazio play/pausa · Invio GO · Backspace BACK. Le cue si preparano nella Plancia."; color: Theme.dim; font-size: 11px; }
+    }
+
+    if root.info-open: InfoPanel {
+        width: root.width;
+        height: root.height;
+        app: "Gaia · Show";
+        version: root.app-version;
+        has-licenses: root.has-licenses;
+        close => { root.info-open = false; }
+        open-site => { root.open-site(); }
+        open-licenses => { root.open-licenses(); }
     }
 }

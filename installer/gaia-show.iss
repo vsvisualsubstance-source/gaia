@@ -18,6 +18,10 @@ AppId={{6B0E3F7A-2C51-4B8E-9C1D-6A6F5D0C7E21}
 AppName=Gaia Show
 AppVersion={#AppVer} ({#Commit})
 AppPublisher=Visual Substance
+AppPublisherURL=https://visualsubstance.xyz
+AppSupportURL=https://visualsubstance.xyz
+AppUpdatesURL=https://visualsubstance.xyz
+AppCopyright=Copyright (C) Visual Substance
 DefaultDirName=C:\GaiaShow
 DisableDirPage=no
 DefaultGroupName=Gaia Show
@@ -28,7 +32,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\dist\out
 OutputBaseFilename=GaiaShow-Setup-{#AppVer}-{#Commit}
-SetupIconFile=..\dist\stage\icons\show.ico
+; icona di Visual Substance (dalla favicon del sito, 16-256 px) per il Setup; le app hanno le loro
+SetupIconFile=visualsubstance.ico
 UninstallDisplayIcon={app}\icons\show.ico
 Compression=lzma2/fast
 SolidCompression=no
@@ -70,6 +75,8 @@ Name: "{group}\Plancia"; Filename: "http://localhost:8080/"
 Name: "{group}\Servizi (stato e riavvio)"; Filename: "http://127.0.0.1:8797/"
 Name: "{group}\Avvia servizi"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\host\start-hidden.vbs"""; IconFilename: "{app}\icons\show.ico"
 Name: "{group}\Cartella degli show"; Filename: "{app}\shows"
+Name: "{group}\Licenze"; Filename: "{app}\LICENZE.txt"
+Name: "{group}\Visual Substance"; Filename: "https://visualsubstance.xyz"; IconFilename: "{app}\icons\visualsubstance.ico"
 Name: "{autodesktop}\Show"; Filename: "{app}\target\release\gaia-show.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\show.ico"; Tasks: desktop
 Name: "{autodesktop}\Console Audio"; Filename: "{app}\target\release\gaia-console.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\console.ico"; Tasks: desktop
 Name: "{autodesktop}\Regia video"; Filename: "{app}\target\release\gaia-regia.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\regia.ico"; Tasks: desktop and video

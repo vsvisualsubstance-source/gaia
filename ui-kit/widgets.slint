@@ -1,6 +1,9 @@
 // Componenti comuni delle interfacce native di Gaia (Console Audio, Regia video): tema scuro e
 // controlli fatti per il touch. Nati nella Console Audio, dal 3/12 tutte le app native (Console,
 // Regia, Show) li importano da qui: si cambiano in un posto solo.
+// Informazioni (InfoBtn, InfoPanel) dal 9/12: versione, Visual Substance, licenze e AboutSlint.
+
+import { AboutSlint } from "std-widgets.slint";
 
 export global Theme {
     out property <color> bg: #15181d;
@@ -265,5 +268,57 @@ export component ConfirmBtn inherits Btn {
         interval: 3s;
         running: false;
         triggered => { root.asking = false; self.running = false; }
+    }
+}
+
+// Informazioni (9/12/2026). La licenza Slint Royalty-free 2.0 chiede il riquadro AboutSlint in una
+// schermata Informazioni raggiungibile dal livello piu' alto dell'app: pulsante "i" nella barra in
+// alto di ogni app, che apre questo pannello sopra a tutto.
+export component InfoBtn inherits Btn {
+    text: "i";
+    min-width: 30px;
+    max-width: 30px;
+    min-height: 22px;
+    font-size: 14px;
+}
+
+export component InfoPanel inherits Rectangle {
+    in property <string> app;
+    in property <string> version;
+    // LICENZE.txt accanto all'installazione (Setup); nella cartella di sviluppo non c'e'
+    in property <bool> has-licenses;
+    callback close();
+    callback open-site();
+    callback open-licenses();
+    background: #000000c0;
+    // tocco fuori dalla scheda: chiude
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        width: 440px;
+        height: lay.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.panel;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.line2;
+        // i tocchi sulla scheda non arrivano a quella dietro
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text { text: root.app; color: Theme.fg; font-size: 20px; font-weight: 800; }
+            Text { text: "Versione " + root.version; color: Theme.dim; font-size: 12px; }
+            Text { text: "Gaia · © Visual Substance"; color: Theme.fg; font-size: 13px; }
+            Btn { text: "visualsubstance.xyz"; on: true; on-color: Theme.a; clicked => { root.open-site(); } }
+            if root.has-licenses: Btn { text: "Licenze dei componenti di terze parti"; clicked => { root.open-licenses(); } }
+            Rectangle {
+                height: 150px;
+                background: #ffffff;
+                border-radius: 6px;
+                AboutSlint { }
+            }
+            Btn { text: "Chiudi"; clicked => { root.close(); } }
+        }
     }
 }

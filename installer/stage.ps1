@@ -77,12 +77,17 @@ New-Item -ItemType Directory $ico | Out-Null
 Copy-Item (Join-Path $repo 'console-native\ui\icon.ico') (Join-Path $ico 'console.ico')
 Copy-Item (Join-Path $repo 'regia-native\ui\icon.ico') (Join-Path $ico 'regia.ico')
 Copy-Item (Join-Path $repo 'show-native\ui\icon.ico') (Join-Path $ico 'show.ico')
+Copy-Item (Join-Path $PSScriptRoot 'visualsubstance.ico') (Join-Path $ico 'visualsubstance.ico')
 Copy-Item (Join-Path $repo 'video-engine\fonts') (Join-Path $stage 'video-engine\fonts') -Recurse
 
 # versione: quella del workspace + data
 $ver = (Select-String -Path (Join-Path $repo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 $commit = (git -C $repo rev-parse --short HEAD).Trim()
 "$ver $commit $(Get-Date -Format s)" | Set-Content -Encoding utf8 (Join-Path $stage 'VERSION.txt')
+
+# licenze dei componenti di terze parti (installer\notices.js): Rust dal Cargo.lock, Node da node_modules
+node (Join-Path $PSScriptRoot 'notices.js') $repo $stage
+if ($LASTEXITCODE) { throw 'notices.js non riuscito' }
 $size = (Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 "stage pronto: {0:N0} MB, versione {1} ({2})" -f $size, $ver, $commit
 

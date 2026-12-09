@@ -59,6 +59,14 @@ fn main() -> Result<(), slint::PlatformError> {
         unsafe { std::env::set_var("SLINT_BACKEND", "winit-software") };
     }
     let ui = AppWindow::new()?;
+    // Informazioni (ui-kit InfoPanel): versione, sito e LICENZE.txt dell'installazione (C:\GaiaShow)
+    ui.set_app_version(concat!(env!("CARGO_PKG_VERSION"), " (", env!("GAIA_COMMIT"), ")").into());
+    let licenses = std::env::current_exe().ok()
+        .and_then(|e| e.parent()?.parent()?.parent().map(|d| d.join("LICENZE.txt")))
+        .filter(|p| p.exists());
+    ui.set_has_licenses(licenses.is_some());
+    ui.on_open_site(|| { let _ = std::process::Command::new("explorer").arg("https://visualsubstance.xyz").spawn(); });
+    ui.on_open_licenses(move || { if let Some(p) = &licenses { let _ = std::process::Command::new("notepad").arg(p).spawn(); } });
     ui.set_status("Collegamento al motore audio...".into());
     let (tx, rx): (Sender<String>, Receiver<String>) = mpsc::channel();
     let seconds = Arc::new(Mutex::new([0.0f64; 2]));

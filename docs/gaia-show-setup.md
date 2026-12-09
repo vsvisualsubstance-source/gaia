@@ -47,3 +47,19 @@ Dopo l'installazione, per una macchina diversa dal solito (scheda audio, niente 
    `dist\out\GaiaShow-Setup-<versione>-<commit>.exe` (circa 600 MB, quasi tutto GStreamer).
 
 La libreria laser (`plancia\data\laser-lib`) non c'è: il laser lo comanda OPS.
+
+## Licenze, icona e Informazioni (9/12/2026)
+
+- `stage.ps1` genera `LICENZE.txt` nella cartella dell'installazione con `installer\notices.js`:
+  le librerie Rust che entrano negli exe (`cargo tree -e normal`, Windows x64, senza proc-macro) e
+  i pacchetti Node di `plancia` e `host`, con i testi di licenza (quelli uguali una volta sola),
+  più le note su Slint, GStreamer, NDI, Node.js, Visual C++, i caratteri (OFL) e ASIO.
+  Nel menu Start: "Licenze" e il collegamento al sito di Visual Substance.
+- Icona del Setup: `installer\visualsubstance.ico`, ricavata dalla `favicon.svg` di
+  visualsubstance.xyz a 16-256 px (le app tengono le loro icone).
+- Slint (licenza Royalty-free 2.0) chiede il riquadro AboutSlint in una schermata Informazioni:
+  pulsante "i" in alto a destra in Show, Console Audio e Regia (`ui-kit` InfoPanel), con versione,
+  commit, link al sito e "Licenze dei componenti di terze parti" (apre `LICENZE.txt`).
+- ASIO: il motore audio compila l'ASIO SDK di Steinberg (feature `asio` di gaia-audio, di default).
+  L'SDK si usa con la licenza GPL 3 oppure con la Steinberg ASIO License, che va firmata con
+  Steinberg prima di distribuire il programma (www.steinberg.net/en/company/developers.html).

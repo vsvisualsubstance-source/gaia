@@ -4,7 +4,7 @@
 // tocco = valore di casa. Mentre si trascina si mostra il valore del dito; lasciato, quello del motore.
 
 import { ListView, LineEdit, ComboBox } from "std-widgets.slint";
-import { Theme, Knob, VFader, HFader, Meter, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
+import { Theme, Knob, VFader, HFader, Meter, Btn, ConfirmBtn, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
 
 export struct DeckView {
     loaded: bool,
@@ -397,6 +397,12 @@ component Strip inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Gaia · Console Audio";
+    // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
+    in property <string> app-version;
+    in property <bool> has-licenses;
+    in-out property <bool> info-open: false;
+    callback open-site();
+    callback open-licenses();
     icon: @image-url("icon.png");
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -602,6 +608,7 @@ export component AppWindow inherits Window {
             }
             // errore del motore (rosso) o messaggio (verde), a destra
             Text { text: root.error != "" ? root.error : root.info; color: root.error != "" ? Theme.bad : Theme.ok; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; horizontal-alignment: right; }
+            InfoBtn { clicked => { root.info-open = true; } }
         }
         // dettaglio dei due deck, lungo e basso, uno sopra l'altro (come nei software DJ)
         row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } scrub(p, dx) => { root.scrub("A", p, dx); } wheel(d, c) => { root.wheel("A", d, c); } }
@@ -987,5 +994,16 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.info-open: InfoPanel {
+        width: root.width;
+        height: root.height;
+        app: "Gaia · Console Audio";
+        version: root.app-version;
+        has-licenses: root.has-licenses;
+        close => { root.info-open = false; }
+        open-site => { root.open-site(); }
+        open-licenses => { root.open-licenses(); }
     }
 }

@@ -3,7 +3,7 @@
 // (plancia/regia/index.html): stesse uscite, stesso mapping, stesso formato.
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
-import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
+import { Theme, Btn, ConfirmBtn, HFader, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
 import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, MixerView } from "mixer.slint";
 import { Sv, SvLane, SvBlock, SvTick, ShowView } from "showview.slint";
 export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, Sv, SvLane, SvBlock, SvTick }
@@ -68,6 +68,12 @@ component NumBox inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Gaia · Regia video";
+    // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
+    in property <string> app-version;
+    in property <bool> has-licenses;
+    in-out property <bool> info-open: false;
+    callback open-site();
+    callback open-licenses();
     icon: @image-url("icon.png");
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -176,6 +182,7 @@ export component AppWindow inherits Window {
                 preferred-width: 10px;
                 horizontal-alignment: right;
             }
+            InfoBtn { clicked => { root.info-open = true; } }
         }
         Rectangle {
           vertical-stretch: 1;
@@ -368,5 +375,16 @@ export component AppWindow inherits Window {
             }
           }
         }
+    }
+
+    if root.info-open: InfoPanel {
+        width: root.width;
+        height: root.height;
+        app: "Gaia · Regia video";
+        version: root.app-version;
+        has-licenses: root.has-licenses;
+        close => { root.info-open = false; }
+        open-site => { root.open-site(); }
+        open-licenses => { root.open-licenses(); }
     }
 }
