@@ -17,7 +17,8 @@
     },
     "audio": {
       "cmd": "{root}\\target\\release\\gaia-audio.exe",
-      "args": ["serve", "--cache", "{root}\\audio-engine\\cache", "--clock", "{id}-audio"],
+      "_nota_vban": "9/12/2026: --vban 127.0.0.1:6982 = il mix va al motore video di questa macchina (Regia, sorgente audio 'motore'). Mancava: la Regia diceva 'Nessun suono dal motore audio'.",
+      "args": ["serve", "--cache", "{root}\\audio-engine\\cache", "--clock", "{id}-audio", "--vban", "127.0.0.1:6982", "--vban-name", "Gaia"],
       "cwd": "{root}\\audio-engine"
     },
     "video": {

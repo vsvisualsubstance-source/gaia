@@ -45,7 +45,7 @@ L'installazione ricalca `C:\gaia` (`plancia`, `target\release`, `audio-engine\ca
 {
   "id": "palco-due",
   "services": {
-    "audio": { "args": ["serve", "--cache", "{root}\\audio-engine\\cache", "--clock", "{id}-audio", "--device", "MOTU"] },
+    "audio": { "args": ["serve", "--cache", "{root}\\audio-engine\\cache", "--clock", "{id}-audio", "--vban", "127.0.0.1:6982", "--vban-name", "Gaia", "--device", "MOTU"] },
     "video_curtain": { "enabled": false }
   }
 }
