@@ -694,6 +694,6 @@ function migrateUiLaserTint(){
 }
 function migrateUiLaserScenes(){
   if((L.uiRev||0)>=7)return;
-  if(!Array.isArray(L.laserScenes))L.laserScenes=lzsTemplates();
+  if(!Array.isArray(L.laserScenes)&&laserComplete)L.laserScenes=lzsTemplates();
   L.uiRev=7;save();
 }

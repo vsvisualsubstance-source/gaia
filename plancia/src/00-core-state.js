@@ -45,12 +45,37 @@ function loadProjectData(){
   }).catch(e=>{projDataJob=null;console.info('Plancia: progetti non caricati, riprovo',e.message);setTimeout(loadProjectData,3000)});
   return projDataJob;
 }
+// Scene laser dopo l'apertura (09/12/2026): ~830 KB di punti ILDA su 870 di layout; un display
+// Android lento non finiva nemmeno di leggere la pagina. Il bridge le toglie dal layout
+// (laserLazy) e la pagina le chiede a /api/shared/laser-scenes. Finche' non sono arrivate
+// sharedDiff non manda la chiave laserScenes (ne' set ne' del) e i progetti non si salvano.
+let laserComplete=true,laserJob=null;
+function laserLazyFrom(state){if(state&&state.laserLazy){delete state.laserLazy;laserComplete=false;return true}if(state)delete state.laserLazy;return false}
+if(laserLazyFrom(sharedState))setTimeout(loadLaserScenes,300);
+function loadLaserScenes(){
+  if(laserComplete||laserJob)return laserJob;
+  laserJob=fetch('/api/shared/laser-scenes',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(j=>{
+    laserJob=null;if(laserComplete)return;laserComplete=true;
+    const lay=sharedState.layout,srv=j.laserScenes;
+    if(!lay||srv==null)return;
+    sharedBase.set('L:laserScenes',partStr(srv));
+    if(!('laserScenes' in lay)){lay.laserScenes=srv;sharedBase.set('L:laserScenes',partStr(srv))}
+    else if(Array.isArray(lay.laserScenes)&&Array.isArray(srv)){
+      // scene aggiunte qui prima dell'arrivo: si tengono, insieme a quelle del bridge
+      const have=new Set(srv.map(s=>s&&s.id));lay.laserScenes=[...srv,...lay.laserScenes.filter(s=>!have.has(s&&s.id))];
+      sharedTouched.layout=true;if(!applyingSharedState)sharedStateChanged();
+    }
+    if(typeof L!=='undefined'&&L===lay&&typeof render==='function')render();
+  }).catch(e=>{laserJob=null;console.info('Plancia: scene laser non caricate, riprovo',e.message);setTimeout(loadLaserScenes,3000)});
+  return laserJob;
+}
 // differenza tra lo stato e l'ultima versione salvata, solo nelle parti toccate (all = tutte)
 function sharedDiff(all){
   const t=sharedTouched,st=sharedState,patch={},base=new Map();
   const cmp=(key,val,put,del)=>{const s=partStr(val);if(s===sharedBase.get(key))return;base.set(key,s);if(s===undefined)del();else put(s)};
   if(all||t.layout){const lay=st.layout||{},keys=new Set([...Object.keys(lay)]);
     for(const k of sharedBase.keys())if(k.startsWith('L:'))keys.add(k.slice(2));
+    if(!laserComplete)keys.delete('laserScenes');
     for(const k of keys)cmp('L:'+k,lay[k],()=>{(patch.layout=patch.layout||{set:{},del:[]}).set[k]=lay[k]},()=>{(patch.layout=patch.layout||{set:{},del:[]}).del.push(k)})}
   if(all||t.projects)cmp('projects',st.projects||[],()=>{patch.projects=st.projects||[]},()=>{});
   const ids=new Set(all?[...Object.keys(st.projectData||{}),...[...sharedBase.keys()].filter(k=>k.startsWith('P:')).map(k=>k.slice(2))]:t.data);
@@ -140,6 +165,8 @@ function acceptSharedState(state,revision){
   const partial=!!state.partial;delete state.partial;
   sharedState=state;   // appena letto dal messaggio: nessun altro lo tiene, niente copia
   if(partial){projDataComplete=false;setTimeout(loadProjectData,500)}
+  if(laserLazyFrom(state)){laserJob=null;setTimeout(loadLaserScenes,300)}
+  else if('laserScenes' in state.layout)laserComplete=true;   // stato intero dal websocket
   sharedRevision=revision;serverHasLayout=true;sharedDirty=false;
   clearTimeout(sharedSaveTimer);
   rebuildSharedBase();scheduleLocalCache(null);

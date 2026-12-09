@@ -24,7 +24,7 @@
     r.corners = Array.isArray(r.corners) && r.corners.length === 4 && r.corners.every(c => Array.isArray(c) && c.length >= 2)
       ? r.corners.map(c => [num(c[0]), num(c[1])]) : d.corners;
     r.n = clamp(Math.round(+r.n) || 4, 2, 8);
-    r.off = Array.isArray(r.off) && r.off.length === r.n * r.n ? r.off.map(p => [num(p?.[0]), num(p?.[1])]) : Array.from({ length: r.n * r.n }, () => [0, 0]);
+    r.off = Array.isArray(r.off) && r.off.length === r.n * r.n ? r.off.map(p => [num(p && p[0]), num(p && p[1])]) : Array.from({ length: r.n * r.n }, () => [0, 0]);
     return { mode: r.mode, corners: r.corners, n: r.n, off: r.off };
   }
   // omografia quadrato unitario -> quadrilatero degli angoli (matrice 3x3 per righe)
@@ -153,7 +153,7 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, R.tb); gl.enableVertexAttribArray(R.aT); gl.vertexAttribPointer(R.aT, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, R.ib);
       const c = o.crop || [0, 0, 1, 1], f = o.feather || [0, 0, 0, 0];
-      gl.uniform4f(R.uC, c[0], c[1], c[2], c[3]); gl.uniform4f(R.uF, f[0], f[1], f[2], f[3]); gl.uniform1f(R.uM, o.mirror ? 1 : 0); gl.uniform1f(R.uB, o.bri ?? 1);
+      gl.uniform4f(R.uC, c[0], c[1], c[2], c[3]); gl.uniform4f(R.uF, f[0], f[1], f[2], f[3]); gl.uniform1f(R.uM, o.mirror ? 1 : 0); gl.uniform1f(R.uB, o.bri == null ? 1 : o.bri);
       gl.drawElements(gl.TRIANGLES, R.n, gl.UNSIGNED_SHORT, 0);
       return true;
     };

@@ -13,7 +13,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const WebSocket = require('ws');
-const { buildAppBundle } = require('../build-app');
+const { buildAppBundle, legacyBundle } = require('../build-app');
 
 const ROOT = path.join(__dirname, '..');
 const BROWSERS = [
@@ -57,7 +57,7 @@ async function startPlancia({ hooks = false, state = process.env.PLANCIA_STATE |
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plancia-smoke-'));
   const app = path.join(tmp, 'app');
   copyTree(ROOT, app);
-  fs.writeFileSync(path.join(app, 'app.js'), buildAppBundle(path.join(app, 'src'), { testHooks: hooks }));
+  fs.writeFileSync(path.join(app, 'app.js'), legacyBundle(buildAppBundle(path.join(app, 'src'), { testHooks: hooks })));
   const stateFile = path.join(tmp, 'state.json');
   if (state && fs.existsSync(state)) fs.copyFileSync(state, stateFile);
   // 2/12: i dati dei progetti stanno in projects/ accanto a state.json

@@ -192,6 +192,7 @@ const VENUES={base1400:{models:[BASE_ISPOT],stage:{width:6,depth:4,floorHeight:.
 const projList=()=>store.get(PROJKEY)||[];
 const projSnapshot=()=>JSON.parse(JSON.stringify(L));
 function projSaveAs(name){
+  if(!laserComplete&&!('laserScenes' in L)){showError('Scene laser ancora in arrivo dal bridge: riprova tra qualche secondo.');return null}
   const id='proj-'+uid();
   captureProjectModels();
   L._projectId=id;L._projectName=name;save(); // PRIMA di fare lo snapshot, altrimenti lo snapshot porta dentro di se' l'id/nome del progetto vecchio (se ce n'era uno caricato)
@@ -200,6 +201,7 @@ function projSaveAs(name){
   return id;
 }
 function projUpdate(id){
+  if(!laserComplete&&!('laserScenes' in L)){showError('Scene laser ancora in arrivo dal bridge: riprova tra qualche secondo.');return null}
   captureProjectModels();save();
   store.set('plancia.project.'+id,projSnapshot());
   const list=projList();const e=list.find(x=>x.id===id);if(e){e.updated=Date.now();store.set(PROJKEY,list)}

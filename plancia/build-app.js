@@ -98,10 +98,37 @@ function buildAppBundle(sourceDir = path.join(__dirname, 'src'), { testHooks = f
   return `(()=>{\n${modules.join('\n\n')}\n})();\n`;
 }
 
-if (require.main === module) {
-  const output = path.join(__dirname, 'app.js');
-  fs.writeFileSync(output, buildAppBundle(), 'utf8');
-  console.log(`Built app.js from ${appModules.length} source modules.`);
+// Browser vecchi (09/12/2026): i display Android blindati (es. ProDVX) hanno un WebView
+// mai aggiornato che non capisce ?. ?? ??= ; un solo errore di sintassi e il browser
+// scarta tutto app.js (si vedono solo i menu). Il file servito viene quindi riscritto
+// in sintassi vecchia (LEGACY_TARGET) e gli mancano poche funzioni recenti (POLYFILLS).
+// Il comportamento non cambia; i sorgenti in src/ restano scritti normalmente.
+const LEGACY_TARGET = 'chrome64';
+const POLYFILLS = `(()=>{
+if(typeof globalThis==='undefined')window.globalThis=window;
+const def=(o,k,v)=>{if(!o[k])Object.defineProperty(o,k,{value:v,writable:true,configurable:true});};
+def(Object,'fromEntries',it=>{const o={};for(const [k,v] of it)o[k]=v;return o;});
+def(Object,'hasOwn',(o,k)=>Object.prototype.hasOwnProperty.call(o,k));
+def(Array.prototype,'flat',function(d=1){return d<1?this.slice():this.reduce((a,x)=>a.concat(Array.isArray(x)?x.flat(d-1):x),[]);});
+def(Array.prototype,'flatMap',function(f,t){return this.map(f,t).flat();});
+def(String.prototype,'matchAll',function*(re){const r=new RegExp(re,re.flags.includes('g')?re.flags:re.flags+'g');let m;while((m=r.exec(this))){yield m;if(!m[0])r.lastIndex++;}});
+})();`;
+
+function legacyBundle(code) {
+  let esbuild;
+  try { esbuild = require('esbuild'); } catch {
+    console.warn('esbuild assente (npm install): app.js resta in sintassi moderna, i browser vecchi non lo caricano');
+    return code;
+  }
+  // un errore qui e' un errore vero nei sorgenti: deve fermare la build
+  const out = esbuild.transformSync(code, { loader: 'js', target: LEGACY_TARGET, charset: 'utf8', legalComments: 'inline' });
+  return `${POLYFILLS}\n${out.code}`;
 }
 
-module.exports = { appModules, buildAppBundle };
+if (require.main === module) {
+  const output = path.join(__dirname, 'app.js');
+  fs.writeFileSync(output, legacyBundle(buildAppBundle()), 'utf8');
+  console.log(`Built app.js from ${appModules.length} source modules (target ${LEGACY_TARGET}).`);
+}
+
+module.exports = { appModules, buildAppBundle, legacyBundle, LEGACY_TARGET };

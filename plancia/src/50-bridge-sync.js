@@ -138,7 +138,7 @@ function emit(msg,quiet){
 function applyWidgets(m,except){
   for(const[p,w]of oscListeners(m.address)){
     if(w.id===except||w.addr!==m.address)continue;
-    if(Object.hasOwn(m,'channel')&&(w.oscChannel||'default')!==m.channel)continue;
+    if(Object.prototype.hasOwnProperty.call(m,'channel')&&(w.oscChannel||'default')!==m.channel)continue;
     if(widgetType(w.type).receive(w,m.args)&&p===page())paint(elOf(w.id),w);
   }
 }

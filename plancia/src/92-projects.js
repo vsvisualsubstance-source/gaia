@@ -116,19 +116,19 @@ function openProjects(){
     q('#prClose').onclick=closeSheet;
     q('#prWizard').onclick=openProjectWizard;q('#prAnalyze').onclick=openStageAnalysis;
     s.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>{const a=ask;ask=null;a.buttons[+b.dataset.ask].run?.();paint()});
-    if(q('#prSave'))q('#prSave').onclick=()=>{projUpdate(L._projectId);showInfo(`Progetto "${L._projectName}" salvato.`);paint();updateProjChip()};
+    if(q('#prSave'))q('#prSave').onclick=()=>{if(projUpdate(L._projectId)===null)return;showInfo(`Progetto "${L._projectName}" salvato.`);paint();updateProjChip()};
     if(q('#prSaveAsShow'))q('#prSaveAsShow').onclick=()=>{q('#prSaveAsRow').hidden=false;q('#prNewName').focus()};
     if(q('#prRename'))q('#prRename').onclick=()=>{const n=q('#prName').value.trim();if(!n)return;projRename(L._projectId,n);paint();updateProjChip()};
     if(q('#prShowExport'))q('#prShowExport').onclick=()=>showExport();
     if(q('#prExportCur'))q('#prExportCur').onclick=()=>{if(projDirty())projExport(null);else projExport(L._projectId)};
-    q('#prSaveAs').onclick=()=>{const n=q('#prNewName').value.trim();if(!n){q('#prNewName').focus();return}projSaveAs(n);showInfo(`Progetto "${n}" creato.`);paint();updateProjChip()};
+    q('#prSaveAs').onclick=()=>{const n=q('#prNewName').value.trim();if(!n){q('#prNewName').focus();return}if(projSaveAs(n)===null)return;showInfo(`Progetto "${n}" creato.`);paint();updateProjChip()};
     q('#prNewName').onkeydown=e=>{if(e.key==='Enter')q('#prSaveAs').click()};
     q('#prImport').onclick=()=>projImportFile(paint);
     q('#prOptimize').onclick=openProjectOptimize;
     // apri / nuovo da modello: se il progetto aperto ha modifiche, prima chiedi
     const guard=(label,go)=>{if(!projDirty()){go();return}
       ask={text:`"${L._projectName}" ha modifiche non salvate. ${label}`,buttons:[
-        {label:'Salva e continua',cls:'primary',run:()=>{projUpdate(L._projectId);go()}},
+        {label:'Salva e continua',cls:'primary',run:()=>{if(projUpdate(L._projectId)===null)return;go()}},
         {label:'Continua senza salvare',cls:'danger',run:go},{label:'Annulla'}]};paint()};
     s.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>guard('Aprire l\'altro progetto?',()=>{projLoad(b.dataset.open);closeSheet();updateProjChip()}));
     s.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>guard('Creare un progetto nuovo dal modello?',async()=>{

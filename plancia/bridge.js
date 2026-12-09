@@ -91,9 +91,32 @@ const encodeForScript = value => JSON.stringify(value)
 // Stato per la pagina e per hello: layout ed elenco progetti (30/11).
 // Gli altri progetti (decine di MB con le scene laser) la pagina li chiede dopo, compressi,
 // a /api/shared/project-data: l'apertura della Plancia non aspetta piu' tutti i progetti.
-function publicSharedState(state = sharedState) {
+// 09/12/2026: nella pagina HTML anche le scene laser del layout (punti ILDA, ~830 KB su 870) arrivano dopo, da
+// /api/shared/laser-scenes: un display Android lento non finiva nemmeno di leggere la pagina.
+// La pagina non le salva finche' non le ha (laserLazy) e il bridge non si fa cancellare quelle
+// che ha da chi non le ha ricevute (keepLaserScenes).
+// lazyLaser solo per la pagina HTML: hello e shared_update (websocket) restano interi, li leggono
+// anche le app native (gaia-link: nomi delle scene nelle timeline).
+function publicSharedState(state = sharedState, { lazyLaser = false } = {}) {
   // nemmeno la copia salvata del progetto aperto: e' quasi uguale al layout, arriva con gli altri
-  return { layout: state.layout, projects: state.projects, projectData: {}, partial: true };
+  const lay = state.layout;
+  if (lazyLaser && lay && 'laserScenes' in lay) {
+    const { laserScenes, ...rest } = lay;
+    return { layout: rest, projects: state.projects, projectData: {}, partial: true, laserLazy: true };
+  }
+  return { layout: lay, projects: state.projects, projectData: {}, partial: true };
+}
+let laserScenesGz = { revision: -1, buf: null };
+function laserScenesBody(gz) {
+  const make = () => JSON.stringify({ revision: sharedRevision, laserScenes: sharedState.layout?.laserScenes ?? null });
+  if (!gz) return make();
+  if (laserScenesGz.revision !== sharedRevision) laserScenesGz = { revision: sharedRevision, buf: zlib.gzipSync(make(), { level: 3 }) };
+  return laserScenesGz.buf;
+}
+// un layout senza la chiave laserScenes viene da una pagina che non le ha ancora: restano quelle di prima
+function keepLaserScenes(layout) {
+  if (layout && !('laserScenes' in layout) && sharedState.layout && 'laserScenes' in sharedState.layout)
+    layout.laserScenes = sharedState.layout.laserScenes;
 }
 // progetti che non sono piu' nell'elenco: via anche i loro dati
 function pruneProjectData(state) {
@@ -164,6 +187,7 @@ async function writeSharedStateNow() {
 function saveSharedState(state, ws, clientRevision) {
   // la pagina puo' avere solo una parte dei progetti (quelli caricati): gli altri restano quelli del bridge
   state.projectData = { ...(sharedState.projectData || {}), ...(state.projectData || {}) };
+  keepLaserScenes(state.layout);
   pruneProjectData(state);
   sharedState = state; persistedState = sharedState;   // appena letto dal messaggio: nessun altro lo tiene
   projAll = true;
@@ -179,6 +203,8 @@ function validSharedPatch(p) {
 function applySharedPatch(patch, ws, clientRevision) {
   const st = sharedState;
   if (!st.layout && patch.layout) st.layout = {};
+  // la chiave sparita = pagina che non ha ancora le scene laser, non "cancellale tutte"
+  if (patch.layout?.del?.includes('laserScenes')) patch.layout.del = patch.layout.del.filter(k => k !== 'laserScenes');
   if (patch.layout) { for (const k of patch.layout.del || []) delete st.layout[k]; Object.assign(st.layout, patch.layout.set); }
   if (patch.projects) { st.projects = patch.projects; pruneProjectData(st); projPrune = true; }
   if (patch.projectData) {
@@ -465,7 +491,7 @@ function sendMaybeGzip(req, res, contentType, body) {
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url.startsWith('/index.html') || req.url.startsWith('/?')) {
     fs.promises.readFile(path.join(__dirname, 'index.html'), 'utf8').then(html => {
-      const bootstrap = `window.__PLANCIA_SHARED__=${encodeForScript({ state: publicSharedState(), revision: sharedRevision })};`;
+      const bootstrap = `window.__PLANCIA_SHARED__=${encodeForScript({ state: publicSharedState(sharedState, { lazyLaser: true }), revision: sharedRevision })};`;
       const scriptTag = '<script>';
       const scriptIndex = html.indexOf(scriptTag);
       if (scriptIndex < 0) throw new Error('Plancia bootstrap script tag not found.');
@@ -481,6 +507,10 @@ const server = http.createServer((req, res) => {
     const body = gz ? projectDataGzip() : JSON.stringify({ revision: sharedRevision, projectData: sharedState.projectData || {} });
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip' } : {}) });
     res.end(body);
+  } else if (req.url.split('?')[0] === '/api/shared/laser-scenes' && req.method === 'GET') {
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip' } : {}) });
+    res.end(laserScenesBody(gz));
   } else if (STATIC_ASSETS[req.url.split('?')[0]]) {
     const asset = STATIC_ASSETS[req.url.split('?')[0]];
     fs.promises.readFile(path.join(__dirname, asset.file)).then(content => {
