@@ -3,7 +3,7 @@
 //! motore con `regia.model` (solo le uscite: il motore le unisce al modello che ha).
 
 use crate::mapping::Map;
-use crate::{AppWindow, OutRow, common, engine, raster};
+use crate::{AppWindow, Out as OutUi, OutRow, common, engine, raster};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -41,11 +41,18 @@ struct Out {
     bri: f64,
     mon: String,
     map: Map,
+    /// campi della Regia v8 che qui non si usano ma si conservano: contrasto (`con`) e il mapping
+    /// memorizzato con "Salva mapping" (`saved`, con `when`)
+    con: Value,
+    saved: Value,
 }
+
+/// i campi del mapping di un'uscita (MKEYS della v8): Salva mapping, file .json del mapping
+const MKEYS: [&str; 12] = ["map", "x", "y", "w", "h", "fl", "fr", "ft", "fb", "bri", "con", "mirror"];
 
 impl Out {
     fn new(id: i64, name: &str, mon: &str) -> Self {
-        Out { id, name: name.into(), src: "pgm".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, fl: 0.0, fr: 0.0, ft: 0.0, fb: 0.0, mirror: false, bri: 1.0, mon: mon.into(), map: Map::default() }
+        Out { id, name: name.into(), src: "pgm".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, fl: 0.0, fr: 0.0, ft: 0.0, fb: 0.0, mirror: false, bri: 1.0, mon: mon.into(), map: Map::default(), con: Value::Null, saved: Value::Null }
     }
 
     fn from_json(v: &Value) -> Self {
@@ -75,21 +82,60 @@ impl Out {
             bri: f("bri", 1.0),
             mon: v["mon"].as_str().or(v["emon"].as_str()).unwrap_or("*").into(),
             map: Map::from_json(&mj),
+            con: v["con"].clone(),
+            saved: if v["saved"].is_object() { v["saved"].clone() } else { Value::Null },
         }
+    }
+
+    /// mapSnap della v8: il mapping (con modo e griglia dentro `map`), area, bordi, luce, specchio
+    fn snap(&self) -> Value {
+        let j = self.to_json(0, false);
+        let mut m = self.map.to_json();
+        m["show"] = json!(self.map.show);
+        let mut d = json!({});
+        for k in MKEYS {
+            d[k] = if k == "map" { m.clone() } else if k == "con" { if self.con.is_null() { json!(1) } else { self.con.clone() } } else { j[k].clone() };
+        }
+        d
+    }
+
+    /// mapApply della v8: i campi del mapping presi da d, il resto (nome, sorgente, monitor) resta
+    fn apply_snap(&mut self, d: &Value) {
+        let mut j = self.to_json(0, false);
+        j["con"] = self.con.clone();
+        j["saved"] = self.saved.clone();
+        for k in MKEYS {
+            if !d[k].is_null() {
+                j[k] = d[k].clone();
+            }
+        }
+        if d["map"].is_object() {
+            // modo e griglia stanno dentro map: non devono vincere quelli vecchi accanto
+            j["mode"] = Value::Null;
+            j["show"] = Value::Null;
+        }
+        *self = Out::from_json(&j);
     }
 
     /// formato di engModel: map {corners, n, off}, modo, griglia e punto scelto accanto
     fn to_json(&self, sel: usize, show: bool) -> Value {
         let r = |x: f64| (x * 1000.0).round() / 1000.0;
         let m = self.map.to_json();
-        json!({
+        let mut j = json!({
             "id": self.id, "name": self.name, "src": self.src,
             "x": r(self.x), "y": r(self.y), "w": r(self.w), "h": r(self.h),
             "fl": r(self.fl), "fr": r(self.fr), "ft": r(self.ft), "fb": r(self.fb),
             "mirror": self.mirror, "bri": r(self.bri), "mon": self.mon,
             "map": { "corners": m["corners"], "n": m["n"], "off": m["off"] },
             "show": show || self.map.show, "mode": m["mode"], "sel": sel,
-        })
+        });
+        if !self.con.is_null() {
+            j["con"] = self.con.clone();
+        }
+        if !self.saved.is_null() {
+            j["saved"] = self.saved.clone();
+        }
+        j
     }
 }
 
@@ -277,6 +323,14 @@ pub fn preview(key: String, w: usize, h: usize, rgba: Vec<u8>) {
     })
 }
 
+/// motore scollegato: niente anteprime vecchie nell'editor delle uscite
+pub fn blank() {
+    with(|a| {
+        a.pv.clear();
+        a.pv_rev += 1;
+    })
+}
+
 /// anteprima da chiedere: la sorgente dell'uscita nell'editor
 pub fn preview_wants(want: &mut serde_json::Map<String, Value>) {
     let src = with(|a| a.sel.and_then(|id| a.out(id)).map(|o| o.src.clone()).unwrap_or_else(|| "pgm".into()));
@@ -307,9 +361,9 @@ pub fn view_changed(ui: &AppWindow) {
 
 /// i modelli delle liste all'interfaccia (una volta, all'avvio)
 pub fn attach(ui: &AppWindow) {
-    ui.set_outs(OUT_MODEL.with(|m| ModelRc::from(m.clone())));
-    ui.set_src_opts(SRC_OPTS.with(|m| ModelRc::from(m.clone())));
-    ui.set_mon_opts(MON_OPTS.with(|m| ModelRc::from(m.clone())));
+    ui.global::<OutUi>().set_outs(OUT_MODEL.with(|m| ModelRc::from(m.clone())));
+    ui.global::<OutUi>().set_src_opts(SRC_OPTS.with(|m| ModelRc::from(m.clone())));
+    ui.global::<OutUi>().set_mon_opts(MON_OPTS.with(|m| ModelRc::from(m.clone())));
 }
 
 /// elenco, editor e comandi: dallo stato all'interfaccia
@@ -351,30 +405,32 @@ fn refresh_editor(ui: &AppWindow) {
     APP.with(|a| {
         let a = a.borrow();
         let Some(o) = a.sel.and_then(|id| a.out(id)) else {
-            ui.set_has_sel(false);
+            ui.global::<OutUi>().set_has_sel(false);
             return;
         };
         let (mw, mh) = a.mon_size(o);
-        ui.set_has_sel(true);
-        ui.set_ed_name(o.name.clone().into());
-        ui.set_aspect((mw / mh) as f32);
-        ui.set_mesh(o.map.mesh);
-        ui.set_mesh_n(o.map.n as i32);
-        ui.set_show_grid(o.map.show);
-        ui.set_cx(o.x as f32);
-        ui.set_cy(o.y as f32);
-        ui.set_cw(o.w as f32);
-        ui.set_ch(o.h as f32);
-        ui.set_fl(o.fl as f32);
-        ui.set_fr(o.fr as f32);
-        ui.set_ft(o.ft as f32);
-        ui.set_fb(o.fb as f32);
-        ui.set_bri(o.bri as f32);
-        ui.set_mirror(o.mirror);
+        ui.global::<OutUi>().set_has_sel(true);
+        ui.global::<OutUi>().set_ed_name(o.name.clone().into());
+        ui.global::<OutUi>().set_aspect((mw / mh) as f32);
+        ui.global::<OutUi>().set_mesh(o.map.mesh);
+        ui.global::<OutUi>().set_mesh_n(o.map.n as i32);
+        ui.global::<OutUi>().set_show_grid(o.map.show);
+        ui.global::<OutUi>().set_cx(o.x as f32);
+        ui.global::<OutUi>().set_cy(o.y as f32);
+        ui.global::<OutUi>().set_cw(o.w as f32);
+        ui.global::<OutUi>().set_ch(o.h as f32);
+        ui.global::<OutUi>().set_fl(o.fl as f32);
+        ui.global::<OutUi>().set_fr(o.fr as f32);
+        ui.global::<OutUi>().set_ft(o.ft as f32);
+        ui.global::<OutUi>().set_fb(o.fb as f32);
+        ui.global::<OutUi>().set_bri(o.bri as f32);
+        ui.global::<OutUi>().set_mirror(o.mirror);
+        ui.global::<OutUi>().set_has_saved(o.saved.is_object());
+        ui.global::<OutUi>().set_saved_when(if o.saved.is_object() { format!("salvato {}", o.saved["when"].as_str().unwrap_or("")).into() } else { "nessun mapping salvato".into() });
         let k = *a.point.get(&o.id).unwrap_or(&0);
         let hs = o.map.handles();
         let p = hs.get(k).copied().unwrap_or([0.0, 0.0]);
-        ui.set_point_info(
+        ui.global::<OutUi>().set_point_info(
             format!(
                 "{} · {} · punto {} di {}: {:.0}, {:.0} px su {:.0}×{:.0}",
                 o.name,
@@ -394,7 +450,7 @@ fn refresh_editor(ui: &AppWindow) {
 /// ridisegna l'editor se e' cambiato il mapping, l'anteprima o la misura
 fn draw_editor(ui: &AppWindow) {
     let scale = ui.window().scale_factor();
-    let (w, h) = (((ui.get_ed_width() * scale) as usize).clamp(16, 1600), ((ui.get_ed_height() * scale) as usize).clamp(9, 1000));
+    let (w, h) = (((ui.global::<OutUi>().get_ed_width() * scale) as usize).clamp(16, 1600), ((ui.global::<OutUi>().get_ed_height() * scale) as usize).clamp(9, 1000));
     APP.with(|a| {
         let mut a = a.borrow_mut();
         let Some(o) = a.sel.and_then(|id| a.out(id)).cloned() else { return };
@@ -408,7 +464,7 @@ fn draw_editor(ui: &AppWindow) {
         let src = a.pv.get(&o.src).map(|p| raster::Img { w: p.0, h: p.1, px: &p.2 });
         raster::warp(&mut px, w, h, src.as_ref(), &o.map, &look);
         raster::overlay(&mut px, w, h, &o.map, *a.point.get(&o.id).unwrap_or(&0));
-        ui.set_ed_img(common::img(px, w, h));
+        ui.global::<OutUi>().set_ed_img(common::img(px, w, h));
     });
 }
 
@@ -444,7 +500,7 @@ fn split(a: &mut App, n: usize, ov: f64) {
 /// cosa fanno i tasti delle uscite e dell'editor
 pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
-    ui.on_add_out({
+    ui.global::<OutUi>().on_add_out({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -456,7 +512,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_del_out({
+    ui.global::<OutUi>().on_del_out({
         let w = w.clone();
         move |id| {
             act(&w, |a| {
@@ -468,7 +524,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_select({
+    ui.global::<OutUi>().on_select({
         let w = w.clone();
         move |id| {
             act(&w, |a| {
@@ -477,7 +533,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_rename(move |id, name| {
+    ui.global::<OutUi>().on_rename(move |id, name| {
         // niente ridisegno dell'elenco: il campo si sta scrivendo
         APP.with(|a| {
             let mut a = a.borrow_mut();
@@ -487,7 +543,7 @@ pub fn wire(ui: &AppWindow) {
             a.changed();
         });
     });
-    ui.on_set_src({
+    ui.global::<OutUi>().on_set_src({
         let w = w.clone();
         move |id, i| {
             act(&w, |a| {
@@ -499,7 +555,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_set_mon({
+    ui.global::<OutUi>().on_set_mon({
         let w = w.clone();
         move |id, i| {
             act(&w, |a| {
@@ -511,7 +567,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_split({
+    ui.global::<OutUi>().on_split({
         let w = w.clone();
         move |n, ov| {
             act(&w, |a| split(a, n.clamp(2, 4) as usize, (ov as f64).clamp(0.0, 40.0)));
@@ -520,7 +576,7 @@ pub fn wire(ui: &AppWindow) {
             }
         }
     });
-    ui.on_identify({
+    ui.global::<OutUi>().on_identify({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -532,11 +588,11 @@ pub fn wire(ui: &AppWindow) {
             common::timer_start("ident", slint::TimerMode::SingleShot, 3100, move || act(&w2, |a| a.changed()));
         }
     });
-    ui.on_ed_pointer({
+    ui.global::<OutUi>().on_ed_pointer({
         let w = w.clone();
         move |kind, x, y| {
             let (x, y) = (x as f64, y as f64);
-            let (ew, eh) = w.upgrade().map(|u| (u.get_ed_width() as f64, u.get_ed_height() as f64)).unwrap_or((1.0, 1.0));
+            let (ew, eh) = w.upgrade().map(|u| (u.global::<OutUi>().get_ed_width() as f64, u.global::<OutUi>().get_ed_height() as f64)).unwrap_or((1.0, 1.0));
             act(&w, |a| {
                 let Some(id) = a.sel else { return };
                 match kind {
@@ -570,7 +626,7 @@ pub fn wire(ui: &AppWindow) {
             });
         }
     });
-    ui.on_ed_key({
+    ui.global::<OutUi>().on_ed_key({
         let w = w.clone();
         move |k, shift| {
             act(&w, |a| {
@@ -610,7 +666,7 @@ pub fn wire(ui: &AppWindow) {
             });
         }
     });
-    ui.on_set_mesh({
+    ui.global::<OutUi>().on_set_mesh({
         let w = w.clone();
         move |m| {
             act(&w, |a| {
@@ -624,7 +680,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_set_n({
+    ui.global::<OutUi>().on_set_n({
         let w = w.clone();
         move |n| {
             act(&w, |a| {
@@ -638,7 +694,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_toggle_show({
+    ui.global::<OutUi>().on_toggle_show({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -649,7 +705,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_reset_corners({
+    ui.global::<OutUi>().on_reset_corners({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -660,7 +716,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_reset_mesh({
+    ui.global::<OutUi>().on_reset_mesh({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -671,7 +727,89 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_rotate({
+    // mapping memorizzato nell'uscita (resta nel set) e su file .json (formato della Regia v8)
+    ui.global::<OutUi>().on_map_save({
+        let w = w.clone();
+        move || {
+            let mut name = String::new();
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    let (d, mo, h, mi) = crate::set::now_local();
+                    let mut v = o.snap();
+                    v["when"] = json!(format!("{d:02}/{mo:02}, {h:02}:{mi:02}"));
+                    o.saved = v;
+                    name = o.name.clone();
+                }
+                a.changed();
+            });
+            if let Some(ui) = w.upgrade() {
+                if !name.is_empty() {
+                    common::info(&ui, format!("{name}: mapping salvato"));
+                }
+            }
+        }
+    });
+    ui.global::<OutUi>().on_map_load({
+        let w = w.clone();
+        move || {
+            let mut name = String::new();
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    if o.saved.is_object() {
+                        let d = o.saved.clone();
+                        o.apply_snap(&d);
+                        name = o.name.clone();
+                    }
+                }
+                a.changed();
+            });
+            if let Some(ui) = w.upgrade() {
+                if !name.is_empty() {
+                    common::info(&ui, format!("{name}: mapping salvato richiamato"));
+                }
+            }
+        }
+    });
+    ui.global::<OutUi>().on_map_export({
+        let w = w.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            let Some((name, data)) = with(|a| a.sel.and_then(|id| a.out(id)).map(|o| (o.name.clone(), o.snap()))) else { return };
+            let file = format!("mapping {}.json", name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_"));
+            let Some(p) = rfd::FileDialog::new().set_title("Esporta il mapping").add_filter("Mapping Regia", &["json"]).set_file_name(file).save_file() else { return };
+            let txt = serde_json::to_string_pretty(&json!({ "type": "regia-mapping", "v": 1, "name": name, "data": data })).unwrap_or_default();
+            match std::fs::write(&p, txt) {
+                Ok(_) => common::info(&ui, format!("Mapping salvato: {}", p.display())),
+                Err(e) => common::err(&ui, format!("Mapping non salvato ({}): {e}", p.display())),
+            }
+        }
+    });
+    ui.global::<OutUi>().on_map_import({
+        let w = w.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            if with(|a| a.sel.is_none()) {
+                return;
+            }
+            let Some(p) = rfd::FileDialog::new().set_title("Importa un mapping sull'uscita").add_filter("Mapping Regia", &["json"]).pick_file() else { return };
+            let j: Option<Value> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            let d = j.map(|j| if j["type"].as_str() == Some("regia-mapping") { j["data"].clone() } else { j }).filter(|d| d["map"].is_object());
+            let Some(d) = d else {
+                common::err(&ui, "File di mapping non valido".into());
+                return;
+            };
+            let mut name = String::new();
+            act(&w, |a| {
+                if let Some(o) = a.cur() {
+                    o.apply_snap(&d);
+                    name = o.name.clone();
+                }
+                a.changed();
+            });
+            common::info(&ui, format!("Mapping importato su {name}"));
+        }
+    });
+    ui.global::<OutUi>().on_rotate({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -682,7 +820,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_toggle_mirror({
+    ui.global::<OutUi>().on_toggle_mirror({
         let w = w.clone();
         move || {
             act(&w, |a| {
@@ -693,7 +831,7 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
-    ui.on_num({
+    ui.global::<OutUi>().on_num({
         let w = w.clone();
         move |k, v| {
             let v = v as f64;
@@ -716,4 +854,37 @@ pub fn wire(ui: &AppWindow) {
             })
         }
     });
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+
+    #[test]
+    fn mapping_su_file_e_ritorno() {
+        let mut a = Out::new(1, "Proiettore 1", "*");
+        a.x = 10.0;
+        a.fl = 5.0;
+        a.mirror = true;
+        a.map.mesh = true;
+        a.map.n = 3;
+        a.map.off = vec![[0.01, 0.0]; 9];
+        let d = a.snap();
+        assert_eq!(d["map"]["mode"], "mesh");
+        assert_eq!(d["con"], 1);
+        let mut b = Out::new(2, "Proiettore 2", "esterno");
+        b.src = "A".into();
+        b.apply_snap(&d);
+        assert_eq!((b.id, b.name.as_str(), b.src.as_str(), b.mon.as_str()), (2, "Proiettore 2", "A", "esterno"));
+        assert_eq!((b.x, b.fl, b.mirror), (10.0, 5.0, true));
+        assert_eq!(b.map, a.map);
+        // il mapping salvato e il contrasto passano per il motore e tornano uguali
+        b.saved = json!({ "when": "09/12, 21:00" });
+        assert_eq!(Out::from_json(&b.to_json(0, false)), b);
+    }
+}
+
+/// uscite (id, nome): sorgenti della registrazione
+pub fn names() -> Vec<(i64, String)> {
+    with(|a| a.outs.iter().map(|o| (o.id, o.name.clone())).collect())
 }

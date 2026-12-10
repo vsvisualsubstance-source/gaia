@@ -206,13 +206,36 @@ impl Player {
         // decoder software (o un'immagine) passa i buffer cosi' come sono
         let dl = std::env::var("GAIA_VIDEO_DOWNLOAD").ok().filter(|e| gst::ElementFactory::find(e).is_some())
             .unwrap_or_else(|| if gst::ElementFactory::find("d3d12download").is_some() { "d3d12download".into() } else { "d3d11download".into() });
+        // audio del file (Regia Standalone, uscita locale): ramo a parte verso un feed a tempo. Sink che
+        // non aspetta di prepararsi (async=false): un file senza audio non blocca l'apertura
+        let afeed = if image { None } else { crate::audio::new_timed_feed() };
+        let abranch = if afeed.is_some() {
+            format!(" dec. ! queue max-size-time=2000000000 ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate={},channels=2 ! appsink name=asink sync=false async=false", crate::audio::RATE)
+        } else { String::new() };
         let desc = if image {
             format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=1 drop=false")
         } else {
-            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false")
+            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false{abranch}")
         };
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().map_err(|_| anyhow!("non e' una pipeline"))?;
         let sink = pipeline.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
+        // tempo srotolato dell'audio: giro del loop * durata, aggiornato da decode_loop
+        let offset = Arc::new(std::sync::atomic::AtomicU64::new(0f64.to_bits()));
+        if let (Some(f), Some(a)) = (&afeed, pipeline.by_name("asink").and_then(|e| e.downcast::<gst_app::AppSink>().ok())) {
+            let w = Arc::downgrade(f);
+            let off = offset.clone();
+            a.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| {
+                let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                if let (Some(f), Some(buf)) = (w.upgrade(), sample.buffer()) {
+                    let t = f64::from_bits(off.load(std::sync::atomic::Ordering::Relaxed)) + buf.pts().map(|p| p.seconds_f64()).unwrap_or(0.0);
+                    if let Ok(m) = buf.map_readable() {
+                        let v: Vec<f32> = m.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                        f.push_at(t, &v);
+                    }
+                }
+                Ok(gst::FlowSuccess::Ok)
+            }).build());
+        }
 
         pipeline.set_state(gst::State::Paused)?;
         let bus = pipeline.bus().context("bus")?;
@@ -261,13 +284,14 @@ impl Player {
         if start > 0.0 {
             lap = if looping { (start / duration).floor() } else { 0.0 };
             let inner = (start - lap * duration).clamp(0.0, duration);
+            offset.store((lap * duration).to_bits(), std::sync::atomic::Ordering::Relaxed);
             let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_seconds_f64(inner));
         }
         let shared = Arc::new((Mutex::new(Shared { looping, ..Default::default() }), Condvar::new()));
         pipeline.set_state(gst::State::Playing)?;
         let sh = shared.clone();
-        std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, lap, sh))?;
-        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), live: false, audio: None })
+        std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, lap, sh, offset))?;
+        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), live: false, audio: afeed })
     }
 
     pub fn set_looping(&self, on: bool) {
@@ -398,8 +422,9 @@ fn live_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, bus: gst::Bus, sha
     let _ = pipeline.set_state(gst::State::Null);
 }
 
-fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video::VideoInfo, duration: f64, mut lap: f64, shared: Arc<(Mutex<Shared>, Condvar)>) {
+fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video::VideoInfo, duration: f64, mut lap: f64, shared: Arc<(Mutex<Shared>, Condvar)>, offset: Arc<std::sync::atomic::AtomicU64>) {
     let (lock, cv) = &*shared;
+    let set_off = |lap: f64| offset.store((lap * duration).to_bits(), std::sync::atomic::Ordering::Relaxed);
     loop {
         // seek richiesto dal render
         let (want, looping) = {
@@ -418,6 +443,7 @@ fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video:
         };
         if let Some(t) = want {
             lap = if looping { (t / duration).floor() } else { 0.0 };
+            set_off(lap);
             let inner = (t - lap * duration).clamp(0.0, duration);
             let ok = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_seconds_f64(inner)).is_ok();
             let mut s = lock.lock().unwrap();
@@ -434,6 +460,7 @@ fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video:
                         // fine del file: il giro dopo riparte da 0, tempo srotolato avanti di una durata
                         drop(s);
                         lap += 1.0;
+                        set_off(lap);
                         let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::ZERO);
                         lock.lock().unwrap().eos_loops += 1;
                     } else {

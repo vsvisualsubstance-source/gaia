@@ -1,0 +1,386 @@
+# Regia Standalone (piano 9/12/2026, stato 10/12/2026)
+
+> Obiettivo: fare **tutto quello che fa la Regia v8** (`regia_v8_2026-12-08.html`, 2301 righe), ma con
+> interfaccia nativa (Slint, niente Chrome) e motore nativo (`gaia-video`). Avrà un **setup a parte**,
+> che funziona da solo, senza Plancia, MQTT, agente, motore audio della Console o Docker.
+
+## Com'è fatta la v8
+
+È una pagina sola che fa tutto nel browser: canvas 2D per i canali, WebGL per le uscite, WebAudio
+per l'audio e MediaRecorder per registrare. È un'evoluzione di `plancia/regia/index.html`, ma non
+ha i collegamenti al motore (engConnect, libreria, NDI, orologio dello show). In compenso aggiunge
+scaletta con cue audio, timeline con tracce audio, player bloccato, set su file, layout e
+finestre libere, export della sequenza, conversione H.264.
+
+## Inventario funzione per funzione
+
+Legenda: **M** = il motore lo fa già · **M+** = il motore va esteso · **UI** = solo interfaccia ·
+**R** = c'è già nella Regia nativa (`regia-native/`).
+
+### Canali e sorgenti
+| Funzione v8 | Stato |
+|---|---|
+| Da 1 a 16 canali (+ canale / togli ultimo con conferma) | M, R |
+| 12 generatori (plasma, tunnel, barre, particelle, rumore, gradiente, griglia, test card, colore, nero, testo, strobo), tinta | M, R |
+| File video e immagini da **qualsiasi cartella** (finestra Apri, trascinamento sul canale), più file per canale ("bin") | M (percorso assoluto). UI: bin per canale, dialogo file, drop |
+| Webcam e ingressi video (scelta del dispositivo) | M (`cam:`), R |
+| Riconoscimento del codec (H.264/HEVC/ProRes/HAP/DNxHD…, profilo, 8/10 bit) | M+ (GStreamer lo sa: va messo nello stato) |
+| Conversione in H.264 dei file non leggibili (ffmpeg.wasm) | M+ (nel nativo GStreamer legge ProRes/DNxHD; la conversione serve solo per HAP e casi rari, va fatta con GStreamer/ffmpeg locale) |
+| Trasporto del canale: play/pausa, da capo, loop, scrub con tempo | M (pos/loop), UI per scrub e pausa |
+| Velocità, adattamento (riempi/contieni/stira), volume e muto del canale | M (velocità, fit), **M+ volume/muto** (audio) |
+| Bus A / THRU / B, 17 blend mode, fader verticale, AUTO, tally | M, R |
+| Testo: 10 font, peso, dimensione, interlinea, colore, contorno, allineamento, posizione, 7 animazioni, sfondo, maiuscolo, 5 stili rapidi | M, R |
+
+### Effetti e audioreattività
+| Funzione v8 | Stato |
+|---|---|
+| 14 parametri (velocità, tinta, scala, rotazione, noise, deform, onde, hue, hue rotate, sat, lum, contrasto, inversione, blur), doppio clic = iniziale, Reset FX | M, R |
+| Audioreattività per effetto (banda + quantità) e interruttore generale ON/OFF | M, R (manca l'interruttore generale: M+ piccolo) |
+| Ingresso audio (dispositivo), indicatori bassi/medi/alti/livello/out, beat e BPM, guadagno/rilascio/soglia beat | M, R (BPM: M+ piccolo) |
+| **Analisi su: ingresso / audio delle clip / tutti e due** | **M+** (dipende dall'audio delle clip, sotto) |
+
+### Mix e transizioni
+| Funzione v8 | Stato |
+|---|---|
+| Crossfader, CUT, AUTO, tempo di dissolvenza | M, R |
+| 7 transizioni, blend mode della transizione | M, R |
+| Master, blackout (FTB) | M, R |
+| Risoluzione del master (preset e numeri liberi fino a 7680×4320), FPS | M (`res`), UI per i numeri liberi |
+
+### Programma e monitor
+| Funzione v8 | Stato |
+|---|---|
+| PGM grande con, sotto, uno a scelta tra: bus A/B, cue prima/dopo, anteprime delle uscite, cue+uscite, niente | R (bus); UI per cue e uscite (le anteprime delle uscite già ci sono nell'editor del mapping) |
+| Anteprima di un cue non ancora in onda (il primo frame del file) | **M+** (miniatura di un file a richiesta) |
+| Timecode, FPS | M |
+
+### Scene
+| Funzione v8 | Stato |
+|---|---|
+| 8 scene, tasti Z X C V B N M ",", REC + scena = salva, clic destro = svuota, richiamo nel tempo di dissolvenza | M, R |
+
+### Uscite e mapping
+| Funzione v8 | Stato |
+|---|---|
+| Uscite: nome, sorgente (PGM/A/B/canale), schermo, luminosità, contrasto | M, R (**contrasto**: M+ piccolo) |
+| Rileva schermi, apri tutte, identifica, split N con sovrapposizione | M, R |
+| Corner pin / mesh 2-8, griglia sull'uscita (G), frecce e Tab, reset corner/mesh/tutto, ruota 180°, area sorgente, bordi sfumati, specchio | M, R |
+| **Salva / richiama mapping** (nel set), **esporta / importa file .json** | UI |
+
+### Scaletta
+| Funzione v8 | Stato |
+|---|---|
+| Cue: nome, sorgente (generatore, file, ingresso video, testo, **audio**), canale (auto o fisso), uscita su bus, entrata, sfuma gli altri, opacità, al termine (ferma/ripeti/sfuma/segue), sfumatura finale, durata, **inizio/fine clip**, scena effetti, note, Exp | M per la base (`cue.go`); **M+**: inizio/fine clip, testo con stile, cue audio, opacità/scene già in parte |
+| GO, Prev, Next, Primo, Play/Pausa, Fine cue, Panic, standby su/giù, doppio clic = standby | M (go/back/goto/pause/panic), **M+**: fine cue, play del cue scelto col mouse |
+| In onda e standby con barra di avanzamento e **seek trascinando** | **M+** (seek del cue in onda) |
+| Contatore totale: rimanente, trascorso, totale, cue stimati | UI (dai dati di stato) |
+| Lista e **striscia orizzontale** con zoom, trascina per riordinare, selezione multipla (Ctrl, Maiusc), duplica, elimina con conferma | UI |
+| Modifica di gruppo ("vari"), Imposta per tutti, Concatena, Solo questi nell'export | UI |
+| Cue di testo da elenco (copione incollato, blocchi separati da riga vuota, stile) | UI |
+| Importa video e audio come cue, crea cue dai file caricati, ricollega file mancanti, sostituisci file del cue | UI |
+| **Cue audio**: sopra il video o a nero, volume, fade, sfuma gli altri audio, loop/segue/sfuma, pausa, "audio a zero" | **M+ grosso** (riproduzione audio di file) |
+| Export della sequenza: cue con Exp in fila e registrati, durata di default, coda finale | fatto (`exp.seq` nel motore) |
+
+### Timeline
+| Funzione v8 | Stato |
+|---|---|
+| Tracce clip per canale (sorgente, inizio, durata, fade in/out, opacità, punto di ingresso, "durata = file", Alt+trascina duplica, trascina tra tracce, bordi per tagliare) | **M+**: il motore ha clip a tempo (`tl.set`), ma solo sull'orologio dello show e su 4 canali suoi. Serve un **trasporto interno** |
+| Automazioni (crossfader, master, fader e 14 parametri di ogni canale; lineare, morbida, gradini; + punto dal banco) | **M+** |
+| Traccia cue scene (richiamo di una scena a un tempo, con dissolvenza) | **M+** |
+| **Tracce audio** con forma d'onda, fade, volume, punto di ingresso | **M+** (audio) + UI (forma d'onda) |
+| Play, stop, home, tempo, battuta, rimanente, durata, BPM, snap (off/¼/beat/battuta/0,5 s/1 s), zoom, loop (Maiusc+trascina sul righello), segue | UI + trasporto nel motore |
+| Da scaletta (auto, si aggiorna se la scaletta cambia), esporta timeline, svuota | UI + M+ |
+| "BANCO MANUALE / TIMELINE ATTIVA": a timeline ferma il controllo torna al banco | M+ |
+
+### Registrazione
+| Funzione v8 | Stato |
+|---|---|
+| Sorgente PGM/A/B/uscita mappata, formato, bitrate, fps, scrittura su disco | fatto (`rec.start`, pannello Registrazione) |
+| Audio nella registrazione: clip / ingresso / tutti e due / niente | fatto (mix del motore e/o ingresso) |
+| Conversione in H.264 a fine registrazione | non serve: il motore registra già in H.264 |
+
+### Audio delle clip
+| Funzione v8 | Stato |
+|---|---|
+| L'audio dei video segue fader × bus × crossfader × master × volume del canale (muto escluso) | **M+ grosso**: oggi il motore manda solo l'audio NDI, in VBAN |
+| Volume generale, ascolto sì/no, **scelta della scheda di uscita**, misura del livello | **M+** |
+
+### Set, layout, player
+| Funzione v8 | Stato |
+|---|---|
+| Nuovo set (tiene uscite, mapping, layout, risoluzione, audio), Salva (Ctrl+S), Salva con nome (Ctrl+Maiusc+S), Apri, stato "modifiche non salvate", salvataggio automatico | UI (file `.json` nel **formato della v8**: si aprono anche i set fatti nel browser) |
+| 6 layout pronti (Completo, Live/VJ, Teatro, Teatro+visual, Timeline, Mapping), layout miei, versione modificata, Maiusc+1…9 | UI |
+| Pannelli: sposta colonna, comprimi, nascondi, altezza, divisione sinistra/destra, **finestre libere** | UI (vedi la domanda sul layout) |
+| **Player bloccato**: crea un player con la scaletta e l'impronta dei file; chi lo apre carica la cartella, può solo andare in scena (GO, prev/next, pausa, panic, FTB), ripristina la scaletta originale | UI + file `.regia-player` (stesso set più l'elenco dei file con l'impronta) |
+| Scorciatoie (pannello) | UI |
+
+## Decisioni (9/12/2026)
+
+- **Audio:** lo suona `gaia-video` direttamente sulla scheda scelta (WASAPI), seguendo il mix: audio
+  delle clip, cue audio, tracce audio della timeline. Niente gaia-audio né ASIO nel setup Standalone.
+  In Gaia Show può continuare ad andare in VBAN alla Console.
+- **Layout:** i 6 layout pronti della v8 più quelli salvati; i pannelli si spostano di colonna, si
+  comprimono, si nascondono e la divisione si trascina. **Niente finestre libere.**
+
+## Architettura proposta
+
+- **`gaia-regia-sa.exe`** (nuovo crate `regia-standalone/`): parte in **modalità standalone**. Avvia
+  da solo il **suo** `gaia-video` come processo figlio su una porta privata, con uscite a finestra e
+  modello salvato nella cartella dell'utente; lo chiude quando esce. Non usa bridge, MQTT o
+  orologio dello show.
+- Le parti già fatte della Regia nativa (uscite e mapping, mixer, sorgenti, raster, ui-kit) passano in
+  una **libreria comune**, così le due app non si separano.
+- **Il motore fa lo show**, come oggi: scaletta, timeline con il suo trasporto, cue audio, scene e
+  registrazione girano in `gaia-video`. Se l'interfaccia si chiude o si blocca, le uscite e il cue in
+  onda vanno avanti.
+- **Set** in JSON, nel formato della v8. I file restano dove sono (percorso assoluto). Nella v8 i
+  file si ricollegano per nome: qui serve solo se la cartella si è spostata (Ricollega).
+
+## Setup a parte
+
+`installer/regia-standalone.iss` → `RegiaStandalone-Setup-<ver>.exe`:
+
+- contenuto: `gaia-regia-sa.exe`, `gaia-video.exe`, il runtime di GStreamer (solo i plugin
+  necessari) e il runtime NDI (facoltativo), oltre a font, licenze e icona Visual Substance;
+- niente Node, Docker, Mosquitto o agente;
+- installazione per utente, collegamento sul desktop, associazione dei file `.regia.json` e
+  `.regia-player`;
+- `notices.js` riusato per LICENZE.txt.
+
+## Fasi
+
+1. **Base standalone**: libreria comune; app che avvia il suo motore; mixer, canali, effetti, testo,
+   scene, uscite e mapping (già fatti) nella nuova finestra; file da qualsiasi cartella con bin per
+   canale e trascinamento; set Nuovo/Apri/Salva nel formato v8; layout pronti.
+   Primo setup installabile.
+2. **Audio nel motore**: audio delle clip che segue il mix; scheda di uscita; volume e ascolto;
+   analisi su clip/ingresso; audio nella registrazione.
+3. **Scaletta completa**: cue audio, inizio/fine clip, seek, fine cue, testo con stile, lista e
+   striscia, selezione multipla e modifica di gruppo, cue da elenco, export della sequenza.
+4. **Timeline**: trasporto interno, clip, automazioni, cue scene, tracce audio con forma d'onda, loop,
+   snap/BPM, da scaletta, esporta.
+5. **Player bloccato**, contatori, anteprime dei cue, mapping su file, finestre libere (se scelte),
+   rifiniture e prove lunghe.
+
+Ogni fase si prova sul motore di prova (finestra sul monitor principale, mai sul proiettore).
+
+## Stato (9/12/2026, fase 1 iniziata)
+
+Fatto e compilato (`target/sa`, non installato):
+- **Motore** `gaia-video --standalone`: niente MQTT, orologio locale, audio NDI spento; comando
+  `{cmd:"quit"}` (solo in standalone) che salva il modello e chiude.
+- **Regia** in modalità Standalone (`--standalone`, oppure eseguibile chiamato `regia-standalone.exe`):
+  `standalone.rs` avvia il motore privato (porta 8792, dati in `%LOCALAPPDATA%\RegiaStandalone\motore`,
+  GStreamer cercato come in host.js), e all'uscita lo chiude; se il motore è già acceso (interfaccia
+  riaperta dopo un crash) lo riprende. Niente vista SHOW e niente collegamento allo show (nessuna
+  porta di rete aperta dalla Regia).
+- `local.rs`: libreria video, Sfoglia dischi e cartelle in più senza Plancia (dal disco; cartelle in
+  `libreria.json`).
+- `set.rs`: **Nuovo set** (con conferma), **Apri…**, **Salva**, **Salva con nome…** nel formato della
+  v8, "● modifiche non salvate", e alla chiusura la domanda Sì/No/Annulla se ci sono modifiche.
+
+- **Layout a pannelli** (`layout.rs`, `ui/workspace.slint`): gli 11 pannelli della v8 in colonna
+  sinistra, destra e larghezza piena; per ogni pannello SX/DX/LARGO (sposta), ▲ ▼ (riordina), – / +
+  (comprime), × (nasconde); bordo basso trascinabile per l'altezza (doppio clic = automatica); divisore
+  tra le colonne (doppio clic = quello del layout); sotto il programma bus A/B o niente. Menu Layout
+  con i 6 pronti, i miei (★) e le versioni "modificato"; menu **Pannelli…** con i pannelli visibili,
+  Salva con nome, Salva le modifiche, Vai alla base, Elimina. Maiusc+1…9 cambia layout, Ctrl+S salva,
+  Ctrl+Maiusc+S salva con nome. Il layout va nel set (`ui`, stesso formato della v8) e in
+  `layout.json` (si ritrova alla riapertura). Aprire FX o TESTO su un canale mostra "Canale
+  selezionato" se era nascosto o compresso.
+- Uscite e mapping ora in `ui/outs.slint` (global `Out`): la stessa vista nella scheda della Regia e
+  nel pannello; in un pannello stretto le uscite vanno in fila sopra, editor e comandi sotto.
+- Pannello Registrazione: vedi "Registrazione (10/12/2026)" sotto.
+
+Prova: `target\sa\release\gaia-regia.exe --standalone --engine-monitor principale --engine-windowed --finestra`.
+
+- **File del canale e trasporto** (`bins.rs`, "CH · media" nel pannello Canale selezionato): il
+  canale si sceglie toccando il suo nome (CH1, CH2…; anche FX, TESTO e la scelta della sorgente lo
+  selezionano). + Importa file (più file insieme, carica l'ultimo), Sorgente… (libreria, dischi,
+  generatori, dal vivo), Adatta; elenco dei file del canale (tocco = carica, × = toglie, ⚠ se il file
+  non c'è più); un file scelto dalla libreria entra anche lui nell'elenco. Trasporto per i video:
+  PLAY/PAUSA, DA CAPO, LOOP e la barra della posizione (tocca o trascina). Il motore ha `ch.set`
+  con `paused` e `seek` e dice `paused` nello stato. Gli elenchi vanno nel set (`ch[i].bin`, la v8 li
+  ignora) e in `bins.json`; Nuovo set li svuota.
+- Volume (0–2) e MUTO dell'audio del file nel canale, sotto il trasporto ("Il file non ha audio" se
+  non ce l'ha): `ch.set vol/amute`, vanno nel set (`ch[i].vol`, `ch[i].amute`, come la v8).
+
+- **Mapping su file**, come la v8 (nei comandi del mapping, anche nella Regia di Gaia Show): Salva
+  mapping (memorizzato nell'uscita con data e ora, `saved`: va nel set), Richiama salvato, Esporta
+  file… e Importa file… (`{type:"regia-mapping", v:1, name, data}`, si scambiano con la v8; un file
+  con solo i campi del mapping va bene lo stesso). Si applica all'uscita nell'editor: nome, sorgente
+  e monitor restano. Il contrasto dell'uscita (`con`) si conserva ma il motore non lo usa ancora.
+  La colonna dei comandi del mapping ora scorre, se la finestra o il pannello sono bassi.
+
+- **Scaletta** (10/12, `show.rs`, `ui/scaletta.slint`, global `Sh`): GO, Prec./Succ., Inizio,
+  Play/Pausa del cue scelto col mouse, Fine cue, Sfuma tutto a nero; in onda con la barra (tocca o
+  trascina = seek nel clip), standby con ▲▼, tempo della scaletta (mancante, trascorso, totale).
+  Lista con selezione multipla (Ctrl, Maiusc), doppio clic = standby, Exp; editor del cue (nome,
+  sorgente, canale, bus, scena, entrata, sfuma altri, uscita, durata, inizio/fine clip con "segna
+  qui", al termine, opacità, note, testo), Per tutti i cue, Concatena / Tutti segue il prossimo,
+  Duplica, ▲▼, Elimina, + Importa video, Cue dai file caricati, Cue di testo da elenco (stili
+  sottotitolo/titolo/scorrimento/canale), Sostituisci file del cue, Ricarica file mancanti, Usa lo
+  stile di CHn, Solo questi nell'export. Tasti G, E, P, Home, ← →, PagSu/PagGiù, Esc. Sotto il
+  programma: "cue" (in onda e prossimo). Il motore fa GO e fini dei cue (`model.set`, `cue.*`; nuovi
+  `cue.seek`, `cue.end`, in/out del clip, testo con stile, scena del cue). I file `m:nome` si
+  risolvono dai bin. Va nel set (`show`) e in `show.json`.
+- **Timeline** (10/12, `tl.rs`, `ui/timeline.slint`, global `Tl`; motore `engine/vtl.rs`): come la
+  v8, ogni traccia clip comanda il suo canale (sorgente, posizione nel file, inviluppo entrata/uscita
+  × opacità che moltiplica il fader), le corsie di automazione scrivono crossfader, master, fader,
+  velocità, tinta e i 12 effetti di ogni canale (lineare, morbida, gradini), la traccia cue richiama
+  le scene. Trasporto **nel motore** (`vtl.set/play/stop/seek`, stato `vtl`), non sull'orologio dello
+  show: Inizio, PLAY/PAUSA (anche Maiusc+Spazio), STOP che restituisce il banco ("BANCO MANUALE /
+  TIMELINE ATTIVA"), tempo, battuta, mancante, durata, BPM, snap, zoom (anche Ctrl+rotella), loop
+  (Maiusc+trascina sul righello), Segui. Righello (tocca/trascina = posizione), clip trascinabili
+  (anche su un'altra traccia), bordi per tagliare, Alt+trascina duplica, doppio clic = nuova clip
+  (o nuovo cue di scena; su un punto = lo toglie), clic su una corsia = nuovo punto, M = muto,
+  × = togli corsia, Canc, frecce (Maiusc ×4). Ispettore: clip (sorgente fra generatori, ingresso e
+  file del bin del canale, inizio, durata, entrata, uscita, opacità, punto di ingresso, Durata =
+  file, testo), punto (tempo, valore, parametro, curva, + Punto dal banco, Cancella punti), cue
+  (scena, tempo, dissolvenza). + Clip, + Automazione…, ⇐ Da scaletta (con Auto: si rifà quando la
+  scaletta cambia), Svuota. Va nel set (`tl`) e in `tl.json`. La vecchia `tl.set` (timeline della
+  Plancia sull'orologio dello show) resta com'era.
+- **Set di prova** (pulsante in alto, con conferma): carica il set di prova della v8 (`defaults()`):
+  4 canali plasma / tunnel / particelle / test card, la scaletta di prova (Preshow, Apertura,
+  Quadro 1, Buio finale) e la timeline di prova. Uscite, mapping, risoluzione e audio restano.
+- Scaletta e timeline tornano al motore a ogni (ri)collegamento; all'avvio non segnano il set come
+  modificato.
+- **Audio nel motore** (10/12, fase 2). Il motore Standalone suona lui sulla scheda (uscita locale:
+  GStreamer `wasapi2sink`, ~40 ms di buffer; in show resta VBAN/NDI come prima, l'audio dei file non
+  passa dal motore audio). `audio.rs` ha i feed "a tempo": seguono il tempo del canale (pausa, seek,
+  loop, velocità) e saltano o aspettano se sono avanti/indietro.
+  - Audio delle clip: ogni file nel canale ha il suo ramo audio (`player.rs`); il guadagno segue il
+    mix (fader × inviluppo della timeline × bus × crossfader × master × volume del canale, muto).
+  - Cue audio (`engine/acue.rs`, `aplayer.rs`): `"a:nome.wav"` nella scaletta, file nella bin audio
+    (`abin.rs`, `abins.json`, nel set `abin`). Sopra il video o a nero (`mode`), volume 0–2, entrata,
+    sfuma gli altri audio, inizio/fine nel file, al termine (ferma, ripeti, sfuma, segue), pausa
+    con P, Fine cue; "+ Cue audio…", "■ Sfuma audio" e "♪ nome 0:04 / 0:10" sotto IN ONDA;
+    Sostituisci file e Ricarica file mancanti valgono anche per l'audio.
+  - Tracce audio della timeline: "+ Traccia audio", "+ Audio…" (al playhead, uno dopo l'altro; un
+    nome già usato viene solo ricollegato), doppio clic su una traccia audio = file; ispettore con
+    file, inizio, durata, entrata, uscita, volume, punto di ingresso, Durata = file. La durata del file
+    la misura il motore (`probe`, risposta in `au.durs`); le clip nuove la prendono da sole.
+  - Pannello Audio: Uscita audio (scheda, Aggiorna, Volume 0–200 %, ASCOLTO, livello e stato; nel set
+    `ao` con `dev`), Reattività audio da "Audio delle clip e dei cue", "Clip + ingresso" o solo
+    ingresso (`audio.in` `clip`, `both:NOME`, `in:NOME`).
+  - Provato col motore di prova: cue audio (GO, pausa, Sfuma audio, fine), muto di CH4, traccia
+    audio della timeline (entrata, volume 0,8, seek, STOP), analisi che sente il cue.
+
+### Confronto con la v8 (10/12/2026)
+
+Fatto come nella v8: canali e sorgenti, bin e trasporto del canale, effetti, testo con i suoi stili,
+audioreattività, mix e transizioni, scene, programma e bus, uscite e mapping (corner pin, mesh,
+split, ruota 180°, identifica, mapping su file), scaletta, timeline, set nel formato v8 (Nuovo,
+Apri, Salva, Salva con nome, Set di prova), layout a pannelli con i 6 pronti e i miei, scorciatoie.
+
+Manca ancora:
+- trascinare i file da Esplora risorse sulla scaletta e sulle tracce (Slint non riceve ancora i file
+  trascinati sulla finestra: oggi si usano i pulsanti Importa / + Audio…).
+Scelte diverse dalla v8: niente finestre libere (solo layout a pannelli); niente conversione H.264
+(il motore registra già in H.264).
+
+### Registrazione (10/12/2026)
+
+- Motore: `rec.start` accetta `asrc` (`clip` = mix del motore prima del volume, `in`, `both`,
+  `none`), `adev` (ingresso, "" = predefinito) e `dir` (cartella assoluta). L'audio delle clip
+  arriva da `audio::rec_tap()` (uscita locale); in show senza mix locale `clip` resta l'audio di
+  Windows. AAC con avenc_aac o mfaacenc. Lo stato `rec` ha anche `path`.
+- `exp.seq {list, lens, tail, rec}`: da nero (`panic`), registra e lancia i cue in fila; ogni cue
+  dura quanto quello vero in onda (file, cue audio) o la stima della Regia; poi la coda a nero.
+  `exp.tl {rec}`: la timeline dal loop (se c'è) o da 0 alla fine. `exp.stop` ferma. Stato `exp`
+  (`kind`, `pos`, `n`, `el`, `tot`). La timeline usa i fader del banco com'è (come la v8).
+- Regia: `src/rec.rs` + `ui/rec.slint` (global `Rec`). Pannello Registrazione (sorgente, qualità
+  8–80 Mbps, fps, audio e ingresso, cartella, Apri, ● REC / ■ STOP, tempo, MB, frame, file);
+  riga Esporta sequenza sotto la scaletta (stesse impostazioni, Coda a nero = `expTail`, Exp
+  Tutti / Nessuno, "N cue · circa T", avanzamento); ● Esporta timeline nella barra della timeline.
+  Tasto R. Le impostazioni vanno nel set (`recCfg`, chiavi della v8 più `adev`, `dir`); cartella
+  predefinita Video\Regia Standalone, nomi `regia_`/`sequenza_`/`timeline_` + data e ora.
+- Corretto: un frame della registrazione precedente (lettura GPU ancora in volo) entrava nella
+  nuova con il tempo vecchio; mp4mux scriveva la traccia video senza tempi (file non leggibile).
+  Ora il registratore scarta i frame "dal futuro" o fuori ordine.
+
+### Fase 5 (10/12/2026)
+
+- **Striscia** della scaletta (Lista / Striscia, zoom 2–80 px/s, `show.view` e `show.zoom` della
+  v8): video, testo e audio a nero in fila, lunghi quanto durano; audio sopra il video sotto, su più
+  righe se si sovrappongono. In onda con la barra che avanza e la testina, standby, selezione, file
+  mancanti; il cue in onda resta in vista. Clic, Ctrl/Maiusc+clic, doppio clic = standby.
+- **Trascinare i cue** per riordinarli, nella lista e nella striscia (anche più cue selezionati;
+  ▲▼ fanno lo stesso). In onda, standby, selezione e cue audio che suonano seguono i loro cue: la
+  Regia manda al motore `model.set` con `remap` (vecchio → nuovo), il motore sposta `live` e i cue
+  audio. Durante un export non si riordina.
+- **Durate vere** dei file nei cue (striscia, tempo della scaletta, stime dell'export): il motore le
+  misura (`probe`, anche per i video) e la Regia le tiene (`tl::media_dur`).
+- **Player bloccato** (`src/player.rs`): "Crea player…" nella scaletta controlla che tutti i file ci
+  siano, chiede nome e cartella (`<titolo> - player.regia-player`), scrive il set intero (layout
+  Teatro) con l'elenco dei file e la loro impronta (fileFP della v8: FNV sui primi e ultimi 256 KB
+  e la misura), poi propone di copiare i file accanto al player. Il player si apre con
+  `regia-standalone.exe "<file>.regia-player"` (o `--player <file>`): dati a parte in
+  `RegiaStandalone\player\<id>`, alla prima apertura il set del player; carica dalla sua cartella
+  (e sottocartelle) i file con nome, misura e impronta giusti, gli altri li scarta; i canali che
+  suonavano un file del regista passano al file trovato. Barra in alto: titolo, "Apri cartella
+  spettacolo", file pronti, "Ripristina scaletta originale" (con conferma: sfuma a nero, ordine e
+  tempi del regista, standby sul primo). Pannelli Scaletta, Programma, Uscite, Mix, Scorciatoie;
+  niente file nuovi né cambio di sorgente, niente set da salvare (Ctrl+S), niente registrazione (R),
+  niente layout (Maiusc+1…9, ×). Si possono ancora riordinare i cue e cambiare tempi e note.
+  Setup: associare `.regia-player` a `regia-standalone.exe`.
+- Provato: striscia e trascinamento (lista e striscia, col cue in onda che resta in onda nel
+  motore), player di prova con un video, un audio e un file falsificato (scartato), GO sul video
+  dalla cartella del player, ripristino; Crea player… dalla Standalone.
+
+Prossimo passo: forma d'onda sulle clip audio della timeline, poi il setup a parte
+(`installer/regia-standalone.iss`, con l'associazione dei `.regia-player`).
+
+## NDI (10/12/2026)
+
+Scelta della sorgente, "Dal vivo": campo "NDI: cerca anche nei PC" (IP separati da virgole, es. 192.168.1.73).
+Applica salva in `%LOCALAPPDATA%\RegiaStandalone\ndi.json` e riavvia il motore con `--ndi-ips`
+(le uscite si riaprono). Su questo PC la ricerca automatica non trova il .73: serve l'indirizzo.
+L'elenco si aggiorna da solo mentre la scelta è aperta; le sorgenti arrivano entro ~30 s.
+
+## Accendi / spegni motore (10/12/2026)
+
+Barra in alto, accanto allo stato: "Spegni motore" (due tocchi, chiude l'uscita; il modello resta salvato)
+e "Accendi motore" (lo riavvia con le stesse opzioni e riprende canali e sorgenti). Solo quando il motore
+è della Regia (non con `--ws`).
+
+## Monitor neri a motore spento (10/12/2026)
+
+Motore scollegato o spento: Programma, Bus A/B e miniature dei canali diventano neri con "motore
+spento" (niente ultima immagine ferma che sembra in onda); anche l'editor delle uscite perde le
+anteprime vecchie. Tornano da sole quando il motore riparte.
+
+## Forma d'onda (10/12/2026)
+
+Clip audio della timeline: il motore calcola i picchi del file (`{cmd:"peaks", path}` → risposta
+`{type:"peaks", path, pps:50, hex}` solo a chi chiede; decodifica a 8 kHz mono, 30 min in ~3 s).
+La Regia li normalizza sul picco del file e disegna solo la parte visibile della clip, dal punto di
+ingresso (`in`), con lo zoom della timeline.
+
+## Setup di prova (10/12/2026)
+
+`installer/stage-standalone.ps1 -Setup -Bin C:\gaia\target\sa\release` → `dist\stage-sa` e
+`dist\out\RegiaStandalone-Setup-<ver>-<commit>.exe` (~580 MB, quasi tutto GStreamer).
+- Contenuto: `regia-standalone.exe` (gaia-regia col nome che accende la Standalone),
+  `gaia-video.exe` accanto, icone, LICENZE.txt (`NOTICES=regia-standalone`: solo Regia e motore,
+  niente Node e ASIO), VERSION.txt (`-mod` se il codice non è in git).
+- Installa in Program Files\Regia Standalone (amministratore: GStreamer e Visual C++ per tutto il
+  PC; GStreamer solo se manca). Attività: icona sul desktop, associazione `.regia-player`, regola del
+  firewall per gaia-video (NDI).
+- Aggiornamento e disinstallazione fermano Regia e motore **di quella cartella** (per percorso: il
+  motore dello show ha lo stesso nome). I dati in `%LOCALAPPDATA%\RegiaStandalone` restano.
+- Il player apre il suo motore sulla porta 8793: Standalone e player aperti insieme non si mischiano
+  (ma usano tutti e due il monitor esterno).
+- NDI: serve il runtime NDI 6 (da ndi.video), non incluso.
+
+## Upscaler (10/12/2026)
+
+Canale selezionato → **UPSCALE** (video, immagini, NDI, webcam) e Nitidezza: quando la sorgente è più
+piccola dell'uscita (es. NDI 720p su 1080p) il motore ingrandisce la luma con una bicubica
+Catmull-Rom senza aloni (limitata ai 4 texel vicini, come EASU di FSR 1) e poi la rende nitida con
+CAS (FidelityFX, adattivo al contrasto). Crominanza bilineare. Tutto nel passaggio del canale
+(`SH_CH`, `y_up`), su qualsiasi scheda video; se la sorgente non è più piccola non fa niente.
+`ch.set {up: 0..1}` (0 spento, poi la nitidezza; il pulsante accende a 0,5), nello stato, nel modello
+e nel set (`ch[i].up`, la v8 lo ignora). La riga dice "480x270 → 1920x1080 · ×4,0".
+Provato con un PNG 480×270 su uscita 1080p: testo e linee nettamente più definiti; a 100 % compare
+un alone scuro sottile sui bordi. Passo 2 (da valutare): NVIDIA RTX Video Super Resolution sulle RTX.

@@ -1,7 +1,9 @@
 //! Registrazione dal motore (docs/motore-video.md): frame NV12 gia' convertiti dalla GPU
 //! (comp.rs) -> appsrc -> encoder H.264 hardware (AMD, poi Media Foundation, poi x264) -> MP4
 //! frammentato (leggibile anche se il motore cade a meta') nella cartella video, sotto
-//! `registrazioni/`. Audio facoltativo: quello che suona la scheda predefinita di Windows (loopback).
+//! `registrazioni/` (o nella cartella scelta dalla Regia Standalone). Audio facoltativo: quello che suona
+//! la scheda predefinita di Windows (loopback, motore di show) oppure, nella Standalone, il mix del
+//! motore (clip e cue audio, prima del volume e dell'ascolto) con o senza un ingresso (microfono).
 
 use anyhow::{Context, anyhow};
 use gstreamer as gst;
@@ -30,6 +32,36 @@ pub struct Info {
     pub done: bool,
 }
 
+/// audio della registrazione
+pub enum RecAudio {
+    None,
+    /// quello che suona la scheda predefinita di Windows (loopback)
+    Windows,
+    /// il mix del motore (`clip`) e/o un ingresso (Some("") = quello predefinito)
+    Mix { clip: Option<std::sync::mpsc::Receiver<Vec<f32>>>, input: Option<String> },
+}
+
+/// ingresso audio per nome (come in audio_in.rs), o il predefinito
+fn input_element(name: &str) -> anyhow::Result<gst::Element> {
+    if name.is_empty() {
+        return gst::ElementFactory::make("wasapi2src").property("provide-clock", false).build().map_err(|_| anyhow!("ingresso predefinito non disponibile"));
+    }
+    let mon = gst::DeviceMonitor::new();
+    mon.add_filter(Some("Audio/Source"), None);
+    let _ = mon.start();
+    let d = mon.devices().into_iter().find(|d| d.display_name() == name);
+    mon.stop();
+    let e = d.and_then(|d| d.create_element(None).ok()).ok_or_else(|| anyhow!("ingresso \"{name}\" non trovato"))?;
+    if e.has_property("provide-clock") { e.set_property("provide-clock", false); }
+    Ok(e)
+}
+
+fn aac() -> Option<&'static str> {
+    if gst::ElementFactory::find("avenc_aac").is_some() { return Some("avenc_aac bitrate=256000"); }
+    if gst::ElementFactory::find("mfaacenc").is_some() { return Some("mfaacenc bitrate=256000"); }
+    None
+}
+
 pub struct Recorder {
     tx: SyncSender<Msg>,
     pub info: Arc<Mutex<Info>>,
@@ -51,7 +83,7 @@ fn encoder(kbps: u32) -> (String, String) {
 }
 
 impl Recorder {
-    pub fn start(dir: PathBuf, name: &str, src: &str, w: u32, h: u32, fps: u32, mbps: f64, audio: bool) -> anyhow::Result<Self> {
+    pub fn start(dir: PathBuf, name: &str, src: &str, w: u32, h: u32, fps: u32, mbps: f64, audio: RecAudio) -> anyhow::Result<Self> {
         gst::init()?;
         std::fs::create_dir_all(&dir).with_context(|| format!("cartella {}", dir.display()))?;
         let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "_-.".contains(*c)).collect();
@@ -73,24 +105,73 @@ impl Recorder {
         let mut desc = format!(
             "appsrc name=src is-live=true format=time caps=\"video/x-raw,format=NV12,width={w},height={h},framerate={fps}/1,interlace-mode=progressive,pixel-aspect-ratio=1/1,colorimetry=bt709\" ! queue max-size-buffers=0 max-size-time=2000000000 ! videoconvert ! {enc} ! h264parse ! queue ! mp4mux name=mux fragment-duration=1000 ! filesink location=\"{loc}\""
         );
-        let audio_ok = audio && gst::ElementFactory::find("wasapi2src").is_some() && gst::ElementFactory::find("avenc_aac").is_some();
-        if audio_ok {
+        let enc_a = aac();
+        let (audio_ok, mut clip_rx, input) = match audio {
+            RecAudio::None => (false, None, None),
+            RecAudio::Windows => (gst::ElementFactory::find("wasapi2src").is_some() && enc_a.is_some(), None, None),
+            RecAudio::Mix { clip, input } => (enc_a.is_some() && (clip.is_some() || input.is_some()), clip, input),
+        };
+        let windows = audio_ok && clip_rx.is_none() && input.is_none();
+        if audio_ok && !windows {
+            // mix del motore (appsrc, tempi dall'orologio della pipeline come i frame) e ingresso
+            // (aggiunto sotto); il silenzio continuo tiene viva la traccia
+            desc += " audiotestsrc wave=silence is-live=true ! audio/x-raw,rate=48000,channels=2 ! amix.";
+            if clip_rx.is_some() {
+                desc += " appsrc name=asrc is-live=true format=time do-timestamp=true caps=\"audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2\" ! audioconvert ! queue max-size-time=2000000000 ! amix.";
+            }
+            desc += &format!(" audiomixer name=amix ! audioconvert ! queue ! {} ! queue ! mux.", enc_a.unwrap_or("avenc_aac"));
+        }
+        if windows {
             // l'audio di Windows in loopback non manda niente quando non suona nulla: mescolato a un
             // silenzio continuo, la traccia audio scorre sempre e il muxer non resta ad aspettare.
             // provide-clock=false: in silenzio l'orologio della scheda non avanza e fermerebbe tutto;
             // si usa l'orologio di sistema, lo stesso dei tempi dei frame del motore
-            desc += " audiotestsrc wave=silence is-live=true ! audio/x-raw,rate=48000,channels=2 ! amix.                      wasapi2src name=loop loopback=true provide-clock=false ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! queue name=lq ! amix.                      audiomixer name=amix ! audioconvert ! queue ! avenc_aac bitrate=256000 ! queue ! mux.";
+            desc += &(" audiotestsrc wave=silence is-live=true ! audio/x-raw,rate=48000,channels=2 ! amix.                      wasapi2src name=loop loopback=true provide-clock=false ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! queue name=lq ! amix.                      audiomixer name=amix ! audioconvert ! queue ! ".to_string() + enc_a.unwrap_or("avenc_aac") + " ! queue ! mux.");
         }
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().map_err(|_| anyhow!("non e' una pipeline"))?;
+        // ingresso (microfono): sorgente -> conversione -> mixer
+        let mut input_err = None;
+        if let (true, Some(name)) = (audio_ok && !windows, input.as_deref()) {
+            let r = (|| -> anyhow::Result<()> {
+                let src = input_element(name)?;
+                src.set_property("name", "loop");
+                let conv = gst::ElementFactory::make("audioconvert").build()?;
+                let res = gst::ElementFactory::make("audioresample").build()?;
+                let caps = gst::ElementFactory::make("capsfilter").property("caps", gst::Caps::builder("audio/x-raw").field("rate", 48000i32).field("channels", 2i32).build()).build()?;
+                let q = gst::ElementFactory::make("queue").name("lq").build()?;
+                pipeline.add_many([&src, &conv, &res, &caps, &q])?;
+                gst::Element::link_many([&src, &conv, &res, &caps, &q])?;
+                let amix = pipeline.by_name("amix").context("amix")?;
+                q.link(&amix)?;
+                Ok(())
+            })();
+            if let Err(e) = r { input_err = Some(e.to_string()); }
+        }
+        let asrc = pipeline.by_name("asrc").and_then(|e| e.downcast::<gst_app::AppSrc>().ok());
         let appsrc = pipeline.by_name("src").context("appsrc")?.downcast::<gst_app::AppSrc>().map_err(|_| anyhow!("appsrc"))?;
         pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!("la registrazione non parte (encoder {enc_name})"))?;
         let bus = pipeline.bus().context("bus")?;
-        let info = Arc::new(Mutex::new(Info { file: format!("{name}.mp4"), path: path.clone(), encoder: enc_name, audio: audio_ok, ..Default::default() }));
+        let info = Arc::new(Mutex::new(Info { file: format!("{name}.mp4"), path: path.clone(), encoder: enc_name, audio: audio_ok, audio_error: input_err, ..Default::default() }));
+        // il mix del motore entra nella registrazione da un thread suo, finche' la pipeline vive
+        if let (Some(asrc), Some(rx)) = (asrc, clip_rx.take()) {
+            let _ = std::thread::Builder::new().name("registrazione audio".into()).spawn(move || {
+                while let Ok(b) = rx.recv() {
+                    let bytes: Vec<u8> = b.iter().flat_map(|x| x.clamp(-1.0, 1.0).to_le_bytes()).collect();
+                    if asrc.push_buffer(gst::Buffer::from_slice(bytes)).is_err() { break; }
+                }
+                let _ = asrc.end_of_stream();
+            });
+        }
         // la coda e' corta: se l'encoder non sta al passo si perde un frame invece di accumulare memoria
         let (tx, rx) = mpsc::sync_channel::<Msg>(8);
         let inf = info.clone();
         let fd = gst::ClockTime::from_nseconds(1_000_000_000 / fps.max(1) as u64);
+        // frame rimasti dalla registrazione prima (letture della GPU ancora in volo) hanno il tempo di
+        // quella: arriverebbero "dal futuro" e poi i tempi tornerebbero indietro, e mp4mux scriverebbe
+        // la traccia video senza tempi (DTS tutti a 0). Si scartano, come quelli fuori ordine.
+        let t0 = Instant::now();
         std::thread::Builder::new().name("registrazione".into()).spawn(move || {
+            let mut last_pts = -1.0f64;
             let fail = |e: String| { let mut i = inf.lock().unwrap(); if i.error.is_none() { i.error = Some(e); } };
             // errore della cattura audio di Windows (scheda cambiata, invalidata): si chiude solo quel
             // ramo e si continua con il video e il silenzio. Torna true se l'errore era quello.
@@ -113,6 +194,8 @@ impl Recorder {
                 if fatal { break; }
                 match m {
                     Msg::Frame { data, pts } => {
+                        if pts <= last_pts || pts > t0.elapsed().as_secs_f64() + 0.05 { continue; }
+                        last_pts = pts;
                         let mut b = gst::Buffer::from_mut_slice(data);
                         {
                             let b = b.get_mut().unwrap();

@@ -4,70 +4,36 @@
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
-import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, MixerView } from "mixer.slint";
+import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, MixerView } from "mixer.slint";
 import { Sv, SvLane, SvBlock, SvTick, ShowView } from "showview.slint";
-export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, Sv, SvLane, SvBlock, SvTick }
-
-export struct OutRow {
-    id: int,
-    name: string,
-    src-index: int,
-    mon-index: int,
-    status: string,
-    open: bool,
-    selected: bool,
-}
-
-// numero regolabile: trascina in orizzontale, - / +, doppio tocco = valore di casa
-component NumBox inherits Rectangle {
-    in property <string> label;
-    in property <float> value;
-    in property <float> step: 0.1;
-    in property <float> lo: 0;
-    in property <float> hi: 100;
-    in property <float> home: 0;
-    in property <int> decimals: 1;
-    in property <string> unit;
-    callback changed(float);
-    property <float> start;
-    property <float> drag;
-    property <float> shown: ta.pressed ? drag : value;
-    height: 34px;
-    HorizontalLayout {
-        spacing: 2px;
-        Text { text: root.label; color: Theme.dim; font-size: 11px; width: 34px; vertical-alignment: center; }
-        Btn { text: "−"; width: 28px; min-height: 30px; font-size: 14px; clicked => { root.changed(max(root.lo, min(root.hi, root.value - root.step))); } }
-        Rectangle {
-            horizontal-stretch: 1;
-            border-radius: 4px;
-            background: ta.pressed ? Theme.line2 : #111419;
-            border-width: 1px;
-            border-color: Theme.line;
-            Text {
-                text: (root.decimals == 0 ? round(root.shown) : round(root.shown * pow(10, root.decimals)) / pow(10, root.decimals)) + root.unit;
-                color: Theme.fg;
-                font-size: 12px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            ta := TouchArea {
-                mouse-cursor: ew-resize;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) { root.start = root.value; root.drag = root.value; }
-                }
-                moved => {
-                    root.drag = max(root.lo, min(root.hi, root.start + round((self.mouse-x - self.pressed-x) / 4px) * root.step));
-                    root.changed(root.drag);
-                }
-                double-clicked => { root.changed(root.home); }
-            }
-        }
-        Btn { text: "+"; width: 28px; min-height: 30px; font-size: 14px; clicked => { root.changed(max(root.lo, min(root.hi, root.value + root.step))); } }
-    }
-}
+import { Out, OutRow, OutsBar, OutsView } from "outs.slint";
+import { Ws, PanelRow, Workspace, WsMenu } from "workspace.slint";
+import { Sh, CueRow, StripBlk } from "scaletta.slint";
+import { Tl, TlRow, TlBox, TlKey, TlTick } from "timeline.slint";
+import { Rec } from "rec.slint";
+export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, Sv, SvLane, SvBlock, SvTick, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec }
 
 export component AppWindow inherits Window {
-    title: "Gaia · Regia video";
+    title: root.locked ? root.lock-title + " · Regia" : root.standalone ? "Regia Standalone · " + root.set-name : "Gaia · Regia video";
+    // Regia Standalone (docs/regia-standalone.md): set su file, niente vista SHOW
+    in property <bool> standalone;
+    in property <string> set-name;
+    in property <string> set-note;
+    in property <bool> set-dirty;
+    callback set-new();
+    callback set-demo();
+    callback set-open();
+    callback set-save(bool);
+    // player bloccato (src/player.rs): titolo, file pronti, cartella dello spettacolo, ripristino
+    in property <bool> locked;
+    in property <string> lock-title;
+    in property <string> lock-stat;
+    in property <bool> lock-ready;
+    callback lock-dir();
+    callback lock-reset();
+    // layout a pannelli (ui/workspace.slint): Maiusc+1...9
+    callback layout-key(int);
+    in-out property <bool> ws-menu: false;
     // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
     in property <string> app-version;
     in property <bool> has-licenses;
@@ -81,59 +47,20 @@ export component AppWindow inherits Window {
     default-font-size: 13px;
 
     in property <bool> connected;
+    // Standalone: il motore video e' suo (acceso dalla Regia): pulsante per accenderlo e spegnerlo
+    in property <bool> engine-own;
+    in property <bool> engine-busy;
+    callback engine-power(bool);
     in property <string> status;
     in property <string> info;
     in property <string> error;
-    in property <[OutRow]> outs;
-    in property <[string]> src-opts;
-    in property <[string]> mon-opts;
-    // uscita nell'editor
-    in property <bool> has-sel;
-    in property <string> ed-name;
-    in property <image> ed-img;
-    in property <float> aspect: 1.7778;
-    in property <bool> mesh;
-    in property <int> mesh-n: 4;
-    in property <bool> show-grid;
-    in property <float> cx;
-    in property <float> cy;
-    in property <float> cw: 100;
-    in property <float> ch: 100;
-    in property <float> fl;
-    in property <float> fr;
-    in property <float> ft;
-    in property <float> fb;
-    in property <float> bri: 1;
-    in property <bool> mirror;
-    in property <string> point-info;
-    out property <length> ed-width: ed.width;
-    out property <length> ed-height: ed.height;
     // 0 mixer, 1 uscite e mapping
     in-out property <int> view: 0;
-    property <int> split-n: 2;
-    property <float> split-ov: 0;
 
-    callback add-out();
-    callback del-out(int);
-    callback select(int);
-    callback rename(int, string);
-    callback set-src(int, int);
-    callback set-mon(int, int);
-    callback split(int, float);
-    callback identify();
-    callback ed-pointer(int, float, float);
-    callback ed-key(string, bool);
-    callback set-mesh(bool);
-    callback set-n(int);
-    callback toggle-show();
-    callback reset-corners();
-    callback reset-mesh();
-    callback rotate();
-    callback num(string, float);
-    callback toggle-mirror();
     callback view-changed(int);
     callback mix-key(string);
-    public function focus-mixer() { mv.grab(); }
+    public function focus-mixer() { if (root.standalone) { ws.grab(); } else { mv.grab(); } }
+    changed connected => { Out.connected = self.connected; }
 
     VerticalLayout {
         padding: 8px;
@@ -143,35 +70,33 @@ export component AppWindow inherits Window {
             spacing: 8px;
             height: 30px;
             Rectangle { width: 10px; height: 10px; y: 10px; border-radius: 5px; background: root.connected ? Theme.ok : Theme.bad; }
-            Btn { text: "MIXER"; width: 110px; min-height: 28px; font-size: 13px; on: root.view == 0; on-color: Theme.warn; clicked => { root.view = 0; root.view-changed(0); mv.grab(); } }
-            Btn { text: "USCITE E MAPPING"; width: 170px; min-height: 28px; font-size: 13px; on: root.view == 1; on-color: Theme.warn; clicked => { root.view = 1; root.view-changed(1); } }
-            Btn { text: "SHOW"; width: 90px; min-height: 28px; font-size: 13px; on: root.view == 2; on-color: Theme.warn; clicked => { root.view = 2; root.view-changed(2); } }
-            Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
-            if root.view == 1: HorizontalLayout {
+            if !root.standalone: Btn { text: "MIXER"; width: 110px; min-height: 28px; font-size: 13px; on: root.view == 0; on-color: Theme.warn; clicked => { root.view = 0; root.view-changed(0); mv.grab(); } }
+            if !root.standalone: Btn { text: "USCITE E MAPPING"; width: 170px; min-height: 28px; font-size: 13px; on: root.view == 1; on-color: Theme.warn; clicked => { root.view = 1; root.view-changed(1); } }
+            if !root.standalone: Btn { text: "SHOW"; width: 90px; min-height: 28px; font-size: 13px; on: root.view == 2; on-color: Theme.warn; clicked => { root.view = 2; root.view-changed(2); } }
+            if root.standalone && root.locked: HorizontalLayout {
                 spacing: 8px;
-                Btn { text: "+ Uscita"; width: 84px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.add-out(); } }
-                Text { text: "Split"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
-                for n in [2, 3, 4]: Btn {
-                    text: n;
-                    width: 32px;
-                    min-height: 28px;
-                    font-size: 12px;
-                    on: root.split-n == n;
-                    on-color: Theme.a;
-                    clicked => { root.split-n = n; }
-                }
-                NumBox { label: "sovr."; width: 170px; value: root.split-ov; step: 0.5; lo: 0; hi: 40; unit: " %"; changed(v) => { root.split-ov = v; } }
-                ConfirmBtn {
-                    label: "Split su " + root.split-n;
-                    ask: "Rifà tutte le uscite?";
-                    width: 150px;
-                    min-height: 28px;
-                    font-size: 12px;
-                    enabled: root.connected;
-                    confirmed => { root.split(root.split-n, root.split-ov); }
-                }
-                Btn { text: "Identifica"; width: 84px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.identify(); } }
+                Text { text: "▶ " + root.lock-title; color: Theme.fg; font-size: 15px; font-weight: 800; vertical-alignment: center; overflow: elide; max-width: 360px; }
+                Text { text: "player bloccato"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                Btn { text: "Apri cartella spettacolo"; width: 180px; min-height: 28px; font-size: 12px; on: !root.lock-ready; on-color: Theme.warn; clicked => { root.lock-dir(); } }
+                Text { text: root.lock-stat; color: root.lock-ready ? Theme.ok : Theme.warn; font-size: 12px; vertical-alignment: center; }
+                ConfirmBtn { label: "Ripristina scaletta originale"; ask: "Conferma ripristino"; width: 210px; min-height: 28px; font-size: 12px; confirmed => { root.lock-reset(); ws.grab(); } }
             }
+            if root.standalone && !root.locked: HorizontalLayout {
+                spacing: 6px;
+                ConfirmBtn { label: "Nuovo set"; ask: "Svuota tutto?"; width: 104px; min-height: 28px; font-size: 12px; enabled: root.connected; confirmed => { root.set-new(); } }
+                ConfirmBtn { label: "Set di prova"; ask: "Carica la prova?"; width: 110px; min-height: 28px; font-size: 12px; enabled: root.connected; confirmed => { root.set-demo(); } }
+                Btn { text: "Apri…"; width: 64px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-open(); } }
+                Btn { text: "Salva"; width: 64px; min-height: 28px; font-size: 12px; enabled: root.connected; on: root.set-dirty; on-color: Theme.warn; clicked => { root.set-save(false); } }
+                Btn { text: "Salva con nome…"; width: 130px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-save(true); } }
+                Text { text: "Layout"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                ComboBox { width: 220px; height: 28px; model: Ws.lay-names; current-index: Ws.lay-index; selected => { Ws.load(self.current-index); ws.grab(); } }
+                Btn { text: "Pannelli…"; width: 96px; min-height: 28px; font-size: 12px; on: root.ws-menu; on-color: Theme.a; clicked => { root.ws-menu = !root.ws-menu; } }
+                Text { text: root.set-name + (root.set-note != "" ? "  " + root.set-note : ""); color: root.set-dirty ? Theme.warn : Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; max-width: 260px; }
+            }
+            if root.engine-own && root.connected: ConfirmBtn { label: "Spegni motore"; ask: "Spegni l'uscita?"; width: 120px; min-height: 28px; font-size: 12px; enabled: !root.engine-busy; confirmed => { root.engine-power(false); } }
+            if root.engine-own && !root.connected: Btn { text: root.engine-busy ? "Accendo…" : "Accendi motore"; width: 120px; min-height: 28px; font-size: 12px; enabled: !root.engine-busy; on: !root.engine-busy; on-color: Theme.ok; clicked => { root.engine-power(true); } }
+            Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+            if root.view == 1 && !root.standalone: OutsBar { }
             Text {
                 text: root.error != "" ? root.error : root.info;
                 color: root.error != "" ? Theme.bad : Theme.ok;
@@ -191,8 +116,30 @@ export component AppWindow inherits Window {
             y: 0;
             width: parent.width;
             height: parent.height;
-            visible: root.view == 0;
+            visible: root.view == 0 && !root.standalone;
             key(k) => { root.mix-key(k); }
+          }
+          ws := Workspace {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            visible: root.standalone;
+            key(k) => { root.mix-key(k); }
+            layout-key(n) => { root.layout-key(n); }
+            save(b) => { root.set-save(b); }
+          }
+          if root.standalone && root.ws-menu: TouchArea {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            clicked => { root.ws-menu = false; }
+          }
+          if root.standalone && root.ws-menu: WsMenu {
+            x: 520px;
+            y: 0;
+            closed => { root.ws-menu = false; ws.grab(); }
           }
           ShowView {
             x: 0;
@@ -201,178 +148,12 @@ export component AppWindow inherits Window {
             height: parent.height;
             visible: root.view == 2;
           }
-          HorizontalLayout {
+          OutsView {
             x: 0;
             y: 0;
             width: parent.width;
             height: parent.height;
-            visible: root.view == 1;
-            spacing: 8px;
-            // elenco delle uscite
-            Rectangle {
-                width: 330px;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.line;
-                background: Theme.panel;
-                VerticalLayout {
-                    padding: 6px;
-                    spacing: 6px;
-                    Text { text: "Uscite"; color: Theme.fg; font-size: 15px; font-weight: 700; }
-                    for o in root.outs: Rectangle {
-                        height: 150px;
-                        border-radius: 6px;
-                        border-width: o.selected ? 2px : 1px;
-                        border-color: o.selected ? Theme.warn : Theme.line;
-                        background: o.selected ? #ffb02010 : transparent;
-                        TouchArea { clicked => { root.select(o.id); } }
-                        VerticalLayout {
-                            padding: 6px;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                LineEdit { text: o.name; horizontal-stretch: 1; edited(t) => { root.rename(o.id, t); } }
-                                Text { text: o.status; color: o.open ? Theme.ok : Theme.dim; font-size: 11px; vertical-alignment: center; width: 110px; overflow: elide; horizontal-alignment: right; }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Text { text: "Sorgente"; color: Theme.dim; font-size: 11px; width: 60px; vertical-alignment: center; }
-                                ComboBox { horizontal-stretch: 1; model: root.src-opts; current-index: o.src-index; selected => { root.set-src(o.id, self.current-index); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Text { text: "Monitor"; color: Theme.dim; font-size: 11px; width: 60px; vertical-alignment: center; }
-                                ComboBox { horizontal-stretch: 1; model: root.mon-opts; current-index: o.mon-index; selected => { root.set-mon(o.id, self.current-index); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Btn { text: o.selected ? "Nell'editor" : "Mapping"; horizontal-stretch: 1; min-height: 28px; font-size: 12px; on: o.selected; on-color: Theme.warn; clicked => { root.select(o.id); } }
-                                ConfirmBtn { label: "Elimina"; horizontal-stretch: 1; min-height: 28px; font-size: 12px; confirmed => { root.del-out(o.id); } }
-                            }
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
-            }
-            // editor del mapping
-            Rectangle {
-                horizontal-stretch: 1;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.line;
-                background: Theme.panel;
-                VerticalLayout {
-                    padding: 6px;
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        height: 22px;
-                        Text { text: root.has-sel ? "Mapping · " + root.ed-name : "Mapping: scegli un'uscita"; color: Theme.fg; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                        Text {
-                            text: "trascina i punti · in corner pin fuori dai punti sposta tutto · frecce 1 px, Maiusc 10 px · Tab punto dopo · G griglia sull'uscita";
-                            color: Theme.dim;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                    }
-                    area := Rectangle {
-                        vertical-stretch: 1;
-                        background: #0c0e11;
-                        border-radius: 4px;
-                        ed := Rectangle {
-                            width: min(parent.width, parent.height * root.aspect);
-                            height: self.width / root.aspect;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            background: #000;
-                            Image { source: root.ed-img; width: parent.width; height: parent.height; image-fit: fill; }
-                            fs := FocusScope {
-                                x: 0;
-                                y: 0;
-                                width: parent.width;
-                                height: parent.height;
-                                key-pressed(e) => {
-                                    if (e.text == Key.LeftArrow) { root.ed-key("left", e.modifiers.shift); return accept; }
-                                    if (e.text == Key.RightArrow) { root.ed-key("right", e.modifiers.shift); return accept; }
-                                    if (e.text == Key.UpArrow) { root.ed-key("up", e.modifiers.shift); return accept; }
-                                    if (e.text == Key.DownArrow) { root.ed-key("down", e.modifiers.shift); return accept; }
-                                    if (e.text == Key.Tab || e.text == Key.Backtab) { root.ed-key("tab", e.modifiers.shift || e.text == Key.Backtab); return accept; }
-                                    if (e.text == "g" || e.text == "G") { root.ed-key("g", false); return accept; }
-                                    return reject;
-                                }
-                                TouchArea {
-                                    x: 0;
-                                    y: 0;
-                                    width: parent.width;
-                                    height: parent.height;
-                                    enabled: root.has-sel;
-                                    pointer-event(e) => {
-                                        if (e.kind == PointerEventKind.down) { fs.focus(); root.ed-pointer(0, self.mouse-x / self.width, self.mouse-y / self.height); }
-                                        if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.ed-pointer(2, 0, 0); }
-                                    }
-                                    moved => { root.ed-pointer(1, self.mouse-x / self.width, self.mouse-y / self.height); }
-                                }
-                            }
-                        }
-                    }
-                    Text { text: root.point-info; color: Theme.warn; font-size: 12px; height: 18px; }
-                }
-            }
-            // comandi del mapping
-            Rectangle {
-                width: 300px;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.line;
-                background: Theme.panel;
-                VerticalLayout {
-                    padding: 8px;
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 4px;
-                        height: 34px;
-                        Btn { text: "CORNER PIN"; horizontal-stretch: 1; font-size: 12px; on: !root.mesh; on-color: Theme.warn; clicked => { root.set-mesh(false); } }
-                        Btn { text: "MESH"; horizontal-stretch: 1; font-size: 12px; on: root.mesh; on-color: Theme.warn; clicked => { root.set-mesh(true); } }
-                    }
-                    Text { text: "Punti della mesh"; color: Theme.dim; font-size: 11px; }
-                    HorizontalLayout {
-                        spacing: 3px;
-                        height: 30px;
-                        for n in [2, 3, 4, 5, 6, 7, 8]: Btn {
-                            text: n + "×" + n;
-                            horizontal-stretch: 1;
-                            min-width: 30px;
-                            font-size: 10px;
-                            on: root.mesh-n == n;
-                            on-color: Theme.a;
-                            clicked => { root.set-n(n); }
-                        }
-                    }
-                    Btn { text: root.show-grid ? "Griglia sull'uscita: ACCESA (G)" : "Griglia sull'uscita: spenta (G)"; height: 34px; font-size: 12px; on: root.show-grid; on-color: Theme.warn; clicked => { root.toggle-show(); } }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        height: 34px;
-                        ConfirmBtn { label: "Reset corner"; ask: "Angoli?"; horizontal-stretch: 1; font-size: 11px; confirmed => { root.reset-corners(); } }
-                        ConfirmBtn { label: "Reset mesh"; ask: "Mesh?"; horizontal-stretch: 1; font-size: 11px; confirmed => { root.reset-mesh(); } }
-                        Btn { text: "Ruota 180°"; horizontal-stretch: 1; font-size: 11px; clicked => { root.rotate(); } }
-                    }
-                    Text { text: "Area della sorgente (%)"; color: Theme.dim; font-size: 11px; }
-                    NumBox { label: "X"; value: root.cx; changed(v) => { root.num("x", v); } }
-                    NumBox { label: "Y"; value: root.cy; changed(v) => { root.num("y", v); } }
-                    NumBox { label: "Larg."; value: root.cw; lo: 0.1; home: 100; changed(v) => { root.num("w", v); } }
-                    NumBox { label: "Alt."; value: root.ch; lo: 0.1; home: 100; changed(v) => { root.num("h", v); } }
-                    Text { text: "Bordi sfumati, edge blending (%)"; color: Theme.dim; font-size: 11px; }
-                    NumBox { label: "Sx"; value: root.fl; step: 0.5; hi: 50; changed(v) => { root.num("fl", v); } }
-                    NumBox { label: "Dx"; value: root.fr; step: 0.5; hi: 50; changed(v) => { root.num("fr", v); } }
-                    NumBox { label: "Su"; value: root.ft; step: 0.5; hi: 50; changed(v) => { root.num("ft", v); } }
-                    NumBox { label: "Giù"; value: root.fb; step: 0.5; hi: 50; changed(v) => { root.num("fb", v); } }
-                    NumBox { label: "Luce"; value: root.bri * 100; step: 1; hi: 150; home: 100; decimals: 0; unit: " %"; changed(v) => { root.num("bri", v / 100); } }
-                    Btn { text: root.mirror ? "Specchiata (retroproiezione)" : "Non specchiata"; height: 34px; font-size: 12px; on: root.mirror; on-color: Theme.a; clicked => { root.toggle-mirror(); } }
-                    Rectangle { vertical-stretch: 1; }
-                }
-            }
+            visible: root.view == 1 && !root.standalone;
           }
         }
     }

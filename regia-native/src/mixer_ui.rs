@@ -101,7 +101,33 @@ pub fn refresh(ui: &AppWindow) {
         g.set_tblend_index(mixer::index_of(&mixer::BLENDS, &m.tblend) as i32);
         // pannello Effetti del canale aperto
         // reattivita' audio
-        let srcs = mixer::audio_sources(&m.mics);
+        let srcs = mixer::audio_sources(&m.mics, m.aout.is_object());
+        // uscita audio del motore (Standalone)
+        let ao = &m.aout;
+        g.set_ao_on(ao.is_object());
+        if ao.is_object() {
+            let devs: Vec<String> = ao["devices"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|d| !d.starts_with("Default ")).map(String::from).collect();
+            let cur = ao["device"].as_str().unwrap_or("");
+            let mut labels: Vec<SharedString> = vec!["Predefinita di Windows".into()];
+            labels.extend(devs.iter().map(|d| SharedString::from(d.as_str())));
+            let mut di = if cur.is_empty() { Some(0) } else { devs.iter().position(|d| d == cur).map(|k| k + 1) };
+            if di.is_none() {
+                labels.push(format!("{cur} (non trovata)").into());
+                di = Some(labels.len() - 1);
+            }
+            if g.get_ao_devs().row_count() != labels.len() || (0..labels.len()).any(|k| g.get_ao_devs().row_data(k).as_ref() != Some(&labels[k])) {
+                g.set_ao_devs(ModelRc::new(VecModel::from(labels)));
+            }
+            g.set_ao_dev(di.unwrap_or(0) as i32);
+            if m.touch_ao.is_none_or(|t| t.elapsed().as_millis() > 800) {
+                g.set_ao_vol(ao["vol"].as_f64().unwrap_or(1.0) as f32);
+            }
+            g.set_ao_mon(ao["mon"].as_bool().unwrap_or(true));
+            g.set_ao_peak(ao["peak"].as_f64().unwrap_or(0.0) as f32);
+            let err = ao["err"].as_str().unwrap_or("");
+            g.set_ao_note(if !err.is_empty() { err.into() } else { ao["open"].as_str().map(|o| format!("Suona su: {o}")).unwrap_or_else(|| "Uscita chiusa".into()).into() });
+            g.set_ao_ok(err.is_empty() && ao["open"].as_str().is_some_and(|o| !o.is_empty()));
+        }
         let mut si = srcs.iter().position(|x| x.0 == m.aud_src);
         let mut labels: Vec<SharedString> = srcs.iter().map(|x| SharedString::from(x.1.as_str())).collect();
         if si.is_none() {
@@ -199,6 +225,24 @@ pub fn refresh(ui: &AppWindow) {
         g.set_web(m.web);
         g.set_fade_time(m.fade_time as f32);
     });
+    if crate::bins::on() {
+        crate::bins::refresh(ui);
+    }
+}
+
+/// motore scollegato o spento: monitor e miniature neri (niente ultima immagine ferma che sembra in onda)
+pub fn blank(ui: &AppWindow) {
+    let g = ui.global::<Mix>();
+    g.set_has_pgm(false);
+    g.set_has_a(false);
+    g.set_has_b(false);
+    THUMBS.with(|t| t.borrow_mut().clear());
+    refresh(ui);
+}
+
+/// la miniatura del canale si rifa' (sorgente cambiata)
+pub fn forget_thumb(i: usize) {
+    THUMBS.with(|t| t.borrow_mut().remove(&i));
 }
 
 /// anteprima arrivata: monitor del mixer o miniatura di un canale
@@ -304,6 +348,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         move |i| {
             let Some(ui) = w.upgrade() else { return };
             ui.global::<Mix>().set_pick_ch(i);
+            ui.global::<Mix>().set_sel_ch(i);
             sources::pick_refresh(&ui);
             // la cartella si rilegge se e' vecchia di 15 s (come la Regia web)
             if sources::with(|s| s.loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(15))) {
@@ -361,6 +406,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                 return;
             }
             mix_act(&w, |m| m.set_ch(i as usize, "src", json!(k.as_str())));
+            crate::bins::note_src(i as usize, k.as_str());
             THUMBS.with(|t| t.borrow_mut().remove(&(i as usize)));
             if let Some(ui) = w.upgrade() {
                 ui.global::<Mix>().set_pick_ch(-1);
@@ -415,6 +461,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
             } else {
                 g.set_fx_ch(-1);
                 g.set_txt_ch(i);
+                g.set_sel_ch(i);
                 // il testo da scrivere si prende solo all'apertura: mentre si scrive non lo riporta indietro lo stato
                 let t = MIX.with(|m| m.borrow().chans.get(i.max(0) as usize).and_then(|c| c.txt["t"].as_str().map(String::from)).unwrap_or_default());
                 g.set_txt_text(t.into());
@@ -494,13 +541,43 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |k| {
             mix_act(&w, |m| {
-                let src = mixer::audio_sources(&m.mics).get(k.max(0) as usize).map(|x| x.0.clone())?;
+                let src = mixer::audio_sources(&m.mics, m.aout.is_object()).get(k.max(0) as usize).map(|x| x.0.clone())?;
                 m.set_audio("src", json!(src))
             });
             if let Some(ui) = w.upgrade() {
                 ui.invoke_focus_mixer();
             }
         }
+    });
+    // uscita audio (Standalone): scheda, volume, ascolto
+    g.on_ao_set_dev({
+        let w = w.clone();
+        move |k| {
+            let dev = with(|m| {
+                let devs: Vec<String> = m.aout["devices"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|d| !d.starts_with("Default ")).map(String::from).collect();
+                if k <= 0 { Some(String::new()) } else { devs.get(k as usize - 1).cloned() }
+            });
+            if let Some(d) = dev {
+                crate::engine::send(json!({ "cmd": "aout", "device": d }));
+                crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_focus_mixer();
+            }
+        }
+    });
+    g.on_ao_set_vol(|v| {
+        with(|m| m.touch_ao = Some(std::time::Instant::now()));
+        crate::engine::send(json!({ "cmd": "aout", "vol": ((v as f64) * 100.0).round() / 100.0 }));
+        crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    g.on_ao_mon_toggle(|| {
+        let mon = with(|m| m.aout["mon"].as_bool()).unwrap_or(true);
+        crate::engine::send(json!({ "cmd": "aout", "mon": !mon }));
+        crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    g.on_ao_scan(|| {
+        crate::engine::send(json!({ "cmd": "aout", "scan": true }));
     });
     g.on_set_audio({
         let w = w.clone();
@@ -519,6 +596,28 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |i, k, v| mix_act(&w, |m| m.set_aud(i.max(0) as usize, k.max(0) as usize, None, Some(v as f64)))
     });
+    g.on_select_ch({
+        let w = w.clone();
+        move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let g = ui.global::<Mix>();
+            g.set_sel_ch(i);
+            // effetti o testo aperti passano al canale scelto
+            if g.get_fx_ch() >= 0 {
+                g.set_fx_ch(i);
+            }
+            if g.get_txt_ch() >= 0 {
+                if MIX.with(|m| m.borrow().chans.get(i.max(0) as usize).is_some_and(|c| c.src == "text")) {
+                    g.set_txt_ch(i);
+                    let t = MIX.with(|m| m.borrow().chans.get(i.max(0) as usize).and_then(|c| c.txt["t"].as_str().map(String::from)).unwrap_or_default());
+                    g.set_txt_text(t.into());
+                } else {
+                    g.set_txt_ch(-1);
+                }
+            }
+            refresh(&ui);
+        }
+    });
     g.on_open_fx({
         let w = w.clone();
         move |i| {
@@ -526,6 +625,9 @@ pub fn wire(ui: &AppWindow, bridge: String) {
             let g = ui.global::<Mix>();
             g.set_fx_ch(if g.get_fx_ch() == i { -1 } else { i });
             g.set_txt_ch(-1);
+            if i >= 0 {
+                g.set_sel_ch(i);
+            }
             refresh(&ui);
         }
     });

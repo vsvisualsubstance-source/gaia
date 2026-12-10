@@ -14,6 +14,17 @@ static TX: OnceLock<Sender<String>> = OnceLock::new();
 /// comando al motore (si perde se non e' collegato: chi lo manda lo rimanda dallo stato)
 pub fn send(v: Value) {
     if let Some(tx) = TX.get() {
+        // il set ha modifiche da salvare (Regia Standalone): ogni comando che non sia una domanda
+        if !matches!(v["cmd"].as_str(), Some("state" | "preview" | "model.get" | "quit" | "ping" | "vtl.play" | "vtl.stop" | "vtl.seek")) {
+            crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let _ = tx.send(v.to_string());
+    }
+}
+
+/// come send, ma il set non diventa "da salvare" (stato rimandato al motore all'avvio)
+pub fn send_quiet(v: Value) {
+    if let Some(tx) = TX.get() {
         let _ = tx.send(v.to_string());
     }
 }
@@ -35,9 +46,26 @@ fn on_state(ui: &AppWindow, v: &Value) {
         v["out"]["fps"].as_f64().map(|f| format!("{f:.0}")).unwrap_or("?".into())
     );
     ui.set_status(st.into());
+    let was = ui.get_connected();
     ui.set_connected(true);
+    slint::ComponentHandle::global::<crate::Mix>(ui).set_engine_off(false);
+    // motore (ri)collegato: scaletta e timeline di nuovo al motore (i comandi in coda si perdono
+    // se il collegamento cade, e il motore non salva la timeline)
+    if !was && ui.get_standalone() {
+        crate::show::resend();
+        crate::tl::resend();
+        crate::player::on_connect(ui);
+    }
     mixer_ui::adopt(ui, v);
-    sources::adopt(v);
+    if ui.get_standalone() {
+        crate::show::adopt(v);
+        crate::tl::adopt(v);
+        crate::rec::adopt(ui, v);
+    }
+    // sorgenti dal vivo comparse o sparite (NDI, webcam): aggiorna la scelta se e' aperta
+    if sources::adopt(v) && slint::ComponentHandle::global::<crate::Mix>(ui).get_pick_ch() >= 0 {
+        sources::pick_refresh(ui);
+    }
     outputs::refresh(ui);
     mixer_ui::refresh(ui);
 }
@@ -75,6 +103,12 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                                 Some("state") => {
                                     let _ = ui.upgrade_in_event_loop(move |ui| on_state(&ui, &v));
                                 }
+                                Some("model") => {
+                                    let _ = ui.upgrade_in_event_loop(move |ui| crate::set::on_model(&ui, &v["model"]));
+                                }
+                                Some("peaks") => {
+                                    let _ = ui.upgrade_in_event_loop(move |_| crate::tl::on_peaks(&v));
+                                }
                                 Some("error") => {
                                     let m = format!("Motore video: {}", v["error"].as_str().unwrap_or("?"));
                                     let _ = ui.upgrade_in_event_loop(move |ui| common::err(&ui, m));
@@ -109,6 +143,9 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
             }
             let _ = ui.upgrade_in_event_loop(|ui| {
                 ui.set_connected(false);
+                slint::ComponentHandle::global::<crate::Mix>(&ui).set_engine_off(true);
+                mixer_ui::blank(&ui);
+                outputs::blank();
                 ui.set_status("Motore video non collegato: riprovo ogni 2 s".into());
             });
             while rx.try_recv().is_ok() {}

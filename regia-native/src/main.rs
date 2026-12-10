@@ -14,16 +14,26 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod abin;
+mod bins;
 mod bridge;
 mod common;
 mod engine;
+mod layout;
+mod local;
 mod mapping;
 mod mixer;
 mod mixer_ui;
 mod outputs;
+mod player;
 mod raster;
+mod rec;
+mod set;
+mod show;
+mod tl;
 mod showview;
 mod sources;
+mod standalone;
 
 use gaia_link::link;
 use serde_json::json;
@@ -35,8 +45,14 @@ slint::include_modules!();
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
-    let url = get("--ws").unwrap_or_else(|| "ws://127.0.0.1:8791".into());
-    let bridge = get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into());
+    // Regia Standalone (standalone.rs): il suo motore su una porta privata, niente Plancia
+    // player bloccato (player.rs): un file .regia-player, sempre nella Standalone
+    let player = player::detect(&args);
+    let solo = standalone::detect(&args) || player.is_some();
+    // il player ha il suo motore (porta dopo quella della Standalone): aperti insieme non si mischiano
+    let url = get("--ws").unwrap_or_else(|| if solo { format!("ws://127.0.0.1:{}", standalone::PORT + player.is_some() as u16) } else { "ws://127.0.0.1:8791".into() });
+    let bridge = if solo { local::HOST.to_string() } else { get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into()) };
+    let bridge_show = bridge.clone();
     let mqtt = get("--mqtt").unwrap_or_else(|| "127.0.0.1:11883".into());
     // renderer software: ridisegna solo le zone cambiate (come la Console Audio)
     if std::env::var_os("SLINT_BACKEND").is_none() {
@@ -46,39 +62,125 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     // Informazioni (ui-kit InfoPanel): versione, sito e LICENZE.txt dell'installazione (C:\GaiaShow)
     ui.set_app_version(concat!(env!("CARGO_PKG_VERSION"), " (", env!("GAIA_COMMIT"), ")").into());
+    // accanto all'exe (setup della Regia Standalone) o tre cartelle sopra (C:\GaiaShow\target\release)
     let licenses = std::env::current_exe().ok()
-        .and_then(|e| e.parent()?.parent()?.parent().map(|d| d.join("LICENZE.txt")))
-        .filter(|p| p.exists());
+        .and_then(|e| e.ancestors().skip(1).take(3).map(|d| d.join("LICENZE.txt")).find(|p| p.exists()));
     ui.set_has_licenses(licenses.is_some());
     ui.on_open_site(|| { let _ = std::process::Command::new("explorer").arg("https://visualsubstance.xyz").spawn(); });
     ui.on_open_licenses(move || { if let Some(p) = &licenses { let _ = std::process::Command::new("notepad").arg(p).spawn(); } });
     ui.set_status("Collegamento al motore video...".into());
-    engine::start(url, ui.as_weak());
+    ui.set_standalone(solo);
+    if solo {
+        if get("--ws").is_none() {
+            let port = url.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(standalone::PORT);
+            ui.set_status(standalone::ensure_engine(port, &args).into());
+            // motore video acceso e spento dalla barra in alto (spento: l'uscita si chiude, il modello resta)
+            ui.set_engine_own(true);
+            ui.on_engine_power({
+                let w = ui.as_weak();
+                let url = url.clone();
+                move |on| {
+                    let Some(ui) = w.upgrade() else { return };
+                    ui.set_engine_busy(true);
+                    ui.set_status(if on { "Avvio il motore video..." } else { "Spengo il motore video..." }.into());
+                    let w = w.clone();
+                    standalone::power(on, url.clone(), move |st| {
+                        let _ = w.upgrade_in_event_loop(move |ui| {
+                            ui.set_engine_busy(false);
+                            ui.set_status(st.into());
+                        });
+                    });
+                }
+            });
+            // NDI: i PC in cui cercare le sorgenti (scelta della sorgente, "Dal vivo")
+            let g = ui.global::<Mix>();
+            g.set_ndi_edit(true);
+            g.set_ndi_ips(standalone::ndi_ips().into());
+            g.on_ndi_set({
+                let w = ui.as_weak();
+                let url = url.clone();
+                move |t| {
+                    let Some(ui) = w.upgrade() else { return };
+                    let ips = standalone::clean_ips(&t);
+                    ui.global::<Mix>().set_ndi_ips(ips.clone().into());
+                    common::info(&ui, if ips.is_empty() { "NDI: solo la ricerca automatica · riavvio il motore…".into() } else { format!("NDI: cerco anche in {ips} · riavvio il motore…") });
+                    let w = w.clone();
+                    standalone::set_ndi_ips(&ips, url.clone(), move |st| {
+                        let _ = w.upgrade_in_event_loop(move |ui| ui.set_status(st.into()));
+                    });
+                }
+            });
+        }
+        set::init(&ui);
+        ui.on_set_new({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::new_set(&ui); } } });
+        ui.on_set_demo({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::demo_set(&ui); } } });
+        ui.on_set_open({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::open(&ui); } } });
+        ui.on_set_save({ let w = ui.as_weak(); move |as_new| { if let Some(ui) = w.upgrade() { set::save(&ui, as_new); } } });
+        ui.window().on_close_requested({
+            let w = ui.as_weak();
+            move || {
+                let ok = w.upgrade().map(|ui| set::confirm_close(&ui)).unwrap_or(true);
+                if ok { slint::CloseRequestResponse::HideWindow } else { slint::CloseRequestResponse::KeepWindowShown }
+            }
+        });
+        let w = ui.as_weak();
+        common::timer_start("set", slint::TimerMode::Repeated, 500, move || {
+            if let Some(ui) = w.upgrade() {
+                set::refresh(&ui);
+            }
+        });
+    }
+    engine::start(url.clone(), ui.as_weak());
     let w = ui.as_weak();
     outputs::attach(&ui);
-    let show_link = link::Link::start(&bridge, &mqtt, "gaia-regia");
+    // vista SHOW (orologio e tracce dello show, link.rs): non nella Standalone, che non ascolta la rete
     mixer_ui::wire(&ui, bridge);
-    showview::wire(&ui, show_link.clone());
+    if solo {
+        abin::init();
+        bins::wire(&ui);
+        show::init(&ui);
+        tl::init(&ui);
+        rec::init(&ui);
+        match &player {
+            Some(Ok(())) => player::start(&ui),
+            Some(Err(e)) => common::err(&ui, format!("Player non aperto: {e}")),
+            None => {}
+        }
+    }
     let sv_timer = slint::Timer::default();
-    sv_timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), {
-        let w = ui.as_weak();
-        let l = show_link.clone();
-        move || {
-            if let Some(ui) = w.upgrade() {
-                if ui.get_view() == 2 {
-                    showview::tick(&ui, &l);
+    if !solo {
+        let show_link = link::Link::start(&bridge_show, &mqtt, "gaia-regia");
+        showview::wire(&ui, show_link.clone());
+        sv_timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), {
+            let w = ui.as_weak();
+            let l = show_link.clone();
+            move || {
+                if let Some(ui) = w.upgrade() {
+                    if ui.get_view() == 2 {
+                        showview::tick(&ui, &l);
+                    }
                 }
             }
-        }
-    });
+        });
+    }
     outputs::wire(&ui);
 
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, Duration::from_millis(33), {
         let w = w.clone();
+        // Standalone: FX o TESTO aperti su un canale mostrano il pannello "Canale selezionato"
+        let mut insp = (-1, -1);
         move || {
             if let Some(ui) = w.upgrade() {
                 outputs::tick(&ui);
+                if solo {
+                    let m = ui.global::<Mix>();
+                    let now = (m.get_fx_ch(), m.get_txt_ch());
+                    if now != insp && (now.0 != -1 || now.1 != -1) {
+                        layout::reveal("insp");
+                    }
+                    insp = now;
+                }
             }
         }
     });
@@ -90,10 +192,20 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = w.upgrade() else { return };
             let mut want = serde_json::Map::new();
-            match ui.get_view() {
-                0 => mixer_ui::preview_wants(&mut want),
-                1 => outputs::preview_wants(&mut want),
-                _ => {}
+            if solo {
+                // Standalone: i pannelli che si vedono
+                if layout::shown("pgm") || layout::shown("ch") {
+                    mixer_ui::preview_wants(&mut want);
+                }
+                if layout::shown("out") {
+                    outputs::preview_wants(&mut want);
+                }
+            } else {
+                match ui.get_view() {
+                    0 => mixer_ui::preview_wants(&mut want),
+                    1 => outputs::preview_wants(&mut want),
+                    _ => {}
+                }
             }
             engine::send(json!({"cmd": "preview", "from": "regia-nativa", "want": want}));
         }
@@ -116,5 +228,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    ui.run()
+    let r = ui.run();
+    if solo {
+        standalone::quit_engine(&url);
+    }
+    r
 }

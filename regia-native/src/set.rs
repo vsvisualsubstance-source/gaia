@@ -1,0 +1,575 @@
+//! Set della Regia Standalone (docs/regia-standalone.md): Nuovo, Apri, Salva, Salva con nome. File
+//! `.json` nel **formato della Regia v8** (res, xf, master, trans, ch, scenes, outputs, audio, show,
+//! tl, ui...): si aprono anche i set fatti nel browser, e quelli salvati qui si aprono nella v8.
+//!
+//! - Salva: si chiede il modello al motore (`model.get`), lo si traduce nei campi della v8 e si
+//!   scrive. I campi che qui non si toccano ancora (scaletta, timeline) restano quelli del set
+//!   aperto. In `gaia.engine` c'e' anche il modello del motore com'e'.
+//! - Apri: i campi della v8 diventano comandi al motore (canali, mix, uscite, scene, audio).
+//!   I file dei canali: nella v8 non c'e' il percorso (il browser non lo sa), qui sta in `file`.
+//!   Le uscite di un set della v8 arrivano chiuse (monitor "nessuno"): si aprono dal pannello.
+//! - Layout a pannelli (`ui`): layout.rs, si apre e si salva col set.
+//! - Nuovo: come la v8, tiene uscite, mapping, risoluzione, audio e layout; il resto da capo.
+
+use crate::{AppWindow, common, engine};
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// qualcosa e' cambiato dopo l'ultimo salvataggio (lo segna engine::send)
+pub static DIRTY: AtomicBool = AtomicBool::new(false);
+
+#[derive(Default)]
+struct SetState {
+    path: Option<PathBuf>,
+    /// il set aperto com'e': i campi non gestiti qui si riscrivono uguali
+    base: Value,
+    /// salvataggio in attesa del modello del motore
+    pending: Option<PathBuf>,
+    saved_at: String,
+    /// Crea player in attesa del modello: file, titolo, elenco dei file, loro percorsi
+    player: Option<(PathBuf, String, Vec<Value>, Vec<PathBuf>)>,
+}
+
+thread_local! {
+    static SET: RefCell<SetState> = RefCell::new(SetState::default());
+}
+
+const GENS: [&str; 12] = ["plasma", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+const IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
+
+fn settings_file() -> PathBuf {
+    crate::local::data_dir().join("regia.json")
+}
+
+/// nome del set (dal file) per la barra in alto
+fn set_name(p: &Option<PathBuf>) -> String {
+    p.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Set senza nome".into())
+}
+
+pub fn refresh(ui: &AppWindow) {
+    SET.with(|s| {
+        let s = s.borrow();
+        ui.set_set_name(set_name(&s.path).into());
+        let d = DIRTY.load(Ordering::Relaxed);
+        ui.set_set_note(if d { "● modifiche non salvate".into() } else if s.saved_at.is_empty() { "".into() } else { format!("salvato alle {}", s.saved_at).into() });
+        ui.set_set_dirty(d);
+    });
+}
+
+/// all'avvio: il set dell'ultima volta (solo il nome e i campi da tenere: lo stato vero lo ha il motore)
+pub fn init(ui: &AppWindow) {
+    let v: Value = std::fs::read(settings_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    if let Some(p) = v["set"].as_str().map(PathBuf::from).filter(|p| p.exists()) {
+        let base = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        SET.with(|s| {
+            let mut s = s.borrow_mut();
+            s.path = Some(p);
+            s.base = base;
+        });
+    }
+    DIRTY.store(v["dirty"].as_bool().unwrap_or(false), Ordering::Relaxed);
+    let set_ui = SET.with(|s| s.borrow().base["ui"].clone());
+    crate::layout::init(ui, &set_ui);
+    refresh(ui);
+}
+
+fn remember() {
+    let p = SET.with(|s| s.borrow().path.clone());
+    let v = json!({ "set": p.map(|p| p.to_string_lossy().to_string()), "dirty": DIRTY.load(Ordering::Relaxed) });
+    let _ = std::fs::write(settings_file(), v.to_string());
+}
+
+fn dialog() -> rfd::FileDialog {
+    let mut d = rfd::FileDialog::new().add_filter("Set di Regia", &["json"]).set_title("Set di Regia");
+    if let Some(dir) = SET.with(|s| s.borrow().path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()))) {
+        d = d.set_directory(dir);
+    }
+    d
+}
+
+/// Salva (as_new = Salva con nome): chiede il modello al motore, il resto in on_model
+pub fn save(ui: &AppWindow, as_new: bool) {
+    if crate::player::locked() {
+        return;
+    }
+    if !ui.get_connected() {
+        common::err(ui, "Motore video non collegato: set non salvato".into());
+        return;
+    }
+    let cur = SET.with(|s| s.borrow().path.clone());
+    let path = match cur {
+        Some(p) if !as_new => p,
+        _ => {
+            let name = format!("{}.json", set_name(&cur));
+            match dialog().set_file_name(name).save_file() {
+                Some(p) => p,
+                None => return,
+            }
+        }
+    };
+    SET.with(|s| s.borrow_mut().pending = Some(path));
+    engine::send(json!({ "cmd": "model.get" }));
+}
+
+/// modello arrivato dal motore: se c'e' un salvataggio in attesa, scrive il set
+/// Crea player: il set arriva col modello del motore (on_model)
+pub fn request_player(path: PathBuf, title: String, files: Vec<Value>, paths: Vec<PathBuf>) {
+    SET.with(|s| s.borrow_mut().player = Some((path, title, files, paths)));
+    engine::send(json!({ "cmd": "model.get" }));
+}
+
+/// il player: set intero (layout Teatro), titolo, file con l'impronta
+fn write_player(ui: &AppWindow, m: &Value, path: PathBuf, title: String, files: Vec<Value>, paths: Vec<PathBuf>) {
+    let base = SET.with(|s| s.borrow().base.clone());
+    let mut set = to_v8(m, &base, &title);
+    set["ui"] = json!({ "cur": "b:teatro", "mod": false, "saved": {} });
+    set["setName"] = json!(title);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let id = format!("{}-{:x}", stamp(), nanos % 0xffffff);
+    let cfg = json!({ "v": 1, "id": id, "title": title, "created": stamp(), "app": "regia-standalone", "files": files, "set": set });
+    match std::fs::write(&path, serde_json::to_string(&cfg).unwrap_or_default()) {
+        Ok(_) => crate::player::offer_copy(ui, &path, paths),
+        Err(e) => common::err(ui, format!("Player non salvato ({}): {e}", path.display())),
+    }
+}
+
+/// player bloccato, prima apertura: il suo set (senza i bin del regista: i file arrivano dalla
+/// cartella dello spettacolo)
+pub fn apply_player(ui: &AppWindow, v: &Value) {
+    apply(v, true);
+    crate::bins::clear();
+    crate::abin::clear();
+    crate::rec::from_set(&v["recCfg"]);
+    crate::show::from_set(&v["show"]);
+    crate::tl::from_set(&v["tl"], v["ch"].as_array().map(|a| a.len()).unwrap_or(4).clamp(1, 16));
+    SET.with(|s| {
+        let mut s = s.borrow_mut();
+        s.path = None;
+        s.base = v.clone();
+    });
+    DIRTY.store(false, Ordering::Relaxed);
+    remember();
+    refresh(ui);
+}
+
+pub fn on_model(ui: &AppWindow, m: &Value) {
+    if let Some((path, title, files, paths)) = SET.with(|s| s.borrow_mut().player.take()) {
+        write_player(ui, m, path, title, files, paths);
+        return;
+    }
+    let Some(path) = SET.with(|s| s.borrow_mut().pending.take()) else { return };
+    let base = SET.with(|s| s.borrow().base.clone());
+    let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let out = to_v8(m, &base, &name);
+    match std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap_or_default()) {
+        Ok(_) => {
+            SET.with(|s| {
+                let mut s = s.borrow_mut();
+                s.path = Some(path.clone());
+                s.base = out;
+                s.saved_at = now_hm();
+            });
+            DIRTY.store(false, Ordering::Relaxed);
+            remember();
+            common::info(ui, format!("Set salvato: {}", path.display()));
+        }
+        Err(e) => {
+            CLOSE_AFTER_SAVE.store(false, Ordering::Relaxed);
+            common::err(ui, format!("Set non salvato ({}): {e}", path.display()));
+        }
+    }
+    refresh(ui);
+    if CLOSE_AFTER_SAVE.swap(false, Ordering::Relaxed) {
+        let _ = slint::quit_event_loop();
+    }
+}
+
+fn now_hm() -> String {
+    let (_, _, h, mi) = now_local();
+    format!("{h:02}:{mi:02}")
+}
+
+/// AAAAMMGG_HHMMSS adesso (ora locale): nomi delle registrazioni
+pub fn stamp() -> String {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[derive(Default)]
+        struct St { y: u16, mo: u16, dw: u16, d: u16, h: u16, mi: u16, s: u16, ms: u16 }
+        unsafe extern "system" {
+            fn GetLocalTime(t: *mut St);
+        }
+        let mut t = St::default();
+        // SAFETY: struttura SYSTEMTIME scritta dal sistema
+        unsafe { GetLocalTime(&mut t) };
+        return format!("{:04}{:02}{:02}_{:02}{:02}{:02}", t.y, t.mo, t.d, t.h, t.mi, t.s);
+    }
+    #[allow(unreachable_code)]
+    String::from("00000000_000000")
+}
+
+/// giorno, mese, ora, minuti adesso (ora locale, senza dipendenze: GetLocalTime su Windows)
+pub fn now_local() -> (u16, u16, u16, u16) {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[derive(Default)]
+        struct St { y: u16, mo: u16, dw: u16, d: u16, h: u16, mi: u16, s: u16, ms: u16 }
+        unsafe extern "system" {
+            fn GetLocalTime(t: *mut St);
+        }
+        let mut t = St::default();
+        // SAFETY: struttura SYSTEMTIME scritta dal sistema
+        unsafe { GetLocalTime(&mut t) };
+        return (t.d, t.mo, t.h, t.mi);
+    }
+    #[allow(unreachable_code)]
+    (0, 0, 0, 0)
+}
+
+
+/// Apri: sceglie il file e lo manda al motore
+pub fn open(ui: &AppWindow) {
+    let Some(path) = dialog().pick_file() else { return };
+    let v: Value = match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
+        Ok(v) => v,
+        Err(e) => {
+            common::err(ui, format!("Set non valido: {e}"));
+            return;
+        }
+    };
+    if !v.is_object() || !(v["ch"].is_array() || v["outputs"].is_array()) {
+        common::err(ui, "Il file non è un set di Regia".into());
+        return;
+    }
+    apply(&v, true);
+    crate::layout::from_set(&v["ui"]);
+    crate::bins::from_set(&v["ch"]);
+    crate::abin::from_set(&v["abin"]);
+    crate::rec::from_set(&v["recCfg"]);
+    crate::show::from_set(&v["show"]);
+    crate::tl::from_set(&v["tl"], v["ch"].as_array().map(|a| a.len()).unwrap_or(4).clamp(1, 16));
+    SET.with(|s| {
+        let mut s = s.borrow_mut();
+        s.path = Some(path.clone());
+        s.base = v;
+        s.saved_at.clear();
+    });
+    DIRTY.store(false, Ordering::Relaxed);
+    remember();
+    common::info(ui, format!("Set aperto: {}", set_name(&Some(path))));
+    refresh(ui);
+}
+
+/// Nuovo set: canali, scene, scaletta e timeline da capo; uscite, mapping, risoluzione, audio restano
+pub fn new_set(ui: &AppWindow) {
+    fresh(ui, false);
+}
+
+/// Set di prova della v8 (defaults()): i 4 canali, la scaletta e la timeline di prova.
+/// Uscite, mapping, risoluzione e audio restano quelli di questa macchina
+pub fn demo_set(ui: &AppWindow) {
+    fresh(ui, true);
+}
+
+fn fresh(ui: &AppWindow, demo: bool) {
+    let ch = json!([
+        mkch("plasma", 200.0, "A", 1.0, "source-over"),
+        mkch("tunnel", 20.0, "B", 1.0, "source-over"),
+        mkch("particles", 40.0, "T", 0.0, "screen"),
+        mkch("testcard", 0.0, "T", 0.0, "source-over"),
+    ]);
+    apply(&json!({ "ch": ch, "xf": 0, "master": 1, "scenes": [null, null, null, null, null, null, null, null] }), false);
+    engine::send(json!({ "cmd": "model.set", "model": { "cues": [], "sb": 0 } }));
+    engine::send(json!({ "cmd": "tl.set", "active": false, "clips": [] }));
+    crate::bins::clear();
+    crate::abin::clear();
+    if demo {
+        crate::show::from_set(&crate::show::def_show());
+        crate::tl::from_set(&crate::tl::def_tl(), 4);
+        crate::mixer_ui::with(|m| m.fade_time = 2.0);
+    } else {
+        crate::show::from_set(&json!({ "cues": [], "sel": -1, "sb": 0, "nid": 1 }));
+        crate::tl::from_set(&crate::tl::empty_tl(4), 4);
+    }
+    let keep = SET.with(|s| {
+        let b = &s.borrow().base;
+        let mut k = json!({});
+        for f in ["res", "ui", "outputs", "oid", "audio", "ao", "recCfg", "fadeTime"] {
+            if !b[f].is_null() {
+                k[f] = b[f].clone();
+            }
+        }
+        k
+    });
+    SET.with(|s| {
+        let mut s = s.borrow_mut();
+        s.path = None;
+        s.base = keep;
+        s.saved_at.clear();
+    });
+    DIRTY.store(false, Ordering::Relaxed);
+    remember();
+    common::info(ui, if demo { "Set di prova della v8 caricato · uscite e mapping mantenuti" } else { "Nuovo set pronto · uscite e mapping mantenuti" }.into());
+    refresh(ui);
+}
+
+fn mkch(src: &str, hue: f64, ab: &str, fader: f64, blend: &str) -> Value {
+    json!({ "src": src, "hue": hue, "ab": ab, "fader": fader, "blend": blend, "speed": 1, "vol": 1, "amute": false, "fit": "cover",
+            "fx": { "zoom": 1, "rot": 0, "fhue": 0, "hspin": 0, "inv": 0, "blur": 0, "bri": 100, "con": 100, "sat": 100, "noise": 0, "deform": 0, "dfreq": 4 } })
+}
+
+/// sorgente del motore per un canale della v8
+fn engine_src(c: &Value) -> String {
+    let src = c["src"].as_str().unwrap_or("");
+    if let Some(f) = c["file"].as_str().filter(|f| !f.is_empty()) {
+        return format!("m:{f}");
+    }
+    match src {
+        s if GENS.contains(&s) => s.into(),
+        "webcam" => format!("cam:{}", c["dev"].as_str().unwrap_or("")),
+        s if s.starts_with("ndi:") || s.starts_with("cam:") || s.starts_with("m:") => s.into(),
+        // file della v8 senza percorso: il canale resta vuoto (si ricarica il file)
+        _ => String::new(),
+    }
+}
+
+/// i campi della v8 diventano comandi al motore. `outputs`: con `with_outs` le uscite del set
+/// (chiuse se il set non dice il monitor)
+fn apply(v: &Value, with_outs: bool) {
+    if let Some(chs) = v["ch"].as_array().filter(|a| !a.is_empty()) {
+        let n = chs.len().min(16);
+        engine::send(json!({ "cmd": "ch.count", "n": n }));
+        for (i, c) in chs.iter().take(n).enumerate() {
+            let mut m = json!({ "cmd": "ch.set", "ch": i, "src": engine_src(c), "fader": c["fader"].as_f64().unwrap_or(0.0), "fade": 0,
+                                "bus": c["ab"].as_str().unwrap_or("T"), "fit": c["fit"].as_str().unwrap_or("cover"),
+                                "speed": c["speed"].as_f64().unwrap_or(1.0), "hue": c["hue"].as_f64().unwrap_or(0.0),
+                                "blend": c["blend"].as_str().unwrap_or("source-over") });
+            if let Some(l) = c["loop"].as_bool() {
+                m["loop"] = json!(l);
+            }
+            if c["fx"].is_object() {
+                m["fx"] = c["fx"].clone();
+            }
+            if c["aud"].is_object() {
+                m["aud"] = c["aud"].clone();
+            }
+            if c["txt"].is_object() {
+                m["txt"] = c["txt"].clone();
+            }
+            m["vol"] = json!(c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0));
+            m["amute"] = json!(c["amute"].as_bool().unwrap_or(false));
+            m["up"] = json!(c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
+            engine::send(m);
+        }
+    }
+    if let Some(x) = v["xf"].as_f64() {
+        engine::send(json!({ "cmd": "xf", "v": x, "fade": 0 }));
+    }
+    if let Some(x) = v["master"].as_f64() {
+        engine::send(json!({ "cmd": "master", "v": x, "fade": 0 }));
+    }
+    // uscita audio (ao della v8: vol, mon; il dispositivo del motore in "dev")
+    if with_outs && v["ao"].is_object() {
+        let ao = &v["ao"];
+        let mut m = json!({ "cmd": "aout", "vol": ao["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0), "mon": ao["mon"].as_bool().unwrap_or(true) });
+        if let Some(d) = ao["dev"].as_str() {
+            m["device"] = json!(d);
+        }
+        engine::send(m);
+    }
+    let mut rm = json!({ "cmd": "regia.model" });
+    let mut any = false;
+    if v["res"]["w"].is_number() && v["res"]["h"].is_number() {
+        rm["res"] = v["res"].clone();
+        any = true;
+    }
+    if let Some(t) = v["trans"].as_str() {
+        rm["trans"] = json!(t);
+        rm["transBlend"] = json!(v["transBlend"].as_str().unwrap_or("difference"));
+        any = true;
+    }
+    if with_outs {
+        if let Some(outs) = v["outputs"].as_array() {
+            let o: Vec<Value> = outs
+                .iter()
+                .map(|o| {
+                    let mut o = o.clone();
+                    if o["mon"].is_null() {
+                        o["mon"] = json!("");
+                    }
+                    o
+                })
+                .collect();
+            rm["outputs"] = json!(o);
+            any = true;
+        }
+    }
+    if any {
+        engine::send(rm);
+    }
+    if let Some(sc) = v["scenes"].as_array() {
+        for k in 0..8 {
+            let s = sc.get(k).cloned().unwrap_or(Value::Null);
+            engine::send(json!({ "cmd": "scene.set", "k": k, "scene": if s.is_object() { s } else { Value::Null } }));
+        }
+    }
+    if v["audio"].is_object() {
+        let a = &v["audio"];
+        let mut m = json!({ "cmd": "audio.in" });
+        if let Some(src) = v["gaia"]["audio_src"].as_str() {
+            m["src"] = json!(src);
+        }
+        for (k, f) in [("gain", "gain"), ("release", "release"), ("beat", "beatTh")] {
+            if let Some(x) = a[f].as_f64() {
+                m[k] = json!(x);
+            }
+        }
+        engine::send(m);
+    }
+}
+
+/// canale della v8 da quello del motore
+fn v8_src(src: &str) -> (String, Option<String>) {
+    if let Some(p) = src.strip_prefix("m:") {
+        let ext = p.rsplit('.').next().unwrap_or("").to_lowercase();
+        return (if IMAGE_EXT.contains(&ext.as_str()) { "image" } else { "video" }.into(), Some(p.into()));
+    }
+    if src.starts_with("cam:") {
+        return ("webcam".into(), None);
+    }
+    if src.is_empty() {
+        return ("black".into(), None);
+    }
+    (src.into(), None)
+}
+
+/// modello del motore -> set della v8 (sopra quello aperto, che tiene scaletta, timeline e layout)
+fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
+    let mut out = if base.is_object() { base.clone() } else { json!({}) };
+    let rm = &m["regia"]["model"];
+    let rf = &m["regia"]["frame"];
+    let fxk = ["zoom", "rot", "fhue", "inv", "blur", "bri", "con", "sat", "noise", "deform", "dfreq"];
+    let chs: Vec<Value> = m["channels"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let row = &rf["ch"][i];
+                    let rc = &rm["ch"][i];
+                    let (src, file) = v8_src(c["src"].as_str().unwrap_or(""));
+                    let mut fx = json!({ "hspin": rc["hspin"].as_f64().unwrap_or(0.0) });
+                    for (k, key) in fxk.iter().enumerate() {
+                        fx[*key] = row.get(k + 1).cloned().filter(|x| x.is_number()).unwrap_or(json!(if *key == "zoom" { 1.0 } else if ["bri", "con", "sat"].contains(key) { 100.0 } else if *key == "dfreq" { 4.0 } else { 0.0 }));
+                    }
+                    let old = &base["ch"][i];
+                    let mut ch = json!({
+                        "src": src, "hue": row.get(15).and_then(|x| x.as_f64()).unwrap_or(0.0), "ab": rc["ab"].as_str().unwrap_or(c["bus"].as_str().unwrap_or("T")),
+                        "fader": c["fader"].as_f64().unwrap_or(0.0), "blend": rc["blend"].as_str().unwrap_or("source-over"),
+                        "speed": c["speed"].as_f64().unwrap_or(1.0), "vol": c["vol"].as_f64().or(old["vol"].as_f64()).unwrap_or(1.0), "amute": c["amute"].as_bool().or(old["amute"].as_bool()).unwrap_or(false),
+                        "up": c["up"].as_f64().or(old["up"].as_f64()).unwrap_or(0.0),
+                        "fit": c["fit"].as_str().unwrap_or("cover"), "loop": c["loop"].as_bool().unwrap_or(true), "fx": fx,
+                        "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
+                        "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
+                    });
+                    if let Some(f) = file {
+                        ch["file"] = json!(f);
+                    }
+                    let bin = crate::bins::of(i);
+                    if !bin.is_empty() {
+                        ch["bin"] = json!(bin);
+                    }
+                    if let Some(d) = c["src"].as_str().and_then(|s| s.strip_prefix("cam:")).filter(|d| !d.is_empty()) {
+                        ch["dev"] = json!(d);
+                    }
+                    ch
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out["ch"] = json!(chs);
+    if rm["res"].is_object() {
+        out["res"] = rm["res"].clone();
+    }
+    out["xf"] = rf["xf"].clone();
+    out["master"] = rf["master"].clone();
+    out["trans"] = rm["trans"].clone();
+    out["transBlend"] = rm["transBlend"].clone();
+    out["scenes"] = m["scenes"].clone();
+    if let Some(o) = rm["outputs"].as_array() {
+        out["outputs"] = json!(o);
+        out["oid"] = json!(o.iter().filter_map(|x| x["id"].as_i64()).max().unwrap_or(0) + 1);
+    }
+    let a = &m["audio_in"];
+    let mut au = if base["audio"].is_object() { base["audio"].clone() } else { json!({ "device": "", "an": "both", "react": true }) };
+    au["gain"] = a["gain"].clone();
+    au["release"] = a["release"].clone();
+    au["beatTh"] = a["beat"].clone();
+    out["audio"] = au;
+    if m["aout"].is_object() {
+        let mut ao = if base["ao"].is_object() { base["ao"].clone() } else { json!({ "sink": "" }) };
+        ao["vol"] = m["aout"]["vol"].clone();
+        ao["mon"] = m["aout"]["mon"].clone();
+        ao["dev"] = m["aout"]["device"].clone();
+        out["ao"] = ao;
+    }
+    if out["sel"].is_null() {
+        out["sel"] = json!(0);
+    }
+    out["ui"] = crate::layout::to_value();
+    out["show"] = crate::show::to_value();
+    out["tl"] = crate::tl::to_value();
+    out["abin"] = crate::abin::to_value();
+    out["recCfg"] = crate::rec::to_value(&base["recCfg"]);
+    out["setName"] = json!(name);
+    out["gaia"] = json!({ "v": 1, "app": "regia-standalone", "audio_src": a["src"], "engine": m });
+    out
+}
+
+/// chiusura con modifiche non salvate: Si' = salva (con nome se serve), No = esci, Annulla = resta.
+/// Ritorna true se si puo' chiudere subito.
+pub fn confirm_close(ui: &AppWindow) -> bool {
+    // player: la scaletta in uso si tiene da sola nella cartella del player
+    if crate::player::locked() {
+        return true;
+    }
+    if !DIRTY.load(Ordering::Relaxed) {
+        return true;
+    }
+    let r = rfd::MessageDialog::new()
+        .set_title("Regia Standalone")
+        .set_description("Il set ha modifiche non salvate. Salvarle prima di uscire?")
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .set_level(rfd::MessageLevel::Warning)
+        .show();
+    match r {
+        rfd::MessageDialogResult::Yes => {
+            save(ui, false);
+            // il salvataggio finisce quando arriva il modello: poi si chiude (on_model)
+            if save_pending() {
+                CLOSE_AFTER_SAVE.store(true, Ordering::Relaxed);
+            }
+            false
+        }
+        rfd::MessageDialogResult::No => {
+            remember();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// chiudere quando il salvataggio chiesto all'uscita e' finito
+pub static CLOSE_AFTER_SAVE: AtomicBool = AtomicBool::new(false);
+
+/// un campo del set aperto (recCfg...)
+pub fn base_field(k: &str) -> Value {
+    SET.with(|s| s.borrow().base[k].clone())
+}
+
+pub fn save_pending() -> bool {
+    SET.with(|s| s.borrow().pending.is_some())
+}

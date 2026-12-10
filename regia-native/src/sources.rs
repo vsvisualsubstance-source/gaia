@@ -16,12 +16,16 @@ pub fn with<R>(f: impl FnOnce(&mut Sources) -> R) -> R {
     SRC.with(|s| f(&mut s.borrow_mut()))
 }
 
-/// webcam e NDI dallo stato del motore
-pub fn adopt(v: &Value) {
+/// webcam e NDI dallo stato del motore; true se sono cambiate
+pub fn adopt(v: &Value) -> bool {
     with(|s| {
-        s.cams = v["sources"]["cams"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-        s.ndi = v["sources"]["ndi"].as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(String::from)).collect()).unwrap_or_default();
-    });
+        let cams: Vec<String> = v["sources"]["cams"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let ndi: Vec<String> = v["sources"]["ndi"].as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+        let changed = cams != s.cams || ndi != s.ndi;
+        s.cams = cams;
+        s.ndi = ndi;
+        changed
+    })
 }
 
 /// sorgenti da scegliere: dal vivo (stato del motore) e cartella video (bridge della Plancia)

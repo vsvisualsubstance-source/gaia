@@ -1,0 +1,599 @@
+// Scaletta della Regia Standalone (10/12/2026, come la Regia v8): GO, precedente, successivo,
+// inizio, play/pausa, fine cue, in onda con la barra (tocca o trascina = spostati nel clip),
+// standby, tempo della scaletta, lista dei cue (selezione multipla, doppio clic = standby) ed
+// editor del cue. Lo stato lo tiene src/show.rs nel global Sh.
+
+import { ComboBox, LineEdit, TextEdit, ListView, CheckBox, ScrollView, Slider } from "std-widgets.slint";
+import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
+import { Mix } from "mixer.slint";
+import { ExpSeqRow } from "rec.slint";
+
+export struct CueRow {
+    k: int,
+    num: string,
+    name: string,
+    chl: string,
+    srcl: string,
+    fi: string,
+    xo: string,
+    endl: string,
+    note: string,
+    exp: bool,
+    live: bool,
+    sb: bool,
+    sel: bool,
+    missing: bool,
+    audio: bool,
+}
+
+// un cue nella striscia (buildStrip della v8): posizione in px della striscia
+export struct StripBlk {
+    k: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    title: string,
+    sub: string,
+    sub2: string,
+    audio: bool,
+    black: bool,
+    sel: bool,
+    sb: bool,
+    live: bool,
+    aplay: bool,
+    miss: bool,
+    fill: float,
+}
+
+export global Sh {
+    // vista a striscia (show.view della v8), zoom in px al secondo, blocchi, misure, testina
+    in property <bool> strip-view;
+    in property <float> zoom: 14;
+    in property <[StripBlk]> strip;
+    in property <float> strip-w: 400;
+    in property <float> strip-h: 150;
+    in property <float> strip-ay: 106;
+    in property <float> strip-focus: -1;
+    in property <float> ph-x: -1;
+    // trascinamento dei cue: posizione dove cadono (prima del cue n; n = in fondo), segno nella striscia
+    in-out property <int> drop-to: -1;
+    in property <float> mark-x: -1;
+    // player bloccato: niente modifiche ai file e alla struttura della scaletta
+    in property <bool> locked;
+    callback set-view(bool);
+    callback set-zoom(float);
+    callback move-to(int, int);
+    callback strip-hover(int, float);
+    callback make-player();
+    in property <[CueRow]> cues;
+    in property <bool> has-live;
+    in property <string> now-name: "—";
+    in property <string> now-sub;
+    in property <float> now-prog;
+    in property <string> now-rem;
+    in property <bool> paused;
+    in property <string> next-name: "—";
+    in property <string> next-sub;
+    in property <string> tot-rem: "—";
+    in property <string> tot-sub;
+    in property <float> tot-prog;
+    in property <string> play-label: "▶ Play";
+    in property <int> multi;
+    // editor del cue selezionato
+    in property <int> ed-k: -1;
+    in property <[string]> src-opts;
+    in property <[string]> ch-opts;
+    in property <[string]> bus-opts: ["THRU", "Bus A", "Bus B", "Invariato"];
+    in property <[string]> end-opts: ["Ferma sull'ultimo", "Ripeti", "Sfuma a nero", "Segue il prossimo"];
+    in property <[string]> scene-opts: ["Nessuna", "Scena 1", "Scena 2", "Scena 3", "Scena 4", "Scena 5", "Scena 6", "Scena 7", "Scena 8"];
+    in-out property <string> ed-name;
+    in-out property <int> ed-src;
+    in-out property <int> ed-ch;
+    in-out property <int> ed-bus;
+    in-out property <int> ed-end;
+    in-out property <int> ed-scene;
+    in-out property <string> ed-fi;
+    in-out property <string> ed-xo;
+    in-out property <string> ed-fo;
+    in-out property <string> ed-dur;
+    in-out property <string> ed-in;
+    in-out property <string> ed-out;
+    in-out property <float> ed-op: 1;
+    in-out property <string> ed-note;
+    in-out property <string> ed-text;
+    in property <bool> ed-is-file;
+    in property <bool> ed-is-text;
+    in property <bool> ed-is-audio;
+    in-out property <string> ed-vol;
+    in-out property <int> ed-amode;
+    in property <bool> au-on;
+    in property <string> au-line;
+    callback add-audio();
+    callback audio-stop();
+    callback go();
+    callback prev-go();
+    callback next-go();
+    callback first();
+    callback play();
+    callback end-cue();
+    callback panic();
+    callback sb-move(int);
+    callback seek(float);
+    callback select(int, bool, bool);
+    callback standby(int);
+    callback set-exp(int, bool);
+    callback add();
+    callback import();
+    callback from-files();
+    callback replace();
+    callback relink();
+    callback style-from-ch();
+    callback exp-only();
+    in property <bool> has-missing;
+    callback dup();
+    callback del();
+    callback move-sel(int);
+    callback sel-all();
+    callback sel-none();
+    callback chain(bool);
+    callback ed-str(string, string);
+    callback ed-num(string, string);
+    callback ed-idx(string, int);
+    callback io-set(int);
+    callback all-apply(string, string, string, int);
+    callback bulk-text(string, int);
+}
+
+component Lbl inherits Text {
+    color: Theme.dim;
+    font-size: 11px;
+    vertical-alignment: center;
+}
+
+component Big inherits Rectangle {
+    in property <string> label;
+    in property <string> big;
+    in property <string> sub;
+    in property <color> accent: Theme.line;
+    in property <bool> hot;
+    border-radius: 6px;
+    border-width: root.hot ? 2px : 1px;
+    border-color: root.hot ? root.accent : Theme.line;
+    background: #111419;
+    @children
+}
+
+// numero in un campo: si scrive, vale subito
+component NumField inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> key;
+    in-out property <string> value;
+    spacing: 4px;
+    Lbl { text: root.label; width: 118px; }
+    LineEdit { text <=> root.value; input-type: decimal; edited(t) => { Sh.ed-num(root.key, t); } }
+}
+
+// la barra in alto: GO e compagnia, in onda, standby, tempo della scaletta
+export component ShowBar inherits HorizontalLayout {
+    spacing: 8px;
+    height: 104px;
+    VerticalLayout {
+        spacing: 4px;
+        width: 260px;
+        HorizontalLayout {
+            spacing: 4px;
+            height: 52px;
+            Btn { text: "⏮ Prec."; width: 64px; font-size: 11px; clicked => { Sh.prev-go(); } }
+            Btn { text: "GO"; horizontal-stretch: 1; font-size: 22px; on: true; on-color: Theme.ok; clicked => { Sh.go(); } }
+            Btn { text: "Succ. ⏭"; width: 64px; font-size: 11px; clicked => { Sh.next-go(); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 44px;
+            Btn { text: "⏮ Inizio"; horizontal-stretch: 1; font-size: 11px; clicked => { Sh.first(); } }
+            Btn { text: Sh.play-label; horizontal-stretch: 1; font-size: 11px; on: Sh.paused; on-color: Theme.warn; clicked => { Sh.play(); } }
+            Btn { text: "Fine cue"; horizontal-stretch: 1; font-size: 11px; clicked => { Sh.end-cue(); } }
+        }
+    }
+    Big {
+        horizontal-stretch: 2;
+        hot: Sh.has-live;
+        accent: Sh.paused ? Theme.warn : Theme.bad;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 3px;
+            Lbl { text: "IN ONDA"; font-weight: 700; color: Sh.has-live ? (Sh.paused ? Theme.warn : Theme.bad) : Theme.dim; }
+            Text { text: Sh.now-name; color: Theme.fg; font-size: 16px; font-weight: 800; overflow: elide; }
+            Lbl { text: Sh.now-sub; overflow: elide; }
+            // barra: tocca o trascina per spostarti nel clip in onda
+            Rectangle {
+                height: 14px;
+                border-radius: 3px;
+                background: #0b0d10;
+                border-width: 1px;
+                border-color: sk.has-hover ? Theme.line2 : Theme.line;
+                Rectangle { x: 0; width: parent.width * clamp(Sh.now-prog, 0, 1); border-radius: 3px; background: Sh.paused ? Theme.warn : Theme.bad; }
+                sk := TouchArea {
+                    enabled: Sh.has-live;
+                    mouse-cursor: pointer;
+                    pointer-event(e) => { if (e.kind == PointerEventKind.down || e.kind == PointerEventKind.up) { Sh.seek(clamp(self.mouse-x / self.width, 0, 1)); } }
+                    moved => { if (self.pressed) { Sh.seek(clamp(self.mouse-x / self.width, 0, 1)); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: Sh.now-rem; color: Theme.fg; font-size: 12px; vertical-alignment: center; }
+                Text { text: Sh.au-line; color: Theme.ok; font-size: 11px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                if Sh.au-on: Btn { text: "■ Sfuma audio"; width: 100px; min-height: 22px; font-size: 10px; on: true; on-color: Theme.ok; clicked => { Sh.audio-stop(); } }
+            }
+        }
+    }
+    Big {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 3px;
+            Lbl { text: "STANDBY"; font-weight: 700; color: Theme.ok; }
+            Text { text: Sh.next-name; color: Theme.fg; font-size: 15px; font-weight: 700; overflow: elide; }
+            Lbl { text: Sh.next-sub; overflow: elide; }
+            HorizontalLayout {
+                spacing: 4px;
+                height: 26px;
+                Btn { text: "▲ Standby"; horizontal-stretch: 1; min-height: 24px; font-size: 10px; clicked => { Sh.sb-move(-1); } }
+                Btn { text: "▼ Standby"; horizontal-stretch: 1; min-height: 24px; font-size: 10px; clicked => { Sh.sb-move(1); } }
+            }
+        }
+    }
+    Big {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 3px;
+            Lbl { text: "SCALETTA · MANCANTE"; font-weight: 700; }
+            Text { text: Sh.tot-rem; color: Theme.fg; font-size: 18px; font-weight: 800; }
+            Lbl { text: Sh.tot-sub; overflow: elide; font-size: 10px; }
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: #0b0d10;
+                Rectangle { x: 0; width: parent.width * clamp(Sh.tot-prog, 0, 1); border-radius: 3px; background: Theme.warn; }
+            }
+            ConfirmBtn { label: "Sfuma tutto a nero"; ask: "Tutto a nero?"; min-height: 24px; font-size: 10px; confirmed => { Sh.panic(); } }
+        }
+    }
+}
+
+component Cell inherits Text {
+    color: Theme.fg;
+    font-size: 12px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// striscia orizzontale: video, testo e audio a nero in fila, audio sopra il video sotto
+component CueStrip inherits Rectangle {
+    property <float> fx: Sh.strip-focus;
+    changed fx => {
+        if (self.fx >= 0 && (self.fx * 1px < -sv.content-x || self.fx * 1px > -sv.content-x + sv.visible-width - 100px)) {
+            sv.content-x = -max(0px, self.fx * 1px - sv.visible-width * 0.2);
+        }
+    }
+    height: min(Sh.strip-h * 1px + 16px, 300px);
+    border-radius: 4px;
+    background: #0b0d10;
+    sv := ScrollView {
+        content-width: max(Sh.strip-w * 1px, self.visible-width);
+        content-height: Sh.strip-h * 1px;
+        Text { x: 8px; y: 3px; text: "Video · testo · audio a nero"; color: Theme.dim; font-size: 10px; }
+        Text { x: 8px; y: Sh.strip-ay * 1px - 15px; text: "Audio sopra il video"; color: Theme.dim; font-size: 10px; }
+        if Sh.strip.length == 0: Text { x: 10px; y: 30px; text: "Scaletta vuota: aggiungi cue o importa video e audio."; color: Theme.dim; font-size: 12px; }
+        for b in Sh.strip: Rectangle {
+            property <bool> drag: false;
+            property <bool> defer: false;
+            x: b.x * 1px;
+            y: b.y * 1px;
+            width: b.w * 1px;
+            height: b.h * 1px;
+            border-radius: 4px;
+            clip: true;
+            background: b.audio ? (b.black ? #23302a : #1b3326) : #18222e;
+            border-width: b.live || b.sb || b.sel ? 2px : 1px;
+            border-color: b.live ? Theme.bad : b.sb ? Theme.ok : b.sel ? Theme.a : b.miss ? Theme.bad : Theme.line;
+            opacity: self.drag ? 0.5 : 1;
+            Rectangle { x: 0; width: parent.width * clamp(b.fill, 0, 1); background: b.live ? #ff5d5d30 : #4fd18b30; }
+            VerticalLayout {
+                padding: 5px;
+                spacing: 1px;
+                alignment: start;
+                Text { text: b.title; color: b.live ? Theme.bad : Theme.fg; font-size: 11px; font-weight: 700; overflow: elide; }
+                if b.h > 50: Text { text: b.sub; color: b.miss ? Theme.bad : Theme.dim; font-size: 10px; overflow: elide; }
+                Text { text: b.sub2; color: b.aplay ? Theme.ok : Theme.dim; font-size: 10px; overflow: elide; }
+            }
+            TouchArea {
+                mouse-cursor: self.pressed && parent.drag ? MouseCursor.grabbing : MouseCursor.default;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        parent.drag = false;
+                        if (b.sel && Sh.multi > 1 && !e.modifiers.control && !e.modifiers.shift) {
+                            parent.defer = true;
+                        } else {
+                            parent.defer = false;
+                            Sh.select(b.k, e.modifiers.control, e.modifiers.shift);
+                        }
+                    }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        if (parent.drag) {
+                            Sh.move-to(b.k, Sh.drop-to);
+                        } else if (parent.defer) {
+                            Sh.select(b.k, false, false);
+                        }
+                        parent.drag = false;
+                        parent.defer = false;
+                        Sh.drop-to = -1;
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        if (!parent.drag && abs(self.mouse-x - self.pressed-x) > 8px) { parent.drag = true; }
+                        if (parent.drag) { Sh.strip-hover(b.k, (parent.x + self.mouse-x) / 1px); }
+                    }
+                }
+                double-clicked => { Sh.standby(b.k); }
+            }
+        }
+        if Sh.drop-to >= 0 && Sh.mark-x >= 0: Rectangle { x: Sh.mark-x * 1px - 1px; y: 14px; width: 3px; height: Sh.strip-h * 1px - 18px; background: Theme.warn; }
+        if Sh.ph-x >= 0: Rectangle { x: Sh.ph-x * 1px; y: 18px; width: 2px; height: 70px; background: Theme.bad; }
+    }
+}
+
+// lista dei cue
+component CueList inherits VerticalLayout {
+    spacing: 2px;
+    HorizontalLayout {
+        height: 20px;
+        spacing: 6px;
+        padding-left: 6px;
+        padding-right: 6px;
+        Lbl { text: "#"; width: 44px; }
+        Lbl { text: "Nome"; horizontal-stretch: 2; min-width: 60px; }
+        Lbl { text: "Canale"; width: 64px; }
+        Lbl { text: "Sorgente"; horizontal-stretch: 2; min-width: 60px; }
+        Lbl { text: "Entrata"; width: 50px; }
+        Lbl { text: "Sfuma altri"; width: 64px; }
+        Lbl { text: "Al termine"; horizontal-stretch: 2; min-width: 60px; }
+        Lbl { text: "Note"; horizontal-stretch: 2; min-width: 40px; }
+        Lbl { text: "Exp"; width: 30px; }
+    }
+    ListView {
+        height: 240px;
+        for r in Sh.cues: Rectangle {
+            // trascinamento: dopo 8 px il cue (o i selezionati) si sposta; clic su un cue gia' in una
+            // selezione multipla: la selezione cambia al rilascio (cosi' si trascinano tutti)
+            property <bool> drag: false;
+            property <bool> defer: false;
+            height: 30px;
+            border-radius: 4px;
+            background: r.live ? #ff5d5d26 : r.sel ? #3ea6ff22 : r.sb ? #4fd18b18 : ta.has-hover ? #ffffff08 : transparent;
+            border-width: r.sb || r.live ? 1px : 0px;
+            border-color: r.live ? Theme.bad : Theme.ok;
+            ta := TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        parent.drag = false;
+                        if (r.sel && Sh.multi > 1 && !e.modifiers.control && !e.modifiers.shift) {
+                            parent.defer = true;
+                        } else {
+                            parent.defer = false;
+                            Sh.select(r.k, e.modifiers.control, e.modifiers.shift);
+                        }
+                    }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        if (parent.drag) {
+                            Sh.move-to(r.k, Sh.drop-to);
+                        } else if (parent.defer) {
+                            Sh.select(r.k, false, false);
+                        }
+                        parent.drag = false;
+                        parent.defer = false;
+                        Sh.drop-to = -1;
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        if (!parent.drag && abs(self.mouse-y - self.pressed-y) > 8px) { parent.drag = true; }
+                        if (parent.drag) { Sh.drop-to = clamp(r.k + round(self.mouse-y / 30px), 0, Sh.cues.length); }
+                    }
+                }
+                double-clicked => { Sh.standby(r.k); }
+            }
+            if Sh.drop-to == r.k: Rectangle { y: 0; height: 2px; background: Theme.warn; }
+            if Sh.drop-to == r.k + 1 && r.k == Sh.cues.length - 1: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.warn; }
+            HorizontalLayout {
+                spacing: 6px;
+                padding-left: 6px;
+                padding-right: 6px;
+                Cell { text: r.num; width: 44px; font-weight: 700; color: r.live ? Theme.bad : r.sb ? Theme.ok : Theme.fg; }
+                Cell { text: r.name != "" ? r.name : "—"; horizontal-stretch: 2; min-width: 60px; }
+                Cell { text: r.chl; width: 64px; color: r.audio ? Theme.ok : Theme.fg; }
+                Cell { text: (r.missing ? "⚠ " : "") + r.srcl; horizontal-stretch: 2; min-width: 60px; color: r.missing ? Theme.bad : Theme.fg; }
+                Cell { text: r.fi; width: 50px; }
+                Cell { text: r.xo; width: 64px; }
+                Cell { text: r.endl; horizontal-stretch: 2; min-width: 60px; color: Theme.dim; }
+                Cell { text: r.note; horizontal-stretch: 2; min-width: 40px; color: Theme.dim; }
+                CheckBox { width: 30px; checked: r.exp; toggled => { Sh.set-exp(r.k, self.checked); } }
+            }
+        }
+    }
+}
+
+component Field inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 4px;
+    Lbl { text: root.label; width: 118px; }
+    @children
+}
+
+// editor del cue (o dei cue selezionati: i campi valgono per tutti)
+component CueEditor inherits VerticalLayout {
+    property <bool> bulk-open: false;
+    property <string> bulk;
+    property <int> bulk-st: 0;
+    property <string> all-fi;
+    property <string> all-fo;
+    property <string> all-xo;
+    property <int> all-end: 0;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 4px;
+        height: 28px;
+        if !Sh.locked: Btn { text: "+ Cue"; width: 64px; min-height: 26px; font-size: 11px; clicked => { Sh.add(); } }
+        if !Sh.locked: Btn { text: "+ Importa video"; width: 112px; min-height: 26px; font-size: 11px; clicked => { Sh.import(); } }
+        if !Sh.locked: Btn { text: "+ Cue audio…"; width: 96px; min-height: 26px; font-size: 11px; clicked => { Sh.add-audio(); } }
+        if !Sh.locked: Btn { text: "Cue dai file caricati"; width: 136px; min-height: 26px; font-size: 11px; clicked => { Sh.from-files(); } }
+        if !Sh.locked: Btn { text: "+ Cue di testo da elenco…"; width: 170px; min-height: 26px; font-size: 11px; on: root.bulk-open; on-color: Theme.a; clicked => { root.bulk-open = !root.bulk-open; } }
+        if !Sh.locked: Btn { text: "Crea player…"; width: 100px; min-height: 26px; font-size: 11px; clicked => { Sh.make-player(); } }
+        if Sh.has-missing && !Sh.locked: Btn { text: "Ricarica file mancanti"; width: 146px; min-height: 26px; font-size: 11px; on: true; on-color: Theme.bad; clicked => { Sh.relink(); } }
+        Rectangle { horizontal-stretch: 1; }
+        if Sh.cues.length > 1: Btn { text: "Seleziona tutti"; width: 104px; min-height: 26px; font-size: 11px; clicked => { Sh.sel-all(); } }
+    }
+    if Sh.ed-k >= 0 || Sh.multi > 1: HorizontalLayout {
+        spacing: 4px;
+        height: 28px;
+        if Sh.multi > 1: Text { text: Sh.multi + " cue selezionati"; color: Theme.b; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        if !Sh.locked: Btn { text: "Duplica"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Sh.dup(); } }
+        Btn { text: "▲ Su"; width: 54px; min-height: 26px; font-size: 11px; clicked => { Sh.move-sel(-1); } }
+        Btn { text: "▼ Giù"; width: 54px; min-height: 26px; font-size: 11px; clicked => { Sh.move-sel(1); } }
+        if Sh.multi <= 1 && !Sh.ed-is-text && !Sh.locked: Btn { text: "Sostituisci file del cue…"; width: 160px; min-height: 26px; font-size: 11px; clicked => { Sh.replace(); } }
+        if !Sh.locked: Btn { text: "Solo questi nell'export"; width: 150px; min-height: 26px; font-size: 11px; clicked => { Sh.exp-only(); } }
+        if Sh.multi <= 1: Btn { text: "Metti in standby"; width: 112px; min-height: 26px; font-size: 11px; clicked => { Sh.standby(Sh.ed-k); } }
+        if !Sh.locked: ConfirmBtn { label: Sh.multi > 1 ? "Elimina " + Sh.multi : "Elimina"; ask: "Conferma"; width: 90px; min-height: 26px; font-size: 11px; confirmed => { Sh.del(); } }
+        if Sh.multi > 1: Btn { text: "Deseleziona"; width: 90px; min-height: 26px; font-size: 11px; clicked => { Sh.sel-none(); } }
+        if Sh.multi > 1: Btn { text: "Tutti: segue il prossimo"; width: 150px; min-height: 26px; font-size: 11px; clicked => { Sh.chain(true); } }
+        if Sh.multi > 1: Btn { text: "Concatena"; width: 80px; min-height: 26px; font-size: 11px; clicked => { Sh.chain(false); } }
+    }
+    if root.bulk-open: VerticalLayout {
+        spacing: 4px;
+        Lbl { text: "Incolla il copione o i sopratitoli: ogni blocco separato da una riga vuota diventa un cue di testo, dopo quello selezionato."; wrap: word-wrap; }
+        TextEdit { height: 120px; text <=> root.bulk; }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 28px;
+            Lbl { text: "Stile"; }
+            ComboBox { width: 160px; model: ["Sopratitolo", "Titolo", "Scorrimento", "Come il canale selezionato"]; current-index <=> root.bulk-st; }
+            Btn { text: "Crea cue"; width: 80px; min-height: 26px; font-size: 11px; clicked => { Sh.bulk-text(root.bulk, root.bulk-st); root.bulk = ""; root.bulk-open = false; } }
+            Btn { text: "Annulla"; width: 70px; min-height: 26px; font-size: 11px; clicked => { root.bulk-open = false; } }
+        }
+    }
+    if Sh.cues.length > 0: HorizontalLayout {
+        spacing: 6px;
+        height: 30px;
+        Text { text: "Per tutti i cue"; color: Theme.fg; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+        Lbl { text: "Entrata"; }
+        LineEdit { width: 56px; text <=> root.all-fi; placeholder-text: "—"; input-type: decimal; }
+        Lbl { text: "Uscita"; }
+        LineEdit { width: 56px; text <=> root.all-fo; placeholder-text: "—"; input-type: decimal; }
+        Lbl { text: "Sfuma altri"; }
+        LineEdit { width: 56px; text <=> root.all-xo; placeholder-text: "—"; }
+        Lbl { text: "Al termine"; }
+        ComboBox { width: 150px; model: ["—", "Ferma sull'ultimo", "Ripeti", "Sfuma a nero", "Segue il prossimo"]; current-index <=> root.all-end; }
+        Btn { text: "Applica a tutti"; width: 100px; min-height: 26px; font-size: 11px; clicked => { Sh.all-apply(root.all-fi, root.all-fo, root.all-xo, root.all-end); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if Sh.ed-k < 0: Lbl { text: "Seleziona un cue per modificarlo."; }
+    if Sh.ed-k >= 0: HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Field { label: Sh.multi > 1 ? "Nome (tutti)" : "Nome"; LineEdit { text <=> Sh.ed-name; placeholder-text: "Cue " + (Sh.ed-k + 1); edited(t) => { Sh.ed-str("name", t); } } }
+            Field { label: "Sorgente"; ComboBox { enabled: !Sh.locked; model: Sh.src-opts; current-index <=> Sh.ed-src; selected => { Sh.ed-idx("src", self.current-index); } } }
+            if Sh.ed-is-audio: Field { label: "Livello"; ComboBox { model: ["Sopra il video", "A nero (porta il video a nero)"]; current-index <=> Sh.ed-amode; selected => { Sh.ed-idx("mode", self.current-index); } } }
+            if Sh.ed-is-audio: NumField { label: "Volume (0–2)"; key: "vol"; value <=> Sh.ed-vol; }
+            if !Sh.ed-is-audio: Field { label: "Canale"; ComboBox { model: Sh.ch-opts; current-index <=> Sh.ed-ch; selected => { Sh.ed-idx("ch", self.current-index); } } }
+            if !Sh.ed-is-audio: Field { label: "Uscita su"; ComboBox { model: Sh.bus-opts; current-index <=> Sh.ed-bus; selected => { Sh.ed-idx("bus", self.current-index); } } }
+            if !Sh.ed-is-audio: Field { label: "Scena effetti"; ComboBox { model: Sh.scene-opts; current-index <=> Sh.ed-scene; selected => { Sh.ed-idx("scene", self.current-index); } } }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            NumField { label: "Entrata (s)"; key: "fi"; value <=> Sh.ed-fi; }
+            NumField { label: "Sfuma gli altri (s, −1 = lasciali)"; key: "xo"; value <=> Sh.ed-xo; }
+            Field { label: "Al termine"; ComboBox { model: Sh.end-opts; current-index <=> Sh.ed-end; selected => { Sh.ed-idx("end", self.current-index); } } }
+            NumField { label: "Sfumatura finale (s)"; key: "fo"; value <=> Sh.ed-fo; }
+            NumField { label: "Durata (s, 0 = del file)"; key: "dur"; value <=> Sh.ed-dur; }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            if !Sh.ed-is-audio: Field {
+                label: "Opacità " + round(Sh.ed-op * 100) + " %";
+                HFader { height: 28px; value: Sh.ed-op; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Sh.ed-op = v; Sh.ed-num("op", "" + v); } }
+            }
+            if Sh.ed-is-file || Sh.ed-is-audio: NumField { label: "Inizio clip (s)"; key: "in"; value <=> Sh.ed-in; }
+            if Sh.ed-is-file || Sh.ed-is-audio: NumField { label: "Fine clip (s, 0 = fine)"; key: "out"; value <=> Sh.ed-out; }
+            if Sh.ed-is-file: HorizontalLayout {
+                spacing: 4px;
+                height: 26px;
+                Btn { text: "Inizio = adesso"; horizontal-stretch: 1; min-height: 24px; font-size: 10px; clicked => { Sh.io-set(0); } }
+                Btn { text: "Fine = adesso"; horizontal-stretch: 1; min-height: 24px; font-size: 10px; clicked => { Sh.io-set(1); } }
+                Btn { text: "Azzera"; horizontal-stretch: 1; min-height: 24px; font-size: 10px; clicked => { Sh.io-set(2); } }
+            }
+            Field { label: "Note di regia"; LineEdit { text <=> Sh.ed-note; placeholder-text: "es. attore entra da sx"; edited(t) => { Sh.ed-str("note", t); } } }
+        }
+    }
+    if Sh.ed-k >= 0 && Sh.ed-is-text: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            Lbl { text: "Testo del cue (vuoto = usa il testo del canale)"; }
+            Btn { text: "Usa lo stile di CH" + (Mix.sel-ch + 1); width: 130px; min-height: 24px; font-size: 11px; clicked => { Sh.style-from-ch(); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        TextEdit { height: 70px; read-only: Sh.locked; text <=> Sh.ed-text; edited(t) => { Sh.ed-str("text", t); } }
+    }
+}
+
+export component ShowPanel inherits VerticalLayout {
+    spacing: 8px;
+    ShowBar { }
+    HorizontalLayout {
+        spacing: 4px;
+        height: 26px;
+        Btn { text: "Lista"; width: 60px; min-height: 24px; font-size: 11px; on: !Sh.strip-view; on-color: Theme.a; clicked => { Sh.set-view(false); } }
+        Btn { text: "Striscia"; width: 70px; min-height: 24px; font-size: 11px; on: Sh.strip-view; on-color: Theme.a; clicked => { Sh.set-view(true); } }
+        if Sh.strip-view: Lbl { text: "Zoom"; }
+        if Sh.strip-view: Slider { width: 120px; minimum: 2; maximum: 80; value: Sh.zoom; changed(v) => { Sh.set-zoom(v); } }
+        Rectangle { horizontal-stretch: 1; }
+        Lbl { text: "trascina un cue per spostarlo"; font-size: 10px; }
+    }
+    if !Sh.strip-view: CueList { }
+    if Sh.strip-view: CueStrip { }
+    CueEditor { }
+    if !Sh.locked: ExpSeqRow { }
+    Lbl { text: "G = GO · ← → cue prec./succ. · PagSu/PagGiù · P pausa · E fine cue · Home primo cue · Esc sfuma tutto a nero · Ctrl+clic o Maiusc+clic = selezione multipla · doppio clic = standby · trascina = sposta"; wrap: word-wrap; font-size: 10px; }
+}
+
+// sotto il programma: cue in onda e prossimo
+export component CueMons inherits HorizontalLayout {
+    spacing: 8px;
+    height: 64px;
+    Big {
+        horizontal-stretch: 1;
+        hot: Sh.has-live;
+        accent: Theme.bad;
+        VerticalLayout {
+            padding: 6px;
+            Lbl { text: "IN ONDA · " + Sh.now-rem; }
+            Text { text: Sh.now-name; color: Theme.fg; font-size: 14px; font-weight: 700; overflow: elide; }
+        }
+    }
+    Big {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 6px;
+            Lbl { text: "STANDBY"; color: Theme.ok; }
+            Text { text: Sh.next-name; color: Theme.fg; font-size: 14px; font-weight: 700; overflow: elide; }
+        }
+    }
+}

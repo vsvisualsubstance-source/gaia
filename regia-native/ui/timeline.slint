@@ -1,0 +1,458 @@
+// Timeline della Regia Standalone (10/12/2026, come la Regia v8): trasporto (inizio, play/pausa,
+// stop che restituisce il banco), durata, BPM, snap, zoom, loop, segui, + clip, + automazione,
+// da scaletta, svuota; tracce disegnate (clip con entrata/uscita, curve di automazione, cue di
+// scena) e ispettore. Il mouse va tutto a src/tl.rs (stesso hit test del canvas della v8).
+
+import { ComboBox, LineEdit, CheckBox, Slider } from "std-widgets.slint";
+import { Theme, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
+import { Rec } from "rec.slint";
+
+export struct TlRow {
+    y: float,
+    h: float,
+    title: string,
+    sub: string,
+    mute: bool,
+    sel: bool,
+    kind: int, // 0 clip, 1 automazione, 2 cue, 3 audio
+    curve: string,
+    col: color,
+}
+
+export struct TlBox {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    fi: float,
+    fo: float,
+    op: float,
+    label: string,
+    sub: string,
+    sel: bool,
+    miss: bool,
+    kind: int, // 0 clip, 2 cue, 3 audio
+    col: color,
+    wave: string, // forma d'onda (clip audio), in pixel della clip
+}
+
+export struct TlKey {
+    x: float,
+    y: float,
+    sel: bool,
+}
+
+export struct TlTick {
+    x: float,
+    label: string,
+}
+
+export global Tl {
+    in property <[TlRow]> rows;
+    in property <[TlBox]> boxes;
+    in property <[TlKey]> keys;
+    in property <[TlTick]> ticks;
+    in property <float> total-h: 26;
+    in property <float> ph-x;
+    in property <float> end-x;
+    in property <float> loop-a: -1;
+    in property <float> loop-b: -1;
+    in property <bool> loop-on;
+    in property <bool> playing;
+    in property <bool> armed;
+    in property <string> time-s: "0:00.00";
+    in property <string> beat-s: "1.1";
+    in property <string> rem-s;
+    in-out property <string> dur-s: "60";
+    in-out property <string> bpm-s: "120";
+    in property <int> snap: 2;
+    in property <float> zoom: 14;
+    in property <bool> follow: true;
+    in property <bool> from-show-auto;
+    in property <float> sx;
+    in property <float> smax;
+    in property <[string]> lane-opts;
+    in-out property <bool> editing;
+    // ispettore: 0 niente, 1 clip, 2 punto, 3 cue, 4 audio, 5 corsia
+    in property <int> sel-kind;
+    in property <string> sel-title;
+    in-out property <string> i-t;
+    in-out property <string> i-d;
+    in-out property <string> i-fi;
+    in-out property <string> i-fo;
+    in-out property <string> i-in;
+    in-out property <string> i-v;
+    in-out property <string> i-f;
+    in-out property <string> i-text;
+    in property <float> i-op: 1;
+    in-out property <int> i-src;
+    in-out property <int> i-scene;
+    in-out property <int> i-lane;
+    in-out property <int> i-mode;
+    in property <string> i-range;
+    in property <bool> i-is-file;
+    in property <bool> i-is-text;
+    in property <bool> i-miss;
+    in property <[string]> src-opts;
+    in property <[string]> lane-names;
+
+    callback play();
+    callback stop();
+    callback home();
+    callback ptr(int, float, float, bool, bool);
+    callback wheel(bool, float, float);
+    callback scroll(float);
+    callback view-w(float);
+    callback zoom-set(float);
+    callback set-dur(string);
+    callback set-bpm(string);
+    callback set-snap(int);
+    callback set-loop(bool);
+    callback set-follow(bool);
+    callback set-auto(bool);
+    callback add-clip();
+    callback add-lane(int);
+    callback from-show();
+    callback clear();
+    callback del();
+    callback nudge(int);
+    callback ed(string, string);
+    callback ed-idx(string, int);
+    callback capture();
+    callback lane-clear();
+    callback fit-media();
+    in-out property <string> i-vol;
+    callback add-audio-track();
+    callback add-audio();
+}
+
+component Lbl inherits Text {
+    color: Theme.dim;
+    font-size: 11px;
+    vertical-alignment: center;
+}
+
+component Fld inherits HorizontalLayout {
+    alignment: start;
+    in property <string> label;
+    in property <string> key;
+    in-out property <string> value;
+    in property <length> w: 60px;
+    spacing: 4px;
+    Lbl { text: root.label; }
+    LineEdit { width: root.w; height: 26px; font-size: 11px; text <=> root.value; input-type: decimal; edited(t) => { Tl.ed(root.key, t); } }
+}
+
+// la barra in alto
+export component TlBar inherits VerticalLayout {
+    spacing: 4px;
+    HorizontalLayout {
+    spacing: 6px;
+    height: 30px;
+    Btn { text: "Inizio"; width: 54px; min-height: 28px; font-size: 13px; clicked => { Tl.home(); } }
+    Btn { text: Tl.playing ? "PAUSA" : "▶ PLAY"; width: 76px; min-height: 28px; font-size: 12px; on: Tl.playing; on-color: Theme.ok; clicked => { Tl.play(); } }
+    Btn { text: "■ STOP"; width: 70px; min-height: 28px; font-size: 12px; clicked => { Tl.stop(); } }
+    Text { text: Tl.time-s; color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; min-width: 76px; }
+    Text { text: Tl.beat-s; color: Theme.warn; font-size: 12px; vertical-alignment: center; min-width: 34px; }
+    Text { text: Tl.rem-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; min-width: 130px; }
+    Lbl { text: "Durata"; }
+    LineEdit { width: 56px; height: 26px; font-size: 11px; text <=> Tl.dur-s; input-type: decimal; accepted(t) => { Tl.set-dur(t); } }
+    Lbl { text: "BPM"; }
+    LineEdit { width: 52px; height: 26px; font-size: 11px; text <=> Tl.bpm-s; input-type: decimal; accepted(t) => { Tl.set-bpm(t); } }
+    Lbl { text: "Snap"; }
+    ComboBox { width: 96px; height: 26px; model: ["Off", "1/4 beat", "Beat", "Battuta", "0,5 s", "1 s"]; current-index: Tl.snap; selected => { Tl.set-snap(self.current-index); } }
+    Lbl { text: "Zoom"; }
+    Slider { width: 90px; minimum: 1; maximum: 200; value: Tl.zoom; changed(v) => { Tl.zoom-set(v); } }
+    CheckBox { text: "Loop"; checked: Tl.loop-on; toggled => { Tl.set-loop(self.checked); } }
+    CheckBox { text: "Segui"; checked: Tl.follow; toggled => { Tl.set-follow(self.checked); } }
+    Rectangle { horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+    spacing: 6px;
+    height: 28px;
+    Btn { text: "+ Clip"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Tl.add-clip(); } }
+    ComboBox { width: 150px; height: 26px; model: Tl.lane-opts; current-index: 0; selected => { Tl.add-lane(self.current-index); self.current-index = 0; } }
+    Btn { text: "+ Traccia audio"; width: 104px; min-height: 26px; font-size: 11px; clicked => { Tl.add-audio-track(); } }
+    Btn { text: "+ Audio…"; width: 72px; min-height: 26px; font-size: 11px; clicked => { Tl.add-audio(); } }
+    Btn { text: "⇐ Da scaletta"; width: 100px; min-height: 26px; font-size: 11px; clicked => { Tl.from-show(); } }
+    CheckBox { text: "Auto"; checked: Tl.from-show-auto; toggled => { Tl.set-auto(self.checked); } }
+    ConfirmBtn { label: "Svuota"; ask: "Conferma svuota"; width: 96px; min-height: 26px; font-size: 11px; confirmed => { Tl.clear(); } }
+    Rectangle { horizontal-stretch: 1; }
+    if Rec.exp-kind == "tl": Text { text: Rec.exp-info; color: Theme.bad; font-size: 11px; vertical-alignment: center; }
+    Btn {
+        text: Rec.exp-kind == "tl" ? "■ Ferma export" : "● Esporta timeline";
+        width: 130px;
+        min-height: 26px;
+        font-size: 11px;
+        on: Rec.exp-kind == "tl";
+        on-color: Theme.bad;
+        enabled: Rec.exp-kind == "tl" || !Rec.on;
+        clicked => { Rec.export-tl(); }
+    }
+    }
+}
+
+// le tracce
+export component TlCanvas inherits Rectangle {
+    property <length> hw: 150px;
+    property <length> rh: 26px;
+    height: max(Tl.total-h * 1px, 120px) + 4px;
+    background: #0c0e11;
+    clip: true;
+    changed width => { Tl.view-w(self.width / 1px); }
+    init => { Tl.view-w(self.width / 1px); }
+    // area dei tempi
+    Rectangle {
+        x: root.hw;
+        y: 0;
+        width: root.width - root.hw;
+        height: root.height;
+        clip: true;
+        // fine della timeline
+        Rectangle { x: Tl.end-x * 1px; y: 0; width: max(0px, parent.width - Tl.end-x * 1px); height: parent.height; background: #00000070; }
+        // righe
+        for r in Tl.rows: Rectangle {
+            y: r.y * 1px;
+            height: r.h * 1px;
+            background: r.sel ? #1a1e24 : transparent;
+            Rectangle { y: parent.height - 1px; height: 1px; background: #272c34; }
+            if r.kind == 1: Path {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: self.width / 1px;
+                viewbox-height: self.height / 1px;
+                commands: r.curve;
+                stroke: r.mute ? Theme.dim : r.col;
+                stroke-width: 1.5px;
+            }
+        }
+        // righello
+        Rectangle { y: 0; height: root.rh; background: #14171c; }
+        if Tl.loop-a >= 0: Rectangle { x: Tl.loop-a * 1px; y: 0; width: (Tl.loop-b - Tl.loop-a) * 1px; height: root.rh; background: #ffb02055; }
+        for k in Tl.ticks: Rectangle {
+            x: k.x * 1px;
+            y: 0;
+            width: 1px;
+            height: root.height;
+            background: #ffffff10;
+            Text { x: 3px; y: 5px; text: k.label; color: Theme.dim; font-size: 10px; }
+        }
+        // clip e cue
+        for b in Tl.boxes: Rectangle {
+            x: b.x * 1px;
+            y: b.y * 1px;
+            width: max(1px, b.w * 1px);
+            height: b.h * 1px;
+            Rectangle {
+                background: b.miss ? Theme.bad : b.col;
+                opacity: b.kind == 2 ? 0.0 : 0.22 + 0.25 * b.op;
+            }
+            // forma d'onda (clip audio)
+            if b.kind == 3 && b.wave != "": Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: self.width / 1px;
+                viewbox-height: self.height / 1px;
+                commands: b.wave;
+                fill: #e2d4ffa0;
+            }
+            // entrata e uscita
+            if b.kind != 2: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: self.width / 1px;
+                viewbox-height: self.height / 1px;
+                commands: "M 0 " + (self.height / 1px) + " L " + min(b.fi, b.w) + " 2 L " + max(0, b.w - b.fo) + " 2 L " + b.w + " " + (self.height / 1px);
+                stroke: b.col;
+                stroke-width: 1.5px;
+            }
+            if b.kind != 2: Rectangle { border-width: b.sel ? 2px : 1px; border-color: b.sel ? Theme.warn : b.col; }
+            if b.kind != 2: Text { x: 5px; y: 4px; width: max(0px, parent.width - 8px); text: b.label; color: Theme.fg; font-size: 12px; font-weight: 600; overflow: elide; }
+            if b.kind != 2: Text { x: 5px; y: parent.height - 15px; width: max(0px, parent.width - 8px); text: b.sub; color: Theme.dim; font-size: 10px; overflow: elide; }
+            // cue di scena: bandierina
+            if b.kind == 2: Rectangle {
+                x: 0;
+                width: 2px;
+                background: b.sel ? Theme.warn : b.col;
+            }
+            if b.kind == 2: Rectangle {
+                x: 0;
+                y: 3px;
+                width: 26px;
+                height: 16px;
+                background: b.sel ? Theme.warn : #ffb02060;
+                Text { text: b.label; color: b.sel ? #141007 : Theme.fg; font-size: 10px; font-weight: 700; }
+            }
+        }
+        // punti delle automazioni
+        for k in Tl.keys: Rectangle {
+            x: k.x * 1px - 4px;
+            y: k.y * 1px - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 1px;
+            background: k.sel ? Theme.warn : #dde1e7;
+            border-width: 1px;
+            border-color: #0c0e11;
+        }
+        // playhead
+        Rectangle { x: Tl.ph-x * 1px - 1px; y: 0; width: 2px; height: parent.height; background: Tl.armed ? Theme.warn : #ffb02080; }
+    }
+    // colonna dei nomi
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.hw;
+        height: root.height;
+        background: #14171c;
+        Rectangle { x: parent.width - 1px; width: 1px; background: #272c34; }
+        Text { x: 10px; y: 0; height: root.rh; text: Tl.armed ? "TIMELINE ATTIVA" : "BANCO MANUALE"; color: Tl.armed ? Theme.warn : Theme.dim; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+        if Tl.armed: Rectangle { x: parent.width - 18px; y: 9px; width: 8px; height: 8px; border-radius: 4px; background: Theme.bad; }
+        for r in Tl.rows: Rectangle {
+            y: r.y * 1px;
+            height: r.h * 1px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: #272c34; }
+            Rectangle { x: 0; width: 3px; background: r.col; opacity: r.sel ? 1 : 0.5; }
+            Text { x: 10px; y: 6px; width: parent.width - 58px; text: r.title; color: r.sel ? Theme.warn : Theme.fg; font-size: 12px; font-weight: 600; overflow: elide; }
+            Text { x: 10px; y: 22px; width: parent.width - 14px; text: r.sub; color: Theme.dim; font-size: 10px; overflow: elide; }
+            // M (mute) e x (togli corsia)
+            Rectangle {
+                x: parent.width - 44px;
+                y: 6px;
+                width: 18px;
+                height: 16px;
+                background: r.mute ? Theme.warn : #1a1e24;
+                border-width: 1px;
+                border-color: #272c34;
+                Text { text: "M"; color: r.mute ? #141007 : Theme.dim; font-size: 11px; font-weight: 600; }
+            }
+            if r.kind == 1 || r.kind == 3: Rectangle {
+                x: parent.width - 22px;
+                y: 6px;
+                width: 18px;
+                height: 16px;
+                background: #1a1e24;
+                border-width: 1px;
+                border-color: #272c34;
+                Text { text: "×"; color: Theme.dim; font-size: 11px; font-weight: 600; }
+            }
+        }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") { Tl.play(); return accept; }
+            if (e.text == Key.Delete || e.text == Key.Backspace) { Tl.del(); return accept; }
+            if (e.text == Key.Home) { Tl.home(); return accept; }
+            if (e.text == Key.LeftArrow) { Tl.nudge(e.modifiers.shift ? -4 : -1); return accept; }
+            if (e.text == Key.RightArrow) { Tl.nudge(e.modifiers.shift ? 4 : 1); return accept; }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        property <bool> shift;
+        property <bool> alt;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                fs.focus();
+                self.shift = e.modifiers.shift;
+                self.alt = e.modifiers.alt;
+                Tl.ptr(0, self.mouse-x / 1px, self.mouse-y / 1px, e.modifiers.shift, e.modifiers.alt);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                Tl.ptr(2, self.mouse-x / 1px, self.mouse-y / 1px, false, false);
+            }
+        }
+        moved => {
+            if (self.pressed) { Tl.ptr(1, self.mouse-x / 1px, self.mouse-y / 1px, self.shift, self.alt); }
+        }
+        double-clicked => { Tl.ptr(3, self.mouse-x / 1px, self.mouse-y / 1px, false, false); }
+        scroll-event(e) => {
+            if (e.modifiers.control) { Tl.wheel(true, e.delta-y / 1px, self.mouse-x / 1px); return accept; }
+            if (e.modifiers.shift || abs(e.delta-x) > abs(e.delta-y)) { Tl.wheel(false, (abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y) / 1px, self.mouse-x / 1px); return accept; }
+            return reject;
+        }
+    }
+}
+
+// l'ispettore sotto le tracce
+export component TlInsp inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: start;
+    height: 30px;
+    if Tl.sel-kind > 0: Text { text: Tl.sel-title; color: Theme.fg; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+    if Tl.sel-kind == 1 || Tl.sel-kind == 4: HorizontalLayout {
+        spacing: 8px;
+    alignment: start;
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Lbl { text: Tl.sel-kind == 4 ? "File" : "Sorgente"; }
+            ComboBox { width: 170px; height: 26px; model: Tl.src-opts; current-index <=> Tl.i-src; selected => { Tl.ed-idx("src", self.current-index); } }
+        }
+        Fld { label: "Inizio"; key: "t"; value <=> Tl.i-t; }
+        Fld { label: "Durata"; key: "d"; value <=> Tl.i-d; }
+        Fld { label: "Entrata"; key: "fi"; value <=> Tl.i-fi; w: 48px; }
+        Fld { label: "Uscita"; key: "fo"; value <=> Tl.i-fo; w: 48px; }
+        if Tl.sel-kind == 1: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Lbl { text: "Opacità " + round(Tl.i-op * 100) + "%"; }
+            Slider { width: 80px; minimum: 0; maximum: 1; value: Tl.i-op; changed(v) => { Tl.ed("op", v); } }
+        }
+        if Tl.sel-kind == 4: Fld { label: "Volume (0–2)"; key: "vol"; value <=> Tl.i-vol; w: 48px; }
+        if Tl.i-is-file: Fld { label: "Punto di ingresso"; key: "in"; value <=> Tl.i-in; w: 52px; }
+        if Tl.i-is-file: Btn { text: "Durata = file"; width: 92px; min-height: 26px; font-size: 11px; clicked => { Tl.fit-media(); } }
+        if Tl.i-is-text && Tl.sel-kind == 1: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Lbl { text: "Testo"; }
+            LineEdit { width: 180px; height: 26px; font-size: 11px; text <=> Tl.i-text; edited(t) => { Tl.ed("text", t); } }
+        }
+        Btn { text: "Elimina"; width: 66px; min-height: 26px; font-size: 11px; clicked => { Tl.del(); } }
+        if Tl.i-miss: Text { text: Tl.sel-kind == 4 ? "File audio non trovato: + Audio… con lo stesso nome lo ricollega" : "File non caricato: importalo nel bin del canale con lo stesso nome"; color: Theme.bad; font-size: 11px; vertical-alignment: center; }
+    }
+    if Tl.sel-kind == 3: HorizontalLayout {
+        spacing: 8px;
+    alignment: start;
+        Lbl { text: "Scena"; }
+        ComboBox { width: 100px; height: 26px; model: ["Scena 1", "Scena 2", "Scena 3", "Scena 4", "Scena 5", "Scena 6", "Scena 7", "Scena 8"]; current-index <=> Tl.i-scene; selected => { Tl.ed-idx("scene", self.current-index); } }
+        Fld { label: "Tempo"; key: "t"; value <=> Tl.i-t; }
+        Fld { label: "Dissolvenza"; key: "f"; value <=> Tl.i-f; w: 48px; }
+        Btn { text: "Elimina cue"; width: 86px; min-height: 26px; font-size: 11px; clicked => { Tl.del(); } }
+    }
+    if Tl.sel-kind == 2: HorizontalLayout {
+        spacing: 8px;
+    alignment: start;
+        Fld { label: "Tempo"; key: "t"; value <=> Tl.i-t; }
+        Fld { label: "Valore (" + Tl.i-range + ")"; key: "v"; value <=> Tl.i-v; }
+        Btn { text: "Elimina punto"; width: 96px; min-height: 26px; font-size: 11px; clicked => { Tl.del(); } }
+    }
+    if Tl.sel-kind == 2 || Tl.sel-kind == 5: HorizontalLayout {
+        spacing: 8px;
+    alignment: start;
+        Lbl { text: "Parametro"; }
+        ComboBox { width: 170px; height: 26px; model: Tl.lane-names; current-index <=> Tl.i-lane; selected => { Tl.ed-idx("lane", self.current-index); } }
+        Lbl { text: "Curva"; }
+        ComboBox { width: 100px; height: 26px; model: ["Lineare", "Morbida", "A gradini"]; current-index <=> Tl.i-mode; selected => { Tl.ed-idx("mode", self.current-index); } }
+        Btn { text: "+ Punto dal banco"; width: 116px; min-height: 26px; font-size: 11px; clicked => { Tl.capture(); } }
+        Btn { text: "Cancella punti"; width: 100px; min-height: 26px; font-size: 11px; clicked => { Tl.lane-clear(); } }
+    }
+    if Tl.sel-kind == 0: Text {
+        text: "Seleziona una clip, un punto o un cue per modificarlo · doppio clic su una traccia CH = nuova clip · doppio clic su una traccia Audio = file audio · clic su una corsia = nuovo punto · Maiusc+trascina sul righello = loop · Ctrl+rotella = zoom · Canc elimina · frecce spostano (Maiusc ×4) · Alt+trascina duplica · ■ STOP restituisce il banco";
+        color: Theme.dim;
+        font-size: 11px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+export component TlPanel inherits VerticalLayout {
+    spacing: 6px;
+    TlBar { }
+    TlCanvas { }
+    Slider { height: 16px; minimum: 0; maximum: max(Tl.smax, 0.001); value: Tl.sx; changed(v) => { Tl.scroll(v); } }
+    TlInsp { }
+}

@@ -47,12 +47,17 @@ pub const ABANDS: [(&str, &str); 6] = [("off", "Spento"), ("low", "Bassi"), ("mi
 const AUD_HOME: [(usize, f64); 5] = [(0, 0.4), (0, 0.6), (0, 0.5), (0, 0.5), (0, 0.5)];
 
 /// sorgente del suono: chiave del motore ("off", "motore", "in:", "in:NOME") ed etichetta
-pub fn audio_sources(mics: &[String]) -> Vec<(String, String)> {
-    let mut v = vec![
-        ("off".to_string(), "Spenta".to_string()),
-        ("motore".to_string(), "Motore audio (mix della Console)".to_string()),
-        ("in:".to_string(), "Ingresso predefinito di Windows".to_string()),
-    ];
+pub fn audio_sources(mics: &[String], local: bool) -> Vec<(String, String)> {
+    let mut v = vec![("off".to_string(), "Spenta".to_string())];
+    if local {
+        // Standalone: il motore suona le clip, si analizza quello (come "Analizza" della v8)
+        v.push(("clip".into(), "Audio delle clip e dei cue".into()));
+        v.push(("both:".into(), "Clip + ingresso predefinito".into()));
+        v.extend(mics.iter().map(|m| (format!("both:{m}"), format!("Clip + {m}"))));
+    } else {
+        v.push(("motore".into(), "Motore audio (mix della Console)".into()));
+    }
+    v.push(("in:".into(), "Ingresso predefinito di Windows".into()));
     v.extend(mics.iter().map(|m| (format!("in:{m}"), format!("Ingresso: {m}"))));
     v
 }
@@ -182,11 +187,23 @@ pub struct Chan {
     pub fx: [f64; 12], // nell'ordine di FX
     pub aud: [(usize, f64); 5], // per ogni effetto di ATGT: banda (indice in ABANDS) e quanto
     pub txt: Value,             // stile del testo (sorgente "text"), come lo dice il motore
+    /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
+    pub pos: f64,
+    pub dur: f64,
+    pub paused: bool,
+    /// audio del file nel canale (Standalone): volume 0..2, muto, se il file ha l'audio
+    pub vol: f64,
+    pub amute: bool,
+    pub has_audio: bool,
+    /// upscaler del video (motore): 0 spento, poi la nitidezza 0..1
+    pub up: f64,
+    /// misura della sorgente dal motore ("1280x720"), "" per i generatori
+    pub size: String,
 }
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, size: String::new() }
     }
 }
 
@@ -200,6 +217,9 @@ pub struct Mixer {
     pub tblend: String,
     pub blackout: bool,
     pub fade_time: f64,
+    /// uscita audio del motore (Standalone: scheda, volume, ascolto, livello); null = in show (VBAN)
+    pub aout: Value,
+    pub touch_ao: Option<Instant>,
     /// la Regia web manda i frame al motore (stato "regia"): comanda lei il mixer
     pub web: bool,
     pub got_state: bool,
@@ -247,6 +267,8 @@ impl Default for Mixer {
             tblend: "difference".into(),
             blackout: false,
             fade_time: 2.0,
+            aout: Value::Null,
+            touch_ao: None,
             web: false,
             got_state: false,
             tl_active: false,
@@ -310,6 +332,16 @@ impl Mixer {
             ch.looping = c["loop"].as_bool().unwrap_or(true);
             ch.hue = c["hue"].as_f64().unwrap_or(0.0);
             ch.info = info.join(" · ");
+            ch.dur = c["dur"].as_f64().unwrap_or(0.0);
+            ch.pos = c["pos"].as_f64().unwrap_or(0.0);
+            ch.paused = c["paused"].as_bool().unwrap_or(false);
+            ch.has_audio = c["has_audio"].as_bool().unwrap_or(false);
+            if !fresh(self.touch_fx[i]) {
+                ch.vol = c["vol"].as_f64().unwrap_or(1.0);
+                ch.amute = c["amute"].as_bool().unwrap_or(false);
+                ch.up = c["up"].as_f64().unwrap_or(0.0);
+            }
+            ch.size = c["size"].as_str().unwrap_or("").to_string();
             if !fresh(self.touch_fx[i]) && c["txt"].is_object() {
                 ch.txt = c["txt"].clone();
             }
@@ -382,12 +414,15 @@ impl Mixer {
                 err.to_string()
             } else if self.aud_ok {
                 a["from"].as_str().unwrap_or("").to_string()
+            } else if self.aud_src == "clip" {
+                "Nessun suono dalle clip".into()
             } else if self.aud_src == "motore" {
                 "Nessun suono dal motore audio (gaia-audio --vban 127.0.0.1:6982)".into()
             } else {
                 "Nessun suono dall'ingresso".into()
             };
         }
+        self.aout = v["au"]["out"].clone();
         self.mics = v["sources"]["mics"].as_array().map(|m| m.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
         let tl = &v["tl"];
         self.tl_active = tl["active"].as_bool().unwrap_or(false);
@@ -461,6 +496,11 @@ impl Mixer {
             "fit" => c.fit = v.as_str()?.into(),
             "loop" => c.looping = v.as_bool()?,
             "hue" => c.hue = v.as_f64()?,
+            "paused" => c.paused = v.as_bool()?,
+            "seek" => c.pos = v.as_f64()?,
+            "vol" => c.vol = v.as_f64()?.clamp(0.0, 2.0),
+            "amute" => c.amute = v.as_bool()?,
+            "up" => c.up = v.as_f64()?.clamp(0.0, 1.0),
             "src" => {
                 c.src = v.as_str()?.into();
                 c.status = "carico".into();
@@ -527,6 +567,13 @@ impl Mixer {
         self.tblend = tb.into();
         self.touch_trans = Some(Instant::now());
         json!({ "cmd": "regia.model", "trans": t, "transBlend": tb })
+    }
+
+    /// il canale e' stato toccato qui: per un attimo lo stato del motore non lo riporta indietro
+    pub fn touch_fx(&mut self, i: usize) {
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
     }
 
     /// un effetto del canale (k = posizione in FX)
@@ -713,7 +760,7 @@ mod tests {
                          "sources": { "mics": ["Microfono (USB)"] } }));
         assert_eq!((m.chans[0].aud[0], m.chans[0].aud[1]), ((1, 0.5), (0, 0.6)));
         assert!(m.aud_on(0) && m.aud_ok && m.aud_env[4] == 1.0 && m.aud_note.contains("Gaia"));
-        assert_eq!(audio_sources(&m.mics)[3].0, "in:Microfono (USB)");
+        assert_eq!(audio_sources(&m.mics, false)[3].0, "in:Microfono (USB)");
         assert_eq!(m.set_aud(0, 4, Some(5), None).unwrap(), json!({ "cmd": "ch.set", "ch": 0, "aud": { "spin": { "b": "beat" } } }));
         assert_eq!(m.set_aud(0, 0, None, Some(3.0)).unwrap()["aud"]["scale"]["a"], 1.0);
         assert_eq!(m.set_audio("src", json!("in:")).unwrap(), json!({ "cmd": "audio.in", "src": "in:" }));

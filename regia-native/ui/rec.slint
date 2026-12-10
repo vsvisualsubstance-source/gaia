@@ -1,0 +1,121 @@
+// Registrazione della Regia Standalone (10/12/2026, come la Regia v8): il motore registra il
+// programma, un bus o un'uscita in H.264 (MP4) con l'audio del motore e/o un ingresso. Le stesse
+// impostazioni (recCfg della v8) valgono per Esporta sequenza (scaletta) ed Esporta timeline.
+// Lo stato lo tiene src/rec.rs nel global Rec.
+
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme, Btn } from "../../ui-kit/widgets.slint";
+
+export global Rec {
+    in property <[string]> src-opts: ["Programma (PGM)", "Bus A", "Bus B"];
+    in-out property <int> src-idx: 0;
+    in property <[string]> br-opts: ["8 Mbps", "16 Mbps", "30 Mbps", "50 Mbps", "80 Mbps"];
+    in-out property <int> br-idx: 1;
+    in property <[string]> fps-opts: ["25", "30", "50", "60"];
+    in-out property <int> fps-idx: 1;
+    in property <[string]> asrc-opts: ["Audio delle clip", "Ingresso", "Clip + ingresso", "Niente"];
+    in-out property <int> asrc-idx: 0;
+    in property <[string]> dev-opts: ["Predefinito"];
+    in-out property <int> dev-idx: 0;
+    in property <string> dir;
+    // registrazione in corso (anche quella di un export) e chiusura del file
+    in property <bool> on;
+    in property <bool> closing;
+    in property <string> time-s: "0:00";
+    in property <string> info;
+    in property <string> file;
+    in property <string> warn;
+    // export in corso: "seq" o "tl", avanzamento; riepilogo della sequenza da esportare
+    in property <string> exp-kind;
+    in property <string> exp-info;
+    in property <string> seq-info;
+    in-out property <string> tail-s: "1";
+    callback set(string, int);
+    callback toggle();
+    callback pick-dir();
+    callback open-dir();
+    callback set-tail(string);
+    callback exp-all(bool);
+    callback export-seq();
+    callback export-tl();
+}
+
+component Lbl inherits Text {
+    color: Theme.dim;
+    font-size: 11px;
+    vertical-alignment: center;
+}
+
+// sorgente, qualita', fps, audio (e ingresso): le stesse nel pannello e nella riga dell'export
+export component RecFields inherits HorizontalLayout {
+    spacing: 6px;
+    height: 28px;
+    Lbl { text: "Sorgente"; }
+    ComboBox { width: 170px; height: 26px; enabled: !Rec.on; model: Rec.src-opts; current-index <=> Rec.src-idx; selected => { Rec.set("src", self.current-index); } }
+    Lbl { text: "Qualità"; }
+    ComboBox { width: 92px; height: 26px; enabled: !Rec.on; model: Rec.br-opts; current-index <=> Rec.br-idx; selected => { Rec.set("br", self.current-index); } }
+    Lbl { text: "FPS"; }
+    ComboBox { width: 64px; height: 26px; enabled: !Rec.on; model: Rec.fps-opts; current-index <=> Rec.fps-idx; selected => { Rec.set("fps", self.current-index); } }
+    Lbl { text: "Audio"; }
+    ComboBox { width: 170px; height: 26px; enabled: !Rec.on; model: Rec.asrc-opts; current-index <=> Rec.asrc-idx; selected => { Rec.set("asrc", self.current-index); } }
+    if Rec.asrc-idx == 1 || Rec.asrc-idx == 2: ComboBox { width: 170px; height: 26px; enabled: !Rec.on; model: Rec.dev-opts; current-index <=> Rec.dev-idx; selected => { Rec.set("dev", self.current-index); } }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+export component RecPanel inherits VerticalLayout {
+    spacing: 7px;
+    RecFields { }
+    HorizontalLayout {
+        spacing: 6px;
+        height: 28px;
+        Lbl { text: "Cartella"; }
+        Text { text: Rec.dir; color: Theme.fg; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+        Btn { text: "Scegli…"; width: 70px; min-height: 26px; font-size: 11px; enabled: !Rec.on; clicked => { Rec.pick-dir(); } }
+        Btn { text: "Apri"; width: 54px; min-height: 26px; font-size: 11px; clicked => { Rec.open-dir(); } }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        height: 40px;
+        Btn {
+            text: Rec.closing ? "Chiudo il file…" : Rec.on ? "■ STOP" : "● REC";
+            width: 130px;
+            min-height: 38px;
+            font-size: 15px;
+            on: Rec.on;
+            on-color: Theme.bad;
+            enabled: !Rec.closing;
+            clicked => { Rec.toggle(); }
+        }
+        Text { text: Rec.time-s; color: Rec.on ? Theme.bad : Theme.dim; font-size: 22px; font-weight: 700; vertical-alignment: center; min-width: 80px; }
+        Text { text: Rec.exp-info != "" ? Rec.exp-info : Rec.info; color: Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+    }
+    if Rec.file != "": Text { text: Rec.file; color: Theme.dim; font-size: 11px; overflow: elide; }
+    if Rec.warn != "": Text { text: Rec.warn; color: Theme.warn; font-size: 11px; wrap: word-wrap; }
+    Lbl { text: "R = avvia / ferma · H.264 in MP4, già pronto da montare · stesse impostazioni per Esporta sequenza e timeline"; wrap: word-wrap; font-size: 10px; }
+}
+
+// scaletta: Esporta sequenza (i cue con Exp spuntato, in ordine, con le loro transizioni)
+export component ExpSeqRow inherits VerticalLayout {
+    spacing: 4px;
+    RecFields { }
+    HorizontalLayout {
+        spacing: 6px;
+        height: 28px;
+        Lbl { text: "Coda a nero"; }
+        LineEdit { width: 48px; height: 26px; font-size: 11px; text <=> Rec.tail-s; input-type: decimal; enabled: !Rec.on; accepted(t) => { Rec.set-tail(t); } edited(t) => { Rec.set-tail(t); } }
+        Lbl { text: "s · Exp:"; }
+        Btn { text: "Tutti"; width: 54px; min-height: 26px; font-size: 11px; enabled: !Rec.on; clicked => { Rec.exp-all(true); } }
+        Btn { text: "Nessuno"; width: 66px; min-height: 26px; font-size: 11px; enabled: !Rec.on; clicked => { Rec.exp-all(false); } }
+        Btn {
+            text: Rec.exp-kind == "seq" ? "■ Ferma export" : "● Esporta sequenza";
+            width: 140px;
+            min-height: 26px;
+            font-size: 11px;
+            on: Rec.exp-kind == "seq";
+            on-color: Theme.bad;
+            enabled: Rec.exp-kind == "seq" || !Rec.on;
+            clicked => { Rec.export-seq(); }
+        }
+        Text { text: Rec.exp-kind == "seq" ? Rec.exp-info : Rec.seq-info; color: Rec.exp-kind == "seq" ? Theme.bad : Theme.dim; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+    }
+}

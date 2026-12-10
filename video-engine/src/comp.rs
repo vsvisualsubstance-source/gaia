@@ -89,13 +89,58 @@ fn blendf(m: i32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
 
 const SH_CH: &str = r#"
 // a: gen, t, hue, aspect | b: scala video xy, zoom, rotazione (rad) | c: deform, dfreq, noise, seme
-// d: hue-rotate (gradi), invert, brightness %, contrast % | e: saturate %, blur px, altezza px, - | f: colore
+// d: hue-rotate (gradi), invert, brightness %, contrast % | e: saturate %, blur px, altezza px, upscaler | f: colore
 struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>, f: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
 
+// luma di un texel (coordinate intere, bordi ripetuti)
+fn yl(p: vec2<i32>, d: vec2<i32>) -> f32 { return textureLoad(t0, clamp(p, vec2<i32>(0), d - vec2<i32>(1)), 0).r; }
+fn cr(x: f32) -> vec4<f32> {
+    // pesi Catmull-Rom dei 4 texel attorno a x (0..1 fra il secondo e il terzo)
+    let x2 = x * x;
+    let x3 = x2 * x;
+    return vec4<f32>(-0.5 * x3 + x2 - 0.5 * x, 1.5 * x3 - 2.5 * x2 + 1.0, -1.5 * x3 + 2.0 * x2 + 0.5 * x, 0.5 * x3 - 0.5 * x2);
+}
+// upscaler (sorgente piu' piccola dell'uscita): luma bicubica Catmull-Rom senza aloni (limitata ai
+// 4 texel vicini, come EASU di FSR), poi nitidezza adattiva al contrasto (CAS di AMD FidelityFX)
+// sui vicini a un texel. La crominanza resta bilineare (l'occhio vede il dettaglio nella luma).
+fn y_up(v: vec2<f32>, sharp: f32) -> f32 {
+    let di = vec2<i32>(textureDimensions(t0));
+    let d = vec2<f32>(di);
+    let p = v * d - vec2<f32>(0.5);
+    let b = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let wx = cr(f.x);
+    let wy = cr(f.y);
+    var y = 0.0;
+    for (var j = 0; j < 4; j++) {
+        var row = 0.0;
+        for (var i = 0; i < 4; i++) { row += wx[i] * yl(b + vec2<i32>(i - 1, j - 1), di); }
+        y += wy[j] * row;
+    }
+    let a0 = yl(b, di);
+    let a1 = yl(b + vec2<i32>(1, 0), di);
+    let a2 = yl(b + vec2<i32>(0, 1), di);
+    let a3 = yl(b + vec2<i32>(1, 1), di);
+    y = clamp(y, min(min(a0, a1), min(a2, a3)), max(max(a0, a1), max(a2, a3)));
+    if (sharp <= 0.001) { return y; }
+    let px = 1.0 / d;
+    let n = textureSampleLevel(t0, smp, v - vec2<f32>(0.0, px.y), 0.0).r;
+    let s = textureSampleLevel(t0, smp, v + vec2<f32>(0.0, px.y), 0.0).r;
+    let e = textureSampleLevel(t0, smp, v + vec2<f32>(px.x, 0.0), 0.0).r;
+    let w = textureSampleLevel(t0, smp, v - vec2<f32>(px.x, 0.0), 0.0).r;
+    let mn = min(y, min(min(n, s), min(e, w)));
+    let mx = max(y, max(max(n, s), max(e, w)));
+    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 0.0001), 0.0, 1.0));
+    let wgt = -amp / mix(8.0, 4.5, sharp);
+    return clamp((y + wgt * (n + s + e + w)) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+}
 fn video(q: vec2<f32>) -> vec3<f32> {
     let v = (q - vec2<f32>(0.5)) * u.b.xy + vec2<f32>(0.5);
-    let y = (textureSampleLevel(t0, smp, v, 0.0).r - 16.0 / 255.0) * (255.0 / 219.0);
+    var yr = textureSampleLevel(t0, smp, v, 0.0).r;
+    // u.e.w: upscaler (0 spento, poi 1 + nitidezza); solo se la sorgente e' ingrandita
+    if (u.e.w > 0.5 && u.b.y * f32(textureDimensions(t0).y) < u.e.z * 0.95) { yr = y_up(v, u.e.w - 1.0); }
+    let y = (yr - 16.0 / 255.0) * (255.0 / 219.0);
     let c = (textureSampleLevel(t1, smp, v, 0.0).rg - vec2<f32>(128.0 / 255.0)) * (255.0 / 224.0);
     let rgb = clamp(vec3<f32>(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), vec3<f32>(0.0), vec3<f32>(1.0));
     let inside = all(v >= vec2<f32>(0.0)) && all(v <= vec2<f32>(1.0));
@@ -943,7 +988,7 @@ impl Comp {
                 scale[0], scale[1], fx.zoom, fx.rot.to_radians(),
                 fx.deform, fx.dfreq, fx.noise, (self.frame_no % 997) as f32,
                 fx.fhue, fx.inv, fx.bri, fx.con,
-                fx.sat, fx.blur, h as f32, 0.0,
+                fx.sat, fx.blur, h as f32, if cd.gk == 0 && cd.up > 0.0 { 1.0 + cd.up } else { 0.0 },
                 cd.color[0], cd.color[1], cd.color[2], 1.0,
             ];
             let u = self.ubuf(&data);

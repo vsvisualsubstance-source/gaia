@@ -15,6 +15,7 @@ pub enum Out {
 }
 
 /// risposta al client che ha mandato il comando
+#[derive(Clone)]
 pub struct Reply(Sender<Out>);
 
 impl Reply {

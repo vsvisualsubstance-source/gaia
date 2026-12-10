@@ -10,6 +10,10 @@ pub fn http_get(host: &str, path: &str) -> Option<Value> {
 
 pub fn http_req(host: &str, method: &str, path: &str, body: Option<&str>) -> Option<Value> {
     use std::io::{Read, Write};
+    // Regia Standalone: niente Plancia, risponde il disco (local.rs)
+    if host == crate::local::HOST {
+        return crate::local::handle(method, path, body);
+    }
     let addr = host.parse().ok()?;
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(20))).ok()?;

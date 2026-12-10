@@ -61,6 +61,15 @@ export struct FxRow {
     text: string,
 }
 
+// un file nell'elenco del canale (Regia Standalone, src/bins.rs)
+export struct BinRow {
+    name: string,
+    path: string,
+    image: bool,
+    on: bool,
+    missing: bool,
+}
+
 export struct PickItem {
     key: string,
     label: string,
@@ -82,6 +91,7 @@ export global Mix {
     in property <bool> web;
     in property <float> fade-time: 2;
     in property <float> aspect: 1.7778;
+    in property <bool> engine-off;   // motore scollegato: monitor neri con la scritta
     in property <image> pgm;
     in property <bool> has-pgm;
     in property <image> bus-a;
@@ -92,6 +102,10 @@ export global Mix {
     in-out property <int> pick-ch: -1;
     in property <[PickItem]> gens;
     in property <[PickItem]> live;
+    // Regia Standalone: PC in cui cercare le sorgenti NDI (il motore riparte per usarli)
+    in property <bool> ndi-edit;
+    in-out property <string> ndi-ips;
+    callback ndi-set(string);
     in property <[PickItem]> files;
     in property <string> files-note;
     in property <string> pick-cur;
@@ -180,10 +194,65 @@ export global Mix {
     callback scene-clear-toggle();
     callback set-fx(int, int, float);
     callback fx-reset(int);
+    // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
+    in-out property <int> sel-ch: 0;
+    callback select-ch(int);
+    in property <[BinRow]> bin;
+    in property <bool> tp-video;
+    in property <bool> tp-paused;
+    in property <bool> tp-loop;
+    in-out property <float> tp-pos;
+    in property <string> tp-time;
+    in property <bool> ao-on;
+    in property <[string]> ao-devs;
+    in property <int> ao-dev;
+    in property <float> ao-vol: 1;
+    in property <bool> ao-mon: true;
+    in property <float> ao-peak;
+    in property <string> ao-note;
+    in property <bool> ao-ok;
+    callback ao-set-dev(int);
+    callback ao-set-vol(float);
+    callback ao-mon-toggle();
+    callback ao-scan();
+    in property <bool> tp-audio;
+    in property <float> tp-vol: 1;
+    in property <bool> tp-amute;
+    callback tp-set-vol(float);
+    callback tp-amute-toggle();
+    // upscaler del canale: 0 spento, poi nitidezza 0..1
+    in property <bool> tp-up-able;
+    in property <float> tp-up;
+    in property <string> tp-up-info;
+    callback tp-set-up(float);
+    callback bin-add();
+    callback bin-pick(int);
+    callback bin-del(int);
+    callback tp-play();
+    callback tp-restart();
+    callback tp-loop-toggle();
+    callback tp-seek(float, bool);
+    // tasti del mixer (MixerView e pannelli della Standalone): true = usato
+    public function hotkey(t: string) -> bool {
+        if (t == Key.Escape && Mix.fx-ch != -1) { Mix.fx-ch = -1; return true; }
+        if (t == Key.Escape && Mix.txt-ch != -1) { Mix.txt-ch = -1; return true; }
+        if (t == " ") { Mix.auto-x(); return true; }
+        if (t == "z" || t == "Z") { Mix.scene-hit(0); return true; }
+        if (t == "x" || t == "X") { Mix.scene-hit(1); return true; }
+        if (t == "c" || t == "C") { Mix.scene-hit(2); return true; }
+        if (t == "v" || t == "V") { Mix.scene-hit(3); return true; }
+        if (t == "b" || t == "B") { Mix.scene-hit(4); return true; }
+        if (t == "n" || t == "N") { Mix.scene-hit(5); return true; }
+        if (t == "m" || t == "M") { Mix.scene-hit(6); return true; }
+        if (t == ",") { Mix.scene-hit(7); return true; }
+        if (t == Key.Return) { Mix.cut(); return true; }
+        if (t == "k" || t == "K") { Mix.ftb(); return true; }
+        return false;
+    }
 }
 
 // monitor: anteprima dal motore con le proporzioni dell'uscita
-component Monitor inherits Rectangle {
+export component Monitor inherits Rectangle {
     in property <string> title;
     in property <image> img;
     in property <bool> has;
@@ -211,13 +280,13 @@ component Monitor inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 background: #000;
                 if root.has: Image { source: root.img; width: parent.width; height: parent.height; image-fit: fill; }
-                if !root.has: Text { text: "nessuna anteprima"; color: Theme.dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                if !root.has: Text { text: Mix.engine-off ? "motore spento" : "nessuna anteprima"; color: Theme.dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
             }
         }
     }
 }
 
-component SmallNum inherits Rectangle {
+export component SmallNum inherits Rectangle {
     in property <float> value;
     in property <float> lo: 0;
     in property <float> hi: 360;
@@ -249,7 +318,7 @@ component SmallNum inherits Rectangle {
 }
 
 // striscia di un canale
-component Strip inherits Rectangle {
+export component Strip inherits Rectangle {
     in property <ChanRow> c;
     width: 172px;
     border-radius: 6px;
@@ -262,7 +331,14 @@ component Strip inherits Rectangle {
         HorizontalLayout {
             height: 18px;
             spacing: 4px;
-            Text { text: "CH" + (root.c.i + 1); color: Theme.fg; font-size: 14px; font-weight: 800; vertical-alignment: center; }
+            Text {
+                text: "CH" + (root.c.i + 1);
+                color: Mix.sel-ch == root.c.i ? Theme.warn : Theme.fg;
+                font-size: 14px;
+                font-weight: 800;
+                vertical-alignment: center;
+                TouchArea { clicked => { Mix.select-ch(root.c.i); } }
+            }
             Text {
                 text: root.c.on-air ? "IN ONDA" : "";
                 color: Theme.bad;
@@ -356,7 +432,7 @@ component Strip inherits Rectangle {
 
 // timeline dello show (traccia "Video motore" della Plancia): la suona il motore sopra il mix.
 // Qui si vede cosa sta andando e si mettono gli effetti su tutte le sue clip
-component TlStrip inherits Rectangle {
+export component TlStrip inherits Rectangle {
     width: 172px;
     border-radius: 6px;
     background: Theme.panel;
@@ -408,7 +484,7 @@ component TlStrip inherits Rectangle {
 }
 
 // indicatori della reattivita' audio
-component AudMeters inherits HorizontalLayout {
+export component AudMeters inherits HorizontalLayout {
     spacing: 4px;
     for e[k] in Mix.aud-env: VerticalLayout {
         spacing: 2px;
@@ -429,13 +505,176 @@ component AudMeters inherits HorizontalLayout {
     }
 }
 
-component Section inherits Text {
+export component Section inherits Text {
     color: Theme.dim;
     font-size: 11px;
     font-weight: 700;
 }
 
-// pannello del mix: transizione, crossfader, master
+// avvisi: Regia web che sovrascrive, blackout del motore
+export component WarnBody inherits VerticalLayout {
+    spacing: 7px;
+    if Mix.web: Rectangle {
+        height: 64px;
+        border-radius: 6px;
+        background: #ff5d5d22;
+        border-width: 1px;
+        border-color: Theme.bad;
+        Text {
+            x: 6px;
+            width: parent.width - 12px;
+            text: "La Regia web sta mandando il mixer al motore a ogni frame: i comandi di qui vengono sovrascritti. Chiudila.";
+            color: Theme.bad;
+            font-size: 11px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+    if Mix.blackout: Btn { text: "BLACKOUT del motore acceso: TOGLI"; min-height: 36px; font-size: 12px; on: true; on-color: Theme.bad; clicked => { Mix.blackout-off(); } }
+}
+
+// risoluzione a cui disegna il motore
+export component ResBody inherits VerticalLayout {
+    spacing: 7px;
+    Section { text: "Risoluzione del motore"; }
+    HorizontalLayout {
+        spacing: 3px;
+        height: 30px;
+        for r in [{ w: 1280, h: 720, t: "720p" }, { w: 1920, h: 1080, t: "1080p" }, { w: 3840, h: 2160, t: "4K" }]: Btn {
+            text: r.t;
+            horizontal-stretch: 1;
+            min-height: 28px;
+            font-size: 12px;
+            on: Mix.res == r.w + "x" + r.h;
+            on-color: Theme.a;
+            clicked => { Mix.set-res(r.w, r.h); }
+        }
+    }
+}
+
+// reattivita' audio: sorgente, livelli, regolazioni
+export component AudBody inherits VerticalLayout {
+    spacing: 7px;
+    if Mix.ao-on: Section { text: "Uscita audio"; }
+    if Mix.ao-on: HorizontalLayout {
+        spacing: 4px;
+        height: 30px;
+        ComboBox { horizontal-stretch: 1; model: Mix.ao-devs; current-index: Mix.ao-dev; selected => { Mix.ao-set-dev(self.current-index); } }
+        Btn { text: "Aggiorna"; width: 76px; min-height: 28px; font-size: 11px; clicked => { Mix.ao-scan(); } }
+    }
+    if Mix.ao-on: HorizontalLayout {
+        spacing: 4px;
+        height: 30px;
+        Text { text: "Volume " + round(Mix.ao-vol * 100) + " %"; color: Theme.fg; font-size: 11px; width: 84px; vertical-alignment: center; }
+        HFader { horizontal-stretch: 1; height: 28px; value: Mix.ao-vol; lo: 0; hi: 2; home: 1; centre-mark: false; changed(v) => { Mix.ao-set-vol(v); } }
+        Btn { text: "ASCOLTO"; width: 76px; min-height: 28px; font-size: 11px; on: Mix.ao-mon; on-color: Theme.ok; clicked => { Mix.ao-mon-toggle(); } }
+    }
+    if Mix.ao-on: Rectangle {
+        height: 8px;
+        border-radius: 3px;
+        background: #0b0d10;
+        Rectangle { x: 0; width: parent.width * clamp(Mix.ao-peak, 0, 1); border-radius: 3px; background: Mix.ao-peak > 0.9 ? Theme.bad : Mix.ao-peak > 0.6 ? Theme.warn : Theme.ok; }
+    }
+    if Mix.ao-on: Text { text: Mix.ao-note; color: Mix.ao-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
+    Section { text: "Reattività audio"; }
+    ComboBox { height: 30px; model: Mix.aud-src-opts; current-index: Mix.aud-src-index; selected => { Mix.set-aud-src(self.current-index); } }
+    if Mix.aud-src-index > 0: AudMeters { height: 46px; }
+    if Mix.aud-note != "": Text { text: Mix.aud-note; color: Mix.aud-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
+    if Mix.aud-src-index > 0: HorizontalLayout {
+        spacing: 4px;
+        height: 28px;
+        SmallNum { horizontal-stretch: 1; label: "Guad."; value: Mix.aud-gain * 10; lo: 0; hi: 100; step: 1; home: 18; unit: ""; changed(v) => { Mix.set-audio("gain", v / 10); } }
+        SmallNum { horizontal-stretch: 1; label: "Rilascio"; value: Mix.aud-release * 100; lo: 0; hi: 99; step: 1; home: 60; unit: "%"; changed(v) => { Mix.set-audio("release", v / 100); } }
+        SmallNum { horizontal-stretch: 1; label: "Colpo"; value: Mix.aud-beat * 10; lo: 10; hi: 30; step: 1; home: 14; unit: ""; changed(v) => { Mix.set-audio("beat", v / 10); } }
+    }
+}
+
+// le 8 scene (tasti Z X C V B N M ,)
+export component ScnBody inherits VerticalLayout {
+    spacing: 7px;
+    Section { text: Mix.scene-rec ? "Scene · tocca dove SALVARE" : Mix.scene-clear ? "Scene · tocca quale SVUOTARE" : "Scene"; }
+    for row in [0, 4]: HorizontalLayout {
+        spacing: 3px;
+        height: 34px;
+        for k in [0, 1, 2, 3]: Rectangle {
+            property <int> n: row + k;
+            property <bool> full: Mix.scene-full[n];
+            horizontal-stretch: 1;
+            border-radius: 5px;
+            background: sa.pressed ? Theme.line2 : n == Mix.scene-last && full ? #4fd18b22 : full ? #3ea6ff1c : #111419;
+            border-width: n == Mix.scene-last && full ? 2px : 1px;
+            border-color: Mix.scene-rec ? Theme.bad : Mix.scene-clear ? Theme.warn : n == Mix.scene-last && full ? Theme.ok : full ? Theme.a : Theme.line;
+            VerticalLayout {
+                alignment: center;
+                Text { text: n + 1; color: full ? Theme.fg : Theme.dim; font-size: 13px; font-weight: 800; horizontal-alignment: center; }
+                Text { text: n == 0 ? "Z" : n == 1 ? "X" : n == 2 ? "C" : n == 3 ? "V" : n == 4 ? "B" : n == 5 ? "N" : n == 6 ? "M" : ","; color: Theme.dim; font-size: 9px; horizontal-alignment: center; }
+            }
+            sa := TouchArea { clicked => { Mix.scene-hit(n); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        height: 28px;
+        Btn { text: "REC"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-rec; on-color: Theme.bad; clicked => { Mix.scene-rec-toggle(); } }
+        Btn { text: "Svuota"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-clear; on-color: Theme.warn; clicked => { Mix.scene-clear-toggle(); } }
+    }
+}
+
+// transizione, crossfader, master, FTB, numero dei canali
+export component MixBody inherits VerticalLayout {
+    spacing: 7px;
+    Section { text: "Transizione"; }
+    ComboBox { height: 32px; model: Mix.trans-opts; current-index: Mix.trans-index; selected => { Mix.set-trans(self.current-index, Mix.tblend-index); } }
+    if Mix.trans-index == 3: ComboBox { height: 32px; model: Mix.blend-opts; current-index: Mix.tblend-index; selected => { Mix.set-trans(Mix.trans-index, self.current-index); } }
+    HorizontalLayout {
+        spacing: 4px;
+        height: 32px;
+        Text { text: "Durata"; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 50px; }
+        Btn { text: "−"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(max(0, Mix.fade-time - 0.5)); } }
+        SmallNum { horizontal-stretch: 1; height: 30px; value: Mix.fade-time; lo: 0; hi: 60; step: 0.1; home: 2; unit: " s"; changed(v) => { Mix.set-fade(v); } }
+        Btn { text: "+"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(min(60, Mix.fade-time + 0.5)); } }
+    }
+    HorizontalLayout {
+        spacing: 3px;
+        height: 28px;
+        for t in [0, 0.5, 1, 2, 4, 8]: Btn {
+            text: t + " s";
+            horizontal-stretch: 1;
+            min-width: 30px;
+            min-height: 26px;
+            font-size: 10px;
+            on: abs(Mix.fade-time - t) < 0.01;
+            on-color: Theme.a;
+            clicked => { Mix.set-fade(t); }
+        }
+    }
+    Section { text: "Crossfader"; }
+    HorizontalLayout {
+        spacing: 4px;
+        height: 40px;
+        Text { text: "A"; color: Theme.a; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
+        HFader { horizontal-stretch: 1; height: 40px; value: Mix.xf; lo: 0; hi: 1; home: 0; centre-mark: true; changed(v) => { Mix.set-xf(v); } }
+        Text { text: "B"; color: Theme.b; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        height: 46px;
+        Btn { text: "CUT"; horizontal-stretch: 1; font-size: 15px; clicked => { Mix.cut(); } }
+        Btn { text: "AUTO"; horizontal-stretch: 1; font-size: 15px; on: Mix.xf-fading; on-color: Theme.warn; clicked => { Mix.auto-x(); } }
+    }
+    Section { text: "Master · " + round(Mix.master * 100) + " %"; }
+    HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } }
+    Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } }
+    Section { text: "Canali: " + Mix.chans.length; }
+    HorizontalLayout {
+        spacing: 6px;
+        height: 34px;
+        Btn { text: "+ Canale"; horizontal-stretch: 1; font-size: 12px; enabled: Mix.chans.length < 16; clicked => { Mix.add-ch(); } }
+        ConfirmBtn { label: "− Ultimo"; ask: "Togli CH" + Mix.chans.length + "?"; horizontal-stretch: 1; font-size: 12px; enabled: Mix.chans.length > 1; confirmed => { Mix.del-ch(); } }
+    }
+}
+
+// pannello del mix della Regia (scheda MIXER): tutti i corpi in colonna
 component MixPanel inherits Rectangle {
     width: 300px;
     border-radius: 8px;
@@ -446,123 +685,11 @@ component MixPanel inherits Rectangle {
         padding: 8px;
         spacing: 7px;
         Text { text: "Mix e transizioni"; color: Theme.fg; font-size: 15px; font-weight: 700; }
-        if Mix.web: Rectangle {
-            height: 64px;
-            border-radius: 6px;
-            background: #ff5d5d22;
-            border-width: 1px;
-            border-color: Theme.bad;
-            Text {
-                x: 6px;
-                width: parent.width - 12px;
-                text: "La Regia web sta mandando il mixer al motore a ogni frame: i comandi di qui vengono sovrascritti. Chiudila.";
-                color: Theme.bad;
-                font-size: 11px;
-                wrap: word-wrap;
-                vertical-alignment: center;
-            }
-        }
-        if Mix.blackout: Btn { text: "BLACKOUT del motore acceso: TOGLI"; min-height: 36px; font-size: 12px; on: true; on-color: Theme.bad; clicked => { Mix.blackout-off(); } }
-        Section { text: "Risoluzione del motore"; }
-        HorizontalLayout {
-            spacing: 3px;
-            height: 30px;
-            for r in [{ w: 1280, h: 720, t: "720p" }, { w: 1920, h: 1080, t: "1080p" }, { w: 3840, h: 2160, t: "4K" }]: Btn {
-                text: r.t;
-                horizontal-stretch: 1;
-                min-height: 28px;
-                font-size: 12px;
-                on: Mix.res == r.w + "x" + r.h;
-                on-color: Theme.a;
-                clicked => { Mix.set-res(r.w, r.h); }
-            }
-        }
-        Section { text: "Reattività audio"; }
-        ComboBox { height: 30px; model: Mix.aud-src-opts; current-index: Mix.aud-src-index; selected => { Mix.set-aud-src(self.current-index); } }
-        if Mix.aud-src-index > 0: AudMeters { height: 46px; }
-        if Mix.aud-note != "": Text { text: Mix.aud-note; color: Mix.aud-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
-        if Mix.aud-src-index > 0: HorizontalLayout {
-            spacing: 4px;
-            height: 28px;
-            SmallNum { horizontal-stretch: 1; label: "Guad."; value: Mix.aud-gain * 10; lo: 0; hi: 100; step: 1; home: 18; unit: ""; changed(v) => { Mix.set-audio("gain", v / 10); } }
-            SmallNum { horizontal-stretch: 1; label: "Rilascio"; value: Mix.aud-release * 100; lo: 0; hi: 99; step: 1; home: 60; unit: "%"; changed(v) => { Mix.set-audio("release", v / 100); } }
-            SmallNum { horizontal-stretch: 1; label: "Colpo"; value: Mix.aud-beat * 10; lo: 10; hi: 30; step: 1; home: 14; unit: ""; changed(v) => { Mix.set-audio("beat", v / 10); } }
-        }
-        Section { text: Mix.scene-rec ? "Scene · tocca dove SALVARE" : Mix.scene-clear ? "Scene · tocca quale SVUOTARE" : "Scene"; }
-        for row in [0, 4]: HorizontalLayout {
-            spacing: 3px;
-            height: 34px;
-            for k in [0, 1, 2, 3]: Rectangle {
-                property <int> n: row + k;
-                property <bool> full: Mix.scene-full[n];
-                horizontal-stretch: 1;
-                border-radius: 5px;
-                background: sa.pressed ? Theme.line2 : n == Mix.scene-last && full ? #4fd18b22 : full ? #3ea6ff1c : #111419;
-                border-width: n == Mix.scene-last && full ? 2px : 1px;
-                border-color: Mix.scene-rec ? Theme.bad : Mix.scene-clear ? Theme.warn : n == Mix.scene-last && full ? Theme.ok : full ? Theme.a : Theme.line;
-                VerticalLayout {
-                    alignment: center;
-                    Text { text: n + 1; color: full ? Theme.fg : Theme.dim; font-size: 13px; font-weight: 800; horizontal-alignment: center; }
-                    Text { text: n == 0 ? "Z" : n == 1 ? "X" : n == 2 ? "C" : n == 3 ? "V" : n == 4 ? "B" : n == 5 ? "N" : n == 6 ? "M" : ","; color: Theme.dim; font-size: 9px; horizontal-alignment: center; }
-                }
-                sa := TouchArea { clicked => { Mix.scene-hit(n); } }
-            }
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            height: 28px;
-            Btn { text: "REC"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-rec; on-color: Theme.bad; clicked => { Mix.scene-rec-toggle(); } }
-            Btn { text: "Svuota"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-clear; on-color: Theme.warn; clicked => { Mix.scene-clear-toggle(); } }
-        }
-        Section { text: "Transizione"; }
-        ComboBox { height: 32px; model: Mix.trans-opts; current-index: Mix.trans-index; selected => { Mix.set-trans(self.current-index, Mix.tblend-index); } }
-        if Mix.trans-index == 3: ComboBox { height: 32px; model: Mix.blend-opts; current-index: Mix.tblend-index; selected => { Mix.set-trans(Mix.trans-index, self.current-index); } }
-        HorizontalLayout {
-            spacing: 4px;
-            height: 32px;
-            Text { text: "Durata"; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 50px; }
-            Btn { text: "−"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(max(0, Mix.fade-time - 0.5)); } }
-            SmallNum { horizontal-stretch: 1; height: 30px; value: Mix.fade-time; lo: 0; hi: 60; step: 0.1; home: 2; unit: " s"; changed(v) => { Mix.set-fade(v); } }
-            Btn { text: "+"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(min(60, Mix.fade-time + 0.5)); } }
-        }
-        HorizontalLayout {
-            spacing: 3px;
-            height: 28px;
-            for t in [0, 0.5, 1, 2, 4, 8]: Btn {
-                text: t + " s";
-                horizontal-stretch: 1;
-                min-width: 30px;
-                min-height: 26px;
-                font-size: 10px;
-                on: abs(Mix.fade-time - t) < 0.01;
-                on-color: Theme.a;
-                clicked => { Mix.set-fade(t); }
-            }
-        }
-        Section { text: "Crossfader"; }
-        HorizontalLayout {
-            spacing: 4px;
-            height: 40px;
-            Text { text: "A"; color: Theme.a; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
-            HFader { horizontal-stretch: 1; height: 40px; value: Mix.xf; lo: 0; hi: 1; home: 0; centre-mark: true; changed(v) => { Mix.set-xf(v); } }
-            Text { text: "B"; color: Theme.b; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            height: 46px;
-            Btn { text: "CUT"; horizontal-stretch: 1; font-size: 15px; clicked => { Mix.cut(); } }
-            Btn { text: "AUTO"; horizontal-stretch: 1; font-size: 15px; on: Mix.xf-fading; on-color: Theme.warn; clicked => { Mix.auto-x(); } }
-        }
-        Section { text: "Master · " + round(Mix.master * 100) + " %"; }
-        HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } }
-        Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } }
-        Section { text: "Canali: " + Mix.chans.length; }
-        HorizontalLayout {
-            spacing: 6px;
-            height: 34px;
-            Btn { text: "+ Canale"; horizontal-stretch: 1; font-size: 12px; enabled: Mix.chans.length < 16; clicked => { Mix.add-ch(); } }
-            ConfirmBtn { label: "− Ultimo"; ask: "Togli CH" + Mix.chans.length + "?"; horizontal-stretch: 1; font-size: 12px; enabled: Mix.chans.length > 1; confirmed => { Mix.del-ch(); } }
-        }
+        WarnBody { }
+        ResBody { }
+        AudBody { }
+        ScnBody { }
+        MixBody { }
         Rectangle { vertical-stretch: 1; }
         Text {
             text: "Tasti: Spazio AUTO · Invio CUT · 1-9 AUTO del canale · K FTB";
@@ -574,7 +701,7 @@ component MixPanel inherits Rectangle {
 }
 
 // effetti del canale: al posto del pannello del mix, cosi' i monitor restano davanti
-component FxPanel inherits Rectangle {
+export component FxPanel inherits Rectangle {
     width: 300px;
     border-radius: 6px;
     background: Theme.panel;
@@ -650,7 +777,7 @@ component Swatches inherits HorizontalLayout {
 }
 
 // testo del canale: al posto del pannello del mix, come Effetti
-component TxtPanel inherits Rectangle {
+export component TxtPanel inherits Rectangle {
     width: 300px;
     border-radius: 6px;
     background: Theme.panel;
@@ -744,7 +871,7 @@ component PickBtn inherits Rectangle {
 }
 
 // scelta della sorgente: generatori, dal vivo, cartella video
-component Picker inherits Rectangle {
+export component Picker inherits Rectangle {
     background: #000000a0;
     TouchArea { clicked => { Mix.pick-ch = -1; } }
     Rectangle {
@@ -769,14 +896,28 @@ component Picker inherits Rectangle {
             HorizontalLayout {
                 spacing: 12px;
                 vertical-stretch: 1;
-                VerticalLayout {
-                    width: 300px;
+                ScrollView {
+                  width: 300px;
+                  VerticalLayout {
                     spacing: 5px;
+                    padding-right: 4px;
                     Section { text: "Generatori"; }
                     for g in Mix.gens: PickBtn { it: g; cur: g.key == Mix.pick-cur; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
                     Section { text: "Dal vivo (trovate dal motore)"; }
                     for g in Mix.live: PickBtn { it: g; picked(k) => { Mix.pick(Mix.pick-ch, k); } }
-                    Rectangle { vertical-stretch: 1; }
+                    if Mix.live.length == 0: Text { text: "Nessuna webcam o sorgente NDI trovata."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                    if Mix.ndi-edit: VerticalLayout {
+                        spacing: 3px;
+                        Text { text: "NDI: cerca anche nei PC (indirizzi IP, separati da virgole)"; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            height: 28px;
+                            LineEdit { text <=> Mix.ndi-ips; placeholder-text: "es. 192.168.1.73"; font-size: 12px; accepted(t) => { Mix.ndi-set(t); } }
+                            Btn { text: "Applica"; width: 70px; font-size: 11px; clicked => { Mix.ndi-set(Mix.ndi-ips); } }
+                        }
+                        Text { text: "Il motore riparte per pochi secondi (le uscite si riaprono)."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                    }
+                  }
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;
@@ -844,19 +985,7 @@ export component MixerView inherits Rectangle {
                 if (e.text == Key.Escape) { Mix.pick-ch = -1; return accept; }
                 return reject;
             }
-            if (e.text == Key.Escape && Mix.fx-ch != -1) { Mix.fx-ch = -1; return accept; }
-            if (e.text == Key.Escape && Mix.txt-ch != -1) { Mix.txt-ch = -1; return accept; }
-            if (e.text == " ") { Mix.auto-x(); return accept; }
-            if (e.text == "z" || e.text == "Z") { Mix.scene-hit(0); return accept; }
-            if (e.text == "x" || e.text == "X") { Mix.scene-hit(1); return accept; }
-            if (e.text == "c" || e.text == "C") { Mix.scene-hit(2); return accept; }
-            if (e.text == "v" || e.text == "V") { Mix.scene-hit(3); return accept; }
-            if (e.text == "b" || e.text == "B") { Mix.scene-hit(4); return accept; }
-            if (e.text == "n" || e.text == "N") { Mix.scene-hit(5); return accept; }
-            if (e.text == "m" || e.text == "M") { Mix.scene-hit(6); return accept; }
-            if (e.text == ",") { Mix.scene-hit(7); return accept; }
-            if (e.text == Key.Return) { Mix.cut(); return accept; }
-            if (e.text == "k" || e.text == "K") { Mix.ftb(); return accept; }
+            if (Mix.hotkey(e.text)) { return accept; }
             if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") { root.key(e.text); return accept; }
             return reject;
         }

@@ -14,7 +14,9 @@ const { execFileSync } = require('child_process');
 
 const [repo, stage] = process.argv.slice(2);
 if (!repo || !stage) { console.error('uso: node notices.js <repo> <stage>'); process.exit(2); }
-const EXES = ['gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia'];
+// NOTICES=regia-standalone: il Setup della Regia Standalone (solo Regia e motore video, niente Node e ASIO)
+const SA = process.env.NOTICES === 'regia-standalone';
+const EXES = SA ? ['gaia-video', 'gaia-regia'] : ['gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia'];
 const LIC_FILE = /^(licen[cs]e|copying|notice|copyright|unlicense)([-._].*)?$/i;
 
 const read = f => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').trim();
@@ -75,14 +77,15 @@ const head = t => `\n${LINE}\n${t}\n${LINE}\n`;
 const version = (() => { try { return read(path.join(stage, 'VERSION.txt')); } catch { return ''; } })();
 
 const parts = [];
-parts.push(`GAIA SHOW${version ? ' ' + version : ''}
+const PRODUCT = SA ? 'Regia Standalone' : 'Gaia Show';
+parts.push(`${PRODUCT.toUpperCase()}${version ? ' ' + version : ''}
 © Visual Substance - https://visualsubstance.xyz
 
-Questo file elenca i componenti di terze parti contenuti in Gaia Show o installati
+Questo file elenca i componenti di terze parti contenuti in ${PRODUCT} o installati
 insieme, con le loro licenze. Ogni componente resta dei suoi autori.`);
 
 parts.push(head('COMPONENTI PRINCIPALI') + `
-Slint (interfaccia di Show, Console Audio e Regia video)
+Slint (interfaccia ${SA ? 'della Regia' : 'di Show, Console Audio e Regia video'})
   © SixtyFPS GmbH - https://slint.dev
   Usato con la "Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0"
   (testo completo piu' sotto, nel pacchetto "slint"). Il riquadro "Made with Slint" e'
@@ -91,17 +94,17 @@ Slint (interfaccia di Show, Console Audio e Regia video)
 GStreamer (motore video) - https://gstreamer.freedesktop.org
   Installato a parte dal suo installatore ufficiale, nella sua cartella (Program Files),
   e caricato come libreria dinamica. Licenza GNU LGPL 2.1 o successiva; i sorgenti sono
-  su https://gstreamer.freedesktop.org/src/ . Gaia non contiene copie modificate.
+  su https://gstreamer.freedesktop.org/src/ . ${PRODUCT} non contiene copie modificate.
 
 NDI® (video in rete)
   NDI® e' un marchio registrato di Vizrt NDI AB - https://ndi.video
   La libreria di runtime NDI non e' inclusa: se serve si installa da ndi.video con la
   sua licenza.
 
-Node.js (bridge della Plancia e avviatore dei servizi) - https://nodejs.org
+${SA ? '' : `Node.js (bridge della Plancia e avviatore dei servizi) - https://nodejs.org
   Licenza MIT e licenze dei suoi componenti: node\\LICENSE in questa cartella.
 
-Microsoft Visual C++ Redistributable
+`}Microsoft Visual C++ Redistributable
   Installato dal Setup con il suo installatore ufficiale, con la licenza Microsoft.
 
 Caratteri (testo del motore video e della Plancia/Regia)
@@ -120,16 +123,16 @@ function section(title, list) {
 }
 const rustAll = rustPackages();
 section('LIBRERIE RUST (dentro gli exe)', rustAll);
-const npm = [...nodePackages(path.join(stage, 'plancia')), ...nodePackages(path.join(stage, 'host'))];
+const npm = SA ? [] : [...nodePackages(path.join(stage, 'plancia')), ...nodePackages(path.join(stage, 'host'))];
 const uniq = new Map(npm.map(p => [`${p.name}@${p.version}`, p]));
 const npmAll = [...uniq.values()];
-section('PACCHETTI NODE (plancia\\node_modules, host\\node_modules)', npmAll);
+if (!SA) section('PACCHETTI NODE (plancia\\node_modules, host\\node_modules)', npmAll);
 
 // ASIO: l'SDK di Steinberg e' compilato in gaia-audio (cpal, feature "asio"); il suo testo dalla
 // copia che asio-sys scarica in %TEMP%\asio_sdk (o CPAL_ASIO_DIR)
 const asioDir = process.env.CPAL_ASIO_DIR || path.join(require('os').tmpdir(), 'asio_sdk');
 let asioText = ''; try { asioText = read(path.join(asioDir, 'LICENSE.txt')); } catch { /* non trovato */ }
-parts.push(head('ASIO (motore audio)') + `
+if (!SA) parts.push(head('ASIO (motore audio)') + `
 ASIO is a trademark and software of Steinberg Media Technologies GmbH.
 Il motore audio (gaia-audio.exe) usa le interfacce dell'ASIO SDK 2.3 di Steinberg.
 ${asioText ? '\n' + asioText : 'Licenza: Steinberg ASIO License oppure GPL 3 (www.steinberg.net/asiosdk).'}`);

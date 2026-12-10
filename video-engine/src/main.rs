@@ -12,8 +12,11 @@
 //!   --free        orologio locale invece di quello dello show
 //!   --offset S    il video parte quando l'orologio vale S secondi
 //!   --test S      esce dopo S secondi con il riepilogo
+//!   --standalone  Regia Standalone: niente MQTT, orologio locale, audio sulla scheda locale
 //!   --audio-out [IP:]PORTA  audio delle sorgenti NDI in VBAN al motore audio (default 127.0.0.1:6981,
 //!                 "off" = si scarta); --audio-name NOME del flusso (default "Video"). audio.rs
+//!                 "local" o "local:SCHEDA" (default con --standalone): il motore suona lui, con
+//!                 l'audio dei video, i cue audio e le tracce audio della timeline
 //! Esc chiude solo in finestra o nella prova: a schermo intero durante lo show una tastiera non lo ferma.
 
 // Scritte che non fanno mai cadere il motore (come gaia-audio): riavviato l'agent, il motore resta
@@ -27,6 +30,7 @@ macro_rules! eprintln {
     ($($t:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($t)*); }};
 }
 
+mod aplayer;
 mod audio;
 mod audio_in;
 mod text;
@@ -68,6 +72,8 @@ struct Opts {
     id: String,
     video_dir: PathBuf,
     state: PathBuf,
+    /// Regia Standalone (docs/regia-standalone.md): niente MQTT, orologio locale, niente VBAN
+    standalone: bool,
 }
 
 /// cartella del repo dall'eseguibile (target/release/gaia-video.exe del workspace), se c'e'
@@ -85,7 +91,8 @@ fn opts() -> anyhow::Result<Opts> {
         // "esterno" = il primo monitor che non e' il principale: mai a schermo intero sul desktop della regia
         monitor: get("--monitor").unwrap_or_else(|| "esterno".into()),
         windowed: a.iter().any(|x| x == "--windowed"),
-        free: a.iter().any(|x| x == "--free"),
+        free: a.iter().any(|x| x == "--free" || x == "--standalone"),
+        standalone: a.iter().any(|x| x == "--standalone"),
         offset: get("--offset").and_then(|v| v.parse().ok()).unwrap_or(0.0),
         test: get("--test").and_then(|v| v.parse().ok()),
         report: get("--report").and_then(|v| v.parse().ok()).unwrap_or(if file.is_some() { 10.0 } else { 60.0 }),
@@ -139,6 +146,7 @@ struct App {
     ndi_pv: ndi_preview::NdiPreviews, // anteprime "ndi:<nome>" (ndi_preview.rs)
     canvas_tx: mpsc::SyncSender<(usize, Vec<u8>)>,
     recorder: Option<rec::Recorder>, // registrazione in corso (o in chiusura)
+    export: Option<Export>,          // Esporta sequenza / Esporta timeline (Regia Standalone)
     rec_stopping: bool,
     rec_next: Instant,               // prossimo frame da registrare
     rec_last: Option<rec::Info>,     // ultima registrazione finita (per lo stato)
@@ -169,6 +177,8 @@ struct App {
     last_mqtt: Instant,
     last_health: Instant,
     last_save: Instant,
+    /// {cmd:"quit"} (solo --standalone): la Regia Standalone si chiude e chiude il suo motore
+    quit: bool,
     health_packets: u64,
     last_redraw: Option<Instant>,
     refresh: f64,
@@ -268,6 +278,7 @@ impl App {
         });
         s["uptime"] = json!(self.started.elapsed().as_secs());
         s["rec"] = self.rec_state();
+        s["exp"] = self.export_state();
         s["audio"] = match audio::status() {
             Some((to, name, sent, feeds, level)) => json!({ "to": to, "name": name, "packets": sent, "feeds": feeds, "level": (level * 1000.0).round() / 1000.0 }),
             None => Value::Null,
@@ -309,6 +320,12 @@ impl App {
             let _ = m.reply.send(self.state().to_string());
             return;
         }
+        if cmd == "quit" && self.o.standalone {
+            self.save();
+            self.quit = true;
+            let _ = m.reply.send(json!({ "type": "ok", "cmd": cmd }).to_string());
+            return;
+        }
         if cmd == "preview" {
             // {cmd:"preview", want:{pgm:15, A:[6,320], c0:5, ...}}: chiave -> al secondo, o [al secondo, larghezza]
             let mut mine = HashMap::new();
@@ -324,6 +341,15 @@ impl App {
             self.pv_until = self.pv_until.max(until);
             return;
         }
+        if cmd == "exp.seq" || cmd == "exp.tl" || cmd == "exp.stop" {
+            let r = self.export_cmd(&cmd, &v);
+            let _ = m.reply.send(match r {
+                Ok(()) => json!({ "type": "ok", "cmd": cmd }),
+                Err(e) => { self.line(&format!("export: {e}")); json!({ "type": "error", "cmd": cmd, "error": e.to_string() }) }
+            }.to_string());
+            self.last_state = Instant::now() - Duration::from_secs(1);
+            return;
+        }
         if cmd == "rec.start" {
             let r = self.rec_start(&v);
             let _ = m.reply.send(match r {
@@ -337,6 +363,14 @@ impl App {
             if let Some(r) = &self.recorder { if !self.rec_stopping { r.stop(); self.rec_stopping = true; self.line("registrazione: fermo, chiudo il file"); } }
             let _ = m.reply.send(json!({ "type": "ok", "cmd": cmd }).to_string());
             self.last_state = Instant::now() - Duration::from_secs(1);
+            return;
+        }
+        if cmd == "peaks" {
+            // {cmd:"peaks", path}: forma d'onda di un file audio, risposta {type:"peaks"} a chi l'ha chiesta
+            if let Some(p) = v["path"].as_str() {
+                let r = m.reply.clone();
+                crate::aplayer::peaks(p, move |s| { let _ = r.send(s); });
+            }
             return;
         }
         if cmd == "model.get" {
@@ -360,13 +394,24 @@ impl App {
         }
     }
 
-    /// {cmd:"rec.start", src: pgm|A|B|c<n>|o<id uscita>, fps, br (Mbit/s), audio, name}
+    /// {cmd:"rec.start", src: pgm|A|B|c<n>|o<id uscita>, fps, br (Mbit/s), audio, name, dir?,
+    /// asrc?: clip|in|both|none (Standalone: il mix del motore e/o l'ingresso `adev`, "" = predefinito)}
     fn rec_start(&mut self, v: &Value) -> anyhow::Result<String> {
         if self.recorder.is_some() { anyhow::bail!("c'e' gia' una registrazione in corso"); }
         let src = v["src"].as_str().unwrap_or("pgm").to_string();
         let fps = v["fps"].as_f64().unwrap_or(30.0).clamp(1.0, 60.0).round() as u32;
         let br = v["br"].as_f64().unwrap_or(16.0);
-        let audio = v["audio"].as_bool().unwrap_or(false);
+        let adev = v["adev"].as_str().unwrap_or("").to_string();
+        let audio = match v["asrc"].as_str() {
+            Some("none") => rec::RecAudio::None,
+            Some(a @ ("clip" | "in" | "both")) => {
+                let clip = if a != "in" { audio::rec_tap() } else { None };
+                // senza il mix del motore (in show) l'audio delle clip e' quello che suona Windows
+                if a == "clip" && clip.is_none() { rec::RecAudio::Windows } else { rec::RecAudio::Mix { clip, input: (a != "clip").then_some(adev) } }
+            }
+            _ => if v["audio"].as_bool().unwrap_or(false) { rec::RecAudio::Windows } else { rec::RecAudio::None },
+        };
+        let what = match &audio { rec::RecAudio::None => "", rec::RecAudio::Windows => " | audio di Windows", rec::RecAudio::Mix { clip: Some(_), input: Some(_) } => " | audio del motore + ingresso", rec::RecAudio::Mix { clip: Some(_), .. } => " | audio del motore", _ => " | audio dall'ingresso" };
         let name = v["name"].as_str().unwrap_or("regia");
         // dimensioni: un'uscita come la sua finestra (al massimo 3840), il resto come la scena
         let (mut w, mut h) = self.engine.res;
@@ -375,15 +420,129 @@ impl App {
             if w > 3840 { h = (h as u64 * 3840 / w as u64) as u32; w = 3840; }
         }
         let (w, h) = (w.max(2) & !1, h.max(2) & !1);
-        let dir = self.o.video_dir.join("registrazioni");
+        let dir = match v["dir"].as_str().filter(|d| !d.is_empty()) { Some(d) => PathBuf::from(d), None => self.o.video_dir.join("registrazioni") };
+        // frame riletti per la registrazione di prima: non sono di questa
+        if let Some(c) = self.comp.as_mut() { let _ = c.take_rec(); }
         let r = rec::Recorder::start(dir, name, &src, w, h, fps, br, audio)?;
         let i = r.info.lock().unwrap().clone();
-        let s = format!("registrazione: {} | {src} {w}x{h} {fps} fps {br} Mbit/s | {}{}", i.file, i.encoder, if i.audio { " | audio di Windows" } else { "" });
+        let s = format!("registrazione: {} | {src} {w}x{h} {fps} fps {br} Mbit/s | {}{}", i.path.display(), i.encoder, if i.audio { what } else { "" });
         self.line(&s);
         self.rec_next = Instant::now();
         self.recorder = Some(r);
         self.rec_stopping = false;
-        Ok(format!("registrazioni/{}", i.file))
+        Ok(i.path.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// {cmd:"exp.seq", list:[k...], lens:[s...], tail, rec:{...}}: i cue lanciati in ordine con le
+    /// loro transizioni e registrati in tempo reale (Esporta sequenza della v8). La durata di ogni cue
+    /// e' quella vera appena si sa (file in onda, cue audio), se no quella stimata dalla Regia.
+    /// {cmd:"exp.tl", rec:{...}}: la timeline dall'inizio (o dal loop) alla fine, registrata.
+    /// {cmd:"exp.stop"}: ferma l'export e chiude il file
+    fn export_cmd(&mut self, cmd: &str, v: &Value) -> anyhow::Result<()> {
+        if cmd == "exp.stop" {
+            if self.export.take().is_some() { self.rec_stop(); self.line("export: fermato"); }
+            return Ok(());
+        }
+        if self.recorder.is_some() || self.export.is_some() { anyhow::bail!("c'e' gia' una registrazione in corso"); }
+        let rec = if v["rec"].is_object() { v["rec"].clone() } else { json!({}) };
+        if cmd == "exp.seq" {
+            let list: Vec<usize> = v["list"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|k| k as usize)).collect()).unwrap_or_default();
+            if list.is_empty() { anyhow::bail!("nessun cue da esportare: spunta la colonna Exp"); }
+            let lens: Vec<f64> = v["lens"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(8.0)).collect()).unwrap_or_default();
+            let tail = v["tail"].as_f64().unwrap_or(1.0).clamp(0.0, 60.0);
+            // da nero: timeline ferma, canali a zero, niente in onda, cue audio via
+            let _ = self.engine.handle(&json!({ "cmd": "panic", "t": 0 }));
+            let tot = lens.iter().sum::<f64>() + tail;
+            self.rec_start(&rec)?;
+            let n = list.len();
+            self.export = Some(Export { kind: ExpKind::Seq { list, lens, pos: None, at: Instant::now() + Duration::from_millis(150), tail, stop_at: None }, t0: Instant::now(), tot, n });
+            self.line(&format!("export della sequenza: {n} cue, circa {tot:.0} s"));
+        } else {
+            let (_, _, a, b) = self.engine.vtl_info();
+            if b - a < 0.1 { anyhow::bail!("la timeline e' vuota"); }
+            let _ = self.engine.handle(&json!({ "cmd": "vtl.play", "on": false }));
+            let _ = self.engine.handle(&json!({ "cmd": "vtl.seek", "t": a }));
+            self.rec_start(&rec)?;
+            let l = self.engine.handle(&json!({ "cmd": "vtl.play", "on": true })).unwrap_or_default();
+            self.spawn_loads(l);
+            self.export = Some(Export { kind: ExpKind::Tl { end: b, last: a }, t0: Instant::now(), tot: b - a, n: 0 });
+            self.line(&format!("export della timeline: {a:.1} - {b:.1} s"));
+        }
+        Ok(())
+    }
+
+    fn rec_stop(&mut self) {
+        if let Some(r) = &self.recorder { if !self.rec_stopping { r.stop(); self.rec_stopping = true; self.line("registrazione: fermo, chiudo il file"); } }
+    }
+
+    fn export_tick(&mut self) {
+        let Some(e) = self.export.as_mut() else { return };
+        // la registrazione e' caduta (o fermata a mano): l'export finisce
+        if self.recorder.is_none() || self.rec_stopping {
+            self.export = None;
+            self.line("export interrotto: la registrazione si e' fermata");
+            return;
+        }
+        let now = Instant::now();
+        let mut fire = None;
+        let mut tail = None;
+        let mut done = false;
+        match &mut e.kind {
+            ExpKind::Seq { list, lens, pos, at, tail: tl, stop_at } => {
+                if let Some(s) = stop_at {
+                    done = now >= *s;
+                } else {
+                    // il cue in corso finisce alla sua durata vera, appena si sa (file aperto, audio)
+                    let due = match *pos {
+                        None => *at,
+                        Some(p) => {
+                            let span = self.engine.cue_span_now(list[p]).unwrap_or(lens.get(p).copied().unwrap_or(8.0));
+                            *at + Duration::from_secs_f64(span.clamp(0.05, 86400.0))
+                        }
+                    };
+                    if now >= due {
+                        let p = pos.map(|p| p + 1).unwrap_or(0);
+                        *pos = Some(p);
+                        *at = now;
+                        if p >= list.len() {
+                            tail = Some(*tl);
+                            *stop_at = Some(now + Duration::from_secs_f64(*tl + 0.25));
+                        } else {
+                            fire = Some(list[p]);
+                        }
+                    }
+                }
+            }
+            ExpKind::Tl { end, last } => {
+                let (t, playing, ..) = self.engine.vtl_info();
+                // fine, o la timeline e' ripartita da capo (loop) o si e' fermata
+                done = t >= *end - 0.02 || t + 0.5 < *last || !playing;
+                *last = t;
+            }
+        }
+        if let Some(k) = fire {
+            self.engine.sb = k;
+            match self.engine.handle(&json!({ "cmd": "cue.go", "i": k })) {
+                Ok(l) => self.spawn_loads(l),
+                Err(err) => self.line(&format!("export: cue {}: {err}", k + 1)),
+            }
+        }
+        if let Some(d) = tail { let _ = self.engine.handle(&json!({ "cmd": "panic", "t": d })); }
+        if done {
+            if matches!(self.export.as_ref().map(|e| &e.kind), Some(ExpKind::Tl { .. })) { let _ = self.engine.handle(&json!({ "cmd": "vtl.stop" })); }
+            self.export = None;
+            self.rec_stop();
+            self.line("export finito");
+        }
+    }
+
+    fn export_state(&self) -> Value {
+        let Some(e) = &self.export else { return Value::Null };
+        let el = e.t0.elapsed().as_secs_f64();
+        match &e.kind {
+            ExpKind::Seq { pos, stop_at, .. } => json!({ "kind": "seq", "pos": pos.map(|p| (p + 1).min(e.n)).unwrap_or(0), "n": e.n, "el": (el * 10.0).round() / 10.0, "tot": (e.tot * 10.0).round() / 10.0, "tail": stop_at.is_some() }),
+            ExpKind::Tl { .. } => json!({ "kind": "tl", "el": (el * 10.0).round() / 10.0, "tot": (e.tot * 10.0).round() / 10.0 }),
+        }
     }
 
     fn rec_state(&self) -> Value {
@@ -393,7 +552,7 @@ impl App {
             _ => return Value::Null,
         };
         let mb = std::fs::metadata(&i.path).map(|m| m.len() as f64 / 1048576.0).unwrap_or(0.0);
-        json!({ "on": on, "closing": self.rec_stopping, "done": i.done, "file": format!("registrazioni/{}", i.file), "secs": (secs * 10.0).round() / 10.0,
+        json!({ "on": on, "closing": self.rec_stopping, "done": i.done, "file": format!("registrazioni/{}", i.file), "path": i.path.to_string_lossy().replace('\\', "/"), "secs": (secs * 10.0).round() / 10.0,
                 "frames": i.frames, "dropped": i.dropped, "mb": (mb * 10.0).round() / 10.0, "encoder": i.encoder, "audio": i.audio, "audio_error": i.audio_error, "error": i.error })
     }
 
@@ -492,6 +651,7 @@ impl App {
         self.engine.audio_raw = self.audio_in.bands();
         let loads = self.engine.tick(now, dt, (pos, playing));
         self.spawn_loads(loads);
+        self.export_tick();
 
         // anteprime da preparare in questo frame (ognuna col suo ritmo)
         let now_i = Instant::now();
@@ -715,6 +875,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.quit { el.exit(); return; }
         if self.last_mon_check.elapsed().as_secs_f64() >= 5.0 {
             // monitor collegati o scollegati: elenco aggiornato per la Regia; se mancava quello delle
             // uscite e ora c'e', si torna a schermo intero
@@ -903,30 +1064,36 @@ fn main() -> anyhow::Result<()> {
             }
         })?;
     }
-    let mqtt = Some(mqtt_publisher(&o.id));
+    let mqtt = (!o.standalone).then(|| mqtt_publisher(&o.id));
     // audio NDI verso il motore audio (audio.rs): --audio-out [ip:]porta (default 127.0.0.1:6981,
     // "off" = si scarta), --audio-name NOME del flusso VBAN (default "Video"). Prima del motore: i
     // canali NDI riaperti dal modello salvato devono gia' trovare l'invio acceso
     let arg = |k: &str| std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
-    let aout = arg("--audio-out").unwrap_or_else(|| "127.0.0.1:6981".into());
-    let audio_line = (aout != "off").then(|| {
+    // Regia Standalone: "local" (o "local:NOME SCHEDA"), il motore suona lui sulla scheda (audio.rs)
+    let aout = arg("--audio-out").unwrap_or_else(|| if o.standalone { "local".into() } else { "127.0.0.1:6981".into() });
+    let audio_line = if let Some(dev) = aout.strip_prefix("local").map(|d| d.trim_start_matches(':').to_string()) {
+        Some(match audio::start_local(&dev) {
+            Ok(()) => format!("audio: uscita locale ({})", if dev.is_empty() { "predefinita" } else { &dev }),
+            Err(e) => format!("audio spento: {e}"),
+        })
+    } else { (aout != "off").then(|| {
         let name = arg("--audio-name").unwrap_or_else(|| "Video".into());
         match audio::parse_target(&aout).and_then(|t| audio::start(t, &name).map(|_| t)) {
             Ok(t) => format!("audio NDI: VBAN \"{name}\" verso {t} (motore audio)"),
             Err(e) => format!("audio NDI spento: {e}"),
         }
-    });
+    }) };
     let engine = engine::Engine::new(o.video_dir.clone(), 4);
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
-        recorder: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
+        recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
         text_tx, text_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
-        started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now,
+        started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now, quit: false,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,
     };
     app.line(&format!("--- gaia-video {} | ws://{addr} | id {} | cartella video {}", env!("CARGO_PKG_VERSION"), app.o.id, app.o.video_dir.display()));
@@ -959,4 +1126,18 @@ fn main() -> anyhow::Result<()> {
     }
     el.run_app(&mut app)?;
     Ok(())
+}
+
+/// export in corso (Regia Standalone)
+struct Export {
+    kind: ExpKind,
+    t0: Instant,
+    tot: f64,
+    n: usize,
+}
+
+enum ExpKind {
+    /// cue della scaletta in ordine: `pos` = quello lanciato, `at` = quando e' partito (prima: quando parte il primo)
+    Seq { list: Vec<usize>, lens: Vec<f64>, pos: Option<usize>, at: Instant, tail: f64, stop_at: Option<Instant> },
+    Tl { end: f64, last: f64 },
 }

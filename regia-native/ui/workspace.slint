@@ -1,0 +1,436 @@
+// Regia Standalone (9/12/2026, docs/regia-standalone.md): layout a pannelli come la Regia v8.
+// Due colonne (sinistra, destra) con il divisore trascinabile e sotto la larghezza piena; ogni
+// pannello si sposta di colonna, sale e scende, si comprime, si nasconde, si allunga dal bordo basso.
+// Lo stato del layout (6 pronti, i miei, versioni modificate) lo tiene src/layout.rs nel global Ws.
+
+import { ComboBox, ScrollView, CheckBox, LineEdit } from "std-widgets.slint";
+import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
+import { Mix, ChanRow, Monitor, Strip, FxPanel, TxtPanel, Picker, WarnBody, ResBody, AudBody, ScnBody, MixBody } from "mixer.slint";
+import { OutsBar, OutsView } from "outs.slint";
+import { Sh, ShowPanel, CueMons } from "scaletta.slint";
+import { Tl, TlPanel } from "timeline.slint";
+import { Rec, RecPanel } from "rec.slint";
+
+export struct PanelRow {
+    id: string,
+    title: string,
+    zone: string,
+    col: bool,
+    // altezza fissata dal bordo basso (px), 0 = automatica
+    h: float,
+}
+
+export global Ws {
+    in property <[PanelRow]> zl;
+    in property <[PanelRow]> zr;
+    in property <[PanelRow]> zf;
+    in property <float> split: 0.53;
+    // menu dei layout (pronti, i miei, versioni modificate) e quello in uso
+    in property <[string]> lay-names;
+    in property <int> lay-index;
+    // pannelli: titoli e quali sono visibili (stesso ordine della v8)
+    in property <[string]> titles;
+    in property <[bool]> vis;
+    // sotto il programma: 0 bus, 1 cue, 2 uscite, 3 cue e uscite, 4 niente
+    in property <int> pgm-sub;
+    in property <[string]> pgm-sub-opts: ["Bus A e B", "Cue in onda e prossimo", "Uscite", "Cue e uscite", "Niente"];
+    in property <bool> can-update;
+    // player bloccato: i pannelli non si nascondono e il layout non cambia
+    in property <bool> locked;
+    in property <bool> can-reset;
+    in property <bool> can-delete;
+    in property <string> update-label;
+    in property <string> reset-label;
+    in property <string> delete-label;
+    callback load(int);
+    callback cycle(string);
+    callback toggle-col(string);
+    callback hide(string);
+    callback set-vis(int, bool);
+    callback move(string, int);
+    callback set-split(float);
+    callback reset-split();
+    callback set-h(string, float);
+    callback set-pgm-sub(int);
+    callback save-as(string);
+    callback update();
+    callback reset();
+    callback delete();
+}
+
+component PBtn inherits Btn {
+    min-width: 34px;
+    min-height: 24px;
+    font-size: 11px;
+}
+
+component Note inherits Text {
+    color: Theme.dim;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+// posizione nel video: tocca o trascina
+component Scrub inherits Rectangle {
+    height: 26px;
+    border-radius: 4px;
+    background: #111419;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.line2 : Theme.line;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(Mix.tp-pos, 0, 1);
+        border-radius: 4px;
+        background: Mix.tp-paused ? #ffb02050 : #3ea6ff50;
+    }
+    Rectangle {
+        x: parent.width * clamp(Mix.tp-pos, 0, 1) - 1px;
+        width: 2px;
+        background: Theme.fg;
+    }
+    Text { text: Mix.tp-time; color: Theme.fg; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { Mix.tp-seek(clamp(self.mouse-x / self.width, 0, 1), false); }
+            if (e.kind == PointerEventKind.up) { Mix.tp-seek(clamp(self.mouse-x / self.width, 0, 1), true); }
+        }
+        moved => { if (self.pressed) { Mix.tp-seek(clamp(self.mouse-x / self.width, 0, 1), false); } }
+    }
+}
+
+// "CH · media" della v8: file del canale e trasporto del video
+component MediaBody inherits VerticalLayout {
+    property <ChanRow> c: Mix.chans[Mix.sel-ch];
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        height: 28px;
+        Text { text: "CH" + (Mix.sel-ch + 1) + " · media"; color: Theme.warn; font-size: 13px; font-weight: 800; vertical-alignment: center; }
+        Text { text: root.c.src; color: Theme.dim; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+        Btn { text: "+ Importa file"; width: 110px; min-height: 28px; font-size: 12px; clicked => { Mix.bin-add(); } }
+        Btn { text: "Sorgente…"; width: 86px; min-height: 28px; font-size: 12px; clicked => { Mix.open-pick(Mix.sel-ch); } }
+        Btn { text: "FX"; width: 44px; min-height: 28px; font-size: 12px; on: Mix.fx-ch == Mix.sel-ch; on-color: Theme.warn; clicked => { Mix.open-fx(Mix.sel-ch); } }
+        if root.c.is-text: Btn { text: "TESTO"; width: 64px; min-height: 28px; font-size: 12px; on: Mix.txt-ch == Mix.sel-ch; on-color: Theme.warn; clicked => { Mix.open-txt(Mix.sel-ch); } }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        height: 28px;
+        Text { text: "Adatta"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+        ComboBox { width: 130px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(Mix.sel-ch, self.current-index); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if Mix.bin.length == 0: Text { text: "Nessun file: + Importa file (anche più insieme) o Sorgente… dalla libreria."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+    for b[k] in Mix.bin: Rectangle {
+        height: 28px;
+        border-radius: 4px;
+        background: b.on ? #3ea6ff22 : ba.has-hover ? #ffffff08 : transparent;
+        border-width: b.on ? 1px : 0px;
+        border-color: Theme.a;
+        HorizontalLayout {
+            padding-left: 6px;
+            spacing: 6px;
+            Text { text: b.image ? "▣" : "▶"; color: b.on ? Theme.a : Theme.dim; font-size: 11px; vertical-alignment: center; width: 14px; }
+            Text { text: (b.missing ? "⚠ " : "") + b.name; color: b.missing ? Theme.bad : Theme.fg; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+            Btn { text: "×"; width: 30px; min-height: 26px; font-size: 12px; clicked => { Mix.bin-del(k); } }
+        }
+        ba := TouchArea { width: parent.width - 36px; x: 0; clicked => { Mix.bin-pick(k); } }
+    }
+    if Mix.tp-video: HorizontalLayout {
+        spacing: 6px;
+        height: 30px;
+        Btn { text: Mix.tp-paused ? "▶ PLAY" : "PAUSA"; width: 96px; min-height: 28px; font-size: 12px; on: Mix.tp-paused; on-color: Theme.warn; clicked => { Mix.tp-play(); } }
+        Btn { text: "DA CAPO"; width: 80px; min-height: 28px; font-size: 12px; clicked => { Mix.tp-restart(); } }
+        Btn { text: "LOOP"; width: 60px; min-height: 28px; font-size: 12px; on: Mix.tp-loop; on-color: Theme.a; clicked => { Mix.tp-loop-toggle(); } }
+        Scrub { horizontal-stretch: 1; height: 28px; }
+    }
+    if Mix.tp-video: HorizontalLayout {
+        spacing: 6px;
+        height: 30px;
+        Text { text: Mix.tp-audio ? "Audio " + round(Mix.tp-vol * 100) + " %" : "Il file non ha audio"; color: Mix.tp-audio ? Theme.fg : Theme.dim; font-size: 11px; width: 120px; vertical-alignment: center; }
+        if Mix.tp-audio: HFader { horizontal-stretch: 1; height: 28px; value: Mix.tp-vol; lo: 0; hi: 2; home: 1; centre-mark: false; changed(v) => { Mix.tp-set-vol(v); } }
+        if Mix.tp-audio: Btn { text: "MUTO"; width: 60px; min-height: 28px; font-size: 12px; on: Mix.tp-amute; on-color: Theme.bad; clicked => { Mix.tp-amute-toggle(); } }
+    }
+    // upscaler: una sorgente piu' piccola dell'uscita (es. NDI 720p su 1080p) ingrandita con bicubica + nitidezza
+    if Mix.tp-up-able: HorizontalLayout {
+        spacing: 6px;
+        height: 30px;
+        Btn { text: "UPSCALE"; width: 84px; min-height: 28px; font-size: 12px; on: Mix.tp-up > 0; on-color: Theme.ok; clicked => { Mix.tp-set-up(Mix.tp-up > 0 ? 0 : 0.5); } }
+        if Mix.tp-up > 0: Text { text: "Nitidezza " + round(Mix.tp-up * 100) + " %"; color: Theme.fg; font-size: 11px; width: 92px; vertical-alignment: center; }
+        if Mix.tp-up > 0: HFader { width: 160px; height: 28px; value: Mix.tp-up; lo: 0.01; hi: 1; home: 0.5; centre-mark: false; changed(v) => { Mix.tp-set-up(max(0.01, v)); } }
+        Text { text: Mix.tp-up-info; color: Theme.dim; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+    }
+}
+
+component Pnl inherits Rectangle {
+    in property <PanelRow> p;
+    // larghezza della colonna (per le altezze dei monitor)
+    in property <length> zw;
+    property <length> drag-h: 0;
+    property <length> fixed: root.drag-h > 0 ? root.drag-h : root.p.h * 1px;
+    property <length> inner: root.zw - 18px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: rs.has-hover || root.drag-h > 0 ? Theme.a : Theme.line;
+    background: Theme.panel;
+    clip: true;
+    height: root.p.col ? 40px : root.fixed > 0 ? root.fixed : vl.preferred-height;
+    vl := VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            height: 24px;
+            spacing: 4px;
+            Text { text: root.p.title; color: Theme.fg; font-size: 14px; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
+            if root.p.id == "pgm" && !root.p.col: ComboBox { width: 190px; height: 24px; model: Ws.pgm-sub-opts; current-index: Ws.pgm-sub; selected => { Ws.set-pgm-sub(self.current-index); } }
+            PBtn { text: root.p.zone == "L" ? "SX" : root.p.zone == "R" ? "DX" : "LARGO"; min-width: 52px; clicked => { Ws.cycle(root.p.id); } }
+            PBtn { text: "▲"; clicked => { Ws.move(root.p.id, -1); } }
+            PBtn { text: "▼"; clicked => { Ws.move(root.p.id, 1); } }
+            PBtn { text: root.p.col ? "+" : "–"; on: root.p.col; on-color: Theme.a; clicked => { Ws.toggle-col(root.p.id); } }
+            if !Ws.locked: PBtn { text: "×"; clicked => { Ws.hide(root.p.id); } }
+        }
+        if !root.p.col && root.p.id == "ch": Flickable {
+            height: 500px;
+            content-width: max(self.width, Mix.chans.length * 178px);
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for c in Mix.chans: Strip { c: c; }
+            }
+        }
+        if !root.p.col && root.p.id == "insp" && Mix.chans.length > 0: MediaBody { }
+        if !root.p.col && root.p.id == "insp" && Mix.fx-ch != -1: FxPanel { width: root.inner; height: 560px; }
+        if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch != -1: TxtPanel { width: root.inner; height: 560px; }
+        if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch == -1: Note { text: "Tocca il nome di un canale (CH1, CH2…) per sceglierlo; FX e TESTO aprono qui effetti, reattività audio e testo."; }
+        if !root.p.col && root.p.id == "pgm": Monitor {
+            height: root.inner / Mix.aspect + 34px;
+            title: "PROGRAMMA";
+            img: Mix.pgm;
+            has: Mix.has-pgm;
+            accent: Theme.bad;
+            live: true;
+        }
+        if !root.p.col && root.p.id == "pgm" && Ws.pgm-sub == 0: HorizontalLayout {
+            spacing: 8px;
+            height: (root.inner - 8px) / 2 / Mix.aspect + 34px;
+            Monitor { title: "BUS A"; img: Mix.bus-a; has: Mix.has-a; accent: Theme.a; live: Mix.xf < 1; }
+            Monitor { title: "BUS B"; img: Mix.bus-b; has: Mix.has-b; accent: Theme.b; live: Mix.xf > 0; }
+        }
+        if !root.p.col && root.p.id == "pgm" && (Ws.pgm-sub == 1 || Ws.pgm-sub == 3): CueMons { }
+        if !root.p.col && root.p.id == "pgm" && (Ws.pgm-sub == 2 || Ws.pgm-sub == 3): Note { text: "Anteprime delle uscite: nel pannello Uscite e mapping (editor)."; }
+        if !root.p.col && root.p.id == "mix": VerticalLayout {
+            spacing: 7px;
+            WarnBody { }
+            MixBody { }
+            ResBody { }
+        }
+        if !root.p.col && root.p.id == "aud": AudBody { }
+        if !root.p.col && root.p.id == "scn": ScnBody { }
+        if !root.p.col && root.p.id == "rec": RecPanel { }
+        if !root.p.col && root.p.id == "show": ShowPanel { }
+        if !root.p.col && root.p.id == "tl": TlPanel { }
+        if !root.p.col && root.p.id == "out": VerticalLayout {
+            spacing: 8px;
+            OutsBar { height: 30px; alignment: start; }
+            OutsView { height: 760px; }
+        }
+        if !root.p.col && root.p.id == "keys": VerticalLayout {
+            spacing: 3px;
+            for k in [
+                ["Spazio", "AUTO (dissolvenza A ↔ B)"],
+                ["Invio", "CUT"],
+                ["1 … 9", "AUTO del canale"],
+                ["K", "FTB, dissolvenza a nero"],
+                ["R", "registrazione: avvia / ferma"],
+                ["Z X C V B N M ,", "scene 1 … 8"],
+                ["Esc", "chiude effetti, testo, scelta della sorgente"],
+                ["Maiusc + 1 … 9", "cambia layout"],
+                ["Ctrl + S", "salva il set"],
+                ["Ctrl + Maiusc + S", "salva il set con nome"],
+            ]: HorizontalLayout {
+                spacing: 10px;
+                Text { text: k[0]; color: Theme.fg; font-size: 12px; font-weight: 700; width: 150px; }
+                Text { text: k[1]; color: Theme.dim; font-size: 12px; horizontal-stretch: 1; }
+            }
+        }
+    }
+    // bordo basso: trascina per l'altezza, doppio clic = automatica
+    Rectangle {
+        visible: !root.p.col;
+        y: parent.height - 7px;
+        height: 7px;
+        background: rs.has-hover || root.drag-h > 0 ? #3ea6ff40 : transparent;
+        rs := TouchArea {
+            enabled: !root.p.col;
+            mouse-cursor: row-resize;
+            moved => {
+                if (self.pressed) {
+                    root.drag-h = max(90px, round((root.height + self.mouse-y - self.pressed-y) / 8px) * 8px);
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && root.drag-h > 0) {
+                    Ws.set-h(root.p.id, root.drag-h / 1px);
+                    root.drag-h = 0;
+                }
+            }
+            double-clicked => { root.drag-h = 0; Ws.set-h(root.p.id, 0); }
+        }
+    }
+}
+
+component Zone inherits VerticalLayout {
+    in property <[PanelRow]> rows;
+    in property <length> zw;
+    spacing: 12px;
+    alignment: start;
+    for p in root.rows: Pnl { p: p; zw: root.zw; }
+}
+
+export component Workspace inherits Rectangle {
+    callback key(string);
+    callback layout-key(int);
+    callback save(bool);
+    public function grab() { fs.focus(); }
+    property <bool> one: Ws.zl.length == 0 || Ws.zr.length == 0;
+    // divisore mentre lo si trascina (-1 = quello del layout)
+    property <float> live-split: -1;
+    property <float> sp: root.live-split >= 0 ? root.live-split : Ws.split;
+    property <length> w: sv.visible-width - 4px;
+    property <length> lw: Ws.zl.length == 0 ? 0 : root.one ? root.w : (root.w - 14px) * root.sp;
+    property <length> rw: Ws.zr.length == 0 ? 0 : root.one ? root.w : (root.w - 14px) * (1 - root.sp);
+    fs := FocusScope {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        key-pressed(e) => {
+            if (Mix.pick-ch >= 0) {
+                if (e.text == Key.Escape) { Mix.pick-ch = -1; return accept; }
+                return reject;
+            }
+            if (e.modifiers.control && (e.text == "s" || e.text == "S" || e.text == "\u{13}")) { root.save(e.modifiers.shift); return accept; }
+            if (e.modifiers.control) { return reject; }
+            // Maiusc+1...9: tastiera italiana (! " £ $ % & / ( )) o cifre
+            if (e.modifiers.shift && !Ws.locked) {
+                if (e.text == "!" || e.text == "1") { root.layout-key(1); return accept; }
+                if (e.text == "\"" || e.text == "2") { root.layout-key(2); return accept; }
+                if (e.text == "£" || e.text == "3") { root.layout-key(3); return accept; }
+                if (e.text == "$" || e.text == "4") { root.layout-key(4); return accept; }
+                if (e.text == "%" || e.text == "5") { root.layout-key(5); return accept; }
+                if (e.text == "&" || e.text == "6") { root.layout-key(6); return accept; }
+                if (e.text == "/" || e.text == "7") { root.layout-key(7); return accept; }
+                if (e.text == "(" || e.text == "8") { root.layout-key(8); return accept; }
+                if (e.text == ")" || e.text == "9") { root.layout-key(9); return accept; }
+            }
+            if (e.modifiers.shift && e.text == " ") { Tl.play(); return accept; }
+            if (Mix.hotkey(e.text)) { return accept; }
+            // scaletta (come la v8)
+            if (e.text == "g" || e.text == "G") { Sh.go(); return accept; }
+            if (e.text == "e" || e.text == "E") { Sh.end-cue(); return accept; }
+            if (e.text == "p" || e.text == "P") { Sh.play(); return accept; }
+            if (e.text == "r" || e.text == "R") { Rec.toggle(); return accept; }
+            if (e.text == Key.Home) { Sh.first(); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.PageDown) { Sh.next-go(); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.PageUp) { Sh.prev-go(); return accept; }
+            if (e.text == Key.Escape) { Sh.panic(); return accept; }
+            if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") { root.key(e.text); return accept; }
+            return reject;
+        }
+        sv := ScrollView {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, cols.preferred-height);
+            cols := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: root.w;
+                spacing: 12px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 0px;
+                    alignment: start;
+                    if Ws.zl.length > 0: Zone { rows: Ws.zl; zw: root.lw; width: root.lw; }
+                    if !root.one: Rectangle {
+                        width: 14px;
+                        Rectangle {
+                            x: 6px;
+                            width: 2px;
+                            border-radius: 1px;
+                            background: ta.has-hover || root.live-split >= 0 ? Theme.a : Theme.line;
+                        }
+                        ta := TouchArea {
+                            mouse-cursor: col-resize;
+                            moved => {
+                                if (self.pressed) {
+                                    root.live-split = clamp((parent.x + self.mouse-x) / (root.w - 14px), 0.2, 0.8);
+                                }
+                            }
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up && root.live-split >= 0) {
+                                    Ws.set-split(root.live-split);
+                                    root.live-split = -1;
+                                }
+                            }
+                            double-clicked => { root.live-split = -1; Ws.reset-split(); }
+                        }
+                    }
+                    if Ws.zr.length > 0: Zone { rows: Ws.zr; zw: root.rw; width: root.rw; }
+                }
+                if Ws.zf.length > 0: Zone { rows: Ws.zf; zw: root.w; }
+            }
+        }
+    }
+    if Mix.pick-ch >= 0: Picker { x: 0; y: 0; width: parent.width; height: parent.height; }
+}
+
+// menu "Pannelli": quali si vedono, salva il layout, aggiorna, annulla, elimina
+export component WsMenu inherits Rectangle {
+    callback closed();
+    property <string> name;
+    width: 380px;
+    height: vl.preferred-height;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.line2;
+    background: Theme.panel;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #000a;
+    TouchArea { }
+    vl := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            Text { text: "Pannelli visibili"; color: Theme.fg; font-size: 14px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+            Btn { text: "Chiudi"; width: 70px; min-height: 26px; font-size: 12px; clicked => { root.closed(); } }
+        }
+        for t[i] in Ws.titles: CheckBox {
+            text: t;
+            checked: Ws.vis[i];
+            toggled => { Ws.set-vis(i, self.checked); }
+        }
+        Text { text: "Salva il layout attuale"; color: Theme.fg; font-size: 13px; font-weight: 700; }
+        HorizontalLayout {
+            spacing: 6px;
+            le := LineEdit {
+                placeholder-text: "es. Teatro – Amleto";
+                text <=> root.name;
+                accepted => { if (root.name != "") { Ws.save-as(root.name); root.name = ""; } }
+            }
+            Btn { text: "Salva"; width: 70px; min-height: 30px; font-size: 12px; enabled: root.name != ""; clicked => { Ws.save-as(root.name); root.name = ""; } }
+        }
+        if Ws.can-update: Btn { text: Ws.update-label; min-height: 30px; font-size: 12px; clicked => { Ws.update(); } }
+        if Ws.can-reset: Btn { text: Ws.reset-label; min-height: 30px; font-size: 12px; clicked => { Ws.reset(); } }
+        if Ws.can-delete: ConfirmBtn { label: Ws.delete-label; ask: "Conferma eliminazione"; min-height: 30px; font-size: 12px; confirmed => { Ws.delete(); } }
+        Text {
+            text: "Maiusc+1…9 cambia layout · SX / DX / LARGO sposta il pannello · ▲ ▼ lo riordina · – lo comprime · trascina il divisore tra le colonne (doppio clic = com'era) e il bordo basso di un pannello (doppio clic = altezza automatica)";
+            color: Theme.dim;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+}

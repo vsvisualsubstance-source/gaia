@@ -9,6 +9,8 @@
 //! spegne gli altri canali in `xo` secondi. Fine del cue: `hold` resta, `loop` ripete, `next`
 //! lancia il cue dopo (in anticipo del suo `fi`), `out` sfuma a nero in `fo`.
 
+mod vtl;
+mod acue;
 use crate::mapping::Map;
 use crate::player::{Frame, Player};
 use serde_json::{Value, json};
@@ -188,14 +190,14 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
         Kind::Gen(g) => g,
         _ => return None,
     };
-    let a = c.cfg.fader as f32;
+    let a = (c.cfg.fader * c.tl_a.unwrap_or(1.0)) as f32;
     if a <= 0.0005 && !used { return None; }
     let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
     let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx, up: c.cfg.up as f32 })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -307,7 +309,7 @@ pub const SCENES: usize = 8;
 /// sorgente e regolazioni della reattivita' audio (S.audio della Regia web)
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioCfg {
-    /// "off", "motore" (VBAN dal motore audio) o "in:NOME" (ingresso della scheda; "in:" = predefinito)
+    /// "off", "motore" (VBAN dal motore audio), "in:NOME" (ingresso della scheda; "in:" = predefinito), "clip" (audio delle clip, Standalone) o "both:NOME" (ingresso + clip)
     pub src: String,
     pub gain: f32,
     pub release: f32,
@@ -347,6 +349,7 @@ pub struct ChanDraw {
     pub t: f32,
     pub fit: u32, // 0 cover, 1 contain, 2 stretch
     pub fx: Fx,
+    pub up: f32, // upscaler: 0 spento, nitidezza 0..1
 }
 
 /// tutto quello che il compositore deve disegnare
@@ -397,6 +400,11 @@ pub struct ChanCfg {
     pub hue: f64,
     pub fx: Fx,
     pub aud: Aud,
+    /// upscaler del video (comp.rs): 0 spento, poi la nitidezza 0..1 (bicubica + CAS)
+    pub up: f64,
+    /// audio del file (Regia Standalone): volume 0..2 e muto
+    pub vol: f64,
+    pub amute: bool,
     /// testo disegnato dal motore (sorgente "text", text.rs)
     pub txt: crate::text::Txt,
 }
@@ -404,7 +412,7 @@ pub struct ChanCfg {
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default() }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
 
@@ -445,6 +453,8 @@ pub struct Chan {
     retry_at: Option<f64>, // sorgente dal vivo in errore: si riapre a quest'ora (tempo del motore)
     clip_on: bool, // clip a tempo dentro la sua finestra (con 1 s di anticipo per preparare il primo frame)
     pub hph: f32,  // fase della rotazione della tinta (fx.hspin), in gradi
+    /// timeline v8 (vtl.rs): inviluppo del clip che moltiplica il fader; None = canale libero
+    pub tl_a: Option<f64>,
 }
 
 impl Chan {
@@ -465,17 +475,29 @@ pub struct Cue {
     pub end: String,
     pub fo: f64,
     pub dur: f64,
+    /// inizio e fine del clip (s, 0 = dall'inizio / fino alla fine), Regia v8
+    pub inn: f64,
+    pub out: f64,
+    /// scena da richiamare al GO (-1 = nessuna)
+    pub scene: i64,
     raw: Value, // il cue come l'ha mandato l'interfaccia (campi che il motore non usa)
 }
 
 impl Cue {
+    /// il cue ha un inizio o una fine dentro il clip
+    fn io(&self) -> bool { self.inn > 0.0 || self.out > 0.0 }
+    /// fine del clip: out, se no la durata del video
+    fn clip_end(&self, video: Option<f64>) -> f64 {
+        if self.out > self.inn { self.out } else { video.unwrap_or(f64::INFINITY) }
+    }
     fn from_json(v: &Value) -> Self {
         let f = |k: &str, d: f64| v[k].as_f64().unwrap_or(d);
         let s = |k: &str, d: &str| v[k].as_str().unwrap_or(d).to_string();
         Self {
             name: s("name", ""), src: s("src", "black"), ch: v["ch"].as_i64().unwrap_or(-1), bus: s("bus", "T"),
             fi: f("fi", 2.0).max(0.0), xo: f("xo", 2.0), op: f("op", 1.0).clamp(0.0, 1.0), end: s("end", "hold"),
-            fo: f("fo", 2.0).max(0.0), dur: f("dur", 0.0).max(0.0), raw: v.clone(),
+            fo: f("fo", 2.0).max(0.0), dur: f("dur", 0.0).max(0.0), inn: f("in", 0.0).max(0.0), out: f("out", 0.0).max(0.0),
+            scene: v["scene"].as_i64().unwrap_or(-1), raw: v.clone(),
         }
     }
 }
@@ -529,6 +551,10 @@ pub struct Engine {
     // timeline del motore (tl.set)
     pub tl: Vec<TlClip>,
     pub tl_active: bool,
+    /// timeline della v8 (Regia Standalone), vtl.rs
+    pub vtl: vtl::Vtl,
+    /// cue audio e tracce audio della timeline (acue.rs)
+    au: acue::AudioShow,
     pub tl_pool: Vec<Chan>,
     tl_slot: Vec<Option<usize>>, // per ogni canale del gruppo: il clip che sta suonando
     // effetti sulle clip della timeline (2/12, Regia nativa), se tl_fx_on: tutte le clip insieme
@@ -564,7 +590,7 @@ impl Engine {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
             tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
-            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0,
+            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0, vtl: vtl::Vtl::default(), au: acue::AudioShow::default(),
             audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0,
             scenes: vec![Value::Null; SCENES], scene_last: None, scene_run: None };
         e.resize(n);
@@ -632,6 +658,9 @@ impl Engine {
         if let Some(b) = v["bus"].as_str() { if ["A", "B", "T"].contains(&b) { c.cfg.bus = b.into(); } }
         if let Some(f) = v["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { c.cfg.fit = f.into(); } }
         if let Some(s) = v["speed"].as_f64() { c.cfg.speed = clampf(s, 0.0, 4.0); }
+        if let Some(x) = v["vol"].as_f64() { c.cfg.vol = clampf(x, 0.0, 2.0); }
+        if let Some(b) = v["amute"].as_bool() { c.cfg.amute = b; }
+        if let Some(x) = v["up"].as_f64() { c.cfg.up = clampf(x, 0.0, 1.0); }
         if let Some(col) = v["color"].as_str().and_then(hex_color) { c.cfg.color = col; }
         if let Some(h) = v["hue"].as_f64() { c.cfg.hue = h.rem_euclid(360.0); c.cfg.color = hsl(c.cfg.hue, 0.8, 0.5); }
         if let Some(b) = v["blend"].as_str() { if BLENDS.contains(&b) { c.cfg.blend = code_of(&BLENDS, b); } }
@@ -662,6 +691,16 @@ impl Engine {
                 if let Some(l) = self.load_src(i, src, looping, start) { loads.push(l); }
             }
         }
+        // trasporto del canale (Regia Standalone, 9/12/2026): pausa e posizione nel video
+        {
+            let c = &mut self.chans[i];
+            if let Some(p) = v["paused"].as_bool() { c.paused = p; }
+            if let Some(t) = v["seek"].as_f64() {
+                let dur = c.player.as_ref().filter(|p| !p.is_still()).map(|p| p.duration).unwrap_or(0.0);
+                let t = if dur > 0.0 { t.clamp(0.0, (dur - 0.04).max(0.0)) } else { t.max(0.0) };
+                if c.loading { c.pending_start = t; } else { c.time = t; }
+            }
+        }
         if let Some(f) = v["fader"].as_f64() {
             let d = v["fade"].as_f64().unwrap_or(0.0);
             self.fade_to(i, clampf(f, 0.0, 1.0), d);
@@ -683,8 +722,16 @@ impl Engine {
 
     fn go(&mut self, k: usize, loads: &mut Vec<Load>) -> Result<(), String> {
         let Some(q) = self.cues.get(k).cloned() else { return Err("fine della scaletta".into()) };
+        if q.src.starts_with("a:") { return self.audio_go(k, &q); }
         let i = self.pick_ch(&q);
-        if let Some(l) = self.load_src(i, &q.src, q.end == "loop", 0.0) { loads.push(l); }
+        if let Some(l) = self.load_src(i, &q.src, q.end == "loop" && !q.io(), q.inn) { loads.push(l); }
+        // cue di testo (Regia v8): il testo e il suo stile
+        if q.src == "text" {
+            let mut t = if q.raw["tsty"].is_object() { q.raw["tsty"].clone() } else { json!({}) };
+            t["t"] = json!(q.raw["text"].as_str().unwrap_or(""));
+            let c = &mut self.chans[i];
+            c.cfg.txt.apply(&t);
+        }
         if q.src == "solid" {
             if let Some(col) = q.raw["color"].as_str().and_then(hex_color) { self.chans[i].cfg.color = col; }
         }
@@ -702,6 +749,9 @@ impl Engine {
         self.live = Some(Live { cue: k, ch: i, ..Default::default() });
         self.sb = k + 1;
         self.dirty = true;
+        if q.scene >= 0 && (q.scene as usize) < SCENES {
+            let _ = self.scene_go(q.scene as usize, q.fi);
+        }
         Ok(())
     }
 
@@ -721,6 +771,13 @@ impl Engine {
                     for (i, c) in chs.iter().enumerate() { self.apply_cfg(i, c, &mut loads); }
                 }
                 if let Some(cues) = m["cues"].as_array() {
+                    // cue riordinati (trascinati nella Regia): `remap[vecchio] = nuovo` per il cue in
+                    // onda e i cue audio che suonano
+                    if let Some(rm) = m["remap"].as_array() {
+                        let to = |k: usize| rm.get(k).and_then(|x| x.as_u64()).map(|x| x as usize);
+                        if let Some(l) = self.live.as_mut() { if let Some(n) = to(l.cue) { l.cue = n; } }
+                        for v in self.au.aq.iter_mut() { if let Some(n) = to(v.k) { v.k = n; } }
+                    }
                     self.cues = cues.iter().filter(|c| c.is_object()).map(Cue::from_json).collect();
                     if let Some(l) = &self.live { if l.cue >= self.cues.len() { self.live = None; } }
                 }
@@ -770,16 +827,67 @@ impl Engine {
                 let k = v["i"].as_u64().ok_or("manca i")? as usize;
                 self.sb = k.min(self.cues.len());
             }
+            // spostarsi nel cue in onda (0-1 del clip, tra inizio e fine)
+            "cue.seek" => {
+                let f = clampf(v["f"].as_f64().ok_or("manca f")?, 0.0, 1.0);
+                let Some((k, ch)) = self.live.as_ref().map(|l| (l.cue, l.ch)) else { return Err("nessun cue in onda".into()) };
+                let q = self.cues[k].clone();
+                let c = &mut self.chans[ch];
+                if let Some(d) = c.player.as_ref().filter(|p| !p.is_still()).map(|p| p.duration) {
+                    let b = q.clip_end(Some(d)).min(d);
+                    let len = if q.dur > 0.0 { q.dur.min(b - q.inn) } else { b - q.inn };
+                    c.time = q.inn + f * len.max(0.0);
+                    c.current = None;
+                } else if q.dur > 0.0 {
+                    if let Some(l) = self.live.as_mut() { l.el = f * q.dur; }
+                }
+                if let Some(l) = self.live.as_mut() { l.ending = false; l.next_fired = false; l.held = false; }
+            }
+            // fine cue: il cue in onda sfuma a nero nella sua sfumatura finale, lo standby resta pronto
+            "cue.end" => {
+                let Some((k, ch)) = self.live.as_ref().map(|l| (l.cue, l.ch)) else { return Err("nessun cue in onda".into()) };
+                let fo = self.cues.get(k).map(|q| q.fo).unwrap_or(2.0);
+                self.fade_to(ch, 0.0, fo);
+                self.chans[ch].paused = false;
+                self.live = None;
+            }
             "cue.pause" => {
-                let Some(l) = self.live.as_mut() else { return Err("nessun cue in onda".into()) };
+                let Some(l) = self.live.as_mut() else {
+                    // solo cue audio: pausa dell'audio
+                    if self.au.aq.is_empty() { return Err("nessun cue in onda".into()); }
+                    let p = v["on"].as_bool().unwrap_or(!self.au.paused);
+                    self.au_pause(p);
+                    return Ok(loads);
+                };
                 l.paused = v["on"].as_bool().unwrap_or(!l.paused);
                 let (ch, p) = (l.ch, l.paused);
                 self.chans[ch].paused = p;
+                self.au_pause(p);
             }
             "panic" => {
                 let d = v["t"].as_f64().unwrap_or(2.0);
                 for j in 0..self.chans.len() { self.fade_to(j, 0.0, d); }
+                for c in &mut self.chans { if c.kind() == Kind::File && c.tl_a.is_none() { c.paused = false; } }
                 self.live = None;
+                self.au_pause(false);
+                self.au_fade_all(d);
+                if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({})); }
+            }
+            // cue audio a zero ("Sfuma audio" della scaletta)
+            "audio.stop" => {
+                let d = v["t"].as_f64().unwrap_or(2.0);
+                self.au_pause(false);
+                self.au_fade_all(d);
+            }
+            // durata di un file audio (Regia: clip audio della timeline): arriva in au.durs
+            "probe" => {
+                if let Some(p) = v["path"].as_str() { crate::aplayer::probe(p); }
+            }
+            // uscita audio locale: {cmd:"aout", device?, vol?, mon?, scan?}
+            "aout" => {
+                crate::audio::set_local(v["device"].as_str(), v["vol"].as_f64(), v["mon"].as_bool());
+                if v["scan"].as_bool() == Some(true) { crate::audio::scan_devices(); }
+                if v["device"].is_string() || v["vol"].is_number() || v["mon"].is_boolean() { self.dirty = true; }
             }
             "regia.model" => self.regia_model(v, &mut loads),
             // scene: {cmd:"scene.save", k} foto di adesso; {cmd:"scene.go", k, fade} richiamo;
@@ -796,7 +904,7 @@ impl Engine {
             "audio.in" => {
                 // {cmd:"audio.in", src?:"off"|"motore"|"in:NOME", gain?, release?, beat?}
                 let a = &mut self.audio_cfg;
-                if let Some(s) = v["src"].as_str() { if s == "off" || s == "motore" || s.starts_with("in:") { a.src = s.into(); } }
+                if let Some(s) = v["src"].as_str() { if s == "off" || s == "motore" || s == "clip" || s.starts_with("in:") || s.starts_with("both:") { a.src = s.into(); } }
                 if let Some(x) = v["gain"].as_f64() { a.gain = (x as f32).clamp(0.0, 10.0); }
                 if let Some(x) = v["release"].as_f64() { a.release = (x as f32).clamp(0.0, 0.99); }
                 if let Some(x) = v["beat"].as_f64() { a.beat_th = (x as f32).clamp(1.0, 3.0); }
@@ -836,6 +944,10 @@ impl Engine {
                 }
                 if !self.tl_active { for s in 0..TL_POOL { self.tl_pool[s] = Chan::default(); self.tl_slot[s] = None; } }
             }
+            "vtl.set" | "vtl.play" | "vtl.stop" | "vtl.seek" => {
+                self.vtl_cmd(cmd, v)?;
+                if cmd != "vtl.set" { return Ok(loads); }
+            }
             "regia.frame" => {
                 self.regia_frame(v);
                 return Ok(loads); // a ogni frame: non segna il modello da salvare
@@ -852,6 +964,7 @@ impl Engine {
         self.now = now;
         let mut loads = Vec::new();
         for c in &mut self.chans { tick_chan(c, now, dt, clock); }
+        self.vtl_tick(dt, &mut loads);
         self.tl_tick(clock.0, &mut loads);
         for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
         if self.tl_fx.hspin != 0.0 { self.tl_hph = (self.tl_hph + self.tl_fx.hspin * dt as f32).rem_euclid(360.0); }
@@ -865,6 +978,7 @@ impl Engine {
         }
         self.audio_gains();
         self.audio_tick(now, dt);
+        self.acue_tick(dt, &mut loads);
         self.scene_tick(now);
         // fine del cue in onda (showTick della Regia)
         // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
@@ -879,8 +993,15 @@ impl Engine {
         let video_dur = c.player.as_ref().filter(|p| !p.is_still()).map(|p| p.duration);
         let (mut dur, mut el) = (q.dur, live.el);
         if let Some(d) = video_dur {
-            if !(q.dur > 0.0) && !c.cfg.looping { dur = d; }
-            el = c.time;
+            let b = q.clip_end(Some(d));
+            if !(q.dur > 0.0) && (!c.cfg.looping || q.io()) { dur = (b - q.inn).max(0.05); }
+            el = c.time - q.inn;
+            // loop tra inizio e fine del clip: lo fa il motore (il player ripete solo il file intero)
+            if q.end == "loop" && q.io() && !paused && c.time >= b - 0.04 {
+                self.chans[ch].time = q.inn;
+                self.chans[ch].current = None;
+                return loads;
+            }
         }
         if dur > 0.0 && q.end != "loop" {
             let rem = dur - el;
@@ -909,7 +1030,10 @@ impl Engine {
         for c in self.chans.iter().chain(self.tl_pool.iter()) {
             let Some(f) = c.player.as_ref().and_then(|p| p.audio.as_ref()) else { continue };
             let bus = match c.cfg.bus.as_str() { "A" => 1.0 - xf, "B" => xf, _ => 1.0 };
-            f.set_gain((c.cfg.fader.clamp(0.0, 1.0) * bus * m) as f32);
+            // volume e muto del canale: solo per l'audio dei file (Regia Standalone)
+            let v = if !f.is_timed() { 1.0 } else if c.cfg.amute { 0.0 } else { c.cfg.vol };
+            f.set_gain((c.cfg.fader.clamp(0.0, 1.0) * c.tl_a.unwrap_or(1.0) * bus * m * v) as f32);
+            if f.is_timed() { f.set_clock(c.time, c.cfg.speed, c.paused || c.loading); }
         }
     }
 
@@ -1203,6 +1327,27 @@ impl Engine {
     }
 
     /// stato per le interfacce (senza la parte dell'uscita, che aggiunge il main)
+    /// durata vera del cue k adesso (export della sequenza): quella impostata, quella del file in onda
+    /// (alla velocita' del canale) o quella del file del cue audio; None = non si sa ancora
+    pub fn cue_span_now(&self, k: usize) -> Option<f64> {
+        let q = self.cues.get(k)?;
+        if q.dur > 0.0 { return Some(q.dur); }
+        if let Some(l) = self.live.as_ref().filter(|l| l.cue == k) {
+            let c = &self.chans[l.ch];
+            let p = c.player.as_ref().filter(|p| !p.is_still() && (!c.cfg.looping || q.io()))?;
+            let d = (q.clip_end(Some(p.duration)).min(p.duration) - q.inn).max(0.0);
+            return (d > 0.0).then(|| d / c.cfg.speed.max(0.01));
+        }
+        self.au_span(k)
+    }
+
+    /// timeline: tempo, in corsa, intervallo da esportare (il loop se c'e', se no tutta)
+    pub fn vtl_info(&self) -> (f64, bool, f64, f64) {
+        let v = &self.vtl;
+        let (a, b) = if v.looping && v.lb - v.la > 0.05 { (v.la, v.lb) } else { (0.0, v.dur) };
+        (v.t, v.playing, a, b)
+    }
+
     pub fn state(&self) -> Value {
         let ch: Vec<Value> = self.chans.iter().enumerate().map(|(i, c)| {
             let p = c.player.as_ref();
@@ -1214,8 +1359,9 @@ impl Engine {
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
                 "txt": if c.cfg.src == "text" { c.cfg.txt.json() } else { Value::Null },
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
-                "fader_to": c.fade.map(|f| f.to), "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
+                "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
+                "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up, "has_audio": p.is_some_and(|p| p.audio.as_ref().is_some_and(|a| a.is_timed())),
                 "decoder": p.map(|p| p.decoder.clone()), "skipped": c.skipped,
                 "clip": if c.is_clip() { json!({ "t": c.cfg.t, "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op }) } else { Value::Null },
             })
@@ -1224,8 +1370,8 @@ impl Engine {
             let q = &self.cues[l.cue];
             let c = &self.chans[l.ch];
             let video = c.player.as_ref().filter(|p| !p.is_still());
-            let dur = if q.dur > 0.0 { q.dur } else if let (Some(p), false) = (video, c.cfg.looping) { p.duration } else { 0.0 };
-            let el = if video.is_some() { c.time } else { l.el };
+            let dur = if q.dur > 0.0 { q.dur } else if let Some(p) = video.filter(|_| !c.cfg.looping || q.io()) { (q.clip_end(Some(p.duration)).min(p.duration) - q.inn).max(0.0) } else { 0.0 };
+            let el = if video.is_some() { c.time - q.inn } else { l.el };
             json!({ "i": l.cue, "ch": l.ch, "name": q.name, "src": q.src, "end": q.end, "el": (el * 10.0).round() / 10.0,
                     "dur": (dur * 10.0).round() / 10.0, "paused": l.paused, "held": l.held })
         });
@@ -1236,7 +1382,7 @@ impl Engine {
                          "size": c.player.as_ref().map(|p| format!("{}x{}", p.width, p.height)) }))
         }).collect();
         json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "live": live,
-                "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout,
+                "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout, "vtl": self.vtl_state(), "au": self.au_state(),
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
                 "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on },
@@ -1256,7 +1402,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
-            "txt": c.cfg.txt.json(),
+            "txt": c.cfg.txt.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
@@ -1282,7 +1428,7 @@ impl Engine {
             r
         }).collect();
         rf["ch"] = json!(rows);
-        json!({ "v": 1, "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
+        json!({ "v": 1, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
                 "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
                 "tl": { "active": self.tl_active, "clips": tl, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on } })
     }
@@ -1314,6 +1460,9 @@ impl Engine {
         }
         if let Some(sc) = m["scenes"].as_array() {
             for (k, x) in sc.iter().take(SCENES).enumerate() { self.scenes[k] = if x.is_object() { x.clone() } else { Value::Null }; }
+        }
+        if m["aout"].is_object() {
+            crate::audio::set_local(m["aout"]["device"].as_str(), m["aout"]["vol"].as_f64(), m["aout"]["mon"].as_bool());
         }
         if m["audio_in"].is_object() {
             let mut a = m["audio_in"].clone();
@@ -1359,6 +1508,36 @@ mod tests {
             t += 0.01;
             e.tick(t, 0.01, (0.0, false));
         }
+    }
+
+    #[test]
+    fn cue_di_testo_seek_e_fine_cue() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "model.set", "model": { "cues": [
+            { "name": "titolo", "src": "text", "text": "Atto primo", "tsty": { "size": 12 }, "ch": 1, "fi": 0, "dur": 10, "end": "hold", "fo": 3 },
+            { "name": "due", "src": "plasma", "fi": 1 } ] } })).unwrap();
+        e.handle(&json!({ "cmd": "cue.go" })).unwrap();
+        assert_eq!(e.chans[1].cfg.txt.json()["t"], "Atto primo");
+        e.handle(&json!({ "cmd": "cue.seek", "f": 0.5 })).unwrap();
+        assert_eq!(e.state()["live"]["el"], 5.0);
+        e.handle(&json!({ "cmd": "cue.end" })).unwrap();
+        assert!(e.state()["live"].is_null());
+        assert_eq!(e.sb, 1);
+        assert_eq!(e.chans[1].fade.map(|f| f.to), Some(0.0));
+    }
+
+    #[test]
+    fn pausa_e_posizione_del_canale() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "plasma" })).unwrap();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "seek": 5.0, "paused": true })).unwrap();
+        assert_eq!(e.chans[0].time, 5.0);
+        e.tick(1.0, 0.5, (0.0, false));
+        assert_eq!(e.chans[0].time, 5.0);
+        assert_eq!(e.state()["ch"][0]["paused"], true);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "paused": false })).unwrap();
+        e.tick(1.0, 0.5, (0.0, false));
+        assert!(e.chans[0].time > 5.0);
     }
 
     #[test]

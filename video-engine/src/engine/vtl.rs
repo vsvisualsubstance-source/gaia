@@ -1,0 +1,345 @@
+//! Timeline della Regia v8 eseguita dal motore (Regia Standalone, 10/12/2026).
+//!
+//! Diversa dalla timeline del bridge (`tl.set`, clip in canali a parte seguendo l'orologio dello
+//! show): qui, come nella v8, ogni traccia clip comanda il suo canale (sorgente, posizione nel file,
+//! inviluppo che moltiplica il fader), le corsie di automazione scrivono crossfader, master e
+//! parametri dei canali, la traccia cue richiama le scene. Il trasporto e' del motore: play,
+//! pausa, stop (restituisce il banco), posizione, loop tra la e lb.
+//!
+//! Comandi: `vtl.set {tl}` (oggetto `tl` della v8, sorgenti gia' risolte), `vtl.play` (play/pausa),
+//! `vtl.stop`, `vtl.seek {t}`. Stato: `vtl {t, playing, armed, dur}`.
+
+use super::*;
+
+#[derive(Clone, Debug, Default)]
+pub struct VItem {
+    pub t: f64,
+    pub d: f64,
+    pub fi: f64,
+    pub fo: f64,
+    pub op: f64,
+    pub inn: f64,
+    pub src: String,
+    pub txt: Option<Value>,
+    pub vol: f64,
+}
+
+#[derive(Clone, Debug)]
+pub enum VTrack {
+    Clip { ch: usize, mute: bool, items: Vec<VItem> },
+    Auto { path: String, mode: String, mute: bool, keys: Vec<(f64, f64)> },
+    Cue { mute: bool, items: Vec<(f64, usize, f64)> },
+    /// traccia audio: items con src "a:<percorso>" e vol (suona con l'uscita audio locale)
+    Audio { mute: bool, items: Vec<VItem> },
+}
+
+#[derive(Debug, Default)]
+pub struct Vtl {
+    pub dur: f64,
+    pub looping: bool,
+    pub la: f64,
+    pub lb: f64,
+    pub tracks: Vec<VTrack>,
+    pub t: f64,
+    pub playing: bool,
+    pub armed: bool,
+}
+
+fn num(v: &Value, k: &str, d: f64) -> f64 { v[k].as_f64().filter(|x| x.is_finite()).unwrap_or(d) }
+
+impl Vtl {
+    pub fn from_json(&mut self, v: &Value) {
+        self.dur = num(v, "dur", 60.0).clamp(1.0, 36000.0);
+        self.looping = v["loop"].as_bool().unwrap_or(false);
+        self.la = num(v, "la", 0.0).max(0.0);
+        self.lb = num(v, "lb", 0.0).max(0.0);
+        self.tracks = v["tracks"].as_array().map(|a| a.iter().filter_map(track).collect()).unwrap_or_default();
+        self.t = self.t.clamp(0.0, self.dur);
+    }
+
+    /// file delle tracce audio
+    pub fn audio_paths(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        for tr in &self.tracks {
+            if let VTrack::Audio { items, .. } = tr {
+                for it in items {
+                    let p = it.src.strip_prefix("a:").unwrap_or(&it.src).to_string();
+                    if !v.contains(&p) { v.push(p); }
+                }
+            }
+        }
+        v
+    }
+
+    fn loop_on(&self) -> bool { self.looping && self.lb - self.la > 0.05 }
+
+    /// cue della traccia cue tra a (escluso) e b (compreso): (scena, dissolvenza)
+    fn cues_between(&self, a: f64, b: f64) -> Vec<(usize, f64)> {
+        let mut r = Vec::new();
+        for tr in &self.tracks {
+            if let VTrack::Cue { mute: false, items } = tr {
+                for &(t, k, f) in items { if t > a && t <= b { r.push((k, f)); } }
+            }
+        }
+        r
+    }
+}
+
+fn items(v: &Value) -> Vec<VItem> {
+    v["items"].as_array().map(|a| a.iter().filter_map(|it| {
+        let d = num(it, "d", 1.0).max(0.05);
+        let fi = num(it, "fi", 0.0).clamp(0.0, d);
+        Some(VItem { t: num(it, "t", 0.0).max(0.0), d, fi, fo: num(it, "fo", 0.0).clamp(0.0, d - fi), op: num(it, "op", 1.0).clamp(0.0, 1.0),
+                     inn: num(it, "in", 0.0).max(0.0), src: it["src"].as_str()?.to_string(), txt: it["txt"].is_object().then(|| it["txt"].clone()),
+                     vol: num(it, "vol", 1.0).clamp(0.0, 2.0) })
+    }).collect()).unwrap_or_default()
+}
+
+fn track(v: &Value) -> Option<VTrack> {
+    let mute = v["mute"].as_bool().unwrap_or(false);
+    match v["type"].as_str()? {
+        "clip" => Some(VTrack::Clip { ch: v["ch"].as_u64()? as usize, mute, items: items(v) }),
+        "audio" => Some(VTrack::Audio { mute, items: items(v) }),
+        "auto" => {
+            let mut keys: Vec<(f64, f64)> = v["keys"].as_array().map(|a| a.iter().filter_map(|k| Some((k["t"].as_f64()?, k["v"].as_f64()?))).collect()).unwrap_or_default();
+            keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Some(VTrack::Auto { path: v["path"].as_str()?.to_string(), mode: v["mode"].as_str().unwrap_or("linear").to_string(), mute, keys })
+        }
+        "cue" => {
+            let items = v["items"].as_array().map(|a| a.iter().map(|c| (num(c, "t", 0.0).max(0.0), num(c, "k", 0.0).round().clamp(0.0, 7.0) as usize, num(c, "f", 0.0).max(0.0))).collect()).unwrap_or_default();
+            Some(VTrack::Cue { mute, items })
+        }
+        _ => None,
+    }
+}
+
+/// valore di una corsia al tempo t (evalLane della v8)
+pub fn eval_lane(mode: &str, keys: &[(f64, f64)], t: f64) -> Option<f64> {
+    let (f, l) = (keys.first()?, keys.last()?);
+    if t <= f.0 { return Some(f.1); }
+    if t >= l.0 { return Some(l.1); }
+    let n = keys.iter().position(|k| k.0 >= t)?;
+    let (a, b) = (keys[n - 1], keys[n]);
+    let u = (t - a.0) / (b.0 - a.0).max(1e-9);
+    Some(match mode {
+        "step" => a.1,
+        "smooth" => a.1 + (b.1 - a.1) * (0.5 - 0.5 * (std::f64::consts::PI * u).cos()),
+        _ => a.1 + (b.1 - a.1) * u,
+    })
+}
+
+/// clip della traccia al tempo t (l'ultimo che copre t, come clipAt della v8)
+fn clip_at(items: &[VItem], t: f64) -> Option<&VItem> { items.iter().filter(|it| t >= it.t && t < it.t + it.d).last() }
+
+/// inviluppo del clip (envOf della v8)
+fn env_of(it: &VItem, t: f64) -> f64 {
+    let a = t - it.t;
+    if a < 0.0 || a > it.d { return 0.0; }
+    let mut e = it.op;
+    if it.fi > 0.0 && a < it.fi { e *= a / it.fi; }
+    if it.fo > 0.0 && it.d - a < it.fo { e *= (it.d - a) / it.fo; }
+    e
+}
+
+impl Engine {
+    pub(super) fn vtl_cmd(&mut self, cmd: &str, v: &Value) -> Result<(), String> {
+        match cmd {
+            "vtl.set" => {
+                self.vtl.from_json(&v["tl"]);
+                if self.vtl.armed { self.vtl_release(); } // le tracce cambiate riprendono i canali al prossimo passo
+            }
+            "vtl.play" => {
+                let on = v["on"].as_bool().unwrap_or(!self.vtl.playing);
+                if on && !self.vtl.playing {
+                    if self.vtl.t >= self.vtl.dur - 0.01 { self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 }; }
+                    self.vtl.armed = true;
+                    let t = self.vtl.t;
+                    for (k, f) in self.vtl.cues_between(t - 1e-4, t) { let _ = self.scene_go(k, f); }
+                }
+                self.vtl.playing = on;
+            }
+            "vtl.stop" => {
+                self.vtl.playing = false;
+                self.vtl.armed = false;
+                self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 };
+                self.vtl_release();
+            }
+            "vtl.seek" => {
+                self.vtl.t = num(v, "t", 0.0).clamp(0.0, self.vtl.dur);
+                self.vtl.armed = true;
+            }
+            _ => return Err(format!("comando sconosciuto: {cmd}")),
+        }
+        Ok(())
+    }
+
+    /// il banco torna libero: fader pieni, video che ripartono
+    fn vtl_release(&mut self) {
+        for c in &mut self.chans {
+            if c.tl_a.is_some() {
+                c.tl_a = None;
+                if c.kind() == Kind::File { c.paused = false; }
+            }
+        }
+    }
+
+    /// un passo della timeline: avanza il trasporto, poi (se armata) comanda canali e parametri
+    pub(super) fn vtl_tick(&mut self, dt: f64, loads: &mut Vec<Load>) {
+        if self.vtl.playing {
+            let (mut a, mut b) = (self.vtl.t, self.vtl.t + dt);
+            let mut scenes = Vec::new();
+            if self.vtl.loop_on() && a < self.vtl.lb && b >= self.vtl.lb {
+                scenes.extend(self.vtl.cues_between(a, self.vtl.lb));
+                a = self.vtl.la - 1e-6;
+                b = self.vtl.la + (b - self.vtl.lb);
+            }
+            if b >= self.vtl.dur { b = self.vtl.dur; self.vtl.playing = false; }
+            scenes.extend(self.vtl.cues_between(a, b));
+            self.vtl.t = b;
+            for (k, f) in scenes { let _ = self.scene_go(k, f); }
+        }
+        if !self.vtl.armed {
+            if !self.au_tl_idle() { self.vtl_audio(Vec::new(), false); }
+            return;
+        }
+        let t = self.vtl.t;
+        let playing = self.vtl.playing;
+        let mut act: Vec<(String, f64, f64)> = Vec::new();
+        let tracks = std::mem::take(&mut self.vtl.tracks);
+        for tr in &tracks {
+            match tr {
+                VTrack::Clip { ch, mute, items } => {
+                    let i = *ch;
+                    if i >= self.chans.len() { continue; }
+                    if *mute || items.is_empty() {
+                        if self.chans[i].tl_a.is_some() { self.chans[i].tl_a = None; if self.chans[i].kind() == Kind::File { self.chans[i].paused = false; } }
+                        continue;
+                    }
+                    let Some(it) = clip_at(items, t) else {
+                        let c = &mut self.chans[i];
+                        if c.kind() == Kind::File { c.paused = true; }
+                        c.tl_a = Some(0.0);
+                        continue;
+                    };
+                    let speed = self.chans[i].cfg.speed.clamp(0.1, 4.0);
+                    let tg = it.inn + (t - it.t) * speed;
+                    if self.chans[i].cfg.src != it.src {
+                        let looping = self.chans[i].cfg.looping;
+                        if let Some(l) = self.load_src(i, &it.src, looping, tg) { loads.push(l); }
+                    }
+                    let c = &mut self.chans[i];
+                    if let Some(tx) = &it.txt { c.cfg.txt.apply(tx); }
+                    c.tl_a = Some(env_of(it, t));
+                    if c.kind() == Kind::File && !c.loading {
+                        let dur = c.player.as_ref().filter(|p| !p.is_still()).map(|p| p.duration).unwrap_or(0.0);
+                        if dur > 0.0 {
+                            let tg = if c.cfg.looping { tg.rem_euclid(dur) } else { tg.min(dur - 0.05) };
+                            let cur = if c.cfg.looping { c.time.rem_euclid(dur) } else { c.time };
+                            c.paused = !playing;
+                            if (cur - tg).abs() > if playing { 0.3 } else { 0.04 } {
+                                c.time = tg;
+                                c.current = None;
+                            }
+                        }
+                    } else if c.loading {
+                        c.pending_start = tg;
+                    }
+                }
+                VTrack::Auto { path, mode, mute, keys } => {
+                    if *mute { continue; }
+                    let Some(x) = eval_lane(mode, keys, t) else { continue };
+                    self.vtl_set_param(path, x);
+                }
+                VTrack::Cue { .. } => {}
+                VTrack::Audio { mute, items } => {
+                    if *mute { continue; }
+                    let Some(it) = clip_at(items, t) else { continue };
+                    let p = it.src.strip_prefix("a:").unwrap_or(&it.src).to_string();
+                    if act.iter().any(|a| a.0 == p) { continue; }
+                    let env = env_of(&VItem { op: 1.0, ..it.clone() }, t) * it.vol;
+                    act.push((p, it.inn + (t - it.t), env));
+                }
+            }
+        }
+        self.vtl.tracks = tracks;
+        self.vtl_audio(act, playing);
+    }
+
+    /// setP della v8: xf, master, ch.N.fader / speed / hue / fx.<chiave>
+    fn vtl_set_param(&mut self, path: &str, x: f64) {
+        match path {
+            "xf" => { self.xf = clampf(x, 0.0, 1.0); self.xf_fade = None; }
+            "master" => { self.master = clampf(x, 0.0, 1.0); self.master_fade = None; }
+            p => {
+                let mut it = p.splitn(3, '.');
+                let (Some("ch"), Some(n), Some(k)) = (it.next(), it.next().and_then(|n| n.parse::<usize>().ok()), it.next()) else { return };
+                let Some(c) = self.chans.get_mut(n) else { return };
+                match k {
+                    "fader" => { c.cfg.fader = clampf(x, 0.0, 1.0); c.fade = None; }
+                    "speed" => c.cfg.speed = clampf(x, 0.0, 4.0),
+                    "hue" => { c.cfg.hue = x.rem_euclid(360.0); c.cfg.color = hsl(c.cfg.hue, 0.8, 0.5); }
+                    k => if let Some(f) = k.strip_prefix("fx.") {
+                        let mut m = serde_json::Map::new();
+                        m.insert(f.to_string(), json!(x));
+                        apply_fx(&mut c.cfg.fx, &m);
+                    },
+                }
+            }
+        }
+    }
+
+    pub(super) fn vtl_state(&self) -> Value {
+        json!({ "t": (self.vtl.t * 1000.0).round() / 1000.0, "playing": self.vtl.playing, "armed": self.vtl.armed, "dur": self.vtl.dur })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corsia_morbida_e_gradini() {
+        let k = [(0.0, 0.0), (10.0, 1.0)];
+        assert_eq!(eval_lane("linear", &k, 5.0), Some(0.5));
+        assert!((eval_lane("smooth", &k, 5.0).unwrap() - 0.5).abs() < 1e-9);
+        assert!(eval_lane("smooth", &k, 2.0).unwrap() < 0.2);
+        assert_eq!(eval_lane("step", &k, 9.0), Some(0.0));
+        assert_eq!(eval_lane("linear", &k, 20.0), Some(1.0));
+        assert_eq!(eval_lane("linear", &[], 1.0), None);
+    }
+
+    #[test]
+    fn timeline_comanda_i_canali() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "ch.count", "n": 2 })).unwrap();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "plasma", "fader": 1 })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.set", "tl": { "dur": 60, "tracks": [
+            { "type": "clip", "ch": 0, "items": [{ "t": 0, "d": 26, "src": "plasma", "fi": 2, "fo": 4, "op": 1 }] },
+            { "type": "clip", "ch": 1, "items": [{ "t": 12, "d": 32, "src": "tunnel", "fi": 0, "fo": 6 }] },
+            { "type": "auto", "path": "xf", "mode": "linear", "keys": [{ "t": 0, "v": 0 }, { "t": 10, "v": 1 }] },
+            { "type": "auto", "path": "ch.1.fx.zoom", "keys": [{ "t": 0, "v": 2 }] },
+            { "type": "cue", "items": [] } ] } })).unwrap();
+        // senza play la timeline non tocca il banco
+        e.tick(0.0, 0.1, (0.0, false));
+        assert!(e.chans[0].tl_a.is_none());
+        e.handle(&json!({ "cmd": "vtl.play" })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        assert!((e.vtl.t - 1.0).abs() < 1e-9);
+        assert!((e.chans[0].tl_a.unwrap() - 0.5).abs() < 1e-9, "a meta' dell'entrata");
+        assert_eq!(e.chans[1].tl_a, Some(0.0), "CH2 non ha ancora il suo clip");
+        assert!((e.xf - 0.1).abs() < 1e-9);
+        assert!((e.chans[1].cfg.fx.zoom - 2.0).abs() < 1e-6);
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 20.0 })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        assert_eq!(e.chans[1].cfg.src, "tunnel");
+        assert_eq!(e.chans[1].tl_a, Some(1.0));
+        // fine della timeline: si ferma
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 59.5 })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        assert!(!e.vtl.playing && (e.vtl.t - 60.0).abs() < 1e-9);
+        // stop: il banco torna libero
+        e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
+        assert!(e.chans.iter().all(|c| c.tl_a.is_none()) && e.vtl.t == 0.0 && !e.vtl.armed);
+        assert_eq!(e.state()["vtl"]["armed"], false);
+    }
+}

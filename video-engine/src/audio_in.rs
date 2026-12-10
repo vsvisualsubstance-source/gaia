@@ -61,7 +61,13 @@ impl AudioIn {
             let _ = std::thread::Builder::new().name("audio vban".into()).spawn(move || vban_loop(port, raw, gen_, g));
         } else if let Some(name) = src.strip_prefix("in:") {
             let name = name.to_string();
-            let _ = std::thread::Builder::new().name("audio ingresso".into()).spawn(move || device_loop(&name, raw, gen_, g));
+            let _ = std::thread::Builder::new().name("audio ingresso".into()).spawn(move || device_loop(&name, raw, gen_, g, false));
+        } else if let Some(name) = src.strip_prefix("both:") {
+            // ingresso + audio delle clip (Regia Standalone, "Analizza: ingresso + audio clip" della v8)
+            let name = name.to_string();
+            let _ = std::thread::Builder::new().name("audio ingresso".into()).spawn(move || device_loop(&name, raw, gen_, g, true));
+        } else if src == "clip" {
+            let _ = std::thread::Builder::new().name("audio clip".into()).spawn(move || clip_loop(raw, gen_, g));
         }
     }
 
@@ -226,7 +232,23 @@ fn vban_loop(port: u16, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
     }
 }
 
-fn device_loop(name: &str, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
+/// solo l'audio delle clip (copia del mix locale, audio.rs)
+fn clip_loop(raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
+    let mut an = Analyzer::new(48000.0);
+    raw.lock().unwrap().from = "audio delle clip".into();
+    while gen_.load(Ordering::SeqCst) == g {
+        std::thread::sleep(Duration::from_millis(10));
+        let s = crate::audio::tap_take(4096);
+        if s.is_empty() { continue; }
+        if let Some(b) = an.push(&s) {
+            let mut r = raw.lock().unwrap();
+            r.bands = b;
+            r.at = Some(Instant::now());
+        }
+    }
+}
+
+fn device_loop(name: &str, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64, clip: bool) {
     let fail = |e: String| raw.lock().unwrap().err = e;
     if gst::init().is_err() {
         return fail("GStreamer non parte".into());
@@ -263,7 +285,10 @@ fn device_loop(name: &str, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
         let Some(s) = sink.try_pull_sample(gst::ClockTime::from_mseconds(300)) else { continue };
         let Some(buf) = s.buffer() else { continue };
         let Ok(map) = buf.map_readable() else { continue };
-        let mono: Vec<f32> = map.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let mut mono: Vec<f32> = map.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        if clip {
+            for (x, c) in mono.iter_mut().zip(crate::audio::tap_take(map.len() / 4)) { *x += c; }
+        }
         if let Some(b) = an.push(&mono) {
             let mut r = raw.lock().unwrap();
             r.bands = b;

@@ -1,17 +1,20 @@
-//! Audio delle sorgenti NDI verso il motore audio (docs/motore-video.md, "Audio NDI").
+//! Audio del motore video.
 //!
-//! Il motore video non suona niente: l'audio dei canali NDI si mescola qui e parte come flusso
-//! VBAN (default "Video" su 127.0.0.1:6981) verso gaia-audio, che lo mette nella Console come
-//! striscia VIDEO con fader suo. Cosi' l'audio passa sempre dal motore audio (master, limitatore,
-//! copia per le luci), come dice il contratto.
+//! Due modi, scelti all'avvio (`--audio-out`):
+//! - **VBAN** (Gaia Show, docs/motore-video.md "Audio NDI"): il motore non suona niente; l'audio dei
+//!   canali NDI si mescola qui e parte come flusso VBAN (default "Video" su 127.0.0.1:6981) verso
+//!   gaia-audio, che lo mette nella Console come striscia VIDEO. Fader a legge quadratica, come le
+//!   strisce della Console. L'audio dei file video qui NON entra (in show passa dalla Console).
+//! - **Locale** (Regia Standalone, 10/12/2026, docs/regia-standalone.md): il motore suona lui sulla
+//!   scheda scelta (WASAPI): audio dei video (segue fader, bus, crossfader, master, volume e muto del
+//!   canale, come la v8: legge lineare), cue audio e tracce audio della timeline (aplayer.rs), NDI.
+//!   Volume generale, ascolto si'/no, picco in uscita; copia mono del mix per l'analisi ("clip").
 //!
-//! Ogni player NDI ha un `Feed`: GStreamer ci mette i campioni (48 kHz stereo float) e il motore
-//! ci scrive il guadagno, che segue l'immagine (fader del canale, bus A/B col crossfader, master,
-//! blackout): si sente cio' che si vede. Il thread di invio va a orologio (48 kHz di tempo reale),
-//! prende 128 frame da ogni feed, li somma col guadagno (rampa lungo il pacchetto: niente click)
-//! e manda un pacchetto. Senza feed vivi non manda niente: nel motore audio la striscia tace.
-//! La deriva fra l'orologio della sorgente NDI e quello del PC si corregge togliendo o
-//! ripetendo un frame per pacchetto quando la coda esce dalla sua fascia.
+//! Ogni sorgente ha un `Feed`. Quelli dal vivo (NDI) sono una coda: GStreamer ci mette i campioni
+//! (48 kHz stereo float), la deriva fra gli orologi si corregge togliendo o ripetendo un frame per
+//! pacchetto. Quelli **a tempo** (file) sanno a che punto del file sono i campioni e seguono il
+//! tempo che il motore scrive a ogni frame (`set_clock`): pausa = silenzio, seek = salto, velocita'
+//! = lettura piu' veloce o piu' lenta.
 
 use std::collections::VecDeque;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -26,17 +29,36 @@ const FRAMES: usize = 128;
 const TARGET: usize = RATE as usize / 25; // 40 ms
 const BAND: usize = RATE as usize / 100; // +-10 ms prima di correggere
 const MAX: usize = RATE as usize / 4;
+/// feed a tempo: quanto audio decodificato si tiene (secondi)
+const TMAX: f64 = 4.0;
+/// feed a tempo: anticipo sull'immagine (l'uscita audio ha il suo ritardo)
+const LEAD: f64 = 0.03;
+
+#[derive(Default)]
+struct Tm {
+    /// tempo nel file (srotolato) del primo campione in coda
+    head: f64,
+    /// dal motore: tempo, quando, velocita', pausa
+    clock: Option<(f64, Instant, f64, bool)>,
+    /// lettura frazionaria (velocita' diversa da 1)
+    frac: f64,
+}
 
 pub struct Feed {
     ring: Mutex<VecDeque<f32>>,
     gain: AtomicU32,
     primed: AtomicBool,
     peak: AtomicU32,
+    timed: Option<Mutex<Tm>>,
 }
 
 impl Feed {
     fn new() -> Self {
-        Feed { ring: Mutex::new(VecDeque::with_capacity(MAX * 2)), gain: AtomicU32::new(0f32.to_bits()), primed: AtomicBool::new(false), peak: AtomicU32::new(0) }
+        Feed { ring: Mutex::new(VecDeque::with_capacity(MAX * 2)), gain: AtomicU32::new(0f32.to_bits()), primed: AtomicBool::new(false), peak: AtomicU32::new(0), timed: None }
+    }
+
+    fn new_timed() -> Self {
+        Feed { timed: Some(Mutex::new(Tm::default())), ..Self::new() }
     }
 
     /// campioni stereo interleaved a 48 kHz (dal thread di GStreamer)
@@ -47,9 +69,59 @@ impl Feed {
         if over > 0 { r.drain(..over + over % 2); }
     }
 
-    /// guadagno 0..1 (dal motore, a ogni frame video)
-    pub fn set_gain(&self, g: f32) { self.gain.store(g.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed); }
+    /// feed a tempo: campioni che cominciano al tempo `t` del file. Un salto (seek, loop) svuota la coda
+    pub fn push_at(&self, t: f64, s: &[f32]) {
+        let Some(tm) = &self.timed else { return self.push(s) };
+        let (Ok(mut r), Ok(mut tm)) = (self.ring.lock(), tm.lock()) else { return };
+        let end = tm.head + (r.len() / 2) as f64 / RATE as f64;
+        if r.is_empty() {
+            tm.head = t;
+            tm.frac = 0.0;
+        } else if (t - end).abs() > 0.03 {
+            if t > end && t - end < 0.5 {
+                // buco piccolo: silenzio
+                let n = ((t - end) * RATE as f64) as usize * 2;
+                r.extend(std::iter::repeat_n(0.0, n));
+            } else {
+                r.clear();
+                tm.head = t;
+                tm.frac = 0.0;
+            }
+        }
+        r.extend(s.iter().copied());
+        let max = (TMAX * RATE as f64) as usize * 2;
+        let over = r.len().saturating_sub(max);
+        if over > 0 {
+            let over = over + over % 2;
+            r.drain(..over);
+            tm.head += (over / 2) as f64 / RATE as f64;
+        }
+    }
+
+    /// feed a tempo: svuota (seek del lettore audio)
+    pub fn reset(&self) {
+        if let Ok(mut r) = self.ring.lock() { r.clear(); }
+    }
+
+    /// feed a tempo: tempo voluto adesso (None = fermo o senza tempo), inizio e fine di quello che c'e'
+    pub fn timing(&self) -> (Option<f64>, f64, f64, bool) {
+        let Some(tm) = &self.timed else { return (None, 0.0, 0.0, true) };
+        let (Ok(r), Ok(tm)) = (self.ring.lock(), tm.lock()) else { return (None, 0.0, 0.0, true) };
+        let want = tm.clock.map(|(t, at, sp, p)| if p { t } else { t + at.elapsed().as_secs_f64() * sp });
+        (want, tm.head, tm.head + (r.len() / 2) as f64 / RATE as f64, r.is_empty())
+    }
+
+    /// feed a tempo: il tempo del canale (dal motore, a ogni frame)
+    pub fn set_clock(&self, t: f64, speed: f64, paused: bool) {
+        if let Some(tm) = &self.timed {
+            if let Ok(mut tm) = tm.lock() { tm.clock = Some((t, Instant::now(), speed, paused)); }
+        }
+    }
+
+    /// guadagno 0..2 (dal motore, a ogni frame video)
+    pub fn set_gain(&self, g: f32) { self.gain.store(g.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed); }
     pub fn gain(&self) -> f32 { f32::from_bits(self.gain.load(Ordering::Relaxed)) }
+    pub fn is_timed(&self) -> bool { self.timed.is_some() }
 
     /// picco dall'ultima lettura (prima del guadagno)
     pub fn take_peak(&self) -> f32 { f32::from_bits(self.peak.swap(0, Ordering::Relaxed)) }
@@ -57,6 +129,7 @@ impl Feed {
     /// FRAMES frame in `out` (stereo); silenzio finche' la coda non arriva al livello giusto
     fn take(&self, out: &mut [f32]) {
         out.fill(0.0);
+        if self.timed.is_some() { return self.take_timed(out); }
         let Ok(mut r) = self.ring.lock() else { return };
         let fill = r.len() / 2;
         if !self.primed.load(Ordering::Relaxed) {
@@ -83,30 +156,177 @@ impl Feed {
         r.drain(..n * 2);
         self.peak.fetch_max(pk.min(1.0).to_bits(), Ordering::Relaxed);
     }
+
+    /// lettura a tempo: i campioni del punto del file in cui e' il canale
+    fn take_timed(&self, out: &mut [f32]) {
+        let Some(tm) = &self.timed else { return };
+        let (Ok(mut r), Ok(mut tm)) = (self.ring.lock(), tm.lock()) else { return };
+        let Some((t, at, speed, paused)) = tm.clock else { return };
+        // tempo fermo da piu' di mezzo secondo (canale tolto, motore bloccato): silenzio
+        if paused || at.elapsed().as_secs_f64() > 0.5 || speed <= 0.0 { return; }
+        let want = t + (at.elapsed().as_secs_f64() + LEAD) * speed;
+        if r.is_empty() { return; }
+        let d = tm.head - want;
+        if d > 0.08 { return; } // i campioni sono avanti: si aspetta
+        if d < -0.08 {
+            // indietro: si salta al punto giusto
+            let n = (((-d) * RATE as f64) as usize).min(r.len() / 2);
+            r.drain(..n * 2);
+            tm.head += n as f64 / RATE as f64;
+            tm.frac = 0.0;
+            if r.len() / 2 < FRAMES { return; }
+        }
+        // piccola deriva: si legge un po' piu' piano o piu' in fretta finche' non si riallinea
+        let d = tm.head - want;
+        let step = speed * (1.0 - d.clamp(-0.08, 0.08) * 0.5);
+        let have = r.len() / 2;
+        let mut pk = 0f32;
+        let mut pos = tm.frac;
+        for i in 0..FRAMES {
+            let j = pos as usize;
+            if j >= have { break; }
+            for c in 0..2 {
+                let v = r[j * 2 + c];
+                pk = pk.max(v.abs());
+                out[i * 2 + c] = v;
+            }
+            pos += step;
+        }
+        let used = (pos as usize).min(have);
+        r.drain(..used * 2);
+        tm.head += used as f64 / RATE as f64;
+        tm.frac = pos - used as f64;
+        self.peak.fetch_max(pk.min(1.0).to_bits(), Ordering::Relaxed);
+    }
+}
+
+enum Out {
+    Vban { target: SocketAddr, name: String },
+    Local,
 }
 
 struct Mixer {
     feeds: Mutex<Vec<(Weak<Feed>, f32)>>,
     sent: AtomicU64,
-    target: SocketAddr,
-    name: String,
+    out: Out,
+    /// uscita locale: volume generale (0..2), ascolto, picco dopo il volume, scheda voluta e aperta
+    vol: AtomicU32,
+    mon: AtomicBool,
+    peak_out: AtomicU32,
+    device: Mutex<String>,
+    dev_gen: AtomicU64,
+    dev_open: Mutex<String>,
+    dev_err: Mutex<String>,
+    devices: Mutex<Vec<String>>,
+    /// copia mono del mix (prima del volume generale) per l'analisi della reattivita' ("clip")
+    tap: Mutex<VecDeque<f32>>,
+    /// registrazione (uscita locale): il mix stereo, prima del volume e dell'ascolto
+    rec: Mutex<Option<std::sync::mpsc::SyncSender<Vec<f32>>>>,
 }
 
 static MIXER: OnceLock<Arc<Mixer>> = OnceLock::new();
 
-/// un feed nuovo per un player NDI (None = audio verso il motore audio spento)
-pub fn new_feed() -> Option<Arc<Feed>> {
+fn mixer_new(out: Out) -> Arc<Mixer> {
+    Arc::new(Mixer {
+        feeds: Mutex::new(Vec::new()), sent: AtomicU64::new(0), out, vol: AtomicU32::new(1f32.to_bits()), mon: AtomicBool::new(true), peak_out: AtomicU32::new(0),
+        device: Mutex::new(String::new()), dev_gen: AtomicU64::new(0), dev_open: Mutex::new(String::new()), dev_err: Mutex::new(String::new()),
+        devices: Mutex::new(Vec::new()), tap: Mutex::new(VecDeque::new()), rec: Mutex::new(None),
+    })
+}
+
+fn register(f: Arc<Feed>) -> Option<Arc<Feed>> {
     let m = MIXER.get()?;
-    let f = Arc::new(Feed::new());
     if let Ok(mut v) = m.feeds.lock() { v.push((Arc::downgrade(&f), 0.0)); }
     Some(f)
+}
+
+/// un feed nuovo per un player NDI (None = audio spento)
+pub fn new_feed() -> Option<Arc<Feed>> {
+    MIXER.get()?;
+    register(Arc::new(Feed::new()))
+}
+
+/// un feed a tempo per un file (video o audio): solo con l'uscita locale (Regia Standalone). In show
+/// l'audio dei file non va al motore audio: la Console ha i suoi lettori
+pub fn new_timed_feed() -> Option<Arc<Feed>> {
+    if !is_local() { return None; }
+    register(Arc::new(Feed::new_timed()))
+}
+
+/// il motore suona lui (uscita locale)
+pub fn is_local() -> bool {
+    MIXER.get().is_some_and(|m| matches!(m.out, Out::Local))
 }
 
 /// stato per /state: destinazione, nome, pacchetti mandati, feed vivi, picco dei feed (prima del guadagno)
 pub fn status() -> Option<(String, String, u64, usize, f32)> {
     let m = MIXER.get()?;
     let (live, peak) = m.feeds.lock().map(|v| v.iter().filter_map(|(w, _)| w.upgrade()).fold((0, 0f32), |(n, p), f| (n + 1, p.max(f.take_peak())))).unwrap_or((0, 0.0));
-    Some((m.target.to_string(), m.name.clone(), m.sent.load(Ordering::Relaxed), live, peak))
+    let (to, name) = match &m.out {
+        Out::Vban { target, name } => (target.to_string(), name.clone()),
+        Out::Local => ("locale".to_string(), m.dev_open.lock().map(|d| d.clone()).unwrap_or_default()),
+    };
+    Some((to, name, m.sent.load(Ordering::Relaxed), live, peak))
+}
+
+/// uscita locale: stato per l'interfaccia (schede, scheda voluta e aperta, errore, volume, ascolto, picco)
+pub fn local_state() -> Option<serde_json::Value> {
+    let m = MIXER.get().filter(|m| matches!(m.out, Out::Local))?;
+    let pk = f32::from_bits(m.peak_out.load(Ordering::Relaxed));
+    Some(serde_json::json!({
+        "devices": *m.devices.lock().ok()?, "device": *m.device.lock().ok()?, "open": *m.dev_open.lock().ok()?, "err": *m.dev_err.lock().ok()?,
+        "vol": (f32::from_bits(m.vol.load(Ordering::Relaxed)) * 100.0).round() / 100.0, "mon": m.mon.load(Ordering::Relaxed), "peak": (pk * 1000.0).round() / 1000.0,
+        "feeds": m.feeds.lock().map(|v| v.iter().filter(|(w, _)| w.strong_count() > 0).count()).unwrap_or(0), "blocks": m.sent.load(Ordering::Relaxed),
+    }))
+}
+
+/// uscita locale: scheda ("" = predefinita), volume, ascolto
+pub fn set_local(device: Option<&str>, vol: Option<f64>, mon: Option<bool>) {
+    let Some(m) = MIXER.get().filter(|m| matches!(m.out, Out::Local)) else { return };
+    if let Some(d) = device {
+        let mut cur = m.device.lock().unwrap();
+        if *cur != d {
+            *cur = d.to_string();
+            m.dev_gen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    if let Some(v) = vol { m.vol.store((v.clamp(0.0, 2.0) as f32).to_bits(), Ordering::Relaxed); }
+    if let Some(b) = mon { m.mon.store(b, Ordering::Relaxed); }
+}
+
+/// uscita locale: rilegge l'elenco delle schede (in un thread)
+pub fn scan_devices() {
+    let Some(m) = MIXER.get().filter(|m| matches!(m.out, Out::Local)).cloned() else { return };
+    let _ = std::thread::Builder::new().name("schede audio".into()).spawn(move || {
+        let l = list_devices();
+        if let Ok(mut d) = m.devices.lock() { *d = l; }
+    });
+}
+
+/// copia mono del mix locale per l'analisi: prende fino a `n` campioni (48 kHz)
+/// il mix per la registrazione: blocchi stereo (48 kHz, interleaved) finche' il ricevitore vive.
+/// None se il motore non suona lui (in show l'audio si registra dalla scheda di Windows)
+pub fn rec_tap() -> Option<std::sync::mpsc::Receiver<Vec<f32>>> {
+    let m = MIXER.get().filter(|m| matches!(m.out, Out::Local))?;
+    // ~2 s di coda: se chi registra resta indietro si perdono blocchi, il mix non si ferma
+    let (tx, rx) = std::sync::mpsc::sync_channel(750);
+    *m.rec.lock().unwrap() = Some(tx);
+    Some(rx)
+}
+
+fn rec_feed(m: &Mixer, out: &[f32]) {
+    if let Ok(mut r) = m.rec.lock() {
+        if let Some(tx) = r.as_ref() {
+            if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = tx.try_send(out.to_vec()) { *r = None; }
+        }
+    }
+}
+
+pub fn tap_take(n: usize) -> Vec<f32> {
+    let Some(m) = MIXER.get() else { return Vec::new() };
+    let Ok(mut t) = m.tap.lock() else { return Vec::new() };
+    let k = n.min(t.len());
+    t.drain(..k).collect()
 }
 
 /// pacchetto VBAN: PCM float 32, 48 kHz, stereo
@@ -126,19 +346,26 @@ pub fn packet(name: &str, counter: u32, s: &[f32]) -> Vec<u8> {
     p
 }
 
-/// mescola un pacchetto: somma dei feed col guadagno in rampa dal pacchetto prima. None = nessun feed vivo
-fn mix(feeds: &mut Vec<(Weak<Feed>, f32)>, out: &mut [f32], tmp: &mut [f32]) -> Option<()> {
+/// mescola un pacchetto: somma dei feed col guadagno in rampa dal pacchetto prima (`sq`: legge
+/// quadratica, come le strisce della Console). None = nessun feed vivo
+fn mix(feeds: &mut Vec<(Weak<Feed>, f32)>, out: &mut [f32], tmp: &mut [f32], sq: bool) -> Option<()> {
     feeds.retain(|(w, _)| w.strong_count() > 0);
-    if feeds.is_empty() { return None; }
     out.fill(0.0);
+    if feeds.is_empty() { return None; }
     for (w, last) in feeds.iter_mut() {
         let Some(f) = w.upgrade() else { continue };
-        f.take(tmp);
         let g = f.gain();
+        if g <= 0.0 && *last <= 0.0 && !f.is_timed() {
+            // muto: la coda si consuma lo stesso (niente ritardo che si accumula)
+            f.take(tmp);
+            continue;
+        }
+        f.take(tmp);
         for i in 0..FRAMES {
             let k = *last + (g - *last) * (i + 1) as f32 / FRAMES as f32;
-            out[i * 2] += tmp[i * 2] * k * k;
-            out[i * 2 + 1] += tmp[i * 2 + 1] * k * k;
+            let k = if sq { k * k } else { k };
+            out[i * 2] += tmp[i * 2] * k;
+            out[i * 2 + 1] += tmp[i * 2 + 1] * k;
         }
         *last = g;
     }
@@ -152,12 +379,13 @@ pub fn parse_target(s: &str) -> anyhow::Result<SocketAddr> {
     s.to_socket_addrs()?.next().ok_or_else(|| anyhow::anyhow!("indirizzo non valido: {s}"))
 }
 
-/// accende l'invio (una volta, all'avvio)
+/// accende l'invio VBAN (una volta, all'avvio)
 pub fn start(target: SocketAddr, name: &str) -> anyhow::Result<()> {
     let sock = UdpSocket::bind(("0.0.0.0", 0))?;
-    let m = Arc::new(Mixer { feeds: Mutex::new(Vec::new()), sent: AtomicU64::new(0), target, name: name.chars().take(16).collect() });
+    let m = mixer_new(Out::Vban { target, name: name.chars().take(16).collect() });
     MIXER.set(m.clone()).map_err(|_| anyhow::anyhow!("audio gia' avviato"))?;
     std::thread::Builder::new().name("audio NDI".into()).spawn(move || {
+        let Out::Vban { target, name } = &m.out else { return };
         let mut out = vec![0f32; FRAMES * 2];
         let mut tmp = vec![0f32; FRAMES * 2];
         let mut counter = 0u32;
@@ -174,15 +402,142 @@ pub fn start(target: SocketAddr, name: &str) -> anyhow::Result<()> {
             }
             while done + FRAMES as u64 <= due {
                 done += FRAMES as u64;
-                let has = { let Ok(mut f) = m.feeds.lock() else { break }; mix(&mut f, &mut out, &mut tmp).is_some() };
+                let has = { let Ok(mut f) = m.feeds.lock() else { break }; mix(&mut f, &mut out, &mut tmp, true).is_some() };
                 if !has { continue; }
-                let _ = sock.send_to(&packet(&m.name, counter, &out), m.target);
+                let _ = sock.send_to(&packet(name, counter, &out), *target);
                 counter = counter.wrapping_add(1);
                 m.sent.fetch_add(1, Ordering::Relaxed);
             }
         }
     })?;
     Ok(())
+}
+
+/// accende l'uscita locale (Regia Standalone): `device` = nome della scheda, "" = predefinita
+pub fn start_local(device: &str) -> anyhow::Result<()> {
+    use gstreamer as gst;
+    gst::init()?;
+    let m = mixer_new(Out::Local);
+    *m.device.lock().unwrap() = device.to_string();
+    MIXER.set(m.clone()).map_err(|_| anyhow::anyhow!("audio gia' avviato"))?;
+    scan_devices();
+    std::thread::Builder::new().name("audio uscita".into()).spawn(move || local_loop(m))?;
+    Ok(())
+}
+
+/// schede di uscita (WASAPI se ci sono, senza doppioni)
+fn list_devices() -> Vec<String> {
+    use gstreamer as gst;
+    use gstreamer::prelude::*;
+    let mon = gst::DeviceMonitor::new();
+    mon.add_filter(Some("Audio/Sink"), None);
+    if mon.start().is_err() { return Vec::new(); }
+    let devs = mon.devices();
+    mon.stop();
+    let api = |d: &gst::Device| d.properties().and_then(|p| p.get::<String>("device.api").ok()).unwrap_or_default();
+    let has2 = devs.iter().any(|d| api(d) == "wasapi2");
+    let mut out: Vec<String> = Vec::new();
+    for d in devs.iter().filter(|d| !has2 || api(d) == "wasapi2") {
+        let n = d.display_name().to_string();
+        if !out.contains(&n) { out.push(n); }
+    }
+    out
+}
+
+/// la pipeline d'uscita per una scheda: appsrc (il nostro mix) -> scheda
+fn open_out(device: &str) -> anyhow::Result<(gstreamer::Pipeline, gstreamer_app::AppSrc, String)> {
+    use gstreamer as gst;
+    use gstreamer::prelude::*;
+    use gstreamer_app as gst_app;
+    let (sink, label) = if device.is_empty() {
+        let s = gst::ElementFactory::make("wasapi2sink").build().or_else(|_| gst::ElementFactory::make("autoaudiosink").build())?;
+        (s, "uscita predefinita".to_string())
+    } else {
+        let mon = gst::DeviceMonitor::new();
+        mon.add_filter(Some("Audio/Sink"), None);
+        mon.start()?;
+        let devs = mon.devices();
+        mon.stop();
+        let api = |d: &gst::Device| d.properties().and_then(|p| p.get::<String>("device.api").ok()).unwrap_or_default();
+        let d = devs.iter().filter(|d| d.display_name() == device).max_by_key(|d| api(d) == "wasapi2").ok_or_else(|| anyhow::anyhow!("scheda \"{device}\" non trovata"))?;
+        (d.create_element(None)?, device.to_string())
+    };
+    // poco anticipo: 40 ms di buffer nella scheda
+    for (k, v) in [("low-latency", "true"), ("buffer-time", "40000"), ("latency-time", "10000"), ("sync", "false")] {
+        if sink.find_property(k).is_some() { sink.set_property_from_str(k, v); }
+    }
+    let caps = gst::Caps::builder("audio/x-raw").field("format", "F32LE").field("layout", "interleaved").field("rate", RATE as i32).field("channels", 2i32).build();
+    let src = gst_app::AppSrc::builder().caps(&caps).format(gst::Format::Time).is_live(true).do_timestamp(true).block(true).max_bytes((FRAMES * 8 * 6) as u64).build();
+    let conv = gst::ElementFactory::make("audioconvert").build()?;
+    let res = gst::ElementFactory::make("audioresample").build()?;
+    let p = gst::Pipeline::new();
+    p.add_many([src.upcast_ref(), &conv, &res, &sink])?;
+    gst::Element::link_many([src.upcast_ref(), &conv, &res, &sink])?;
+    p.set_state(gst::State::Playing)?;
+    Ok((p, src, label))
+}
+
+fn local_loop(m: Arc<Mixer>) {
+    use gstreamer as gst;
+    use gstreamer::prelude::*;
+    let mut out = vec![0f32; FRAMES * 2];
+    let mut tmp = vec![0f32; FRAMES * 2];
+    // picco in uscita che scende piano (~ -16 dB al secondo): chi legge lo stato non lo azzera
+    let mut hold = 0f32;
+    loop {
+        let g = m.dev_gen.load(Ordering::SeqCst);
+        let dev = m.device.lock().unwrap().clone();
+        let opened = open_out(&dev).or_else(|e| {
+            // scheda scelta che non c'e' (staccata): si va sulla predefinita, con l'errore
+            if dev.is_empty() { Err(e) } else { *m.dev_err.lock().unwrap() = e.to_string(); open_out("") }
+        });
+        let (p, src, label) = match opened {
+            Ok(x) => x,
+            Err(e) => {
+                *m.dev_err.lock().unwrap() = e.to_string();
+                *m.dev_open.lock().unwrap() = String::new();
+                // senza scheda il mix gira lo stesso (le code non si riempiono)
+                let t0 = Instant::now();
+                while t0.elapsed() < Duration::from_secs(2) && m.dev_gen.load(Ordering::SeqCst) == g {
+                    std::thread::sleep(Duration::from_millis(3));
+                    if let Ok(mut f) = m.feeds.lock() { mix(&mut f, &mut out, &mut tmp, false); }
+                    rec_feed(&m, &out);
+                }
+                continue;
+            }
+        };
+        if label == dev || dev.is_empty() { m.dev_err.lock().unwrap().clear(); }
+        *m.dev_open.lock().unwrap() = label;
+        let bus = p.bus();
+        while m.dev_gen.load(Ordering::SeqCst) == g {
+            { let Ok(mut f) = m.feeds.lock() else { break }; mix(&mut f, &mut out, &mut tmp, false); }
+            rec_feed(&m, &out);
+            // copia per l'analisi (mono, prima del volume generale), al massimo 1 s
+            if let Ok(mut t) = m.tap.lock() {
+                for i in 0..FRAMES { t.push_back((out[i * 2] + out[i * 2 + 1]) * 0.5); }
+                let over = t.len().saturating_sub(RATE as usize);
+                if over > 0 { t.drain(..over); }
+            }
+            let v = f32::from_bits(m.vol.load(Ordering::Relaxed));
+            let mut pk = 0f32;
+            for x in out.iter_mut() {
+                *x *= v;
+                pk = pk.max(x.abs());
+            }
+            hold = pk.min(2.0).max(hold * 0.995);
+            m.peak_out.store(hold.to_bits(), Ordering::Relaxed);
+            if !m.mon.load(Ordering::Relaxed) { out.fill(0.0); }
+            let bytes: Vec<u8> = out.iter().flat_map(|x| x.clamp(-1.0, 1.0).to_le_bytes()).collect();
+            if src.push_buffer(gst::Buffer::from_slice(bytes)).is_err() { break; }
+            m.sent.fetch_add(1, Ordering::Relaxed);
+            if bus.as_ref().and_then(|b| b.pop_filtered(&[gst::MessageType::Error])).is_some() {
+                *m.dev_err.lock().unwrap() = "la scheda audio si e' fermata".into();
+                std::thread::sleep(Duration::from_secs(1));
+                break;
+            }
+        }
+        let _ = p.set_state(gst::State::Null);
+    }
 }
 
 #[cfg(test)]
@@ -210,7 +565,7 @@ mod tests {
         a.push(&vec![0.5; TARGET * 2]);
         b.push(&vec![0.4; TARGET * 2]);
         let (mut out, mut tmp) = (vec![0f32; FRAMES * 2], vec![0f32; FRAMES * 2]);
-        mix(&mut feeds, &mut out, &mut tmp).unwrap();
+        mix(&mut feeds, &mut out, &mut tmp, true).unwrap();
         // 0.5 * 1^2 + 0.4 * 0.5^2 = 0.6 (fader a legge quadratica, come le strisce della Console)
         assert!(out.iter().all(|v| (v - 0.6).abs() < 1e-5), "{}", out[0]);
         assert!((a.take_peak() - 0.5).abs() < 1e-6);
@@ -222,7 +577,7 @@ mod tests {
         // feed chiuso (player fermato): esce dal mix; nessun feed = niente pacchetti
         drop(a);
         drop(b);
-        assert!(mix(&mut feeds, &mut out, &mut tmp).is_none());
+        assert!(mix(&mut feeds, &mut out, &mut tmp, true).is_none());
         assert!(feeds.is_empty());
     }
 
@@ -236,6 +591,33 @@ mod tests {
         f.push(&vec![0.3; TARGET * 2]);
         f.take(&mut tmp);
         assert!(tmp.iter().all(|v| (*v - 0.3).abs() < 1e-6));
+    }
+
+    #[test]
+    fn feed_a_tempo_segue_il_canale() {
+        let f = Feed::new_timed();
+        // 2 s di audio: il campione vale il suo tempo nel file
+        let s: Vec<f32> = (0..RATE as usize * 2).flat_map(|i| { let v = i as f32 / RATE as f32; [v, v] }).collect();
+        f.push_at(10.0, &s);
+        let mut tmp = vec![0f32; FRAMES * 2];
+        // senza tempo o in pausa: silenzio e niente consumato
+        f.take(&mut tmp);
+        assert!(tmp.iter().all(|v| *v == 0.0));
+        f.set_clock(10.5, 1.0, true);
+        f.take(&mut tmp);
+        assert!(tmp.iter().all(|v| *v == 0.0));
+        // in corsa a 10,5 s: salta al punto giusto (piu' l'anticipo dell'uscita)
+        f.set_clock(10.5, 1.0, false);
+        f.take(&mut tmp);
+        assert!((tmp[0] - (0.5 + LEAD as f32)).abs() < 0.01, "{}", tmp[0]);
+        // seek indietro nel file: i campioni nuovi rimpiazzano la coda
+        f.push_at(3.0, &s[..RATE as usize]);
+        let (_, head, end, _) = f.timing();
+        assert!((head - 3.0).abs() < 1e-9 && (end - 3.5).abs() < 1e-6);
+        // campioni ancora avanti rispetto al canale: si aspetta
+        f.set_clock(2.0, 1.0, false);
+        f.take(&mut tmp);
+        assert!(tmp.iter().all(|v| *v == 0.0));
     }
 
     #[test]
