@@ -112,6 +112,23 @@ Caratteri (testo del motore video e della Plancia/Regia)
   Playfair Display, Space Grotesk - da Google Fonts, SIL Open Font License 1.1
   (https://openfontlicense.org). Ogni carattere resta dei suoi autori.`);
 
+// upscaler NVIDIA RTX: nvngx_vsr.dll dall'RTX Video SDK (video-engine/src/rtx.rs), nel Setup solo se
+// il motore e' compilato con l'SDK (stage-standalone.ps1). La licenza dell'SDK chiede di
+// ridistribuirlo con condizioni protettive almeno quanto le sue: sono qui sotto
+if (fs.existsSync(path.join(stage, 'nvngx_vsr.dll'))) parts.push(head('NVIDIA RTX (upscaler del motore video)') + `
+NVIDIA RTX Video Super Resolution - © NVIDIA Corporation - https://developer.nvidia.com/rtx-video-sdk
+  Il motore video (gaia-video.exe) usa l'NVIDIA RTX Video SDK; nvngx_vsr.dll in questa
+  cartella e' un componente di NVIDIA, ridistribuito con la licenza dell'SDK. Funziona solo
+  sulle schede NVIDIA RTX; sulle altre il motore usa il suo upscaler.
+  NVIDIA, RTX e il logo NVIDIA sono marchi di NVIDIA Corporation. ${PRODUCT} non e'
+  sponsorizzato ne' approvato da NVIDIA.
+  This software contains source code provided by NVIDIA Corporation.
+
+  Condizioni per nvngx_vsr.dll: e' proprieta' di NVIDIA e dei suoi fornitori; si usa solo
+  insieme a ${PRODUCT}. Non e' permesso copiarlo o distribuirlo da solo, modificarlo,
+  decompilarlo o disassemblarlo, ne' togliere le note di copyright. E' fornito "COSI' COM'E'",
+  senza garanzie di alcun tipo; NVIDIA non risponde di danni derivanti dal suo uso.`);
+
 const groups = new Map();   // testo -> pacchetti
 function section(title, list) {
   list.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version, undefined, { numeric: true }));

@@ -137,12 +137,18 @@ fn y_up(v: vec2<f32>, sharp: f32) -> f32 {
 }
 fn video(q: vec2<f32>) -> vec3<f32> {
     let v = (q - vec2<f32>(0.5)) * u.b.xy + vec2<f32>(0.5);
-    var yr = textureSampleLevel(t0, smp, v, 0.0).r;
-    // u.e.w: upscaler (0 spento, poi 1 + nitidezza); solo se la sorgente e' ingrandita
-    if (u.e.w > 0.5 && u.b.y * f32(textureDimensions(t0).y) < u.e.z * 0.95) { yr = y_up(v, u.e.w - 1.0); }
-    let y = (yr - 16.0 / 255.0) * (255.0 / 219.0);
-    let c = (textureSampleLevel(t1, smp, v, 0.0).rg - vec2<f32>(128.0 / 255.0)) * (255.0 / 224.0);
-    let rgb = clamp(vec3<f32>(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), vec3<f32>(0.0), vec3<f32>(1.0));
+    var rgb: vec3<f32>;
+    if (u.e.w < -0.5) {
+        // upscaler NVIDIA: t0 e' gia' RGB, ingrandito alla dimensione in cui il video e' disegnato
+        rgb = textureSampleLevel(t0, smp, v, 0.0).rgb;
+    } else {
+        var yr = textureSampleLevel(t0, smp, v, 0.0).r;
+        // u.e.w: upscaler (0 spento, poi 1 + nitidezza); solo se la sorgente e' ingrandita
+        if (u.e.w > 0.5 && u.b.y * f32(textureDimensions(t0).y) < u.e.z * 0.95) { yr = y_up(v, u.e.w - 1.0); }
+        let y = (yr - 16.0 / 255.0) * (255.0 / 219.0);
+        let c = (textureSampleLevel(t1, smp, v, 0.0).rg - vec2<f32>(128.0 / 255.0)) * (255.0 / 224.0);
+        rgb = clamp(vec3<f32>(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     let inside = all(v >= vec2<f32>(0.0)) && all(v <= vec2<f32>(1.0));
     return select(vec3<f32>(0.0), rgb, inside); // fitDraw: fondo nero
 }
@@ -352,7 +358,23 @@ struct U { col: vec4<f32>, sz: vec4<f32> };
 @fragment fn fs_pts(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(u.col.rgb, 1.0); }
 "#;
 
+// upscaler NVIDIA: lega l'ingresso come texture e l'uscita come storage, cosi' wgpu le porta negli
+// stati che NGX si aspetta (SRV e UAV). Non scrive niente: conta solo il bind group
+const SH_RTX_STATES: &str = r#"
+@group(0) @binding(0) var s: texture_2d<f32>;
+@group(0) @binding(1) var d: texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+    if (g.x > 100000u) { textureStore(d, vec2<i32>(0, 0), textureLoad(s, vec2<i32>(0, 0), 0)); }
+}
+"#;
+
 const SH_NV12: &str = r#"
+// upscaler NVIDIA: NV12 -> RGB (stessa conversione BT.709 a range limitato del canale)
+@fragment fn fs_rgb(i: VOut) -> @location(0) vec4<f32> {
+    let y = (textureSampleLevel(t0, smp, i.uv, 0.0).r - 16.0 / 255.0) * (255.0 / 219.0);
+    let c = (textureSampleLevel(t1, smp, i.uv, 0.0).rg - vec2<f32>(128.0 / 255.0)) * (255.0 / 224.0);
+    return vec4<f32>(clamp(vec3<f32>(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
 // registrazione: RGB -> NV12 BT.709 a range limitato (come i video H.264 normali)
 @fragment fn fs_y(i: VOut) -> @location(0) vec4<f32> {
     let c = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
@@ -534,6 +556,24 @@ struct Tex {
     view: wgpu::TextureView,
 }
 
+/// upscaler NVIDIA di un canale: ingresso RGBA alla risoluzione della sorgente, uscita ingrandita
+struct RtxCh {
+    rin: Tex,
+    rout: wgpu::Texture,
+    rview: wgpu::TextureView,
+    states: wgpu::BindGroup,
+    src: (u32, u32),
+    dst: (u32, u32),
+    q: i32,
+    last: u64, // ultimo frame in cui era attivo
+}
+
+/// scala del video nel canale (fitDraw della Regia), come ChanDraw::fit
+fn fit_scale(ao: f32, vw: u32, vh: u32, fit: u32) -> [f32; 2] {
+    let r = ao / (vw as f32 / vh.max(1) as f32);
+    match fit { 1 => [r.max(1.0), (1.0 / r).max(1.0)], 2 => [1.0, 1.0], _ => [r.min(1.0), (1.0 / r).min(1.0)] }
+}
+
 /// una finestra d'uscita (un monitor)
 pub struct Win {
     pub id: i64,
@@ -565,6 +605,12 @@ pub struct Comp {
     p_pts: wgpu::RenderPipeline,
     p_y: wgpu::RenderPipeline,
     p_uv: wgpu::RenderPipeline,
+    p_rgb: wgpu::RenderPipeline,
+    st_bgl: wgpu::BindGroupLayout,
+    p_st: wgpu::ComputePipeline,
+    vsr: Option<crate::rtx::Vsr>,
+    rtx: Vec<Option<RtxCh>>,
+    fresh: Vec<bool>, // frame nuovo caricato dall'ultimo render, per canale
     rec: Option<RecGpu>,
     rec_ready: Vec<(Vec<u8>, f64)>,
     pub rec_drops: u64,
@@ -677,6 +723,18 @@ impl Comp {
         });
         let p_y = nv("fs_y", wgpu::TextureFormat::R8Unorm);
         let p_uv = nv("fs_uv", wgpu::TextureFormat::Rg8Unorm);
+        let p_rgb = nv("fs_rgb", FMT);
+        let st_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rtx-stati"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: FMT, view_dimension: wgpu::TextureViewDimension::D2 }, count: None },
+            ],
+        });
+        let m_st = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("rtx-stati"), source: wgpu::ShaderSource::Wgsl(SH_RTX_STATES.into()) });
+        let st_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&st_bgl)], immediate_size: 0 });
+        let p_st = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("rtx-stati"), layout: Some(&st_pl), module: &m_st, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let vsr = crate::rtx::Vsr::start(&adapter.get_info(), &device);
         let p_pts = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("particelle"),
             layout: Some(&pl),
@@ -701,7 +759,7 @@ impl Comp {
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, scratch: None, p_pts, p_y, p_uv, hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, scratch: None, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         };
         c.add_surface(window, surface, id, mon);
@@ -751,6 +809,95 @@ impl Comp {
         };
         put(&ty.tex, f.y(), f.y_stride, f.width, f.height);
         put(&tuv.tex, f.uv(), f.uv_stride, f.width.div_ceil(2), f.height.div_ceil(2));
+        while self.fresh.len() <= i { self.fresh.push(false); }
+        self.fresh[i] = true;
+    }
+
+    /// upscaler NVIDIA: "attivo", "avvio", "assente" (None se la GPU non e' NVIDIA o manca l'SDK)
+    pub fn rtx_status(&self) -> Option<&'static str> { self.vsr.as_ref().map(|v| v.status()) }
+
+    /// righe dell'upscaler NVIDIA per motore.log
+    pub fn take_msgs(&self) -> Vec<String> { self.vsr.as_ref().map(|v| v.take_msgs()).unwrap_or_default() }
+
+    fn mk_rtx(&self, vw: u32, vh: u32, ow: u32, oh: u32) -> RtxCh {
+        let rin = mk_tex(&self.device, vw, vh, FMT, true);
+        let rout = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rtx-out"),
+            size: wgpu::Extent3d { width: ow, height: oh, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FMT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let rview = rout.create_view(&Default::default());
+        let states = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.st_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rin.view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&rview) },
+            ],
+        });
+        RtxCh { rin, rout, rview, states, src: (vw, vh), dst: (ow, oh), q: 0, last: 0 }
+    }
+
+    /// upscaler NVIDIA, prima del frame e in un invio a parte (NGX lavora sulla stessa coda).
+    /// Per ogni canale video con l'upscaler acceso e la sorgente ingrandita: NV12 -> RGBA alla
+    /// risoluzione della sorgente, poi NGX lo ingrandisce alla dimensione in cui viene disegnato.
+    /// Rifa' il lavoro solo con un frame nuovo o se cambia qualcosa. Ritorna i canali serviti
+    fn rtx_prepass(&mut self, sc: &Scene, w: u32, h: u32, ao: f32) -> Vec<bool> {
+        let mut on = vec![false; self.nv12.len()];
+        let fresh = std::mem::take(&mut self.fresh);
+        if !self.vsr.as_ref().is_some_and(|v| v.ready()) { return on; }
+        let u = self.ubuf(&[0.0; 4]);
+        let mut pre = self.device.create_command_encoder(&Default::default());
+        let mut jobs = Vec::new();
+        for cd in &sc.chans {
+            if cd.gk != 0 || cd.up <= 0.0 { continue; }
+            let Some((vw, vh)) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)) else { continue };
+            let s = fit_scale(ao, vw, vh, cd.fit);
+            let (ow, oh) = ((w as f32 / s[0]).round() as u32, (h as f32 / s[1]).round() as u32);
+            // solo se la sorgente viene ingrandita davvero, fino a 4 volte e a 8K
+            if oh * 100 < vh * 105 || ow > vw * 4 || oh > vh * 4 || ow > 7680 || oh > 4320 { continue; }
+            while self.rtx.len() <= cd.ch { self.rtx.push(None); }
+            let q = crate::rtx::Vsr::quality(cd.up);
+            let stale = match &self.rtx[cd.ch] {
+                Some(r) if r.src == (vw, vh) && r.dst == (ow, oh) => r.q != q || r.last + 1 != self.frame_no || fresh.get(cd.ch).copied().unwrap_or(false),
+                _ => {
+                    self.rtx[cd.ch] = Some(self.mk_rtx(vw, vh, ow, oh));
+                    true
+                }
+            };
+            on[cd.ch] = true;
+            let r = self.rtx[cd.ch].as_mut().unwrap();
+            r.last = self.frame_no;
+            if !stale { continue; }
+            r.q = q;
+            let r = self.rtx[cd.ch].as_ref().unwrap();
+            let (ty, tuv, ..) = self.nv12[cd.ch].as_ref().unwrap();
+            let bg = self.bind(&ty.view, &tuv.view, u);
+            Self::pass(&mut pre, &r.rin.view, &self.p_rgb, Some(&bg));
+            {
+                let mut p = pre.begin_compute_pass(&Default::default());
+                p.set_pipeline(&self.p_st);
+                p.set_bind_group(0, &r.states, &[]);
+                p.dispatch_workgroups(1, 1, 1);
+            }
+            jobs.push(cd.ch);
+        }
+        if jobs.is_empty() { return on; }
+        self.queue.submit([pre.finish()]);
+        let vsr = self.vsr.as_ref().unwrap();
+        for ch in jobs {
+            let r = self.rtx[ch].as_ref().unwrap();
+            if !vsr.eval(&r.rin.tex, &r.rout, r.src.0, r.src.1, r.dst.0, r.dst.1, r.q) {
+                on.iter_mut().for_each(|x| *x = false);
+                break;
+            }
+        }
+        on
     }
 
     /// immagine RGBA mandata dalla Regia per il canale `i` (testo)
@@ -972,6 +1119,7 @@ impl Comp {
             self.scratch = Some(mk_tex(&self.device, w, h, FMT, true));
         }
         let ao = w as f32 / h.max(1) as f32;
+        let rtx_on = self.rtx_prepass(sc, w, h, ao);
         let mut enc = self.device.create_command_encoder(&Default::default());
 
         // canali
@@ -980,19 +1128,20 @@ impl Comp {
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
             let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
-            let r = ao / (vw as f32 / vh.max(1) as f32);
-            let scale = match cd.fit { 1 => [r.max(1.0), (1.0 / r).max(1.0)], 2 => [1.0, 1.0], _ => [r.min(1.0), (1.0 / r).min(1.0)] };
+            let scale = fit_scale(ao, vw, vh, cd.fit);
+            let rtx = cd.gk == 0 && rtx_on.get(cd.ch).copied().unwrap_or(false);
             let fx = cd.fx;
             let data = [
                 cd.gk as f32, cd.t, cd.hue, ao,
                 scale[0], scale[1], fx.zoom, fx.rot.to_radians(),
                 fx.deform, fx.dfreq, fx.noise, (self.frame_no % 997) as f32,
                 fx.fhue, fx.inv, fx.bri, fx.con,
-                fx.sat, fx.blur, h as f32, if cd.gk == 0 && cd.up > 0.0 { 1.0 + cd.up } else { 0.0 },
+                fx.sat, fx.blur, h as f32, if rtx { -1.0 } else if cd.gk == 0 && cd.up > 0.0 { 1.0 + cd.up } else { 0.0 },
                 cd.color[0], cd.color[1], cd.color[2], 1.0,
             ];
             let u = self.ubuf(&data);
             let (a, b) = match (cd.gk, self.nv12.get(cd.ch).and_then(|x| x.as_ref())) {
+                (0, Some(_)) if rtx => (&self.rtx[cd.ch].as_ref().unwrap().rview, &self.dummy.1.view),
                 (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
                 (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
                 (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {

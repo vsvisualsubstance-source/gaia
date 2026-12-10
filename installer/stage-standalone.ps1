@@ -11,7 +11,8 @@ e vc_redist.x64.exe, gli stessi del Setup di Gaia Show (docs/gaia-show-setup.md)
   ... stage-standalone.ps1 -Setup -Bin C:\gaia\target\sa\release
 
 Nell'installazione: regia-standalone.exe (gaia-regia.exe col nome che accende la Standalone),
-gaia-video.exe accanto (lo avvia la Regia), icone, LICENZE.txt, VERSION.txt.
+gaia-video.exe accanto (lo avvia la Regia), nvngx_vsr.dll (upscaler NVIDIA RTX, se il motore e'
+compilato con l'SDK: video-engine/build.rs), icone, LICENZE.txt, VERSION.txt.
 #>
 param([switch]$Setup, [string]$Bin)
 $ErrorActionPreference = 'Stop'
@@ -34,6 +35,10 @@ New-Item -ItemType Directory $stage | Out-Null
 
 Copy-Item (Join-Path $Bin 'gaia-regia.exe') (Join-Path $stage 'regia-standalone.exe')
 Copy-Item (Join-Path $Bin 'gaia-video.exe') $stage
+# upscaler NVIDIA RTX (video-engine/src/rtx.rs): la DLL che build.rs copia accanto all'exe quando
+# trova l'SDK. Senza, il motore usa l'upscaler dello shader anche sulle schede NVIDIA
+$vsr = Join-Path $Bin 'nvngx_vsr.dll'
+if (Test-Path $vsr) { Copy-Item $vsr $stage } else { Write-Warning "manca nvngx_vsr.dll in $Bin`: Setup senza upscaler NVIDIA" }
 $ico = Join-Path $stage 'icons'
 New-Item -ItemType Directory $ico | Out-Null
 Copy-Item (Join-Path $repo 'regia-native\ui\icon.ico') (Join-Path $ico 'regia.ico')

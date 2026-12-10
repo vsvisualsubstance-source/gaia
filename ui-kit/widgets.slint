@@ -287,6 +287,8 @@ export component InfoPanel inherits Rectangle {
     in property <string> version;
     // LICENZE.txt accanto all'installazione (Setup); nella cartella di sviluppo non c'e'
     in property <bool> has-licenses;
+    // riconoscimenti di componenti di terzi (es. l'upscaler NVIDIA RTX della Regia); vuoto: niente riga
+    in property <string> credits;
     callback close();
     callback open-site();
     callback open-licenses();
@@ -310,6 +312,7 @@ export component InfoPanel inherits Rectangle {
             Text { text: root.app; color: Theme.fg; font-size: 20px; font-weight: 800; }
             Text { text: "Versione " + root.version; color: Theme.dim; font-size: 12px; }
             Text { text: "Gaia · © Visual Substance"; color: Theme.fg; font-size: 13px; }
+            if root.credits != "": Text { text: root.credits; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
             Btn { text: "visualsubstance.xyz"; on: true; on-color: Theme.a; clicked => { root.open-site(); } }
             if root.has-licenses: Btn { text: "Licenze dei componenti di terze parti"; clicked => { root.open-licenses(); } }
             Rectangle {

@@ -383,4 +383,31 @@ CAS (FidelityFX, adattivo al contrasto). Crominanza bilineare. Tutto nel passagg
 `ch.set {up: 0..1}` (0 spento, poi la nitidezza; il pulsante accende a 0,5), nello stato, nel modello
 e nel set (`ch[i].up`, la v8 lo ignora). La riga dice "480x270 → 1920x1080 · ×4,0".
 Provato con un PNG 480×270 su uscita 1080p: testo e linee nettamente più definiti; a 100 % compare
-un alone scuro sottile sui bordi. Passo 2 (da valutare): NVIDIA RTX Video Super Resolution sulle RTX.
+un alone scuro sottile sui bordi.
+
+### NVIDIA RTX Video Super Resolution (10/12/2026)
+
+Sulle schede NVIDIA RTX l'ingrandimento lo fa NVIDIA (rete neurale, toglie anche i blocchi della
+compressione); sulle altre, o se qualcosa non va, resta quello dello shader, senza fare niente.
+
+- `video-engine/src/rtx.rs` + `rtx_shim.cpp`: NGX su D3D12 con lo stesso device e la stessa coda di
+  wgpu (`as_hal`). Avvio in un thread (1-2 s, nel frattempo shader); la valutazione si registra in
+  una command list propria e va sulla coda di wgpu, quindi l'ordine con il frame è garantito.
+- `comp.rs` `rtx_prepass`: per i canali video NV12 con UPSCALE acceso e sorgente almeno del 5 % più
+  piccola di come viene disegnata (fino a ×4, max 7680×4320) converte in RGBA alla risoluzione della
+  sorgente, passa da NVIDIA alla dimensione di disegno e il canale campiona il risultato
+  (`u.e.w = -1`). Si rifà solo con un frame nuovo. Un errore di NGX spegne NVIDIA per tutti i canali.
+- Nitidezza → qualità VSR: 1 + nitidezza × 3,99 (0,5 → 2, 100 % → 4). RTX 4050 laptop, 720p→1080p:
+  q1 2,3 ms, q2 3,0 ms, q3 6,8 ms, q4 9,6 ms per frame.
+- Stato: `out.rtx` = "avvio" / "attivo" / "assente" (null senza NVIDIA); la riga UPSCALE della Regia
+  aggiunge "NVIDIA RTX, qualità N". motore.log: "upscaler NVIDIA RTX pronto in N ms" o il motivo.
+- SDK (NVIDIA RTX Video SDK 1.1, licenza NVIDIA: **non va nel repo**): `build.rs` lo cerca in
+  `NV_RTX_VIDEO_SDK` o `%USERPROFILE%\sdk\rtx-video`; se c'è compila lo shim (`cfg(gaia_rtx)`) e
+  copia `nvngx_vsr.dll` accanto all'exe, altrimenti il motore si compila senza NVIDIA.
+  `stage-standalone.ps1` mette la DLL nel Setup (avvisa se manca); il Setup di Gaia Show no.
+- Licenza: DLL ridistribuibile dentro l'app; in LICENZE.txt la sezione NVIDIA (con le condizioni
+  dell'SDK) e in Informazioni la riga "NVIDIA RTX" se la DLL è installata. **Prima di una vendita
+  commerciale va avvisata NVIDIA** (https://developer.nvidia.com/sw-notification: azienda,
+  sviluppatore, SDK usato, nome app, piattaforma, data di uscita, link).
+- Provato sul msi (RTX 4050): video 1280×720 su 1080p, colori e inquadratura uguali, q4 visibilmente
+  più nitido; in play 144 fps senza ritardi a q2, uno da 28 ms in 10 s a q4.

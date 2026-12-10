@@ -25,6 +25,8 @@ thread_local! {
     static BINS: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
     static ON: Cell<bool> = const { Cell::new(false) };
     static SEEK_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// upscaler NVIDIA del motore: "attivo", "avvio", "assente" o vuoto (GPU non NVIDIA)
+    static RTX: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn ext(p: &str) -> String {
@@ -164,6 +166,9 @@ fn load(ui: &AppWindow, i: usize, p: &str) {
     mixer_ui::refresh(ui);
 }
 
+/// stato dell'upscaler NVIDIA dallo stato del motore
+pub fn set_rtx(s: Option<&str>) { RTX.with(|r| *r.borrow_mut() = s.unwrap_or("").to_string()); }
+
 /// lo stato al pannello "Canale selezionato"
 pub fn refresh(ui: &AppWindow) {
     let g = ui.global::<Mix>();
@@ -184,7 +189,15 @@ pub fn refresh(ui: &AppWindow) {
         match (dims(&size), dims(&res)) {
             (Some((sw, sh)), Some((ow, oh))) if sh > 0.0 => {
                 let k = (ow / sw).min(oh / sh);
-                if k > 1.05 { format!("{size} → {res} · ×{:.1}", k).replace('.', ",") } else { format!("{size} → {res} · non serve (la sorgente non è più piccola)") }
+                if k > 1.05 {
+                    let rtx = RTX.with(|r| match r.borrow().as_str() {
+                        // stessa scala del motore (rtx.rs): nitidezza 0..1 -> qualita' 1..4
+                        "attivo" => format!(" · NVIDIA RTX, qualità {}", 1 + (up.clamp(0.0, 1.0) * 3.99) as i32),
+                        "avvio" => " · NVIDIA RTX in avvio".into(),
+                        _ => String::new(),
+                    });
+                    format!("{size} → {res} · ×{:.1}", k).replace('.', ",") + &rtx
+                } else { format!("{size} → {res} · non serve (la sorgente non è più piccola)") }
             }
             _ => String::new(),
         }

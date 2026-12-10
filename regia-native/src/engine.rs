@@ -56,6 +56,7 @@ fn on_state(ui: &AppWindow, v: &Value) {
         crate::tl::resend();
         crate::player::on_connect(ui);
     }
+    crate::bins::set_rtx(v["out"]["rtx"].as_str());
     mixer_ui::adopt(ui, v);
     if ui.get_standalone() {
         crate::show::adopt(v);

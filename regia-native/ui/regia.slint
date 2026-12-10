@@ -37,6 +37,7 @@ export component AppWindow inherits Window {
     // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
     in property <string> app-version;
     in property <bool> has-licenses;
+    in property <string> credits;
     in-out property <bool> info-open: false;
     callback open-site();
     callback open-licenses();
@@ -164,6 +165,7 @@ export component AppWindow inherits Window {
         app: "Gaia · Regia video";
         version: root.app-version;
         has-licenses: root.has-licenses;
+        credits: root.credits;
         close => { root.info-open = false; }
         open-site => { root.open-site(); }
         open-licenses => { root.open-licenses(); }

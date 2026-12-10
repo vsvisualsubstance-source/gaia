@@ -20,3 +20,9 @@ socket2.workspace = true
 tungstenite.workspace = true
 wgpu = "30.0.2"
 winit = "0.30.13"
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+
+[build-dependencies]
+cc = "1"

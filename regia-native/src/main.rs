@@ -66,6 +66,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let licenses = std::env::current_exe().ok()
         .and_then(|e| e.ancestors().skip(1).take(3).map(|d| d.join("LICENZE.txt")).find(|p| p.exists()));
     ui.set_has_licenses(licenses.is_some());
+    // upscaler NVIDIA del motore (video-engine/src/rtx.rs): la sua DLL e' accanto agli exe solo nel
+    // setup della Standalone. La licenza dell'SDK chiede di citare NVIDIA RTX
+    if std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("nvngx_vsr.dll").exists())).unwrap_or(false) {
+        ui.set_credits("Upscaler video: NVIDIA RTX Video Super Resolution. NVIDIA e RTX sono marchi di NVIDIA Corporation.".into());
+    }
     ui.on_open_site(|| { let _ = std::process::Command::new("explorer").arg("https://visualsubstance.xyz").spawn(); });
     ui.on_open_licenses(move || { if let Some(p) = &licenses { let _ = std::process::Command::new("notepad").arg(p).spawn(); } });
     ui.set_status("Collegamento al motore video...".into());

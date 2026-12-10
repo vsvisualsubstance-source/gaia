@@ -38,6 +38,7 @@ mod clock;
 mod engine;
 mod player;
 mod rec;
+mod rtx;
 mod comp;
 mod curtain;
 mod devices;
@@ -269,6 +270,7 @@ impl App {
             "fps": (self.sec_view.0 * 10.0).round() / 10.0, "late": self.sec_view.1, "gap_max_ms": (self.sec_view.2 * 10.0).round() / 10.0,
             "late_total": self.total.late_redraws + self.win.late_redraws, "skipped_total": self.total.skipped + self.win.skipped,
             "gpu": self.comp.as_ref().map(|c| c.adapter_name.clone()),
+            "rtx": self.comp.as_ref().and_then(|c| c.rtx_status()),
             "windows": self.comp.as_ref().map(|c| c.wins.iter().map(|x| json!({ "id": x.id, "mon": x.mon, "res": format!("{}x{}", x.size().0, x.size().1) })).collect::<Vec<_>>()),
         });
         let e = self.engine.clock_err;
@@ -719,9 +721,12 @@ impl App {
                 }
             }
         }
+        let mut msgs = Vec::new();
         if let Some(c) = self.comp.as_mut() {
             for p in c.take_previews() { let _ = self.jpeg_tx.try_send(p); } // coda piena: si salta, ne arriva un'altra
+            msgs = c.take_msgs();
         }
+        for l in msgs { self.line(&l); }
         if !drawn { std::thread::sleep(Duration::from_millis(5)); } // finestra ridotta: niente vsync che rallenti il giro
         self.periodic();
     }
