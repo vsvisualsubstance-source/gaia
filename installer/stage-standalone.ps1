@@ -42,10 +42,10 @@ Copy-Item (Join-Path $PSScriptRoot 'visualsubstance.ico') (Join-Path $ico 'visua
 New-Item -ItemType Directory (Join-Path $stage 'fonts') | Out-Null
 Copy-Item (Join-Path $repo 'video-engine\fonts\LEGGIMI.txt') (Join-Path $stage 'fonts')
 
-# versione: quella del workspace + commit (+ "mod" se ci sono modifiche non salvate in git)
-$ver = (Select-String -Path (Join-Path $repo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+# versione: standalone::VERSION della Regia + commit (+ "mod" se ci sono modifiche non salvate in git)
+$ver = (Select-String -Path (Join-Path $repo 'regia-native\src\standalone.rs') -Pattern 'pub const VERSION: &str = "([^"]+)"').Matches[0].Groups[1].Value
 $commit = (git -C $repo rev-parse --short HEAD).Trim()
-if (git -C $repo status --porcelain -- regia-native video-engine ui-kit Cargo.lock) { $commit = "$commit-mod" }
+if (git -C $repo status --porcelain --untracked-files=no -- regia-native video-engine ui-kit Cargo.lock) { $commit = "$commit-mod" }
 "$ver $commit $(Get-Date -Format s)" | Set-Content -Encoding utf8 (Join-Path $stage 'VERSION.txt')
 
 # licenze dei componenti di terze parti (solo Regia e motore video)

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const PORT: u16 = 8792;
+/// versione della Regia Standalone (Informazioni e nome del setup: installer/stage-standalone.ps1 la legge da qui)
+pub const VERSION: &str = "0.2";
 
 /// NDI: indirizzi dei PC in cui cercare le sorgenti (come `--ndi-ips` del motore dello show: su una
 /// macchina con molte schede di rete la ricerca da sola puo' non vederli). Sono di questa macchina,

@@ -61,7 +61,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let ui = AppWindow::new()?;
     // Informazioni (ui-kit InfoPanel): versione, sito e LICENZE.txt dell'installazione (C:\GaiaShow)
-    ui.set_app_version(concat!(env!("CARGO_PKG_VERSION"), " (", env!("GAIA_COMMIT"), ")").into());
+    ui.set_app_version(if solo { format!("{} ({})", standalone::VERSION, env!("GAIA_COMMIT")) } else { concat!(env!("CARGO_PKG_VERSION"), " (", env!("GAIA_COMMIT"), ")").to_string() }.into());
     // accanto all'exe (setup della Regia Standalone) o tre cartelle sopra (C:\GaiaShow\target\release)
     let licenses = std::env::current_exe().ok()
         .and_then(|e| e.ancestors().skip(1).take(3).map(|d| d.join("LICENZE.txt")).find(|p| p.exists()));
