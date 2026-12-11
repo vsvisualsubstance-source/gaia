@@ -6,6 +6,13 @@
 //! parametri dei canali, la traccia cue richiama le scene. Il trasporto e' del motore: play,
 //! pausa, stop (restituisce il banco), posizione, loop tra la e lb.
 //!
+//! Traccia "Nero" (`type: "black"`, 11/12/2026, solo Regia Standalone): blocchi con entrata e
+//! uscita che portano a nero tutta l'uscita video (master), qualunque cosa facciano i canali; per
+//! i tratti di sola musica. L'audio non lo tocca.
+//!
+//! Clip video: `audio: false` toglie l'audio del video, `ar: false` l'audioreattivita' del canale
+//! mentre il clip e' in onda (Chan::clip_mute / clip_aud_off).
+//!
 //! Comandi: `vtl.set {tl}` (oggetto `tl` della v8, sorgenti gia' risolte), `vtl.play` (play/pausa),
 //! `vtl.stop`, `vtl.seek {t}`. Stato: `vtl {t, playing, armed, dur}`.
 
@@ -22,6 +29,10 @@ pub struct VItem {
     pub src: String,
     pub txt: Option<Value>,
     pub vol: f64,
+    /// audio del video (clip video; di base si')
+    pub audio: bool,
+    /// audioreattivita' del canale (clip video; di base si')
+    pub ar: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +42,8 @@ pub enum VTrack {
     Cue { mute: bool, items: Vec<(f64, usize, f64)> },
     /// traccia audio: items con src "a:<percorso>" e vol (suona con l'uscita audio locale)
     Audio { mute: bool, items: Vec<VItem> },
+    /// traccia Nero: items senza sorgente, il loro inviluppo porta l'uscita a nero
+    Black { mute: bool, items: Vec<VItem> },
 }
 
 #[derive(Debug, Default)]
@@ -43,6 +56,8 @@ pub struct Vtl {
     pub t: f64,
     pub playing: bool,
     pub armed: bool,
+    /// quanto nero mette la traccia Nero adesso (0..1): moltiplica il master del compositore
+    pub black: f64,
 }
 
 fn num(v: &Value, k: &str, d: f64) -> f64 { v[k].as_f64().filter(|x| x.is_finite()).unwrap_or(d) }
@@ -86,12 +101,14 @@ impl Vtl {
 }
 
 fn items(v: &Value) -> Vec<VItem> {
+    let black = v["type"] == "black";
     v["items"].as_array().map(|a| a.iter().filter_map(|it| {
         let d = num(it, "d", 1.0).max(0.05);
         let fi = num(it, "fi", 0.0).clamp(0.0, d);
         Some(VItem { t: num(it, "t", 0.0).max(0.0), d, fi, fo: num(it, "fo", 0.0).clamp(0.0, d - fi), op: num(it, "op", 1.0).clamp(0.0, 1.0),
-                     inn: num(it, "in", 0.0).max(0.0), src: it["src"].as_str()?.to_string(), txt: it["txt"].is_object().then(|| it["txt"].clone()),
-                     vol: num(it, "vol", 1.0).clamp(0.0, 2.0) })
+                     inn: num(it, "in", 0.0).max(0.0), src: if black { String::new() } else { it["src"].as_str()?.to_string() },
+                     txt: it["txt"].is_object().then(|| it["txt"].clone()), vol: num(it, "vol", 1.0).clamp(0.0, 2.0),
+                     audio: it["audio"].as_bool() != Some(false), ar: it["ar"].as_bool() != Some(false) })
     }).collect()).unwrap_or_default()
 }
 
@@ -100,6 +117,7 @@ fn track(v: &Value) -> Option<VTrack> {
     match v["type"].as_str()? {
         "clip" => Some(VTrack::Clip { ch: v["ch"].as_u64()? as usize, mute, items: items(v) }),
         "audio" => Some(VTrack::Audio { mute, items: items(v) }),
+        "black" => Some(VTrack::Black { mute, items: items(v) }),
         "auto" => {
             let mut keys: Vec<(f64, f64)> = v["keys"].as_array().map(|a| a.iter().filter_map(|k| Some((k["t"].as_f64()?, k["v"].as_f64()?))).collect()).unwrap_or_default();
             keys.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -175,9 +193,12 @@ impl Engine {
 
     /// il banco torna libero: fader pieni, video che ripartono
     fn vtl_release(&mut self) {
+        self.vtl.black = 0.0;
         for c in &mut self.chans {
             if c.tl_a.is_some() {
                 c.tl_a = None;
+                c.clip_mute = false;
+                c.clip_aud_off = false;
                 if c.kind() == Kind::File { c.paused = false; }
             }
         }
@@ -199,12 +220,14 @@ impl Engine {
             for (k, f) in scenes { let _ = self.scene_go(k, f); }
         }
         if !self.vtl.armed {
+            self.vtl.black = 0.0;
             if !self.au_tl_idle() { self.vtl_audio(Vec::new(), false); }
             return;
         }
         let t = self.vtl.t;
         let playing = self.vtl.playing;
         let mut act: Vec<(String, f64, f64)> = Vec::new();
+        let mut black = 0.0f64;
         let tracks = std::mem::take(&mut self.vtl.tracks);
         for tr in &tracks {
             match tr {
@@ -212,13 +235,21 @@ impl Engine {
                     let i = *ch;
                     if i >= self.chans.len() { continue; }
                     if *mute || items.is_empty() {
-                        if self.chans[i].tl_a.is_some() { self.chans[i].tl_a = None; if self.chans[i].kind() == Kind::File { self.chans[i].paused = false; } }
+                        let c = &mut self.chans[i];
+                        if c.tl_a.is_some() {
+                            c.tl_a = None;
+                            c.clip_mute = false;
+                            c.clip_aud_off = false;
+                            if c.kind() == Kind::File { c.paused = false; }
+                        }
                         continue;
                     }
                     let Some(it) = clip_at(items, t) else {
                         let c = &mut self.chans[i];
                         if c.kind() == Kind::File { c.paused = true; }
                         c.tl_a = Some(0.0);
+                        c.clip_mute = false;
+                        c.clip_aud_off = false;
                         continue;
                     };
                     let speed = self.chans[i].cfg.speed.clamp(0.1, 4.0);
@@ -230,6 +261,8 @@ impl Engine {
                     let c = &mut self.chans[i];
                     if let Some(tx) = &it.txt { c.cfg.txt.apply(tx); }
                     c.tl_a = Some(env_of(it, t));
+                    c.clip_mute = !it.audio;
+                    c.clip_aud_off = !it.ar;
                     if c.kind() == Kind::File && !c.loading {
                         let dur = c.player.as_ref().filter(|p| !p.is_still()).map(|p| p.duration).unwrap_or(0.0);
                         if dur > 0.0 {
@@ -251,6 +284,10 @@ impl Engine {
                     self.vtl_set_param(path, x);
                 }
                 VTrack::Cue { .. } => {}
+                VTrack::Black { mute, items } => {
+                    if *mute { continue; }
+                    for it in items { black = black.max(env_of(it, t)); }
+                }
                 VTrack::Audio { mute, items } => {
                     if *mute { continue; }
                     let Some(it) = clip_at(items, t) else { continue };
@@ -262,6 +299,7 @@ impl Engine {
             }
         }
         self.vtl.tracks = tracks;
+        self.vtl.black = black.clamp(0.0, 1.0);
         self.vtl_audio(act, playing);
     }
 
@@ -289,7 +327,8 @@ impl Engine {
     }
 
     pub(super) fn vtl_state(&self) -> Value {
-        json!({ "t": (self.vtl.t * 1000.0).round() / 1000.0, "playing": self.vtl.playing, "armed": self.vtl.armed, "dur": self.vtl.dur })
+        json!({ "t": (self.vtl.t * 1000.0).round() / 1000.0, "playing": self.vtl.playing, "armed": self.vtl.armed, "dur": self.vtl.dur,
+                "black": (self.vtl.black * 1000.0).round() / 1000.0 })
     }
 }
 
@@ -341,5 +380,40 @@ mod tests {
         e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
         assert!(e.chans.iter().all(|c| c.tl_a.is_none()) && e.vtl.t == 0.0 && !e.vtl.armed);
         assert_eq!(e.state()["vtl"]["armed"], false);
+    }
+
+    #[test]
+    fn traccia_nero_e_clip_senza_audio() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "ch.count", "n": 1 })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.set", "tl": { "dur": 60, "tracks": [
+            { "type": "black", "items": [{ "t": 10, "d": 10, "fi": 2, "fo": 2 }] },
+            { "type": "clip", "ch": 0, "items": [
+                { "t": 0, "d": 5, "src": "plasma", "audio": false, "ar": false },
+                { "t": 5, "d": 30, "src": "tunnel" }] } ] } })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.play" })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        assert_eq!(e.vtl.black, 0.0);
+        assert!(e.chans[0].clip_mute && e.chans[0].clip_aud_off, "il clip toglie audio e audioreattivita'");
+        e.tick(0.0, 5.0, (0.0, false)); // t = 6: secondo clip, valori di base
+        assert!(!e.chans[0].clip_mute && !e.chans[0].clip_aud_off);
+        e.tick(0.0, 5.0, (0.0, false)); // t = 11: a meta' dell'entrata del nero
+        assert!((e.vtl.black - 0.5).abs() < 1e-9);
+        e.tick(0.0, 4.0, (0.0, false)); // t = 15: nero pieno
+        assert_eq!(e.vtl.black, 1.0);
+        assert_eq!(e.scene(&[]).master, 0.0);
+        e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
+        assert_eq!(e.vtl.black, 0.0, "stop: niente nero");
+    }
+
+    #[test]
+    fn cue_senza_audio() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "model.set", "model": { "cues": [{ "src": "plasma", "audio": false, "ar": false }, { "src": "tunnel" }] } })).unwrap();
+        e.handle(&json!({ "cmd": "cue.go" })).unwrap();
+        let i = e.live.as_ref().unwrap().ch;
+        assert!(e.chans[i].clip_mute && e.chans[i].clip_aud_off);
+        e.handle(&json!({ "cmd": "ch.set", "ch": i, "src": "bars" })).unwrap();
+        assert!(!e.chans[i].clip_mute, "una sorgente nuova dal banco torna alle impostazioni del canale");
     }
 }

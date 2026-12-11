@@ -508,7 +508,7 @@ fn push(editor: bool) {
                     let endl = ENDS.iter().find(|e| Some(e.0) == q["end"].as_str()).map(|e| e.1).unwrap_or("");
                     let (sub, sub2) = if p.3 > 50.0 {
                         let sl = if src == "text" && q["text"].as_str().is_some_and(|t| !t.is_empty()) { format!("Testo: {}", q["text"].as_str().unwrap().lines().next().unwrap_or("")) } else { src_label(src) };
-                        (format!("{}{}", if ms { "⚠ " } else { "" }, sl), format!("{} · in {}s · {}", fmt_t(cue_len(q, def)), num(&q["fi"]), endl))
+                        (format!("{}{}", if ms { "⚠ " } else { "" }, sl), format!("{} · in {}s · {}{}{}", fmt_t(cue_len(q, def)), num(&q["fi"]), endl, if q["audio"].as_bool() == Some(false) { " · muto" } else { "" }, if q["ar"].as_bool() == Some(false) { " · no AR" } else { "" }))
                     } else {
                         (String::new(), format!("{}{}{} · vol {}%", if ms { "⚠ " } else { "" }, fmt_t(cue_len(q, def)), if a && q["mode"].as_str() == Some("black") { " · a nero" } else { "" }, (q["vol"].as_f64().unwrap_or(1.0) * 100.0).round()))
                     };
@@ -661,6 +661,8 @@ fn push(editor: bool) {
                     g.set_ed_is_audio(is_audio(q));
                     g.set_ed_vol(num(&q["vol"]).into());
                     g.set_ed_amode(if q["mode"].as_str() == Some("black") { 1 } else { 0 });
+                    g.set_ed_audio(if q["audio"].as_bool() == Some(false) { 1 } else { 0 });
+                    g.set_ed_ar(if q["ar"].as_bool() == Some(false) { 1 } else { 0 });
                 }
                 None => g.set_ed_k(-1),
             }
@@ -1230,6 +1232,8 @@ fn wire(ui: &AppWindow) {
             "end" => json!(ENDS.get(i).map(|e| e.0).unwrap_or("hold")),
             "scene" => json!(i as i64 - 1),
             "mode" => json!(if i == 1 { "black" } else { "over" }),
+            // audio del video e audioreattivita' (motore: Chan::clip_mute / clip_aud_off)
+            "audio" | "ar" => json!(i == 0),
             _ => return,
         };
         let key = key.to_string();

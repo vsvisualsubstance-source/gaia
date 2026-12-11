@@ -421,3 +421,24 @@ l'originale. NVIDIA guadagna poco (+0,1..+1,3 dB); sulla foto dettagliata a ×2 
 sotto q1. A occhio: bordi più puliti ma la trama fine si appiattisce ("dipinta"), e a ×6 le curve
 fanno scalini. VSR è fatto per il video compresso (toglie blocchi e rumore): da qui le immagini allo
 shader e 50 % = q1. La v0.3 diceva "NVIDIA RTX" anche oltre ×4, dove lavorava lo shader.
+
+## Clip senza audio o non audioreattive, traccia Nero, player con tutti i media (11/12/2026)
+
+- **Per clip** (timeline e scaletta): `audio: false` toglie l'audio del video, `ar: false`
+  l'audioreattività. Di base accesi (il campo si scrive solo per il no). Il motore li applica al
+  canale mentre il clip è in onda (`Chan::clip_mute`, `clip_aud_off`) senza toccare le impostazioni
+  del canale; si azzerano quando il canale carica un'altra sorgente dal banco o la timeline lo lascia.
+  Timeline: pulsanti "Audio del video" (solo clip di file) e "Audioreattiva" nell'ispettore, sulla
+  clip "· muto" / "· no AR". Scaletta: "Audio del video" e "Audioreattivo" nell'editor del cue.
+- **Traccia Nero**, sempre una e in cima alla timeline (`type: "black"`): doppio clic = blocco di
+  8 s con entrata e uscita di 1 s. Il motore porta a nero tutta l'uscita video (master × (1 − nero),
+  `vtl.black` nello stato), qualunque cosa facciano i canali; l'audio non lo tocca. Per i tratti di
+  sola musica. "Da scaletta" mette un blocco per ogni cue audio "A nero". La v8 la ignora (fixTL
+  filtra i tipi).
+- **Crea player**: raccoglie tutti i media usati (scaletta, clip e audio della timeline, sorgenti
+  dei canali), dice quanti file e quanto pesano e propone di copiarli nella cartella del player.
+  Prima prendeva solo la scaletta. Il player li cerca per nome come prima.
+- **Timeline nel player**: se il set del player ha una timeline con contenuto, il player bloccato
+  mostra il pannello Timeline in basso con solo PLAY/PAUSA e STOP. Niente modifica: nascosti
+  Inizio, durata/BPM/snap/zoom, la seconda riga e l'ispettore, e tutte le azioni di modifica in
+  `tl.rs` escono subito (`read_only()`).

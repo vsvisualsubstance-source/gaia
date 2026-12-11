@@ -325,6 +325,9 @@ export component Strip inherits Rectangle {
     background: c.on-air ? #ff5d5d0c : Theme.panel;
     border-width: c.on-air ? 2px : 1px;
     border-color: c.on-air ? Theme.bad : Theme.line;
+    // un tocco in un punto vuoto della striscia la seleziona (prima solo la scritta CHn: non si
+    // capiva, 11/12/2026); fader e pulsanti sopra prendono i loro tocchi
+    TouchArea { clicked => { Mix.select-ch(root.c.i); } }
     VerticalLayout {
         padding: 6px;
         spacing: 5px;

@@ -6,6 +6,10 @@
 //! l'esecuzione sono del motore (`vtl.*`, video-engine/src/engine/vtl.rs): qui il disegno (righe,
 //! clip, punti, righello nel global Tl), il mouse (stesso hit test del canvas della v8), l'ispettore,
 //! "Da scaletta".
+//!
+//! In cima la traccia "Nero" (11/12/2026, solo Standalone: la v8 la ignora): blocchi che portano
+//! a nero tutta l'uscita video, per i tratti di sola musica. Le clip video hanno "audio" (audio del
+//! video) e "ar" (audioreattiva), di base accesi.
 
 use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, engine, mixer::FX, mixer_ui, set, show};
 use serde_json::{Value, json};
@@ -20,6 +24,7 @@ fn row_h(ty: &str) -> f64 {
         "clip" => 46.0,
         "auto" => 64.0,
         "cue" => 30.0,
+        "black" => 36.0,
         _ => 54.0,
     }
 }
@@ -141,6 +146,11 @@ fn ask_dur(p: &str) {
     }
 }
 
+/// player bloccato: la timeline si suona (play, pausa, stop) ma non si modifica
+fn read_only() -> bool {
+    crate::player::locked()
+}
+
 fn cur_ui() -> Option<AppWindow> {
     UIW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()))
 }
@@ -173,7 +183,7 @@ pub fn fix_tl(o: &Value, n: usize) -> Value {
     for (k, v) in o.as_object().unwrap() {
         t[k] = v.clone();
     }
-    let mut tracks: Vec<Value> = o["tracks"].as_array().unwrap().iter().filter(|x| matches!(x["type"].as_str(), Some("clip" | "auto" | "cue" | "audio"))).cloned().map(|mut x| {
+    let mut tracks: Vec<Value> = o["tracks"].as_array().unwrap().iter().filter(|x| matches!(x["type"].as_str(), Some("clip" | "auto" | "cue" | "audio" | "black"))).cloned().map(|mut x| {
         if x["mute"].is_null() {
             x["mute"] = json!(false);
         }
@@ -213,6 +223,16 @@ pub fn fix_tl(o: &Value, n: usize) -> Value {
         nid += 1;
         tracks.push(json!({ "id": nid, "type": "cue", "mute": false, "items": [] }));
     }
+    // una sola traccia Nero, sempre in cima
+    let black = match tracks.iter().position(|x| x["type"] == "black") {
+        Some(i) => tracks.remove(i),
+        None => {
+            nid += 1;
+            json!({ "id": nid, "type": "black", "mute": false, "items": [] })
+        }
+    };
+    tracks.retain(|x| x["type"] != "black");
+    tracks.insert(0, black);
     t["nid"] = json!(nid);
     t["tracks"] = json!(tracks);
     t
@@ -366,12 +386,18 @@ fn toast(s: String) {
     }
 }
 
+/// una timeline (oggetto tl della v8) ha qualcosa da suonare: clip, audio, nero, cue o punti
+pub fn has_content(tl: &Value) -> bool {
+    tl["tracks"].as_array().is_some_and(|a| a.iter().any(|t| t["items"].as_array().is_some_and(|i| !i.is_empty()) || t["keys"].as_array().is_some_and(|k| !k.is_empty())))
+}
+
 pub fn to_value() -> Value {
     ST.with(|s| s.borrow().tl.clone())
 }
 
 pub fn init(ui: &AppWindow) {
     UIW.with(|w| *w.borrow_mut() = Some(ui.as_weak()));
+    ui.global::<Tl>().set_locked(read_only());
     let v: Value = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     ST.with(|s| {
         let mut s = s.borrow_mut();
@@ -496,12 +522,15 @@ fn fill_durs() -> bool {
 fn show_sig() -> String {
     let sh = show::to_value();
     let def = sh["expDef"].as_f64().unwrap_or(8.0);
-    sh["cues"].as_array().map(|c| c.iter().map(|q| format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2};", q["src"], q["ch"], q["fi"], q["xo"], q["fo"], q["end"], q["dur"], q["in"], q["out"], q["op"], q["mode"], q["scene"], q["text"], show::cue_len(q, def))).collect()).unwrap_or_default()
+    sh["cues"].as_array().map(|c| c.iter().map(|q| format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2};", q["src"], q["ch"], q["fi"], q["xo"], q["fo"], q["end"], q["dur"], q["in"], q["out"], q["op"], q["mode"], q["scene"], q["text"], q["audio"], q["ar"], show::cue_len(q, def))).collect()).unwrap_or_default()
 }
 
 /// tlFromShow della v8: video sui canali alternati con le dissolvenze, audio su una traccia,
 /// scene come cue. Sostituisce solo le clip create prima dalla scaletta (o tutte con `all`)
 pub fn from_show(quiet: bool, all: bool) {
+    if read_only() {
+        return;
+    }
     let sh = show::to_value();
     let cues = sh["cues"].as_array().cloned().unwrap_or_default();
     if cues.is_empty() {
@@ -543,6 +572,11 @@ pub fn from_show(quiet: bool, all: bool) {
                 let fo = if q["end"] == "out" { qf("fo", 0.0).min(d) } else { 0.0 };
                 trs[atr.unwrap()]["items"].as_array_mut().unwrap().push(json!({ "id": nid, "t": t, "d": d, "src": src, "fi": qf("fi", 0.0).min(d), "fo": fo, "vol": qf("vol", 1.0), "in": qf("in", 0.0), "gen": true }));
                 if q["mode"] == "black" {
+                    // a nero: anche un blocco sulla traccia Nero (copre pure i canali del banco)
+                    if let Some(bi) = trs.iter().position(|x| x["type"] == "black") {
+                        nid += 1;
+                        trs[bi]["items"].as_array_mut().unwrap().push(json!({ "id": nid, "t": t, "d": d, "fi": qf("fi", 0.0).min(d), "fo": 0, "gen": true }));
+                    }
                     if let Some((pt, pk)) = prev {
                         let it = &mut trs[pt]["items"][pk];
                         let pfo = f(it, "fo", 0.0).max(f(it, "d", 1.0).min(qf("fi", 0.0)));
@@ -577,6 +611,11 @@ pub fn from_show(quiet: bool, all: bool) {
             let fo = if q["end"] == "out" { qf("fo", 0.0).min(d) } else { 0.0 };
             let mut it = json!({ "id": nid, "t": t, "d": d, "src": if src.starts_with("cam:") { "webcam".to_string() } else { src.clone() },
                                  "fi": qf("fi", 0.0).min(d), "fo": fo, "op": clamp(qf("op", 1.0), 0.0, 1.0), "in": qf("in", 0.0), "gen": true });
+            for k in ["audio", "ar"] {
+                if q[k].as_bool() == Some(false) {
+                    it[k] = json!(false);
+                }
+            }
             if src == "text" {
                 let mut tx = if q["tsty"].is_object() { q["tsty"].clone() } else { json!({}) };
                 tx["t"] = q["text"].clone();
@@ -640,6 +679,18 @@ fn missing(tl: &Value, tr: usize, it: &Value) -> bool {
     false
 }
 
+/// segni sulla clip: senza audio del video, non audioreattiva
+fn clip_flags(it: &Value) -> String {
+    let mut s = String::new();
+    if it["audio"].as_bool() == Some(false) {
+        s.push_str(" · muto");
+    }
+    if it["ar"].as_bool() == Some(false) {
+        s.push_str(" · no AR");
+    }
+    s
+}
+
 fn file_name(p: &str) -> String {
     std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.into())
 }
@@ -677,6 +728,10 @@ fn push() {
                     (l, format!("{} · {m}", numstr(v)), 1, slint::Color::from_rgb_u8(0xb9, 0x8c, 0xff))
                 }
                 "cue" => ("Cue scene".into(), String::new(), 2, slint::Color::from_rgb_u8(0xff, 0xb0, 0x20)),
+                "black" => {
+                    let n = tr["items"].as_array().map(|a| a.len()).unwrap_or(0);
+                    ("Nero".into(), if n == 0 { "doppio clic = blocco nero".to_string() } else { format!("{n} blocchi · uscita a nero") }, 4, slint::Color::from_rgb_u8(0x9a, 0x9a, 0xa8))
+                }
                 _ => {
                     let n = tr["items"].as_array().map(|a| a.len()).unwrap_or(0);
                     ("Audio".into(), if n == 0 { "doppio clic = file".to_string() } else { format!("{n} clip") }, 3, slint::Color::from_rgb_u8(0xb9, 0x8c, 0xff))
@@ -707,7 +762,7 @@ fn push() {
                     keys.push(TlKey { x: tx(t) as f32, y: (r.y + vy(v)) as f32, sel: s.sel == Sel::Key(r.tr, k) });
                 }
             }
-            if ty == "clip" || ty == "audio" || ty == "cue" {
+            if ty == "clip" || ty == "audio" || ty == "cue" || ty == "black" {
                 for (k, it) in tr["items"].as_array().cloned().unwrap_or_default().iter().enumerate() {
                     let (t, d) = (f(it, "t", 0.0), f(it, "d", 0.0));
                     let sel = s.sel == Sel::Item(r.tr, k);
@@ -717,7 +772,7 @@ fn push() {
                         continue;
                     }
                     let w = (d * z) as f32;
-                    let miss = missing(tl, r.tr, it);
+                    let miss = ty != "black" && missing(tl, r.tr, it);
                     let bh = r.h - 7.0;
                     let wave = if ty == "audio" && !miss {
                         let bx = tx(t);
@@ -729,7 +784,7 @@ fn push() {
                         wave: wave.into(),
                         x: tx(t) as f32, y: (r.y + 3.0) as f32, w, h: (r.h - 7.0) as f32,
                         fi: (f(it, "fi", 0.0) * z) as f32, fo: (f(it, "fo", 0.0) * z) as f32, op: f(it, "op", 1.0) as f32,
-                        label: format!("{}{}", if miss { "⚠ " } else { "" }, show::src_label(it["src"].as_str().unwrap_or(""))).into(),
+                        label: if ty == "black" { "Nero".into() } else { format!("{}{}{}", if miss { "⚠ " } else { "" }, show::src_label(it["src"].as_str().unwrap_or("")), clip_flags(it)).into() },
                         sub: format!("{:.1} s", d).into(), sel, miss, kind: if ty == "audio" { 3 } else { 0 }, col,
                     });
                 }
@@ -849,10 +904,24 @@ fn push_insp(g: &Tl, s: &St) {
                     g.set_i_f(numstr(f(it, "f", 0.0)).into());
                     g.set_i_scene(f(it, "k", 0.0) as i32);
                 }
+                "black" => {
+                    kind = 6;
+                    title = "Nero".into();
+                    let ns = |k2: &str| SharedString::from(numstr(f(it, k2, 0.0)));
+                    g.set_i_t(ns("t"));
+                    g.set_i_d(ns("d"));
+                    g.set_i_fi(ns("fi"));
+                    g.set_i_fo(ns("fo"));
+                    g.set_i_is_file(false);
+                    g.set_i_is_text(false);
+                    g.set_i_miss(false);
+                }
                 _ => {
                     kind = if ty == "audio" { 4 } else { 1 };
                     let ch = trs[tr]["ch"].as_u64().unwrap_or(0) as usize;
                     title = if ty == "audio" { "Audio".into() } else { format!("Clip CH{}", ch + 1) };
+                    g.set_i_audio(it["audio"].as_bool() != Some(false));
+                    g.set_i_ar(it["ar"].as_bool() != Some(false));
                     let ns = |k2: &str| SharedString::from(numstr(f(it, k2, 0.0)));
                     g.set_i_t(ns("t"));
                     g.set_i_d(ns("d"));
@@ -955,7 +1024,7 @@ fn hit(s: &St, x: f64, y: f64) -> Hit {
         return Hit::Header { tr: r.tr, btn };
     }
     match ty {
-        "clip" | "audio" => {
+        "clip" | "audio" | "black" => {
             let items = tr["items"].as_array().cloned().unwrap_or_default();
             for k in (0..items.len()).rev() {
                 let it = &items[k];
@@ -999,6 +1068,9 @@ fn seek(t: f64) {
 
 /// pulsante giu' (kind 0), trascina (1), su (2), doppio clic (3)
 fn ptr(kind: i32, x: f64, y: f64, shift: bool, alt: bool) {
+    if read_only() {
+        return;
+    }
     match kind {
         0 => down(x, y, shift, alt),
         1 => drag(x, y),
@@ -1237,6 +1309,22 @@ fn dbl(x: f64, y: f64) {
             Hit::Clip { tr, it: None, t } => {
                 if s.tl["tracks"][tr]["type"] == "clip" {
                     add_clip = Some((tr, snap_t(&s.tl, t)));
+                } else if s.tl["tracks"][tr]["type"] == "black" {
+                    // blocco nero: 8 s (fino al blocco dopo), entrata e uscita di 1 s
+                    let t = snap_t(&s.tl, t);
+                    let nx = s.tl["tracks"][tr]["items"].as_array().and_then(|a| a.iter().map(|x| f(x, "t", 0.0)).filter(|&x| x > t + 0.01).min_by(|a, b| a.total_cmp(b)));
+                    let d = nx.filter(|nx| nx - t >= 1.0).map(|nx| (nx - t).min(8.0)).unwrap_or(8.0);
+                    let nid = s.tl["nid"].as_i64().unwrap_or(50) + 1;
+                    s.tl["nid"] = json!(nid);
+                    let items = s.tl["tracks"][tr]["items"].as_array_mut().unwrap();
+                    items.push(json!({ "id": nid, "t": t, "d": d, "fi": 1, "fo": 1 }));
+                    let k = items.len() - 1;
+                    if t + d > f(&s.tl, "dur", 60.0) {
+                        s.tl["dur"] = json!((t + d).ceil());
+                    }
+                    s.sel = Sel::Item(tr, k);
+                    s.track = Some(tr);
+                    dirty = true;
                 } else if s.tl["tracks"][tr]["type"] == "audio" {
                     add_audio = Some((tr, snap_t(&s.tl, t)));
                 }
@@ -1279,6 +1367,9 @@ fn new_audio_track(s: &mut St) -> usize {
 }
 
 fn add_audio_track() {
+    if read_only() {
+        return;
+    }
     ST.with(|s| {
         let mut s = s.borrow_mut();
         let tr = new_audio_track(&mut s);
@@ -1291,6 +1382,9 @@ fn add_audio_track() {
 /// + Audio… (tlPlaceAudio della v8): i file scelti uno dopo l'altro sulla traccia audio, dal punto t.
 /// Un nome gia' usato nella timeline viene solo ricollegato. La durata la misura il motore (`probe`)
 fn place_audio(tr: Option<usize>, t: f64) {
+    if read_only() {
+        return;
+    }
     let used: Vec<String> = ST.with(|s| {
         let s = s.borrow();
         s.tl["tracks"].as_array().into_iter().flatten().filter(|x| x["type"] == "audio").flat_map(|x| x["items"].as_array().cloned().unwrap_or_default()).filter_map(|it| it["src"].as_str().map(|x| x.trim_start_matches("a:").to_string())).collect()
@@ -1355,6 +1449,9 @@ fn place_audio(tr: Option<usize>, t: f64) {
 
 /// tlAddClip della v8: la sorgente del canale, 8 s (o il video intero), fino alla clip dopo
 fn add_clip_at(tr: usize, t: f64) {
+    if read_only() {
+        return;
+    }
     let ch = ST.with(|s| s.borrow().tl["tracks"][tr]["ch"].as_u64().unwrap_or(0) as usize);
     let (csrc, cdur) = mixer_ui::with(|m| m.chans.get(ch).map(|c| (c.src.clone(), c.dur)).unwrap_or_default());
     let mut src = csrc.clone();
@@ -1392,6 +1489,9 @@ fn add_clip_at(tr: usize, t: f64) {
 }
 
 fn delete_sel() {
+    if read_only() {
+        return;
+    }
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         match s.sel {
@@ -1420,6 +1520,9 @@ fn delete_sel() {
 }
 
 fn nudge(n: i32) {
+    if read_only() {
+        return;
+    }
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         let st = { let x = snap_step(&s.tl); if x > 0.0 { x } else { 0.1 } };
@@ -1439,11 +1542,26 @@ fn nudge(n: i32) {
 
 /// campo dell'ispettore modificato
 fn ed(key: &str, val: &str) {
+    if read_only() {
+        return;
+    }
     let x: Option<f64> = val.trim().replace(',', ".").parse().ok().filter(|x: &f64| x.is_finite());
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         let lpar = s.lpar.clone();
         match (s.sel, key) {
+            // audio del video e audioreattivita' della clip ("1" / "0"); di base accesi: si scrive solo il no
+            (Sel::Item(tr, k), "audio" | "ar") => {
+                let it = &mut s.tl["tracks"][tr]["items"][k];
+                if val == "1" {
+                    if let Some(o) = it.as_object_mut() {
+                        o.remove(key);
+                    }
+                } else {
+                    it[key] = json!(false);
+                }
+                true
+            }
             (Sel::Item(tr, k), "text") => {
                 let it = &mut s.tl["tracks"][tr]["items"][k];
                 if !it["txt"].is_object() {
@@ -1492,6 +1610,9 @@ fn ed(key: &str, val: &str) {
 }
 
 fn ed_idx(key: &str, i: i32) {
+    if read_only() {
+        return;
+    }
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         let lpar = s.lpar.clone();
@@ -1535,6 +1656,9 @@ fn ed_idx(key: &str, i: i32) {
 
 /// + Automazione: corsia nuova con un punto al playhead col valore del banco
 fn add_lane(i: i32) {
+    if read_only() {
+        return;
+    }
     if i <= 0 {
         return;
     }
@@ -1556,6 +1680,9 @@ fn add_lane(i: i32) {
 
 /// + Punto dal banco: un punto al playhead col valore attuale
 fn capture() {
+    if read_only() {
+        return;
+    }
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         let tr = match s.sel {
@@ -1583,6 +1710,9 @@ fn capture() {
 }
 
 fn lane_clear() {
+    if read_only() {
+        return;
+    }
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         let tr = match s.sel {
@@ -1603,6 +1733,9 @@ fn lane_clear() {
 
 /// Durata = file: la clip dura quanto il video (dal punto di ingresso)
 fn fit_media() {
+    if read_only() {
+        return;
+    }
     let mut wait = false;
     let pending = &mut wait;
     let done = ST.with(|s| {
@@ -1643,6 +1776,9 @@ fn fit_media() {
 }
 
 fn clear() {
+    if read_only() {
+        return;
+    }
     ST.with(|s| {
         let mut s = s.borrow_mut();
         let trs = s.tl["tracks"].as_array_mut().unwrap();
@@ -1661,6 +1797,9 @@ fn clear() {
 }
 
 fn set_field(key: &str, v: Value) {
+    if read_only() {
+        return;
+    }
     ST.with(|s| s.borrow_mut().tl[key] = v);
     changed();
 }
@@ -1766,7 +1905,25 @@ mod tests {
         let trs = e["tracks"].as_array().unwrap();
         assert_eq!(trs.iter().filter(|x| x["type"] == "clip").count(), 3);
         assert_eq!(trs.iter().filter(|x| x["type"] == "cue").count(), 1);
-        assert_eq!(fix_tl(&Value::Null, 4)["tracks"].as_array().unwrap().len(), 7);
+        assert_eq!(fix_tl(&Value::Null, 4)["tracks"].as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn traccia_nero_una_sola_in_cima() {
+        let t = fix_tl(&def_tl(), 4);
+        assert_eq!(t["tracks"][0]["type"], "black");
+        // spostata in fondo e doppia: torna una sola, in cima, con i suoi blocchi
+        let mut v = t.clone();
+        let mut trs = v["tracks"].as_array().unwrap().clone();
+        let mut b = trs.remove(0);
+        b["items"] = json!([{ "id": 99, "t": 5, "d": 4, "fi": 1, "fo": 1 }]);
+        trs.push(b);
+        trs.push(json!({ "id": 98, "type": "black", "items": [] }));
+        v["tracks"] = json!(trs);
+        let f2 = fix_tl(&v, 4);
+        let trs = f2["tracks"].as_array().unwrap();
+        assert_eq!(trs.iter().filter(|x| x["type"] == "black").count(), 1);
+        assert_eq!(trs[0]["items"][0]["id"], 99);
     }
 
     #[test]

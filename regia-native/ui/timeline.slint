@@ -14,7 +14,7 @@ export struct TlRow {
     sub: string,
     mute: bool,
     sel: bool,
-    kind: int, // 0 clip, 1 automazione, 2 cue, 3 audio
+    kind: int, // 0 clip, 1 automazione, 2 cue, 3 audio, 4 nero
     curve: string,
     col: color,
 }
@@ -48,6 +48,8 @@ export struct TlTick {
 }
 
 export global Tl {
+    // player bloccato: solo play / pausa / stop, niente modifiche
+    in property <bool> locked;
     in property <[TlRow]> rows;
     in property <[TlBox]> boxes;
     in property <[TlKey]> keys;
@@ -73,7 +75,7 @@ export global Tl {
     in property <float> smax;
     in property <[string]> lane-opts;
     in-out property <bool> editing;
-    // ispettore: 0 niente, 1 clip, 2 punto, 3 cue, 4 audio, 5 corsia
+    // ispettore: 0 niente, 1 clip, 2 punto, 3 cue, 4 audio, 5 corsia, 6 blocco nero
     in property <int> sel-kind;
     in property <string> sel-title;
     in-out property <string> i-t;
@@ -93,6 +95,9 @@ export global Tl {
     in property <bool> i-is-file;
     in property <bool> i-is-text;
     in property <bool> i-miss;
+    // clip video: audio del video e audioreattivita' (di base accesi)
+    in property <bool> i-audio: true;
+    in property <bool> i-ar: true;
     in property <[string]> src-opts;
     in property <[string]> lane-names;
 
@@ -149,12 +154,14 @@ export component TlBar inherits VerticalLayout {
     HorizontalLayout {
     spacing: 6px;
     height: 30px;
-    Btn { text: "Inizio"; width: 54px; min-height: 28px; font-size: 13px; clicked => { Tl.home(); } }
+    if !Tl.locked: Btn { text: "Inizio"; width: 54px; min-height: 28px; font-size: 13px; clicked => { Tl.home(); } }
     Btn { text: Tl.playing ? "PAUSA" : "▶ PLAY"; width: 76px; min-height: 28px; font-size: 12px; on: Tl.playing; on-color: Theme.ok; clicked => { Tl.play(); } }
     Btn { text: "■ STOP"; width: 70px; min-height: 28px; font-size: 12px; clicked => { Tl.stop(); } }
     Text { text: Tl.time-s; color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; min-width: 76px; }
     Text { text: Tl.beat-s; color: Theme.warn; font-size: 12px; vertical-alignment: center; min-width: 34px; }
     Text { text: Tl.rem-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; min-width: 130px; }
+    if !Tl.locked: HorizontalLayout {
+    spacing: 6px;
     Lbl { text: "Durata"; }
     LineEdit { width: 56px; height: 26px; font-size: 11px; text <=> Tl.dur-s; input-type: decimal; accepted(t) => { Tl.set-dur(t); } }
     Lbl { text: "BPM"; }
@@ -165,9 +172,10 @@ export component TlBar inherits VerticalLayout {
     Slider { width: 90px; minimum: 1; maximum: 200; value: Tl.zoom; changed(v) => { Tl.zoom-set(v); } }
     CheckBox { text: "Loop"; checked: Tl.loop-on; toggled => { Tl.set-loop(self.checked); } }
     CheckBox { text: "Segui"; checked: Tl.follow; toggled => { Tl.set-follow(self.checked); } }
+    }
     Rectangle { horizontal-stretch: 1; }
     }
-    HorizontalLayout {
+    if !Tl.locked: HorizontalLayout {
     spacing: 6px;
     height: 28px;
     Btn { text: "+ Clip"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Tl.add-clip(); } }
@@ -382,10 +390,10 @@ export component TlInsp inherits HorizontalLayout {
     alignment: start;
     height: 30px;
     if Tl.sel-kind > 0: Text { text: Tl.sel-title; color: Theme.fg; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-    if Tl.sel-kind == 1 || Tl.sel-kind == 4: HorizontalLayout {
+    if Tl.sel-kind == 1 || Tl.sel-kind == 4 || Tl.sel-kind == 6: HorizontalLayout {
         spacing: 8px;
     alignment: start;
-        HorizontalLayout {
+        if Tl.sel-kind != 6: HorizontalLayout {
             spacing: 4px;
             alignment: start;
             Lbl { text: Tl.sel-kind == 4 ? "File" : "Sorgente"; }
@@ -402,6 +410,8 @@ export component TlInsp inherits HorizontalLayout {
             Slider { width: 80px; minimum: 0; maximum: 1; value: Tl.i-op; changed(v) => { Tl.ed("op", v); } }
         }
         if Tl.sel-kind == 4: Fld { label: "Volume (0–2)"; key: "vol"; value <=> Tl.i-vol; w: 48px; }
+        if Tl.sel-kind == 1 && Tl.i-is-file: Btn { text: Tl.i-audio ? "Audio del video: sì" : "Audio del video: no"; width: 130px; min-height: 26px; font-size: 11px; on: Tl.i-audio; clicked => { Tl.ed("audio", Tl.i-audio ? "0" : "1"); } }
+        if Tl.sel-kind == 1: Btn { text: Tl.i-ar ? "Audioreattiva: sì" : "Audioreattiva: no"; width: 120px; min-height: 26px; font-size: 11px; on: Tl.i-ar; clicked => { Tl.ed("ar", Tl.i-ar ? "0" : "1"); } }
         if Tl.i-is-file: Fld { label: "Punto di ingresso"; key: "in"; value <=> Tl.i-in; w: 52px; }
         if Tl.i-is-file: Btn { text: "Durata = file"; width: 92px; min-height: 26px; font-size: 11px; clicked => { Tl.fit-media(); } }
         if Tl.i-is-text && Tl.sel-kind == 1: HorizontalLayout {
@@ -440,7 +450,7 @@ export component TlInsp inherits HorizontalLayout {
         Btn { text: "Cancella punti"; width: 100px; min-height: 26px; font-size: 11px; clicked => { Tl.lane-clear(); } }
     }
     if Tl.sel-kind == 0: Text {
-        text: "Seleziona una clip, un punto o un cue per modificarlo · doppio clic su una traccia CH = nuova clip · doppio clic su una traccia Audio = file audio · clic su una corsia = nuovo punto · Maiusc+trascina sul righello = loop · Ctrl+rotella = zoom · Canc elimina · frecce spostano (Maiusc ×4) · Alt+trascina duplica · ■ STOP restituisce il banco";
+        text: "Seleziona una clip, un punto o un cue per modificarlo · doppio clic su una traccia CH = nuova clip · doppio clic sulla traccia Nero = uscita a nero (sola musica) · doppio clic su una traccia Audio = file audio · clic su una corsia = nuovo punto · Maiusc+trascina sul righello = loop · Ctrl+rotella = zoom · Canc elimina · frecce spostano (Maiusc ×4) · Alt+trascina duplica · ■ STOP restituisce il banco";
         color: Theme.dim;
         font-size: 11px;
         vertical-alignment: center;
@@ -454,5 +464,5 @@ export component TlPanel inherits VerticalLayout {
     TlBar { }
     TlCanvas { }
     Slider { height: 16px; minimum: 0; maximum: max(Tl.smax, 0.001); value: Tl.sx; changed(v) => { Tl.scroll(v); } }
-    TlInsp { }
+    if !Tl.locked: TlInsp { }
 }

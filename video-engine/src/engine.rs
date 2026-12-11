@@ -456,6 +456,11 @@ pub struct Chan {
     pub hph: f32,  // fase della rotazione della tinta (fx.hspin), in gradi
     /// timeline v8 (vtl.rs): inviluppo del clip che moltiplica il fader; None = canale libero
     pub tl_a: Option<f64>,
+    /// clip in onda (cue della scaletta o clip della timeline v8) che toglie l'audio del video o
+    /// l'audioreattivita' (campi "audio" e "ar" a false). Non toccano le impostazioni del canale:
+    /// si azzerano quando il canale carica un'altra sorgente dal banco o la timeline lo lascia
+    pub clip_mute: bool,
+    pub clip_aud_off: bool,
 }
 
 impl Chan {
@@ -686,6 +691,8 @@ impl Engine {
         if let Some(x) = v["fo"].as_f64() { c.cfg.fo = x.max(0.0); }
         if let Some(x) = v["op"].as_f64() { c.cfg.op = clampf(x, 0.0, 1.0); }
         if let Some(src) = v["src"].as_str() {
+            c.clip_mute = false;
+            c.clip_aud_off = false;
             if src != c.cfg.src || c.error.is_some() {
                 let looping = c.cfg.looping;
                 let start = v["start"].as_f64().unwrap_or(0.0).max(0.0);
@@ -737,6 +744,9 @@ impl Engine {
             if let Some(col) = q.raw["color"].as_str().and_then(hex_color) { self.chans[i].cfg.color = col; }
         }
         if q.bus != "keep" && ["A", "B", "T"].contains(&q.bus.as_str()) { self.chans[i].cfg.bus = q.bus.clone(); }
+        // audio del video e audioreattivita' del cue (di base si')
+        self.chans[i].clip_mute = q.raw["audio"].as_bool() == Some(false);
+        self.chans[i].clip_aud_off = q.raw["ar"].as_bool() == Some(false);
         if self.live.as_ref().map(|l| l.ch) != Some(i) {
             self.chans[i].fade = None;
             self.chans[i].cfg.fader = 0.0;
@@ -795,6 +805,8 @@ impl Engine {
                 let src = v["src"].as_str().ok_or("manca src")?;
                 let looping = v["loop"].as_bool().unwrap_or(self.chans[i].cfg.looping);
                 let start = v["start"].as_f64().unwrap_or(0.0).max(0.0);
+                self.chans[i].clip_mute = false;
+                self.chans[i].clip_aud_off = false;
                 if let Some(l) = self.load_src(i, src, looping, start) { loads.push(l); }
                 self.apply_cfg(i, &json!({ "fader": v["fader"], "fade": v["fade"], "bus": v["bus"], "fit": v["fit"], "speed": v["speed"], "color": v["color"], "sync": v["sync"], "t": v["t"], "in": v["in"] }), &mut loads);
             }
@@ -1032,7 +1044,7 @@ impl Engine {
             let Some(f) = c.player.as_ref().and_then(|p| p.audio.as_ref()) else { continue };
             let bus = match c.cfg.bus.as_str() { "A" => 1.0 - xf, "B" => xf, _ => 1.0 };
             // volume e muto del canale: solo per l'audio dei file (Regia Standalone)
-            let v = if !f.is_timed() { 1.0 } else if c.cfg.amute { 0.0 } else { c.cfg.vol };
+            let v = if !f.is_timed() { 1.0 } else if c.cfg.amute || c.clip_mute { 0.0 } else { c.cfg.vol };
             f.set_gain((c.cfg.fader.clamp(0.0, 1.0) * c.tl_a.unwrap_or(1.0) * bus * m * v) as f32);
             if f.is_timed() { f.set_clock(c.time, c.cfg.speed, c.paused || c.loading); }
         }
@@ -1083,7 +1095,7 @@ impl Engine {
         let mut chans = Vec::new();
         for (i, c) in self.chans.iter().enumerate() {
             if let Some(mut d) = draw_of(c, i, used.contains(&i)) {
-                self.audio_fx(&c.cfg.aud, &mut d.fx);
+                if !c.clip_aud_off { self.audio_fx(&c.cfg.aud, &mut d.fx); }
                 chans.push(d);
             }
         }
@@ -1094,7 +1106,7 @@ impl Engine {
                 chans.push(d);
             }
         }
-        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: self.master as f32, blackout: self.blackout, res: self.res }
+        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: (self.master * (1.0 - self.vtl.black)) as f32, blackout: self.blackout, res: self.res }
     }
 
     /// foto del mixer come snap() della Regia web: crossfader, master, transizione e per ogni canale

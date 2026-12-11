@@ -106,6 +106,9 @@ export global Sh {
     in property <bool> ed-is-text;
     in property <bool> ed-is-audio;
     in-out property <string> ed-vol;
+    // cue video: audio del video e audioreattivita' (0 si', 1 no)
+    in-out property <int> ed-audio;
+    in-out property <int> ed-ar;
     in-out property <int> ed-amode;
     in property <bool> au-on;
     in property <string> au-line;
@@ -513,6 +516,8 @@ component CueEditor inherits VerticalLayout {
             if !Sh.ed-is-audio: Field { label: "Canale"; ComboBox { model: Sh.ch-opts; current-index <=> Sh.ed-ch; selected => { Sh.ed-idx("ch", self.current-index); } } }
             if !Sh.ed-is-audio: Field { label: "Uscita su"; ComboBox { model: Sh.bus-opts; current-index <=> Sh.ed-bus; selected => { Sh.ed-idx("bus", self.current-index); } } }
             if !Sh.ed-is-audio: Field { label: "Scena effetti"; ComboBox { model: Sh.scene-opts; current-index <=> Sh.ed-scene; selected => { Sh.ed-idx("scene", self.current-index); } } }
+            if Sh.ed-is-file: Field { label: "Audio del video"; ComboBox { model: ["Sì (se il file ce l'ha)", "No, muto"]; current-index <=> Sh.ed-audio; selected => { Sh.ed-idx("audio", self.current-index); } } }
+            if !Sh.ed-is-audio: Field { label: "Audioreattivo"; ComboBox { model: ["Sì (come il canale)", "No"]; current-index <=> Sh.ed-ar; selected => { Sh.ed-idx("ar", self.current-index); } } }
         }
         VerticalLayout {
             spacing: 4px;

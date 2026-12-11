@@ -534,6 +534,10 @@ pub fn lock_to(allow: &[&str]) {
         for z in u.lay.z.iter_mut() {
             z.retain(|id| allow.contains(&id.as_str()));
         }
+        // spettacolo con la timeline: il suo pannello (solo play / stop) sotto, a tutta larghezza
+        if allow.contains(&"tl") && !u.lay.z.iter().flatten().any(|id| id == "tl") {
+            u.lay.z[2].push("tl".into());
+        }
     });
     store();
     push();

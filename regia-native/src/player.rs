@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const EXT: &str = "regia-player";
-/// pannelli del player (LKALLOW della v8)
-pub const ALLOW: [&str; 5] = ["show", "pgm", "out", "mix", "keys"];
+/// pannelli del player (LKALLOW della v8, + la timeline: solo play / pausa / stop, 11/12/2026)
+pub const ALLOW: [&str; 6] = ["show", "pgm", "out", "mix", "keys", "tl"];
 
 #[derive(Clone, Debug)]
 pub struct PFile {
@@ -223,7 +223,9 @@ pub fn start(ui: &AppWindow) {
     ui.set_locked(true);
     ui.global::<Sh>().set_locked(true);
     ui.global::<Ws>().set_locked(true);
-    crate::layout::lock_to(&ALLOW);
+    // la timeline solo se lo spettacolo ne ha una (set del player, non quella di prova)
+    let allow: Vec<&str> = ALLOW.iter().copied().filter(|p| *p != "tl" || crate::tl::has_content(&l.set["tl"])).collect();
+    crate::layout::lock_to(&allow);
     refresh(ui);
     let dir = l.dir.clone();
     load_dir(ui, &dir);
@@ -266,26 +268,11 @@ pub fn make(ui: &AppWindow) {
         common::err(ui, "Scaletta vuota: prepara prima i cue".into());
         return;
     }
-    // i file della scaletta: (nome, percorso, audio)
-    let mut want: Vec<(String, Option<String>, bool)> = vec![];
-    for q in &cues {
-        let src = q["src"].as_str().unwrap_or("");
-        let (n, p, a) = if let Some(n) = src.strip_prefix("a:") {
-            (abin::name(n), abin::find(n), true)
-        } else if let Some(n) = src.strip_prefix("m:") {
-            let p = show::engine_src(src).strip_prefix("m:").map(String::from).filter(|p| Path::new(p).exists());
-            (Path::new(n).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(n.into()), p, false)
-        } else {
-            continue;
-        };
-        if !want.iter().any(|w| w.0 == n) {
-            want.push((n, p, a));
-        }
-    }
+    let want = used_media(&cues);
     let miss: Vec<&str> = want.iter().filter(|w| w.1.as_deref().is_none_or(|p| !Path::new(p).exists())).map(|w| w.0.as_str()).collect();
     if !miss.is_empty() {
         let more = if miss.len() > 3 { format!(" e altri {}", miss.len() - 3) } else { String::new() };
-        common::err(ui, format!("Prima carica tutti i file della scaletta. Mancano: {}{more}", miss[..miss.len().min(3)].join(", ")));
+        common::err(ui, format!("Prima carica tutti i file usati (scaletta, timeline, canali). Mancano: {}{more}", miss[..miss.len().min(3)].join(", ")));
         return;
     }
     let name = ui.get_set_name().to_string();
@@ -322,25 +309,64 @@ pub fn make(ui: &AppWindow) {
     set::request_player(path, title, files, paths);
 }
 
-/// dopo il salvataggio del player: copia i file della scaletta nella sua cartella (se si vuole)
+/// tutti i media usati dal set, senza doppioni: (nome, percorso, audio). Scaletta, timeline (clip
+/// video e tracce audio) e sorgenti dei canali del mixer (11/12/2026: prima solo la scaletta, e un
+/// set con la timeline non trovava i suoi file nel player). Il player li cerca per nome
+fn used_media(cues: &[Value]) -> Vec<(String, Option<String>, bool)> {
+    let mut want: Vec<(String, Option<String>, bool)> = vec![];
+    let mut add = |src: &str| {
+        let (n, p, a) = if let Some(n) = src.strip_prefix("a:") {
+            (abin::name(n), abin::find(n), true)
+        } else if let Some(n) = src.strip_prefix("m:") {
+            let p = show::engine_src(src).strip_prefix("m:").map(String::from).filter(|p| Path::new(p).exists());
+            (Path::new(n).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(n.into()), p, false)
+        } else {
+            return;
+        };
+        if !want.iter().any(|w| w.0 == n) {
+            want.push((n, p, a));
+        }
+    };
+    for q in cues {
+        add(q["src"].as_str().unwrap_or(""));
+    }
+    let tl = crate::tl::to_value();
+    for tr in tl["tracks"].as_array().into_iter().flatten() {
+        if tr["type"] != "clip" && tr["type"] != "audio" {
+            continue;
+        }
+        for it in tr["items"].as_array().into_iter().flatten() {
+            add(it["src"].as_str().unwrap_or(""));
+        }
+    }
+    for src in crate::mixer_ui::with(|m| m.chans.iter().map(|c| c.src.clone()).collect::<Vec<_>>()) {
+        add(&src);
+    }
+    want
+}
+
+/// dopo il salvataggio del player: copia i file usati nella sua cartella (se si vuole)
 pub fn offer_copy(ui: &AppWindow, path: &Path, paths: Vec<PathBuf>) {
     let Some(dir) = path.parent().map(Path::to_path_buf) else { return };
+    let n_all = paths.len();
     let todo: Vec<PathBuf> = paths.into_iter().filter(|p| p.parent() != Some(dir.as_path())).collect();
     if todo.is_empty() {
-        common::info(ui, format!("Player creato: {} · i file sono già nella sua cartella", path.display()));
+        common::info(ui, format!("Player creato: {} · i {n_all} file usati sono già nella sua cartella", path.display()));
         return;
     }
+    let bytes: u64 = todo.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+    let size = if bytes >= 1 << 30 { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) } else { format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64) };
     let r = rfd::MessageDialog::new()
         .set_title("Player creato")
         .set_description(format!(
-            "Player creato: {}\n\nPer consegnarlo servono anche i {} file della scaletta nella stessa cartella. Li copio adesso?",
+            "Player creato: {}\n\nPer consegnarlo servono tutti i media usati (scaletta, timeline, canali) nella stessa cartella: {} file, {size}. Li copio adesso?",
             path.display(),
             todo.len()
         ))
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
     if r != rfd::MessageDialogResult::Yes {
-        common::info(ui, "Player creato. Mettilo in una cartella con i file della scaletta e consegna la cartella.".into());
+        common::info(ui, "Player creato. Mettilo in una cartella con tutti i media usati e consegna la cartella.".into());
         return;
     }
     common::info(ui, format!("Copio {} file nella cartella del player…", todo.len()));
