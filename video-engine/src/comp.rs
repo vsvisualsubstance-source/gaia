@@ -816,6 +816,12 @@ impl Comp {
     /// upscaler NVIDIA: "attivo", "avvio", "assente" (None se la GPU non e' NVIDIA o manca l'SDK)
     pub fn rtx_status(&self) -> Option<&'static str> { self.vsr.as_ref().map(|v| v.status()) }
 
+    /// canali passati davvero da NVIDIA nell'ultimo frame (oltre x4, sorgente non piu' piccola o
+    /// NVIDIA assente: shader). Per la riga UPSCALE della Regia
+    pub fn rtx_chans(&self) -> Vec<usize> {
+        self.rtx.iter().enumerate().filter(|(_, r)| r.as_ref().is_some_and(|r| r.last == self.frame_no)).map(|(i, _)| i).collect()
+    }
+
     /// righe dell'upscaler NVIDIA per motore.log
     pub fn take_msgs(&self) -> Vec<String> { self.vsr.as_ref().map(|v| v.take_msgs()).unwrap_or_default() }
 
@@ -855,7 +861,9 @@ impl Comp {
         let mut pre = self.device.create_command_encoder(&Default::default());
         let mut jobs = Vec::new();
         for cd in &sc.chans {
-            if cd.gk != 0 || cd.up <= 0.0 { continue; }
+            // solo video e dal vivo: sulle immagini ferme NVIDIA appiattisce il dettaglio (misurato
+            // l'11/12/2026, docs/regia-standalone.md), resta lo shader
+            if cd.gk != 0 || cd.up <= 0.0 || cd.still { continue; }
             let Some((vw, vh)) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)) else { continue };
             let s = fit_scale(ao, vw, vh, cd.fit);
             let (ow, oh) = ((w as f32 / s[0]).round() as u32, (h as f32 / s[1]).round() as u32);

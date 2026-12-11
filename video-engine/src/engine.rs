@@ -197,7 +197,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx, up: c.cfg.up as f32 })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()) })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -350,6 +350,7 @@ pub struct ChanDraw {
     pub fit: u32, // 0 cover, 1 contain, 2 stretch
     pub fx: Fx,
     pub up: f32, // upscaler: 0 spento, nitidezza 0..1
+    pub still: bool, // immagine ferma: l'upscaler NVIDIA (fatto per il video compresso) non la tocca
 }
 
 /// tutto quello che il compositore deve disegnare

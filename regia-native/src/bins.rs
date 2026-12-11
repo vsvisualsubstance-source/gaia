@@ -27,6 +27,8 @@ thread_local! {
     static SEEK_AT: Cell<Option<Instant>> = const { Cell::new(None) };
     /// upscaler NVIDIA del motore: "attivo", "avvio", "assente" o vuoto (GPU non NVIDIA)
     static RTX: RefCell<String> = const { RefCell::new(String::new()) };
+    /// canali che il motore ha passato davvero da NVIDIA (out.rtx_ch)
+    static RTX_CH: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 fn ext(p: &str) -> String {
@@ -167,7 +169,11 @@ fn load(ui: &AppWindow, i: usize, p: &str) {
 }
 
 /// stato dell'upscaler NVIDIA dallo stato del motore
-pub fn set_rtx(s: Option<&str>) { RTX.with(|r| *r.borrow_mut() = s.unwrap_or("").to_string()); }
+pub fn set_rtx(s: Option<&str>, chans: &Value) {
+    RTX.with(|r| *r.borrow_mut() = s.unwrap_or("").to_string());
+    let l = chans.as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect()).unwrap_or_default();
+    RTX_CH.with(|r| *r.borrow_mut() = l);
+}
 
 /// lo stato al pannello "Canale selezionato"
 pub fn refresh(ui: &AppWindow) {
@@ -191,8 +197,12 @@ pub fn refresh(ui: &AppWindow) {
                 let k = (ow / sw).min(oh / sh);
                 if k > 1.05 {
                     let rtx = RTX.with(|r| match r.borrow().as_str() {
-                        // stessa scala del motore (rtx.rs): nitidezza 0..1 -> qualita' 1..4
-                        "attivo" => format!(" · NVIDIA RTX, qualità {}", 1 + (up.clamp(0.0, 1.0) * 3.99) as i32),
+                        // solo se il motore l'ha usato davvero su questo canale: immagini e oltre x4 restano
+                        // allo shader. Qualita' con la stessa scala del motore (rtx.rs Vsr::quality)
+                        "attivo" if RTX_CH.with(|c| c.borrow().contains(&i)) => format!(" · NVIDIA RTX, qualità {}", (1 + ((up.clamp(0.0, 1.0) - 0.5).max(0.0) * 6.0 + 1e-3) as i32).min(4)),
+                        "attivo" if is_image(src.strip_prefix("m:").unwrap_or(&src)) => " · immagine: upscaler dello shader".into(),
+                        "attivo" if k > 4.0 => " · oltre ×4: upscaler dello shader".into(),
+                        "attivo" => " · upscaler dello shader".into(),
                         "avvio" => " · NVIDIA RTX in avvio".into(),
                         _ => String::new(),
                     });

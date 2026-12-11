@@ -397,10 +397,13 @@ compressione); sulle altre, o se qualcosa non va, resta quello dello shader, sen
   piccola di come viene disegnata (fino a ×4, max 7680×4320) converte in RGBA alla risoluzione della
   sorgente, passa da NVIDIA alla dimensione di disegno e il canale campiona il risultato
   (`u.e.w = -1`). Si rifà solo con un frame nuovo. Un errore di NGX spegne NVIDIA per tutti i canali.
-- Nitidezza → qualità VSR: 1 + nitidezza × 3,99 (0,5 → 2, 100 % → 4). RTX 4050 laptop, 720p→1080p:
-  q1 2,3 ms, q2 3,0 ms, q3 6,8 ms, q4 9,6 ms per frame.
-- Stato: `out.rtx` = "avvio" / "attivo" / "assente" (null senza NVIDIA); la riga UPSCALE della Regia
-  aggiunge "NVIDIA RTX, qualità N". motore.log: "upscaler NVIDIA RTX pronto in N ms" o il motivo.
+- Solo video e sorgenti dal vivo: le immagini ferme restano allo shader (vedi le misure sotto).
+- Nitidezza → qualità VSR: fino a 50 % la 1, poi 2 (67 %), 3 (84 %), 4 (100 %). RTX 4050 laptop,
+  720p→1080p: q1 2,3 ms, q2 3,0 ms, q3 6,8 ms, q4 9,6 ms per frame.
+- Stato: `out.rtx` = "avvio" / "attivo" / "assente" (null senza NVIDIA) e `out.rtx_ch`, i canali
+  passati davvero da NVIDIA nell'ultimo frame. La riga UPSCALE della Regia dice "NVIDIA RTX, qualità
+  N" solo per quelli; altrimenti "immagine: upscaler dello shader", "oltre ×4: upscaler dello shader"
+  o "upscaler dello shader". motore.log: "upscaler NVIDIA RTX pronto in N ms" o il motivo.
 - SDK (NVIDIA RTX Video SDK 1.1, licenza NVIDIA: **non va nel repo**): `build.rs` lo cerca in
   `NV_RTX_VIDEO_SDK` o `%USERPROFILE%\sdk\rtx-video`; se c'è compila lo shim (`cfg(gaia_rtx)`) e
   copia `nvngx_vsr.dll` accanto all'exe, altrimenti il motore si compila senza NVIDIA.
@@ -411,3 +414,10 @@ compressione); sulle altre, o se qualcosa non va, resta quello dello shader, sen
   sviluppatore, SDK usato, nome app, piattaforma, data di uscita, link).
 - Provato sul msi (RTX 4050): video 1280×720 su 1080p, colori e inquadratura uguali, q4 visibilmente
   più nitido; in play 144 fps senza ritardi a q2, uno da 28 ms in 10 s a q4.
+
+Misure (11/12/2026, sonda `scratch/vsr-probe --ref rif.png F` sul msi): tre immagini nitide 1920×1080
+rimpicciolite ×2, ×3, ×4, ×6 e ringrandite con la bicubica di NGX (q0) e con q1-q4, PSNR contro
+l'originale. NVIDIA guadagna poco (+0,1..+1,3 dB); sulla foto dettagliata a ×2 q2-q4 sono un po'
+sotto q1. A occhio: bordi più puliti ma la trama fine si appiattisce ("dipinta"), e a ×6 le curve
+fanno scalini. VSR è fatto per il video compresso (toglie blocchi e rumore): da qui le immagini allo
+shader e 50 % = q1. La v0.3 diceva "NVIDIA RTX" anche oltre ×4, dove lavorava lo shader.

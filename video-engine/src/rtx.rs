@@ -81,8 +81,9 @@ impl Vsr {
         match self.st.load(Ordering::Acquire) { 0 => "avvio", 1 => "attivo", _ => "assente" }
     }
 
-    /// nitidezza della Regia (0..1) -> qualita' VSR 1..4 (0.5 -> 2, il compromesso fra resa e costo)
-    pub fn quality(up: f32) -> i32 { 1 + (up.clamp(0.0, 1.0) * 3.99) as i32 }
+    /// nitidezza della Regia (0..1) -> qualita' VSR: fino a 50 % la 1 (misurata come la migliore
+    /// e la meno cara, 11/12/2026), poi 2, 3 e 4 verso il 100 %
+    pub fn quality(up: f32) -> i32 { (1 + ((up.clamp(0.0, 1.0) - 0.5).max(0.0) * 6.0 + 1e-3) as i32).min(4) }
 
     /// accoda sulla coda di wgpu l'ingrandimento di `i` (iw x ih) in `o` (ow x oh). Le texture devono
     /// essere gia' negli stati giusti e il lavoro di wgpu che le prepara gia' inviato (submit)
@@ -108,5 +109,14 @@ impl Vsr {
             }
             rc == 0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quality_scale() {
+        let q = super::Vsr::quality;
+        assert_eq!([q(0.0), q(0.3), q(0.5), q(0.67), q(0.84), q(1.0)], [1, 1, 1, 2, 3, 4]);
     }
 }

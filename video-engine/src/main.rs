@@ -271,6 +271,7 @@ impl App {
             "late_total": self.total.late_redraws + self.win.late_redraws, "skipped_total": self.total.skipped + self.win.skipped,
             "gpu": self.comp.as_ref().map(|c| c.adapter_name.clone()),
             "rtx": self.comp.as_ref().and_then(|c| c.rtx_status()),
+            "rtx_ch": self.comp.as_ref().map(|c| c.rtx_chans()).unwrap_or_default(),
             "windows": self.comp.as_ref().map(|c| c.wins.iter().map(|x| json!({ "id": x.id, "mon": x.mon, "res": format!("{}x{}", x.size().0, x.size().1) })).collect::<Vec<_>>()),
         });
         let e = self.engine.clock_err;
