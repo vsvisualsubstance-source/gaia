@@ -155,7 +155,7 @@ ASIO is a trademark and software of Steinberg Media Technologies GmbH.
 ${SA ? "Il motore video (gaia-video.exe) usa" : "Il motore audio (gaia-audio.exe) e il motore video (gaia-video.exe) usano"} le interfacce dell'ASIO SDK 2.3 di Steinberg.
 ${asioText ? '\n' + asioText : 'Licenza: Steinberg ASIO License oppure GPL 3 (www.steinberg.net/asiosdk).'}`);
 
-// Ableton Link (rusty_link, motore video, 11/12/2026): il testo di Link sta in link/LICENSE.md del
+// Ableton Link (rusty_link, motore video e app Show, 11/12/2026): il testo di Link sta in link/LICENSE.md del
 // pacchetto (licenseTexts guarda solo la cartella principale). Prima di distribuire fuori casa:
 // licenza proprietaria da Ableton (link-devs@ableton.com) oppure tutto sotto GPL
 const link = rustAll.find(p => p.name === 'rusty_link');
@@ -165,8 +165,8 @@ if (link) {
   let txt = ''; try { txt = read(path.join(path.dirname(pk.manifest_path), 'link', 'LICENSE.md')); } catch { /* non trovato */ }
   parts.push(head('Ableton Link (sincronia di tempo e start/stop della timeline)') + `
 Ableton Link - © Ableton AG - https://ableton.github.io/link
-  Il motore video (gaia-video.exe) usa Ableton Link (tramite rusty_link) per entrare nella
-  sessione Link della rete. Ableton e Link sono marchi di Ableton AG.
+  ${SA ? 'Il motore video (gaia-video.exe) usa' : "Il motore video (gaia-video.exe) e l'app Show (gaia-show.exe) usano"} Ableton Link (tramite rusty_link)
+  per entrare nella sessione Link della rete. Ableton e Link sono marchi di Ableton AG.
 ${txt ? '\n' + txt : 'Licenza: GNU GPL 2 o successiva, oppure licenza proprietaria di Ableton.'}`);
 }
 

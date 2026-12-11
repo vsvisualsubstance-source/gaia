@@ -124,6 +124,10 @@ export component AppWindow inherits Window {
     callback set-fade(float);
 
     callback play-toggle();
+    // Ableton Link: acceso, riga di stato (peer, BPM, battuta o attesa)
+    in property <bool> link-on;
+    in property <string> link-text;
+    callback link-toggle();
     callback stop();
     callback rewind();
     callback go();
@@ -182,6 +186,12 @@ export component AppWindow inherits Window {
             Rectangle { width: 16px; }
             Btn { text: "◀ BACK"; width: 120px; font-size: 15px; clicked => { root.back(); } }
             Btn { text: "GO ▶"; width: 190px; font-size: 26px; on: true; on-color: Theme.warn; clicked => { root.go(); } }
+            VerticalLayout {
+                width: 190px;
+                spacing: 4px;
+                Btn { text: "LINK"; font-size: 14px; vertical-stretch: 1; on: root.link-on; on-color: Theme.ok; clicked => { root.link-toggle(); } }
+                Text { text: root.link-on ? root.link-text : "Ableton Link spento"; color: Theme.dim; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+            }
             Rectangle {
                 horizontal-stretch: 1;
                 border-radius: 8px;

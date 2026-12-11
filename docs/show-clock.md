@@ -101,4 +101,4 @@ prefisso dei topic, solo per le prove.
 1. Flusso UDP a 50 Hz sulla LAN per chi vuole precisione al millisecondo.
 2. Follower leggero per TD DMX su Pi.
 3. MTC (timecode MIDI) via rtpMIDI verso Resolume.
-4. Ableton Link per battito e tempo (TD, Resolume, motore).
+4. (fatto 11/12, start/stop e tempo) Ableton Link nell'app Show: vedi `docs/show-nativo.md`, "Ableton Link".

@@ -1706,6 +1706,7 @@ name = "gaia-show"
 version = "0.1.0"
 dependencies = [
  "gaia-link",
+ "rusty_link",
  "serde_json",
  "slint",
  "slint-build",

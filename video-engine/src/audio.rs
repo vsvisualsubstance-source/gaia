@@ -499,7 +499,15 @@ fn asio_run(m: &Arc<Mixer>, name: &str, g: u64) -> Result<(), String> {
     // non suonano e cpal li toglie dalle uscite. Si caricano in fila fino a quello voluto
     let dev = host.devices().map_err(|e| format!("ASIO: {e}"))?
         .find(|d| d.description().map(|n| n.to_string().to_lowercase().contains(&want)).unwrap_or(false))
-        .ok_or_else(|| format!("driver ASIO \"{name}\" non trovato"))?;
+        .ok_or_else(|| {
+            // installato ma non si avvia: di solito la scheda non e' collegata (il driver resta nel
+            // registro anche senza scheda) oppure la usa gia' un'altra app
+            if asio_drivers().iter().any(|n| n.to_lowercase() == want) {
+                format!("il driver ASIO \"{name}\" non si avvia: la scheda e' collegata e accesa? Non deve usarla un'altra app")
+            } else {
+                format!("driver ASIO \"{name}\" non installato")
+            }
+        })?;
     let label = format!("ASIO {}", dev.description().map(|n| n.to_string()).unwrap_or_else(|_| name.to_string()));
     // 48 kHz: dalle configurazioni dichiarate, se no dalla predefinita del driver (cpal imposta la
     // frequenza all'apertura)

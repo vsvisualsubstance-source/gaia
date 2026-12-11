@@ -77,6 +77,14 @@ fn refresh(ui: &AppWindow, l: &Arc<Link>) {
         ui.set_len_text(timeline::mmss(a.show.duration).into());
         let bpm = clock.as_ref().map(|c| c.f("bpm")).filter(|b| *b > 0.0).unwrap_or(a.show.bpm);
         ui.set_bpm_text(if bpm > 0.0 { format!("{bpm:.0} BPM") } else { String::new() }.into());
+        // Ableton Link: peer, tempo della sessione, battuta (o l'attesa della battuta)
+        if let Some(v) = crate::ableton::ABL.get().map(|x| x.view()) {
+            ui.set_link_on(v.on);
+            let peers = match v.peers { 0 => "nessun peer".to_string(), 1 => "1 peer".to_string(), n => format!("{n} peer") };
+            let b = v.beat.max(0.0).floor() as i64;
+            let tail = if v.wait { "attende la battuta".to_string() } else { format!("{}.{}", b / 4 + 1, b % 4 + 1) };
+            ui.set_link_text(if v.on { format!("{peers} · {:.0} BPM · {tail}", v.bpm) } else { String::new() }.into());
+        }
         ui.set_pos((t / a.show.duration.max(0.001)).clamp(0.0, 1.0) as f32);
         ui.set_bridge_ok(sh.bridge_ok);
         ui.set_mqtt_ok(sh.mqtt_ok);

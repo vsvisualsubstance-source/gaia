@@ -48,7 +48,7 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "video"; Description: "Motore video e Regia (installa GStreamer se manca)"
 Name: "autostart"; Description: "Accendi i servizi (broker, Plancia, motori) all'accesso a Windows"
 Name: "desktop"; Description: "Icone sul desktop"
-Name: "firewall"; Description: "Regole del firewall: Plancia, broker e motori raggiungibili dagli altri PC"
+Name: "firewall"; Description: "Regole del firewall: Plancia, broker e motori raggiungibili dagli altri PC, Ableton Link e orologio in UDP per l'app Show"
 
 [Dirs]
 ; il bridge e i motori scrivono qui con l'utente normale
@@ -90,6 +90,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Gaia Show"" dir=in action=allow profile=any program=""{app}\node\node.exe"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Gaia Show"" dir=in action=allow profile=any program=""{app}\target\release\gaia-audio.exe"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Gaia Show"" dir=in action=allow profile=any program=""{app}\target\release\gaia-video.exe"""; Flags: runhidden waituntilterminated; Tasks: firewall
+; app Show: Ableton Link (sessione della rete) e orologio dello show in UDP da un altro PC
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Gaia Show"" dir=in action=allow profile=any program=""{app}\target\release\gaia-show.exe"""; Flags: runhidden waituntilterminated; Tasks: firewall
 ; i servizi con l'utente che ha installato, non come amministratore
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\host\start-hidden.vbs"""; Description: "Accendi adesso i servizi"; Flags: postinstall runasoriginaluser nowait
 Filename: "http://127.0.0.1:8797/"; Description: "Apri lo stato dei servizi"; Flags: postinstall shellexec runasoriginaluser nowait unchecked

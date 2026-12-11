@@ -27,7 +27,16 @@ fn clock(l: &Link, action: &'static str, value: Option<Value>) {
 
 fn transport(ui: &AppWindow, link: &Arc<Link>) {
     let l = link.clone();
-    ui.on_play_toggle(move || clock(&l, "toggle", None));
+    ui.on_play_toggle(move || match crate::ableton::ABL.get().filter(|a| a.is_on()) {
+        // con Link acceso PLAY passa dalla sessione (con altri parte a inizio battuta)
+        Some(a) => a.play_toggle(),
+        None => clock(&l, "toggle", None),
+    });
+    ui.on_link_toggle(|| {
+        if let Some(a) = crate::ableton::ABL.get() {
+            a.toggle();
+        }
+    });
     let l = link.clone();
     ui.on_stop(move || clock(&l, "stop", None));
     let l = link.clone();

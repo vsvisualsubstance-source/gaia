@@ -163,6 +163,36 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
 - Prove: `GAIA_CLOCK_UDP=off` fa seguire all'app Show solo l'orologio via MQTT (un orologio finto
   su un broker di prova).
 
+## Ableton Link (11/12/2026)
+
+Il pulsante **LINK** accanto a GO mette l'orologio dello show nella sessione Link della rete
+(Ableton Live, Resolume, TouchDesigner, la Regia Standalone...). Sotto il pulsante si vedono i
+peer, il tempo della sessione e la battuta. Lo fa un thread dell'app (`src/ableton.rs`), che lega
+la sessione Link all'orologio (gaia-audio `--clock`, comandi via MQTT):
+
+- start da un altro → PLAY dell'orologio quando parte la sessione;
+- stop da un altro → PAUSA dell'orologio: lo show resta dov'è;
+- l'orologio parte o si ferma da qualunque parte (Show, Plancia, TD) → la sessione fa lo stesso;
+- PLAY dell'app Show (pulsante o Spazio) con altri collegati → la sessione parte e l'orologio
+  con lei al prossimo inizio di battuta (4/4). Da soli si parte subito; PLAY durante l'attesa la
+  annulla;
+- il BPM dello show diventa il tempo della sessione quando cambia. Lo show è scritto in secondi
+  e non si stira sul tempo degli altri: è lo show che dà il tempo.
+
+L'app Show deve essere aperta: Link vive lì, non nel motore audio. Acceso o spento resta in
+`%LOCALAPPDATA%\GaiaShow\show-app.json`. Il Setup aggiunge la regola del firewall per
+gaia-show.exe, che serve per Link e per l'orologio in UDP da un altro PC. Per compilare serve
+CMake: `.cargo/config.toml` punta a quello dei Build Tools di Visual Studio, che c'è anche su OPS.
+
+Prova (11/12/2026): broker privato, gaia-audio di prova con `--no-audio --clock-udp none`, un peer
+Link di prova. Start/stop in tutte e due le direzioni sono corretti; PLAY dalla Show parte
+esattamente a inizio battuta (battuta 16,0); il BPM 100 dello show arriva alla sessione.
+
+Licenza: Ableton Link è GPL 2 o successiva; per distribuire un'app chiusa fuori casa serve la
+licenza di Ableton (vedi `docs/regia-standalone.md`).
+
+Il chase sta ancora nel bridge, che non è in Link: prende il BPM che gli dà la Plancia (`play` / `tempo`), come prima.
+
 ## Da fare
 
 - tracce nascoste o mostrate come nella Plancia; zoom della timeline per show lunghi.

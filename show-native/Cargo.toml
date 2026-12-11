@@ -8,6 +8,8 @@ gaia-link = { path = "../gaia-link" }
 serde_json.workspace = true
 slint.workspace = true
 tungstenite.workspace = true
+# Ableton Link (11/12/2026): GPL 2 o piu', per distribuirlo chiuso serve la licenza di Ableton
+rusty_link = "0.4.9"
 
 [build-dependencies]
 slint-build.workspace = true

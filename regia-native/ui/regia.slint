@@ -96,6 +96,9 @@ export component AppWindow inherits Window {
             }
             if root.engine-own && root.connected: ConfirmBtn { label: "Spegni motore"; ask: "Spegni l'uscita?"; width: 120px; min-height: 28px; font-size: 12px; enabled: !root.engine-busy; confirmed => { root.engine-power(false); } }
             if root.engine-own && !root.connected: Btn { text: root.engine-busy ? "Accendo…" : "Accendi motore"; width: 120px; min-height: 28px; font-size: 12px; enabled: !root.engine-busy; on: !root.engine-busy; on-color: Theme.ok; clicked => { root.engine-power(true); } }
+            // Ableton Link anche qui, con qualunque layout (lo stesso della barra della Timeline)
+            if root.engine-own && root.connected: Btn { text: "LINK"; width: 50px; min-height: 28px; font-size: 11px; on: Tl.link-on; on-color: Theme.ok; clicked => { Tl.link-toggle(); } }
+            if root.engine-own && root.connected && Tl.link-on: Text { text: Tl.link-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 200px; overflow: elide; }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
             if root.view == 1 && !root.standalone: OutsBar { }
             Text {

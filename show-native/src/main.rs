@@ -15,6 +15,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ableton;
 mod actions;
 mod engines;
 mod screen;
@@ -63,6 +64,8 @@ fn main() -> Result<(), slint::PlatformError> {
         },
         has("--motori-bridge"),
     ));
+    // Ableton Link (ableton.rs): l'orologio dello show nella sessione Link della rete
+    let _ = ableton::ABL.set(ableton::Abl::start(link.clone()));
     actions::wire(&ui, &link);
 
     let timer = slint::Timer::default();
