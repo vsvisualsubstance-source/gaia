@@ -8,7 +8,8 @@ gaia-link = { path = "../gaia-link" }
 jpeg-decoder.workspace = true
 rfd = { version = "0.15", default-features = false }
 serde_json.workspace = true
-slint.workspace = true
+raw-window-handle = "0.6"
+slint = { workspace = true, features = ["raw-window-handle-06"] }
 tungstenite.workspace = true
 
 [build-dependencies]

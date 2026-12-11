@@ -356,19 +356,22 @@ pub fn offer_copy(ui: &AppWindow, path: &Path, paths: Vec<PathBuf>) {
     }
     let bytes: u64 = todo.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
     let size = if bytes >= 1 << 30 { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) } else { format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64) };
-    let r = rfd::MessageDialog::new()
-        .set_title("Player creato")
-        .set_description(format!(
-            "Player creato: {}\n\nPer consegnarlo servono tutti i media usati (scaletta, timeline, canali) nella stessa cartella: {} file, {size}. Li copio adesso?",
-            path.display(),
-            todo.len()
-        ))
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show();
-    if r != rfd::MessageDialogResult::Yes {
-        common::info(ui, "Player creato. Mettilo in una cartella con tutti i media usati e consegna la cartella.".into());
-        return;
-    }
+    let text = format!(
+        "Player creato: {}\n\nPer consegnarlo servono tutti i media usati (scaletta, timeline, canali) nella stessa cartella: {} file, {size}. Li copio adesso?",
+        path.display(),
+        todo.len()
+    );
+    common::ask(ui, "Player creato", text, rfd::MessageButtons::YesNo, rfd::MessageLevel::Info, move |ui, r| {
+        if r != rfd::MessageDialogResult::Yes {
+            common::info(ui, "Player creato. Mettilo in una cartella con tutti i media usati e consegna la cartella.".into());
+            return;
+        }
+        copy_files(ui, dir, todo);
+    });
+}
+
+/// copia i media nella cartella del player, in un thread
+fn copy_files(ui: &AppWindow, dir: PathBuf, todo: Vec<PathBuf>) {
     common::info(ui, format!("Copio {} file nella cartella del player…", todo.len()));
     let w = ui.as_weak();
     std::thread::spawn(move || {

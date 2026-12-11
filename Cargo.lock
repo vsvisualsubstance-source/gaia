@@ -1684,6 +1684,7 @@ version = "0.1.0"
 dependencies = [
  "gaia-link",
  "jpeg-decoder",
+ "raw-window-handle",
  "rfd",
  "serde_json",
  "slint",
@@ -4796,6 +4797,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]

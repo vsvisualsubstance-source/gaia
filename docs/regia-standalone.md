@@ -459,3 +459,11 @@ Ora, nel motore:
 - **GO** della scaletta (anche audio, anche "next" automatico) ferma la timeline, come nella v8.
 - **STOP** (e il GO che ferma la timeline): ogni fader prende il livello che si vedeva, poi si
   sfuma a mano o col cue. Panico: prima ferma la timeline, poi sfuma tutto.
+
+## Domande che non bloccano (11/12/2026, 0.7)
+
+Le domande Sì/No ("Player creato… li copio adesso?", "salvare prima di uscire?") aperte dentro il
+ciclo dell'interfaccia restavano invisibili con un video in anteprima (Windows mostra la finestra
+di messaggio solo quando la coda è vuota): la Regia sembrava bloccata a CPU piena (msi, Crea
+player). Ora `common::ask` le apre in un thread, con la finestra della Regia come proprietaria
+(resta sopra, la Regia continua a disegnarsi) e la risposta torna nel ciclo di Slint.

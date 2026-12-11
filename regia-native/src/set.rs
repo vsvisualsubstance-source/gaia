@@ -530,7 +530,8 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
 }
 
 /// chiusura con modifiche non salvate: Si' = salva (con nome se serve), No = esci, Annulla = resta.
-/// Ritorna true se si puo' chiudere subito.
+/// Ritorna true se si puo' chiudere subito; altrimenti la domanda arriva a parte (common::ask) e
+/// la risposta chiude o no.
 pub fn confirm_close(ui: &AppWindow) -> bool {
     // player: la scaletta in uso si tiene da sola nella cartella del player
     if crate::player::locked() {
@@ -539,28 +540,38 @@ pub fn confirm_close(ui: &AppWindow) -> bool {
     if !DIRTY.load(Ordering::Relaxed) {
         return true;
     }
-    let r = rfd::MessageDialog::new()
-        .set_title("Regia Standalone")
-        .set_description("Il set ha modifiche non salvate. Salvarle prima di uscire?")
-        .set_buttons(rfd::MessageButtons::YesNoCancel)
-        .set_level(rfd::MessageLevel::Warning)
-        .show();
-    match r {
-        rfd::MessageDialogResult::Yes => {
-            save(ui, false);
-            // il salvataggio finisce quando arriva il modello: poi si chiude (on_model)
-            if save_pending() {
-                CLOSE_AFTER_SAVE.store(true, Ordering::Relaxed);
-            }
-            false
-        }
-        rfd::MessageDialogResult::No => {
-            remember();
-            true
-        }
-        _ => false,
+    // una domanda alla volta (doppio clic sulla X)
+    if ASKING_CLOSE.swap(true, Ordering::Relaxed) {
+        return false;
     }
+    crate::common::ask(
+        ui,
+        "Regia Standalone",
+        "Il set ha modifiche non salvate. Salvarle prima di uscire?".into(),
+        rfd::MessageButtons::YesNoCancel,
+        rfd::MessageLevel::Warning,
+        |ui, r| {
+            ASKING_CLOSE.store(false, Ordering::Relaxed);
+            match r {
+                rfd::MessageDialogResult::Yes => {
+                    save(ui, false);
+                    // il salvataggio finisce quando arriva il modello: poi si chiude (on_model)
+                    if save_pending() {
+                        CLOSE_AFTER_SAVE.store(true, Ordering::Relaxed);
+                    }
+                }
+                rfd::MessageDialogResult::No => {
+                    remember();
+                    let _ = slint::quit_event_loop();
+                }
+                _ => {}
+            }
+        },
+    );
+    false
 }
+
+static ASKING_CLOSE: AtomicBool = AtomicBool::new(false);
 
 /// chiudere quando il salvataggio chiesto all'uscita e' finito
 pub static CLOSE_AFTER_SAVE: AtomicBool = AtomicBool::new(false);

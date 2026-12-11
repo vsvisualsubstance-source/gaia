@@ -38,6 +38,57 @@ pub fn timer_start(name: &str, mode: slint::TimerMode, ms: u64, f: impl FnMut() 
     TIMERS.with(|m| m.borrow_mut().insert(name.to_string(), t));
 }
 
+/// domanda Si'/No(/Annulla) senza bloccare l'interfaccia. Una finestra di messaggio di Windows
+/// aperta dentro il ciclo di Slint resta invisibile finche' la coda non si svuota: con un video in
+/// anteprima non si svuota mai e la Regia sembra bloccata (msi, Crea player, 11/12/2026). Qui la
+/// domanda gira in un suo thread e la risposta torna nel ciclo dell'interfaccia.
+pub fn ask(
+    ui: &AppWindow,
+    title: &str,
+    text: String,
+    buttons: rfd::MessageButtons,
+    level: rfd::MessageLevel,
+    then: impl FnOnce(&AppWindow, rfd::MessageDialogResult) + Send + 'static,
+) {
+    // la finestra della Regia come proprietaria: la domanda resta sopra e la Regia non si tocca
+    // finche' non si risponde (ma continua a disegnarsi)
+    let owner = {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        ui.window().window_handle().window_handle().ok().and_then(|h| match h.as_raw() {
+            RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+            _ => None,
+        })
+    };
+    let w = ui.as_weak();
+    let title = title.to_string();
+    std::thread::spawn(move || {
+        let mut d = rfd::MessageDialog::new().set_title(title).set_description(text).set_buttons(buttons).set_level(level);
+        if let Some(h) = owner {
+            d = d.set_parent(&Owner(h));
+        }
+        let r = d.show();
+        let _ = w.upgrade_in_event_loop(move |ui| then(&ui, r));
+    });
+}
+
+/// finestra proprietaria di una domanda, dal suo HWND (passa tra i thread come numero)
+struct Owner(isize);
+
+impl raw_window_handle::HasWindowHandle for Owner {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let h = std::num::NonZeroIsize::new(self.0).ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = raw_window_handle::RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(h));
+        // SAFETY: la finestra della Regia vive finche' la domanda e' aperta (la disabilita lei)
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+    }
+}
+
+impl raw_window_handle::HasDisplayHandle for Owner {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
+}
+
 pub fn info(ui: &AppWindow, m: String) {
     ui.set_info(m.into());
     let w = ui.as_weak();
