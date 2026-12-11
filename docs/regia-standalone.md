@@ -442,3 +442,20 @@ shader e 50 % = q1. La v0.3 diceva "NVIDIA RTX" anche oltre ×4, dove lavorava l
   mostra il pannello Timeline in basso con solo PLAY/PAUSA e STOP. Niente modifica: nascosti
   Inizio, durata/BPM/snap/zoom, la seconda riga e l'ispettore, e tutte le azioni di modifica in
   `tl.rs` escono subito (`read_only()`).
+
+## Timeline, scaletta e mixer: chi comanda (11/12/2026)
+
+Nella v8 la timeline moltiplicava il fader del canale per l'inviluppo del clip, un GO fermava la
+timeline ma PLAY non chiudeva il cue in onda, e STOP rimetteva i canali ai loro fader di colpo.
+Risultato: clip della timeline invisibili coi fader a 0 (dopo i cue con dissolvenza, e nel player
+che non ha i fader dei canali), cue "next" che partivano in mezzo alla timeline, salti allo STOP.
+Ora, nel motore:
+
+- **Canale con clip nella timeline** (timeline attiva): è della timeline, si vede secondo il clip;
+  il fader non conta. Se una corsia d'automazione muove quel fader, conta (fader × clip, come v8).
+- **Canale senza clip** (o traccia muta): resta al banco, decide il fader.
+- **PLAY** della timeline chiude il cue in onda della scaletta senza sfumarlo (non conta più e non
+  lancia il successivo); l'audio dei cue continua.
+- **GO** della scaletta (anche audio, anche "next" automatico) ferma la timeline, come nella v8.
+- **STOP** (e il GO che ferma la timeline): ogni fader prende il livello che si vedeva, poi si
+  sfuma a mano o col cue. Panico: prima ferma la timeline, poi sfuma tutto.

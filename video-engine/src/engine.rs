@@ -190,7 +190,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
         Kind::Gen(g) => g,
         _ => return None,
     };
-    let a = (c.cfg.fader * c.tl_a.unwrap_or(1.0)) as f32;
+    let a = c.level() as f32;
     if a <= 0.0005 && !used { return None; }
     let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
     let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
@@ -454,8 +454,11 @@ pub struct Chan {
     retry_at: Option<f64>, // sorgente dal vivo in errore: si riapre a quest'ora (tempo del motore)
     clip_on: bool, // clip a tempo dentro la sua finestra (con 1 s di anticipo per preparare il primo frame)
     pub hph: f32,  // fase della rotazione della tinta (fx.hspin), in gradi
-    /// timeline v8 (vtl.rs): inviluppo del clip che moltiplica il fader; None = canale libero
+    /// timeline v8 (vtl.rs): inviluppo del clip; None = canale libero. Il canale con clip e' della
+    /// timeline: si vede secondo il clip e il fader non conta, se non lo muove una corsia
+    /// d'automazione (`tl_fader`, allora fader x clip come nella v8). 11/12/2026
     pub tl_a: Option<f64>,
+    pub tl_fader: bool,
     /// clip in onda (cue della scaletta o clip della timeline v8) che toglie l'audio del video o
     /// l'audioreattivita' (campi "audio" e "ar" a false). Non toccano le impostazioni del canale:
     /// si azzerano quando il canale carica un'altra sorgente dal banco o la timeline lo lascia
@@ -464,6 +467,16 @@ pub struct Chan {
 }
 
 impl Chan {
+    /// livello del canale: il fader, o con la timeline il clip (x fader solo con la corsia del fader)
+    pub fn level(&self) -> f64 {
+        let f = self.cfg.fader.clamp(0.0, 1.0);
+        match self.tl_a {
+            None => f,
+            Some(a) if self.tl_fader => f * a,
+            Some(a) => a,
+        }
+    }
+
     fn kind(&self) -> Kind { self.kind.unwrap_or(Kind::Empty) }
     fn is_clip(&self) -> bool { self.cfg.sync == Sync::Clock && self.cfg.d > 0.0 }
     fn visible_target(&self) -> bool { self.cfg.fader > 0.01 || self.fade.is_some_and(|f| f.to > 0.0) }
@@ -730,6 +743,9 @@ impl Engine {
 
     fn go(&mut self, k: usize, loads: &mut Vec<Load>) -> Result<(), String> {
         let Some(q) = self.cues.get(k).cloned() else { return Err("fine della scaletta".into()) };
+        // un GO della scaletta (anche audio) ferma la timeline, come nella v8: i canali restano
+        // dove si vedevano e il cue parte da li'
+        if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({})); }
         if q.src.starts_with("a:") { return self.audio_go(k, &q); }
         let i = self.pick_ch(&q);
         if let Some(l) = self.load_src(i, &q.src, q.end == "loop" && !q.io(), q.inn) { loads.push(l); }
@@ -879,12 +895,13 @@ impl Engine {
             }
             "panic" => {
                 let d = v["t"].as_f64().unwrap_or(2.0);
+                // prima la timeline: lascia i fader dove si vedeva, poi sfumano tutti
+                if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({})); }
                 for j in 0..self.chans.len() { self.fade_to(j, 0.0, d); }
                 for c in &mut self.chans { if c.kind() == Kind::File && c.tl_a.is_none() { c.paused = false; } }
                 self.live = None;
                 self.au_pause(false);
                 self.au_fade_all(d);
-                if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({})); }
             }
             // cue audio a zero ("Sfuma audio" della scaletta)
             "audio.stop" => {
@@ -1045,7 +1062,7 @@ impl Engine {
             let bus = match c.cfg.bus.as_str() { "A" => 1.0 - xf, "B" => xf, _ => 1.0 };
             // volume e muto del canale: solo per l'audio dei file (Regia Standalone)
             let v = if !f.is_timed() { 1.0 } else if c.cfg.amute || c.clip_mute { 0.0 } else { c.cfg.vol };
-            f.set_gain((c.cfg.fader.clamp(0.0, 1.0) * c.tl_a.unwrap_or(1.0) * bus * m * v) as f32);
+            f.set_gain((c.level() * bus * m * v) as f32);
             if f.is_timed() { f.set_clock(c.time, c.cfg.speed, c.paused || c.loading); }
         }
     }

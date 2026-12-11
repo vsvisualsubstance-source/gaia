@@ -2,13 +2,19 @@
 //!
 //! Diversa dalla timeline del bridge (`tl.set`, clip in canali a parte seguendo l'orologio dello
 //! show): qui, come nella v8, ogni traccia clip comanda il suo canale (sorgente, posizione nel file,
-//! inviluppo che moltiplica il fader), le corsie di automazione scrivono crossfader, master e
+//! inviluppo del clip), le corsie di automazione scrivono crossfader, master e
 //! parametri dei canali, la traccia cue richiama le scene. Il trasporto e' del motore: play,
 //! pausa, stop (restituisce il banco), posizione, loop tra la e lb.
 //!
 //! Traccia "Nero" (`type: "black"`, 11/12/2026, solo Regia Standalone): blocchi con entrata e
 //! uscita che portano a nero tutta l'uscita video (master), qualunque cosa facciano i canali; per
 //! i tratti di sola musica. L'audio non lo tocca.
+//!
+//! Chi comanda (11/12/2026, diverso dalla v8 dove l'inviluppo moltiplicava il fader): il canale
+//! con clip e' della timeline e si vede secondo il clip, il fader non conta (conta, fader x clip,
+//! solo se una corsia d'automazione muove quel fader). I canali senza clip restano al banco. PLAY
+//! chiude il cue in onda della scaletta senza sfumarlo; un GO della scaletta ferma la timeline;
+//! STOP lascia ogni fader al livello che si vedeva, cosi' niente salta.
 //!
 //! Clip video: `audio: false` toglie l'audio del video, `ar: false` l'audioreattivita' del canale
 //! mentre il clip e' in onda (Chan::clip_mute / clip_aud_off).
@@ -164,13 +170,20 @@ impl Engine {
         match cmd {
             "vtl.set" => {
                 self.vtl.from_json(&v["tl"]);
-                if self.vtl.armed { self.vtl_release(); } // le tracce cambiate riprendono i canali al prossimo passo
+                if self.vtl.armed { self.vtl_release(false); } // le tracce cambiate riprendono i canali al prossimo passo
             }
             "vtl.play" => {
                 let on = v["on"].as_bool().unwrap_or(!self.vtl.playing);
                 if on && !self.vtl.playing {
                     if self.vtl.t >= self.vtl.dur - 0.01 { self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 }; }
                     self.vtl.armed = true;
+                    // PLAY chiude il cue in onda della scaletta senza sfumarlo: non conta piu' e non
+                    // lancia il successivo (l'audio dei cue continua)
+                    if let Some(l) = self.live.take() {
+                        let c = &mut self.chans[l.ch];
+                        if c.tl_a.is_none() && c.kind() == Kind::File { c.paused = false; }
+                        self.dirty = true;
+                    }
                     let t = self.vtl.t;
                     for (k, f) in self.vtl.cues_between(t - 1e-4, t) { let _ = self.scene_go(k, f); }
                 }
@@ -180,7 +193,7 @@ impl Engine {
                 self.vtl.playing = false;
                 self.vtl.armed = false;
                 self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 };
-                self.vtl_release();
+                self.vtl_release(true);
             }
             "vtl.seek" => {
                 self.vtl.t = num(v, "t", 0.0).clamp(0.0, self.vtl.dur);
@@ -191,12 +204,19 @@ impl Engine {
         Ok(())
     }
 
-    /// il banco torna libero: fader pieni, video che ripartono
-    fn vtl_release(&mut self) {
+    /// il banco torna libero, video che ripartono. `freeze` (STOP): ogni fader prende il livello che
+    /// si vedeva, cosi' niente salta; poi si sfuma a mano o col prossimo GO
+    fn vtl_release(&mut self, freeze: bool) {
         self.vtl.black = 0.0;
         for c in &mut self.chans {
             if c.tl_a.is_some() {
+                if freeze {
+                    c.cfg.fader = c.level();
+                    c.fade = None;
+                    self.dirty = true;
+                }
                 c.tl_a = None;
+                c.tl_fader = false;
                 c.clip_mute = false;
                 c.clip_aud_off = false;
                 if c.kind() == Kind::File { c.paused = false; }
@@ -229,6 +249,12 @@ impl Engine {
         let mut act: Vec<(String, f64, f64)> = Vec::new();
         let mut black = 0.0f64;
         let tracks = std::mem::take(&mut self.vtl.tracks);
+        // canali con la corsia del fader: li' il fader conta ancora (fader x clip)
+        let fader_lanes: Vec<usize> = tracks.iter().filter_map(|tr| match tr {
+            VTrack::Auto { path, mute: false, keys, .. } if !keys.is_empty() =>
+                path.strip_prefix("ch.").and_then(|r| r.strip_suffix(".fader")).and_then(|n| n.parse().ok()),
+            _ => None,
+        }).collect();
         for tr in &tracks {
             match tr {
                 VTrack::Clip { ch, mute, items } => {
@@ -238,6 +264,7 @@ impl Engine {
                         let c = &mut self.chans[i];
                         if c.tl_a.is_some() {
                             c.tl_a = None;
+                            c.tl_fader = false;
                             c.clip_mute = false;
                             c.clip_aud_off = false;
                             if c.kind() == Kind::File { c.paused = false; }
@@ -248,6 +275,7 @@ impl Engine {
                         let c = &mut self.chans[i];
                         if c.kind() == Kind::File { c.paused = true; }
                         c.tl_a = Some(0.0);
+                        c.tl_fader = fader_lanes.contains(&i);
                         c.clip_mute = false;
                         c.clip_aud_off = false;
                         continue;
@@ -261,6 +289,7 @@ impl Engine {
                     let c = &mut self.chans[i];
                     if let Some(tx) = &it.txt { c.cfg.txt.apply(tx); }
                     c.tl_a = Some(env_of(it, t));
+                    c.tl_fader = fader_lanes.contains(&i);
                     c.clip_mute = !it.audio;
                     c.clip_aud_off = !it.ar;
                     if c.kind() == Kind::File && !c.loading {
@@ -404,6 +433,39 @@ mod tests {
         assert_eq!(e.scene(&[]).master, 0.0);
         e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
         assert_eq!(e.vtl.black, 0.0, "stop: niente nero");
+    }
+
+    #[test]
+    fn timeline_e_scaletta_si_passano_i_canali() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "model.set", "model": { "cues": [
+            { "src": "bars", "fi": 0, "xo": 0, "end": "next", "dur": 1 }, { "src": "solid", "fi": 0 }] } })).unwrap();
+        e.handle(&json!({ "cmd": "ch.count", "n": 2 })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.set", "tl": { "dur": 60, "tracks": [
+            { "type": "clip", "ch": 0, "items": [{ "t": 0, "d": 30, "src": "plasma", "fo": 10 }] },
+            { "type": "clip", "ch": 1, "items": [{ "t": 0, "d": 30, "src": "tunnel" }] },
+            { "type": "auto", "path": "ch.1.fader", "keys": [{ "t": 0, "v": 0.5 }] } ] } })).unwrap();
+        // un cue in onda, poi PLAY della timeline: il cue non e' piu' in onda e non lancia il successivo
+        e.handle(&json!({ "cmd": "cue.go", "i": 0 })).unwrap();
+        e.chans[0].cfg.fader = 0.0;
+        e.handle(&json!({ "cmd": "vtl.play" })).unwrap();
+        assert!(e.live.is_none());
+        e.tick(0.0, 2.0, (0.0, false));
+        assert!(e.live.is_none() && e.sb == 1, "il cue 'next' non parte durante la timeline");
+        // canale con clip: si vede anche col fader a 0; con la corsia del fader conta il fader
+        assert_eq!(e.chans[0].level(), 1.0);
+        assert!((e.chans[1].level() - 0.5).abs() < 1e-9);
+        // a meta' dell'uscita del clip, STOP: il fader resta dove si vedeva
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 25.0 })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
+        assert!((e.chans[0].cfg.fader - 0.5).abs() < 1e-6 && e.chans[0].tl_a.is_none());
+        // GO con la timeline attiva: la timeline si ferma
+        e.handle(&json!({ "cmd": "vtl.play" })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        e.handle(&json!({ "cmd": "cue.go", "i": 1 })).unwrap();
+        assert!(!e.vtl.armed && !e.vtl.playing && e.chans.iter().all(|c| c.tl_a.is_none()));
+        assert!(e.live.is_some());
     }
 
     #[test]
