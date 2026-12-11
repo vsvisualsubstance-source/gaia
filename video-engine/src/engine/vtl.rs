@@ -174,6 +174,16 @@ impl Engine {
             }
             "vtl.play" => {
                 let on = v["on"].as_bool().unwrap_or(!self.vtl.playing);
+                // Ableton Link (link.rs): PLAY e PAUSA della Regia vanno alla sessione; la partenza
+                // con altri aspetta l'inizio di battuta. Non per quelli venuti da Link o interni
+                if v["link"].as_bool() != Some(true) && v["internal"].as_bool() != Some(true) && self.link_on() {
+                    if on && !self.vtl.playing {
+                        if self.link_request_start() { return Ok(()); }
+                    } else if !on && (self.vtl.playing || self.link_waiting()) {
+                        // anche durante l'attesa della battuta: annulla la partenza
+                        self.link_request_stop();
+                    }
+                }
                 if on && !self.vtl.playing {
                     if self.vtl.t >= self.vtl.dur - 0.01 { self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 }; }
                     self.vtl.armed = true;
@@ -190,6 +200,7 @@ impl Engine {
                 self.vtl.playing = on;
             }
             "vtl.stop" => {
+                if v["internal"].as_bool() != Some(true) { self.link_request_stop(); }
                 self.vtl.playing = false;
                 self.vtl.armed = false;
                 self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 };
@@ -356,7 +367,7 @@ impl Engine {
     }
 
     pub(super) fn vtl_state(&self) -> Value {
-        json!({ "t": (self.vtl.t * 1000.0).round() / 1000.0, "playing": self.vtl.playing, "armed": self.vtl.armed, "dur": self.vtl.dur,
+        json!({ "t": (self.vtl.t * 1000.0).round() / 1000.0, "playing": self.vtl.playing, "armed": self.vtl.armed, "dur": self.vtl.dur, "link": self.link_state(),
                 "black": (self.vtl.black * 1000.0).round() / 1000.0 })
     }
 }

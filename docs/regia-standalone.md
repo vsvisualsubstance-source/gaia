@@ -467,3 +467,45 @@ ciclo dell'interfaccia restavano invisibili con un video in anteprima (Windows m
 di messaggio solo quando la coda è vuota): la Regia sembrava bloccata a CPU piena (msi, Crea
 player). Ora `common::ask` le apre in un thread, con la finestra della Regia come proprietaria
 (resta sopra, la Regia continua a disegnarsi) e la risposta torna nel ciclo di Slint.
+
+## Driver ASIO, Audio nel player, Ableton Link (11/12/2026, 0.8)
+
+**Uscita su driver ASIO.** Nel pannello Audio l'elenco delle uscite ha anche i driver ASIO
+installati ("ASIO · nome", letti dal registro, `HKLM\SOFTWARE\ASIO`). Il motore apre il driver
+con cpal in un thread suo (i driver ASIO vogliono un thread COM STA), a 48 kHz se il driver lo
+permette, altrimenti con il suo formato predefinito; i canali 1-2 sono il mix, gli altri muti.
+Se il driver non si apre (occupato da un'altra app, scheda staccata) la nota dice perché e si
+suona sull'uscita predefinita di Windows; se si ferma mentre suona, il motore riprova.
+Un driver ASIO si usa da una sola app alla volta: non scegliere quello di una scheda che sta
+usando un'altra app (per esempio il motore audio di Gaia Show).
+
+**Audio nel player.** Il player bloccato ha il pannello Audio ridotto: uscita, volume, ascolto e
+meter. Niente reattività audio, che si prepara nella Regia. Il mixer dei canali resta fuori dal
+player.
+
+**Ableton Link.** Il pulsante LINK nella barra della Timeline (c'è anche nel player) fa
+entrare il motore nella sessione Link della rete (Ableton Live, Resolume, TouchDesigner...), con
+la sincronia di start/stop:
+- start da un altro → la timeline parte quando parte la sessione;
+- stop da un altro → la timeline va in **pausa**: resta dov'è, l'immagine non salta;
+- PLAY della Regia → parte la sessione. Da soli si parte subito; con altri, o con la sessione già
+  in corsa, si parte al prossimo inizio di battuta (4/4). Durante l'attesa la riga di Link dice
+  "attende la battuta" e PAUSA annulla la partenza;
+- PAUSA e STOP della Regia fermano la sessione;
+- le fermate interne non fermano gli altri: GO della scaletta, panico, esportazione della
+  timeline.
+
+All'accensione Link prende il BPM della timeline. Poi conta il tempo della sessione, che si
+vede nella riga accanto al pulsante, con i peer e la battuta. Lo stato `vtl.link` (`peers`,
+`bpm`, `beat`, `phase`, `playing`, `wait`) è pronto per i controlli futuri, per esempio i cue a
+tempo. Link acceso o spento si salva nel set.
+Per gli altri PC serve la regola del firewall del Setup per il motore video, la stessa di NDI.
+Per compilare serve CMake: `.cargo/config.toml` punta a quello dei Build Tools di Visual Studio.
+
+**Licenze, da sistemare prima di distribuire fuori casa:**
+- Ableton Link è GPL 2 o successiva. Per un'app chiusa serve la licenza proprietaria di Ableton
+  (link-devs@ableton.com); in alternativa va rilasciata sotto GPL.
+- L'ASIO SDK di Steinberg è GPL 3 oppure Steinberg ASIO License: serve la licenza di Steinberg
+  firmata (www.steinberg.net/asiosdk).
+
+LICENZE.txt del Setup riporta entrambi i testi.

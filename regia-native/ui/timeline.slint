@@ -62,6 +62,9 @@ export global Tl {
     in property <bool> loop-on;
     in property <bool> playing;
     in property <bool> armed;
+    // Ableton Link: acceso, e la riga di stato (peer, BPM, attesa battuta)
+    in property <bool> link-on;
+    in property <string> link-s;
     in property <string> time-s: "0:00.00";
     in property <string> beat-s: "1.1";
     in property <string> rem-s;
@@ -102,6 +105,7 @@ export global Tl {
     in property <[string]> lane-names;
 
     callback play();
+    callback link-toggle();
     callback stop();
     callback home();
     callback ptr(int, float, float, bool, bool);
@@ -160,6 +164,8 @@ export component TlBar inherits VerticalLayout {
     Text { text: Tl.time-s; color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; min-width: 76px; }
     Text { text: Tl.beat-s; color: Theme.warn; font-size: 12px; vertical-alignment: center; min-width: 34px; }
     Text { text: Tl.rem-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; min-width: 130px; }
+    Btn { text: "LINK"; width: 50px; min-height: 28px; font-size: 11px; on: Tl.link-on; on-color: Theme.ok; clicked => { Tl.link-toggle(); } }
+    if Tl.link-on: Text { text: Tl.link-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 210px; overflow: elide; }
     if !Tl.locked: HorizontalLayout {
     spacing: 6px;
     Lbl { text: "Durata"; }

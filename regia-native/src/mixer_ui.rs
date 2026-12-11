@@ -109,10 +109,12 @@ pub fn refresh(ui: &AppWindow) {
             let devs: Vec<String> = ao["devices"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|d| !d.starts_with("Default ")).map(String::from).collect();
             let cur = ao["device"].as_str().unwrap_or("");
             let mut labels: Vec<SharedString> = vec!["Predefinita di Windows".into()];
-            labels.extend(devs.iter().map(|d| SharedString::from(d.as_str())));
+            // driver ASIO ("asio:NOME" nel motore): "ASIO · NOME"
+            let nice = |d: &str| d.strip_prefix("asio:").map(|n| format!("ASIO · {n}")).unwrap_or_else(|| d.to_string());
+            labels.extend(devs.iter().map(|d| SharedString::from(nice(d))));
             let mut di = if cur.is_empty() { Some(0) } else { devs.iter().position(|d| d == cur).map(|k| k + 1) };
             if di.is_none() {
-                labels.push(format!("{cur} (non trovata)").into());
+                labels.push(format!("{} (non trovata)", nice(cur)).into());
                 di = Some(labels.len() - 1);
             }
             if g.get_ao_devs().row_count() != labels.len() || (0..labels.len()).any(|k| g.get_ao_devs().row_data(k).as_ref() != Some(&labels[k])) {

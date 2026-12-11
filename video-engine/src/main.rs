@@ -463,10 +463,10 @@ impl App {
         } else {
             let (_, _, a, b) = self.engine.vtl_info();
             if b - a < 0.1 { anyhow::bail!("la timeline e' vuota"); }
-            let _ = self.engine.handle(&json!({ "cmd": "vtl.play", "on": false }));
+            let _ = self.engine.handle(&json!({ "cmd": "vtl.play", "on": false, "internal": true }));
             let _ = self.engine.handle(&json!({ "cmd": "vtl.seek", "t": a }));
             self.rec_start(&rec)?;
-            let l = self.engine.handle(&json!({ "cmd": "vtl.play", "on": true })).unwrap_or_default();
+            let l = self.engine.handle(&json!({ "cmd": "vtl.play", "on": true, "internal": true })).unwrap_or_default();
             self.spawn_loads(l);
             self.export = Some(Export { kind: ExpKind::Tl { end: b, last: a }, t0: Instant::now(), tot: b - a, n: 0 });
             self.line(&format!("export della timeline: {a:.1} - {b:.1} s"));
@@ -532,7 +532,7 @@ impl App {
         }
         if let Some(d) = tail { let _ = self.engine.handle(&json!({ "cmd": "panic", "t": d })); }
         if done {
-            if matches!(self.export.as_ref().map(|e| &e.kind), Some(ExpKind::Tl { .. })) { let _ = self.engine.handle(&json!({ "cmd": "vtl.stop" })); }
+            if matches!(self.export.as_ref().map(|e| &e.kind), Some(ExpKind::Tl { .. })) { let _ = self.engine.handle(&json!({ "cmd": "vtl.stop", "internal": true })); }
             self.export = None;
             self.rec_stop();
             self.line("export finito");

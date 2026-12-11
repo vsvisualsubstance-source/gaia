@@ -538,6 +538,10 @@ pub fn lock_to(allow: &[&str]) {
         if allow.contains(&"tl") && !u.lay.z.iter().flatten().any(|id| id == "tl") {
             u.lay.z[2].push("tl".into());
         }
+        // Audio (solo la scheda d'uscita): nella colonna di destra, dopo il mix
+        if allow.contains(&"aud") && !u.lay.z.iter().flatten().any(|id| id == "aud") {
+            u.lay.z[1].push("aud".into());
+        }
     });
     store();
     push();

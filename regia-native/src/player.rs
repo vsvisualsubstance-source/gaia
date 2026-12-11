@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const EXT: &str = "regia-player";
-/// pannelli del player (LKALLOW della v8, + la timeline: solo play / pausa / stop, 11/12/2026)
-pub const ALLOW: [&str; 6] = ["show", "pgm", "out", "mix", "keys", "tl"];
+/// pannelli del player (LKALLOW della v8, + la timeline: solo play / pausa / stop, e l'Audio ridotto
+/// a scheda, volume e livello per scegliere la scheda del teatro, anche ASIO; 11/12/2026)
+pub const ALLOW: [&str; 7] = ["show", "pgm", "out", "mix", "keys", "tl", "aud"];
 
 #[derive(Clone, Debug)]
 pub struct PFile {
@@ -223,6 +224,7 @@ pub fn start(ui: &AppWindow) {
     ui.set_locked(true);
     ui.global::<Sh>().set_locked(true);
     ui.global::<Ws>().set_locked(true);
+    ui.global::<crate::Mix>().set_locked(true);
     // la timeline solo se lo spettacolo ne ha una (set del player, non quella di prova)
     let allow: Vec<&str> = ALLOW.iter().copied().filter(|p| *p != "tl" || crate::tl::has_content(&l.set["tl"])).collect();
     crate::layout::lock_to(&allow);

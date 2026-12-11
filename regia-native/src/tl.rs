@@ -54,6 +54,8 @@ struct St {
     /// dal motore
     t: f64,
     playing: bool,
+    /// stato Ableton Link dal motore (vtl.link)
+    link: Value,
     armed: bool,
     sx: f64,
     view_w: f64,
@@ -65,7 +67,7 @@ struct St {
 
 impl Default for St {
     fn default() -> Self {
-        Self { tl: def_tl(), sel: Sel::None, track: None, t: 0.0, playing: false, armed: false, sx: 0.0, view_w: 800.0, drag: None, sig: String::new(), lpar: Vec::new() }
+        Self { tl: def_tl(), sel: Sel::None, track: None, t: 0.0, playing: false, link: Value::Null, armed: false, sx: 0.0, view_w: 800.0, drag: None, sig: String::new(), lpar: Vec::new() }
     }
 }
 
@@ -460,6 +462,7 @@ pub fn adopt(v: &Value) {
         }
         s.playing = vt["playing"].as_bool().unwrap_or(false);
         s.armed = vt["armed"].as_bool().unwrap_or(false);
+        s.link = vt["link"].clone();
         if n > 0 && s.lpar.iter().filter(|x| x.0.ends_with(".fader")).count() != n {
             s.lpar = build_lpar(n);
             let tl = s.tl.clone();
@@ -815,6 +818,9 @@ fn push() {
         g.set_loop_b(if lp { tx(f(tl, "lb", 0.0)) as f32 } else { -1.0 });
         g.set_playing(s.playing);
         g.set_armed(s.armed);
+        let lk = &s.link;
+        g.set_link_on(lk["on"].as_bool().unwrap_or(false));
+        g.set_link_s(link_str(lk).into());
         g.set_time_s(fmt_tl(s.t).into());
         let b = 60.0 / clamp(f(tl, "bpm", 120.0), 20.0, 300.0);
         let beat = (s.t / b).floor() as i64;
@@ -1804,10 +1810,33 @@ fn set_field(key: &str, v: Value) {
     changed();
 }
 
+/// "2 peer · 120 BPM · 3.2" oppure "attende la battuta"
+fn link_str(lk: &Value) -> String {
+    if lk["on"].as_bool() != Some(true) {
+        return String::new();
+    }
+    let p = lk["peers"].as_u64().unwrap_or(0);
+    let peers = if p == 0 { "nessun peer".to_string() } else if p == 1 { "1 peer".to_string() } else { format!("{p} peer") };
+    let bpm = lk["bpm"].as_f64().unwrap_or(120.0);
+    if lk["wait"].as_bool() == Some(true) {
+        return format!("{peers} · {bpm:.1} BPM · attende la battuta");
+    }
+    let beat = lk["beat"].as_f64().unwrap_or(0.0).max(0.0).floor() as i64;
+    format!("{peers} · {bpm:.1} BPM · {}.{}", beat / 4 + 1, beat % 4 + 1)
+}
+
 fn wire(ui: &AppWindow) {
     let g = ui.global::<Tl>();
     g.on_play(|| engine::send(json!({ "cmd": "vtl.play" })));
     g.on_stop(|| engine::send(json!({ "cmd": "vtl.stop" })));
+    // Link si accende col BPM della timeline; da li' in poi il tempo e' quello della sessione
+    g.on_link_toggle(|| {
+        let (on, bpm) = ST.with(|s| {
+            let s = s.borrow();
+            (s.link["on"].as_bool().unwrap_or(false), f(&s.tl, "bpm", 120.0))
+        });
+        engine::send(json!({ "cmd": "link", "on": !on, "bpm": bpm }));
+    });
     g.on_home(|| {
         ST.with(|s| s.borrow_mut().sx = 0.0);
         seek(0.0);

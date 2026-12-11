@@ -11,6 +11,7 @@
 
 mod vtl;
 mod acue;
+mod link;
 use crate::mapping::Map;
 use crate::player::{Frame, Player};
 use serde_json::{Value, json};
@@ -572,6 +573,8 @@ pub struct Engine {
     pub tl_active: bool,
     /// timeline della v8 (Regia Standalone), vtl.rs
     pub vtl: vtl::Vtl,
+    /// Ableton Link (link.rs): None = spento
+    link: Option<link::LinkSt>,
     /// cue audio e tracce audio della timeline (acue.rs)
     au: acue::AudioShow,
     pub tl_pool: Vec<Chan>,
@@ -609,7 +612,7 @@ impl Engine {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
             tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
-            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0, vtl: vtl::Vtl::default(), au: acue::AudioShow::default(),
+            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0, vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
             audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0,
             scenes: vec![Value::Null; SCENES], scene_last: None, scene_run: None };
         e.resize(n);
@@ -745,7 +748,7 @@ impl Engine {
         let Some(q) = self.cues.get(k).cloned() else { return Err("fine della scaletta".into()) };
         // un GO della scaletta (anche audio) ferma la timeline, come nella v8: i canali restano
         // dove si vedevano e il cue parte da li'
-        if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({})); }
+        if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({ "internal": true })); }
         if q.src.starts_with("a:") { return self.audio_go(k, &q); }
         let i = self.pick_ch(&q);
         if let Some(l) = self.load_src(i, &q.src, q.end == "loop" && !q.io(), q.inn) { loads.push(l); }
@@ -896,7 +899,7 @@ impl Engine {
             "panic" => {
                 let d = v["t"].as_f64().unwrap_or(2.0);
                 // prima la timeline: lascia i fader dove si vedeva, poi sfumano tutti
-                if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({})); }
+                if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({ "internal": true })); }
                 for j in 0..self.chans.len() { self.fade_to(j, 0.0, d); }
                 for c in &mut self.chans { if c.kind() == Kind::File && c.tl_a.is_none() { c.paused = false; } }
                 self.live = None;
@@ -974,6 +977,7 @@ impl Engine {
                 }
                 if !self.tl_active { for s in 0..TL_POOL { self.tl_pool[s] = Chan::default(); self.tl_slot[s] = None; } }
             }
+            "link" => self.link_cmd(v),
             "vtl.set" | "vtl.play" | "vtl.stop" | "vtl.seek" => {
                 self.vtl_cmd(cmd, v)?;
                 if cmd != "vtl.set" { return Ok(loads); }
@@ -994,6 +998,7 @@ impl Engine {
         self.now = now;
         let mut loads = Vec::new();
         for c in &mut self.chans { tick_chan(c, now, dt, clock); }
+        self.link_tick();
         self.vtl_tick(dt, &mut loads);
         self.tl_tick(clock.0, &mut loads);
         for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
@@ -1458,7 +1463,7 @@ impl Engine {
             r
         }).collect();
         rf["ch"] = json!(rows);
-        json!({ "v": 1, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
+        json!({ "v": 1, "link": { "on": self.link.is_some() }, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
                 "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
                 "tl": { "active": self.tl_active, "clips": tl, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on } })
     }
@@ -1491,6 +1496,7 @@ impl Engine {
         if let Some(sc) = m["scenes"].as_array() {
             for (k, x) in sc.iter().take(SCENES).enumerate() { self.scenes[k] = if x.is_object() { x.clone() } else { Value::Null }; }
         }
+        if m["link"]["on"].as_bool() == Some(true) && self.link.is_none() { self.link_cmd(&json!({ "on": true })); }
         if m["aout"].is_object() {
             crate::audio::set_local(m["aout"]["device"].as_str(), m["aout"]["vol"].as_f64(), m["aout"]["mon"].as_bool());
         }

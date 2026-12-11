@@ -441,8 +441,125 @@ fn list_devices() -> Vec<String> {
         let n = d.display_name().to_string();
         if !out.contains(&n) { out.push(n); }
     }
+    // driver ASIO dal registro (caricarli per elencarli disturberebbe quello in uso)
+    for n in asio_drivers() { out.push(format!("asio:{n}")); }
     out
 }
+
+#[cfg(windows)]
+fn asio_drivers() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    let mut names = Vec::new();
+    for key in ["HKLM\\SOFTWARE\\ASIO", "HKLM\\SOFTWARE\\WOW6432Node\\ASIO"] {
+        // CREATE_NO_WINDOW: niente console che lampeggia
+        let Ok(o) = std::process::Command::new("reg").args(["query", key]).creation_flags(0x0800_0000).output() else { continue };
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            if let Some(i) = line.to_uppercase().find("\\ASIO\\") {
+                let n = line[i + 6..].trim().to_string();
+                if !n.is_empty() && !names.contains(&n) { names.push(n); }
+            }
+        }
+    }
+    names
+}
+#[cfg(not(windows))]
+fn asio_drivers() -> Vec<String> { Vec::new() }
+
+/// un blocco del mix per l'uscita locale: analisi, registrazione, volume, picco, ascolto
+fn local_block(m: &Mixer, out: &mut [f32], tmp: &mut [f32], hold: &mut f32) {
+    if let Ok(mut f) = m.feeds.lock() { mix(&mut f, out, tmp, false); } else { out.fill(0.0); }
+    rec_feed(m, out);
+    // copia per l'analisi (mono, prima del volume generale), al massimo 1 s
+    if let Ok(mut t) = m.tap.lock() {
+        for i in 0..FRAMES { t.push_back((out[i * 2] + out[i * 2 + 1]) * 0.5); }
+        let over = t.len().saturating_sub(RATE as usize);
+        if over > 0 { t.drain(..over); }
+    }
+    let v = f32::from_bits(m.vol.load(Ordering::Relaxed));
+    let mut pk = 0f32;
+    for x in out.iter_mut() {
+        *x *= v;
+        pk = pk.max(x.abs());
+    }
+    *hold = pk.min(2.0).max(*hold * 0.995);
+    m.peak_out.store(hold.to_bits(), Ordering::Relaxed);
+    if !m.mon.load(Ordering::Relaxed) { out.fill(0.0); }
+    m.sent.fetch_add(1, Ordering::Relaxed);
+}
+
+/// uscita su un driver ASIO (cpal): la callback della scheda chiede i campioni e il mix si fa li',
+/// a blocchi da FRAMES, sui primi due canali; gli altri restano muti. Il driver va a 48 kHz.
+/// Ok quando cambia la scheda scelta o il driver si ferma (si riprova); Err se non si apre.
+#[cfg(windows)]
+fn asio_run(m: &Arc<Mixer>, name: &str, g: u64) -> Result<(), String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let host = cpal::host_from_id(cpal::HostId::Asio).map_err(|e| format!("ASIO: {e}"))?;
+    let want = name.to_lowercase();
+    // devices() e non output_devices(): alcuni driver (Realtek ASIO) non dicono le frequenze finche'
+    // non suonano e cpal li toglie dalle uscite. Si caricano in fila fino a quello voluto
+    let dev = host.devices().map_err(|e| format!("ASIO: {e}"))?
+        .find(|d| d.description().map(|n| n.to_string().to_lowercase().contains(&want)).unwrap_or(false))
+        .ok_or_else(|| format!("driver ASIO \"{name}\" non trovato"))?;
+    let label = format!("ASIO {}", dev.description().map(|n| n.to_string()).unwrap_or_else(|_| name.to_string()));
+    // 48 kHz: dalle configurazioni dichiarate, se no dalla predefinita del driver (cpal imposta la
+    // frequenza all'apertura)
+    let (format, cfg) = match dev.supported_output_configs().ok().and_then(|mut it| it.find(|c| c.min_sample_rate() <= RATE && RATE <= c.max_sample_rate() && c.channels() >= 1)) {
+        Some(c) => (c.sample_format(), c.with_sample_rate(RATE).config()),
+        None => {
+            let d = dev.default_output_config().map_err(|e| format!("{label}: nessuna uscita ({e})"))?;
+            if d.channels() == 0 { return Err(format!("{label}: nessuna uscita")); }
+            (d.sample_format(), cpal::StreamConfig { channels: d.channels(), sample_rate: RATE, buffer_size: cpal::BufferSize::Default })
+        }
+    };
+    let ch = (cfg.channels as usize).max(1);
+    let mm = m.clone();
+    let mut pend: VecDeque<f32> = VecDeque::with_capacity(8192);
+    let (mut out, mut tmp, mut hold) = (vec![0f32; FRAMES * 2], vec![0f32; FRAMES * 2], 0f32);
+    let mut body = move |data: &mut [f32]| {
+        let frames = data.len() / ch;
+        while pend.len() < frames * 2 {
+            local_block(&mm, &mut out, &mut tmp, &mut hold);
+            pend.extend(out.iter().map(|x| x.clamp(-1.0, 1.0)));
+        }
+        for f in data.chunks_mut(ch) {
+            let (l, r) = (pend.pop_front().unwrap_or(0.0), pend.pop_front().unwrap_or(0.0));
+            f.fill(0.0);
+            f[0] = l;
+            if f.len() > 1 { f[1] = r; }
+        }
+    };
+    let failed = Arc::new(AtomicBool::new(false));
+    let fl = failed.clone();
+    let on_err = move |_e: cpal::Error| fl.store(true, Ordering::Relaxed);
+    fn conv<T: cpal::SizedSample + cpal::FromSample<f32>>(dev: &cpal::Device, cfg: cpal::StreamConfig, mut body: impl FnMut(&mut [f32]) + Send + 'static, on_err: impl FnMut(cpal::Error) + Send + 'static) -> Result<cpal::Stream, cpal::Error> {
+        let mut scratch: Vec<f32> = Vec::with_capacity(16384);
+        dev.build_output_stream(cfg, move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            scratch.resize(data.len(), 0.0);
+            body(&mut scratch);
+            for (d, s) in data.iter_mut().zip(scratch.iter()) { *d = T::from_sample(*s); }
+        }, on_err, None)
+    }
+    let stream = match format {
+        cpal::SampleFormat::F32 => dev.build_output_stream(cfg, move |data: &mut [f32], _: &cpal::OutputCallbackInfo| body(data), on_err, None),
+        cpal::SampleFormat::I32 => conv::<i32>(&dev, cfg, body, on_err),
+        cpal::SampleFormat::I16 => conv::<i16>(&dev, cfg, body, on_err),
+        f => return Err(format!("{label}: formato {f:?} non gestito")),
+    }.map_err(|e| format!("{label}: {e}"))?;
+    stream.play().map_err(|e| format!("{label}: {e}"))?;
+    m.dev_err.lock().unwrap().clear();
+    *m.dev_open.lock().unwrap() = label;
+    while m.dev_gen.load(Ordering::SeqCst) == g && !failed.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stream);
+    if failed.load(Ordering::Relaxed) {
+        *m.dev_err.lock().unwrap() = "il driver ASIO si e' fermato: riprovo".into();
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+fn asio_run(_m: &Arc<Mixer>, _name: &str, _g: u64) -> Result<(), String> { Err("ASIO solo su Windows".into()) }
 
 /// la pipeline d'uscita per una scheda: appsrc (il nostro mix) -> scheda
 fn open_out(device: &str) -> anyhow::Result<(gstreamer::Pipeline, gstreamer_app::AppSrc, String)> {
@@ -486,7 +603,20 @@ fn local_loop(m: Arc<Mixer>) {
     let mut hold = 0f32;
     loop {
         let g = m.dev_gen.load(Ordering::SeqCst);
-        let dev = m.device.lock().unwrap().clone();
+        let mut dev = m.device.lock().unwrap().clone();
+        // driver ASIO: "asio:NOME"; se non si apre, la predefinita di Windows con l'errore
+        let mut asio_err = None;
+        if let Some(name) = dev.strip_prefix("asio:").map(|n| n.trim().to_string()) {
+            // in un thread nuovo: i driver ASIO vogliono COM in un appartamento a thread singolo,
+            // questo thread l'ha gia' avviato GStreamer (wasapi2) in multithread
+            let mm = m.clone();
+            let r = std::thread::Builder::new().name("audio asio".into()).spawn(move || asio_run(&mm, &name, g))
+                .map_err(|e| e.to_string()).and_then(|h| h.join().unwrap_or_else(|_| Err("ASIO: errore nel driver".into())));
+            match r {
+                Ok(()) => continue,
+                Err(e) => { asio_err = Some(e); dev = String::new(); }
+            }
+        }
         let opened = open_out(&dev).or_else(|e| {
             // scheda scelta che non c'e' (staccata): si va sulla predefinita, con l'errore
             if dev.is_empty() { Err(e) } else { *m.dev_err.lock().unwrap() = e.to_string(); open_out("") }
@@ -506,30 +636,16 @@ fn local_loop(m: Arc<Mixer>) {
                 continue;
             }
         };
-        if label == dev || dev.is_empty() { m.dev_err.lock().unwrap().clear(); }
+        match asio_err.take() {
+            Some(e) => *m.dev_err.lock().unwrap() = e,
+            None => if label == dev || dev.is_empty() { m.dev_err.lock().unwrap().clear(); },
+        }
         *m.dev_open.lock().unwrap() = label;
         let bus = p.bus();
         while m.dev_gen.load(Ordering::SeqCst) == g {
-            { let Ok(mut f) = m.feeds.lock() else { break }; mix(&mut f, &mut out, &mut tmp, false); }
-            rec_feed(&m, &out);
-            // copia per l'analisi (mono, prima del volume generale), al massimo 1 s
-            if let Ok(mut t) = m.tap.lock() {
-                for i in 0..FRAMES { t.push_back((out[i * 2] + out[i * 2 + 1]) * 0.5); }
-                let over = t.len().saturating_sub(RATE as usize);
-                if over > 0 { t.drain(..over); }
-            }
-            let v = f32::from_bits(m.vol.load(Ordering::Relaxed));
-            let mut pk = 0f32;
-            for x in out.iter_mut() {
-                *x *= v;
-                pk = pk.max(x.abs());
-            }
-            hold = pk.min(2.0).max(hold * 0.995);
-            m.peak_out.store(hold.to_bits(), Ordering::Relaxed);
-            if !m.mon.load(Ordering::Relaxed) { out.fill(0.0); }
+            local_block(&m, &mut out, &mut tmp, &mut hold);
             let bytes: Vec<u8> = out.iter().flat_map(|x| x.clamp(-1.0, 1.0).to_le_bytes()).collect();
             if src.push_buffer(gst::Buffer::from_slice(bytes)).is_err() { break; }
-            m.sent.fetch_add(1, Ordering::Relaxed);
             if bus.as_ref().and_then(|b| b.pop_filtered(&[gst::MessageType::Error])).is_some() {
                 *m.dev_err.lock().unwrap() = "la scheda audio si e' fermata".into();
                 std::thread::sleep(Duration::from_secs(1));

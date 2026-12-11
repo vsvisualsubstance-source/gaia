@@ -23,6 +23,12 @@ winit = "0.30.13"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"
+# uscita locale su driver ASIO (Regia Standalone, 11/12/2026): l'SDK ASIO lo scarica cpal (licenza
+# GPL 3 o Steinberg ASIO License, da firmare prima di distribuire), come in gaia-audio
+cpal = { version = "0.18.2", features = ["asio", "realtime"] }
+# Ableton Link per partenza e fermata della timeline (Regia Standalone, 11/12/2026): GPL 2 o piu',
+# per distribuirlo chiuso serve la licenza di Ableton. Si compila con CMake (variabile CMAKE)
+rusty_link = "0.4.9"
 
 [build-dependencies]
 cc = "1"

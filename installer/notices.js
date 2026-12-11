@@ -14,7 +14,7 @@ const { execFileSync } = require('child_process');
 
 const [repo, stage] = process.argv.slice(2);
 if (!repo || !stage) { console.error('uso: node notices.js <repo> <stage>'); process.exit(2); }
-// NOTICES=regia-standalone: il Setup della Regia Standalone (solo Regia e motore video, niente Node e ASIO)
+// NOTICES=regia-standalone: il Setup della Regia Standalone (solo Regia e motore video, niente Node)
 const SA = process.env.NOTICES === 'regia-standalone';
 const EXES = SA ? ['gaia-video', 'gaia-regia'] : ['gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia'];
 const LIC_FILE = /^(licen[cs]e|copying|notice|copyright|unlicense)([-._].*)?$/i;
@@ -145,14 +145,30 @@ const uniq = new Map(npm.map(p => [`${p.name}@${p.version}`, p]));
 const npmAll = [...uniq.values()];
 if (!SA) section('PACCHETTI NODE (plancia\\node_modules, host\\node_modules)', npmAll);
 
-// ASIO: l'SDK di Steinberg e' compilato in gaia-audio (cpal, feature "asio"); il suo testo dalla
-// copia che asio-sys scarica in %TEMP%\asio_sdk (o CPAL_ASIO_DIR)
+// ASIO: l'SDK di Steinberg e' compilato in gaia-audio e nel motore video (uscita locale, 11/12/2026)
+// (cpal, feature "asio"); il suo testo dalla copia che asio-sys scarica in %TEMP%\asio_sdk (o
+// CPAL_ASIO_DIR). Prima di distribuire fuori casa: Steinberg ASIO License firmata (docs/regia-standalone.md)
 const asioDir = process.env.CPAL_ASIO_DIR || path.join(require('os').tmpdir(), 'asio_sdk');
 let asioText = ''; try { asioText = read(path.join(asioDir, 'LICENSE.txt')); } catch { /* non trovato */ }
-if (!SA) parts.push(head('ASIO (motore audio)') + `
+parts.push(head(SA ? 'ASIO (uscita audio del motore video)' : 'ASIO (motore audio e motore video)') + `
 ASIO is a trademark and software of Steinberg Media Technologies GmbH.
-Il motore audio (gaia-audio.exe) usa le interfacce dell'ASIO SDK 2.3 di Steinberg.
+${SA ? "Il motore video (gaia-video.exe) usa" : "Il motore audio (gaia-audio.exe) e il motore video (gaia-video.exe) usano"} le interfacce dell'ASIO SDK 2.3 di Steinberg.
 ${asioText ? '\n' + asioText : 'Licenza: Steinberg ASIO License oppure GPL 3 (www.steinberg.net/asiosdk).'}`);
+
+// Ableton Link (rusty_link, motore video, 11/12/2026): il testo di Link sta in link/LICENSE.md del
+// pacchetto (licenseTexts guarda solo la cartella principale). Prima di distribuire fuori casa:
+// licenza proprietaria da Ableton (link-devs@ableton.com) oppure tutto sotto GPL
+const link = rustAll.find(p => p.name === 'rusty_link');
+if (link) {
+  const meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--offline', '--locked', '--manifest-path', path.join(repo, 'Cargo.toml')], { maxBuffer: 256 << 20, encoding: 'utf8' }));
+  const pk = meta.packages.find(p => p.name === 'rusty_link' && p.version === link.version);
+  let txt = ''; try { txt = read(path.join(path.dirname(pk.manifest_path), 'link', 'LICENSE.md')); } catch { /* non trovato */ }
+  parts.push(head('Ableton Link (sincronia di tempo e start/stop della timeline)') + `
+Ableton Link - © Ableton AG - https://ableton.github.io/link
+  Il motore video (gaia-video.exe) usa Ableton Link (tramite rusty_link) per entrare nella
+  sessione Link della rete. Ableton e Link sono marchi di Ableton AG.
+${txt ? '\n' + txt : 'Licenza: GNU GPL 2 o successiva, oppure licenza proprietaria di Ableton.'}`);
+}
 
 parts.push(head('TESTI DELLE LICENZE'));
 for (const g of [...groups.values()].sort((a, b) => b.pkgs.size - a.pkgs.size))

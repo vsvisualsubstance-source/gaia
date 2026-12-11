@@ -77,6 +77,8 @@ export struct PickItem {
 }
 
 export global Mix {
+    // player bloccato: l'Audio mostra solo la scheda d'uscita, il volume e il livello
+    in property <bool> locked;
     in property <[ChanRow]> chans;
     in property <[string]> trans-opts;
     in property <[string]> blend-opts;
@@ -579,11 +581,11 @@ export component AudBody inherits VerticalLayout {
         Rectangle { x: 0; width: parent.width * clamp(Mix.ao-peak, 0, 1); border-radius: 3px; background: Mix.ao-peak > 0.9 ? Theme.bad : Mix.ao-peak > 0.6 ? Theme.warn : Theme.ok; }
     }
     if Mix.ao-on: Text { text: Mix.ao-note; color: Mix.ao-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
-    Section { text: "Reattività audio"; }
-    ComboBox { height: 30px; model: Mix.aud-src-opts; current-index: Mix.aud-src-index; selected => { Mix.set-aud-src(self.current-index); } }
-    if Mix.aud-src-index > 0: AudMeters { height: 46px; }
-    if Mix.aud-note != "": Text { text: Mix.aud-note; color: Mix.aud-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
-    if Mix.aud-src-index > 0: HorizontalLayout {
+    if !Mix.locked: Section { text: "Reattività audio"; }
+    if !Mix.locked: ComboBox { height: 30px; model: Mix.aud-src-opts; current-index: Mix.aud-src-index; selected => { Mix.set-aud-src(self.current-index); } }
+    if !Mix.locked && Mix.aud-src-index > 0: AudMeters { height: 46px; }
+    if !Mix.locked && Mix.aud-note != "": Text { text: Mix.aud-note; color: Mix.aud-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
+    if !Mix.locked && Mix.aud-src-index > 0: HorizontalLayout {
         spacing: 4px;
         height: 28px;
         SmallNum { horizontal-stretch: 1; label: "Guad."; value: Mix.aud-gain * 10; lo: 0; hi: 100; step: 1; home: 18; unit: ""; changed(v) => { Mix.set-audio("gain", v / 10); } }

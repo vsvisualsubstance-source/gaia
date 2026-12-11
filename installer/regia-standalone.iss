@@ -47,7 +47,7 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
 [Tasks]
 Name: "desktop"; Description: "Icona sul desktop"
 Name: "assoc"; Description: "Apri i file .regia-player (player bloccati) con la Regia Standalone"
-Name: "firewall"; Description: "Regola del firewall per il motore video (sorgenti NDI dalla rete)"
+Name: "firewall"; Description: "Regola del firewall per il motore video (sorgenti NDI e Ableton Link dalla rete)"
 
 [Files]
 Source: "..\dist\stage-sa\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
