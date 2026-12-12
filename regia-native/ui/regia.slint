@@ -140,7 +140,7 @@ export component AppWindow inherits Window {
     if root.info-open: InfoPanel {
         width: root.width;
         height: root.height;
-        app: "Gaia · Regia video";
+        app: root.project-mode ? "Gaia · Regia" : "Regia Standalone";
         version: root.app-version;
         has-licenses: root.has-licenses;
         credits: root.credits;

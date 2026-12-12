@@ -7,6 +7,10 @@
 > macchine "installation" in trasferta, la fonte autorevole è
 > **`docs/architettura.md`** — leggilo prima se devi capire come i pezzi si
 > parlano davvero, questo README resta a livello di indice.
+>
+> **Schema di comunicazione complessivo** (cervello + piattaforma show: Plancia,
+> motori audio/video, Regia, Show, Console, porte, orologio, modalità show):
+> **`docs/schema-comunicazione.md`**.
 
 ---
 

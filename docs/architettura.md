@@ -14,6 +14,9 @@ PatchDeck in autonomia (§2.3), il TCC M (Sennheiser, mic a soffitto) è un
 agent Gaia nativo su Core, e un nuovo ruolo "installation" copre macchine
 Windows in trasferta (venue touring, es. Palazzo Ducale — §7).
 
+> Piattaforma show (Plancia, gaia-audio, gaia-video, Regia, Show, Console) e porte: vedi
+> `docs/schema-comunicazione.md`.
+
 ## 1. Topologia
 
 Tutto passa dal broker MQTT su Core. Node-RED — orchestrazione e Device
