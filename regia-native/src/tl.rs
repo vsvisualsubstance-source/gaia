@@ -11,7 +11,7 @@
 //! a nero tutta l'uscita video, per i tratti di sola musica. Le clip video hanno "audio" (audio del
 //! video) e "ar" (audioreattiva), di base accesi.
 
-use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, engine, mixer::FX, mixer_ui, set, show};
+use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, clipaud, engine, mixer::FX, mixer_ui, set, show};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -525,7 +525,7 @@ fn fill_durs() -> bool {
 fn show_sig() -> String {
     let sh = show::to_value();
     let def = sh["expDef"].as_f64().unwrap_or(8.0);
-    sh["cues"].as_array().map(|c| c.iter().map(|q| format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2};", q["src"], q["ch"], q["fi"], q["xo"], q["fo"], q["end"], q["dur"], q["in"], q["out"], q["op"], q["mode"], q["scene"], q["text"], q["audio"], q["ar"], show::cue_len(q, def))).collect()).unwrap_or_default()
+    sh["cues"].as_array().map(|c| c.iter().map(|q| format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2};", q["src"], q["ch"], q["fi"], q["xo"], q["fo"], q["end"], q["dur"], q["in"], q["out"], q["op"], q["mode"], q["scene"], q["text"], q["audio"], q["ar"], q["aud"], show::cue_len(q, def))).collect()).unwrap_or_default()
 }
 
 /// tlFromShow della v8: video sui canali alternati con le dissolvenze, audio su una traccia,
@@ -619,6 +619,9 @@ pub fn from_show(quiet: bool, all: bool) {
                     it[k] = json!(false);
                 }
             }
+            if q["aud"].is_object() {
+                it["aud"] = q["aud"].clone();
+            }
             if src == "text" {
                 let mut tx = if q["tsty"].is_object() { q["tsty"].clone() } else { json!({}) };
                 tx["t"] = q["text"].clone();
@@ -688,8 +691,10 @@ fn clip_flags(it: &Value) -> String {
     if it["audio"].as_bool() == Some(false) {
         s.push_str(" · muto");
     }
-    if it["ar"].as_bool() == Some(false) {
-        s.push_str(" · no AR");
+    match clipaud::mode(it) {
+        2 => s.push_str(" · no AR"),
+        1 => s.push_str(" · FX audio"),
+        _ => {}
     }
     s
 }
@@ -927,7 +932,8 @@ fn push_insp(g: &Tl, s: &St) {
                     let ch = trs[tr]["ch"].as_u64().unwrap_or(0) as usize;
                     title = if ty == "audio" { "Audio".into() } else { format!("Clip CH{}", ch + 1) };
                     g.set_i_audio(it["audio"].as_bool() != Some(false));
-                    g.set_i_ar(it["ar"].as_bool() != Some(false));
+                    g.set_i_arm(clipaud::mode(it));
+                    g.set_i_aud(clipaud::model(0, it));
                     let ns = |k2: &str| SharedString::from(numstr(f(it, k2, 0.0)));
                     g.set_i_t(ns("t"));
                     g.set_i_d(ns("d"));
@@ -1637,6 +1643,13 @@ fn ed_idx(key: &str, i: i32) {
                 s.tl["tracks"][tr]["items"][k]["k"] = json!(i.clamp(0, 7));
                 true
             }
+            // audioreattivita' della clip: come il canale, FX audio suoi, no
+            "armode" => {
+                let Sel::Item(tr, k) = s.sel else { return false };
+                let ch = s.tl["tracks"][tr]["ch"].as_u64().map(|c| c as usize);
+                clipaud::set_mode(&mut s.tl["tracks"][tr]["items"][k], i, ch);
+                true
+            }
             "lane" | "mode" => {
                 let tr = match s.sel {
                     Sel::Key(tr, _) => tr,
@@ -1654,6 +1667,21 @@ fn ed_idx(key: &str, i: i32) {
             }
             _ => false,
         }
+    });
+    if done {
+        changed();
+    }
+}
+
+/// FX audio della clip selezionata: banda o quanto dell'effetto k
+fn clip_aud(k: i32, band: Option<usize>, amount: Option<f64>) {
+    if read_only() {
+        return;
+    }
+    let done = ST.with(|s| {
+        let mut s = s.borrow_mut();
+        let Sel::Item(tr, i) = s.sel else { return false };
+        clipaud::set(&mut s.tl["tracks"][tr]["items"][i], k.max(0) as usize, band, amount)
     });
     if done {
         changed();
@@ -1907,6 +1935,8 @@ fn wire(ui: &AppWindow) {
     g.on_nudge(nudge);
     g.on_ed(|k, v| ed(k.as_str(), v.as_str()));
     g.on_ed_idx(|k, i| ed_idx(k.as_str(), i));
+    g.on_aud_band(|k, b| clip_aud(k, Some(b.max(0) as usize), None));
+    g.on_aud_amount(|k, v| clip_aud(k, None, Some(v as f64)));
     g.on_capture(capture);
     g.on_lane_clear(lane_clear);
     g.on_fit_media(fit_media);

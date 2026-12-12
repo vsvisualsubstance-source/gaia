@@ -282,6 +282,16 @@ impl Aud {
     }
 }
 
+/// FX audio propri di un cue o di una clip ("aud": {scale: {b, a}, ...}); le chiavi che mancano
+/// partono da spente
+pub fn clip_aud(v: &Value) -> Option<Aud> {
+    v["aud"].is_object().then(|| {
+        let mut a = Aud::default();
+        a.apply(&v["aud"]);
+        a
+    })
+}
+
 /// valori di un canale che una scena porta dove vuole nel tempo della transizione
 #[derive(Clone, Copy, Debug)]
 pub struct Morph {
@@ -465,9 +475,14 @@ pub struct Chan {
     /// si azzerano quando il canale carica un'altra sorgente dal banco o la timeline lo lascia
     pub clip_mute: bool,
     pub clip_aud_off: bool,
+    /// FX audio della clip (campo "aud" del cue o della clip, come quello del canale): finche' e' in
+    /// onda vale al posto della reattivita' del canale. None = segue il canale. 11/12/2026
+    pub clip_aud: Option<Aud>,
 }
 
 impl Chan {
+    /// reattivita' audio in uso: quella della clip in onda, se ce l'ha, o quella del canale
+    pub fn aud_eff(&self) -> &Aud { self.clip_aud.as_ref().unwrap_or(&self.cfg.aud) }
     /// livello del canale: il fader, o con la timeline il clip (x fader solo con la corsia del fader)
     pub fn level(&self) -> f64 {
         let f = self.cfg.fader.clamp(0.0, 1.0);
@@ -709,6 +724,7 @@ impl Engine {
         if let Some(src) = v["src"].as_str() {
             c.clip_mute = false;
             c.clip_aud_off = false;
+            c.clip_aud = None;
             if src != c.cfg.src || c.error.is_some() {
                 let looping = c.cfg.looping;
                 let start = v["start"].as_f64().unwrap_or(0.0).max(0.0);
@@ -766,6 +782,7 @@ impl Engine {
         // audio del video e audioreattivita' del cue (di base si')
         self.chans[i].clip_mute = q.raw["audio"].as_bool() == Some(false);
         self.chans[i].clip_aud_off = q.raw["ar"].as_bool() == Some(false);
+        self.chans[i].clip_aud = clip_aud(&q.raw);
         if self.live.as_ref().map(|l| l.ch) != Some(i) {
             self.chans[i].fade = None;
             self.chans[i].cfg.fader = 0.0;
@@ -826,6 +843,7 @@ impl Engine {
                 let start = v["start"].as_f64().unwrap_or(0.0).max(0.0);
                 self.chans[i].clip_mute = false;
                 self.chans[i].clip_aud_off = false;
+                self.chans[i].clip_aud = None;
                 if let Some(l) = self.load_src(i, src, looping, start) { loads.push(l); }
                 self.apply_cfg(i, &json!({ "fader": v["fader"], "fade": v["fade"], "bus": v["bus"], "fit": v["fit"], "speed": v["speed"], "color": v["color"], "sync": v["sync"], "t": v["t"], "in": v["in"] }), &mut loads);
             }
@@ -1117,7 +1135,7 @@ impl Engine {
         let mut chans = Vec::new();
         for (i, c) in self.chans.iter().enumerate() {
             if let Some(mut d) = draw_of(c, i, used.contains(&i)) {
-                if !c.clip_aud_off { self.audio_fx(&c.cfg.aud, &mut d.fx); }
+                if !c.clip_aud_off { self.audio_fx(c.aud_eff(), &mut d.fx); }
                 chans.push(d);
             }
         }
@@ -1223,7 +1241,8 @@ impl Engine {
         // rotazione della tinta in piu' col suono (fino a 720 gradi al secondo a 1)
         let env = self.aenv;
         for c in &mut self.chans {
-            let (b, a) = c.cfg.aud.t[4];
+            if c.clip_aud_off { continue; }
+            let (b, a) = c.aud_eff().t[4];
             if b == 0 { continue; }
             let m = env[b as usize - 1] * a;
             if m > 0.001 {

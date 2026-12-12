@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regia Standalone · Guida</title>
+<style>
+  :root { --bg: #12151b; --panel: #1a1e26; --line: #2a303b; --fg: #e8ebf0; --dim: #9aa3b2; --acc: #3ea6ff; --warn: #ffb03e; --ok: #4fd18b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 "Segoe UI", system-ui, sans-serif; }
+  .wrap { display: grid; grid-template-columns: 250px 1fr; min-height: 100vh; }
+  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 20px 16px; }
+  nav h1 { font-size: 17px; margin: 0 0 4px; }
+  nav .ver { color: var(--dim); font-size: 12px; margin-bottom: 16px; }
+  nav a { display: block; color: var(--dim); text-decoration: none; padding: 4px 8px; border-radius: 4px; font-size: 14px; }
+  nav a:hover { color: var(--fg); background: #232937; }
+  main { padding: 28px 40px 80px; max-width: 980px; }
+  h2 { font-size: 22px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h2:first-of-type { border-top: 0; margin-top: 0; }
+  h3 { font-size: 16px; margin: 22px 0 6px; color: var(--acc); }
+  p, li { color: #d4d9e1; }
+  b, strong { color: var(--fg); }
+  main a { color: var(--acc); }
+  code, kbd { font-family: Consolas, monospace; font-size: 13px; background: #232937; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: var(--fg); }
+  .ui { color: var(--warn); font-weight: 600; }
+  .tip { border-left: 3px solid var(--ok); background: #18231e; padding: 10px 14px; border-radius: 4px; margin: 14px 0; }
+  .warn { border-left: 3px solid var(--warn); background: #251f15; padding: 10px 14px; border-radius: 4px; margin: 14px 0; }
+  figure { margin: 16px 0; }
+  figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  figcaption { color: var(--dim); font-size: 13px; margin-top: 6px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+  td, th { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; font-size: 13px; }
+  ol li, ul li { margin: 3px 0; }
+  @media (max-width: 800px) { .wrap { grid-template-columns: 1fr; } nav { position: static; height: auto; } main { padding: 20px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <h1>Regia Standalone</h1>
+  <div class="ver">Guida rapida · versione 0.8.3</div>
+  <a href="#avvio">1. Primo avvio</a>
+  <a href="#finestra">2. La finestra e i layout</a>
+  <a href="#canali">3. Canali e sorgenti</a>
+  <a href="#effetti">4. Effetti e reattività audio</a>
+  <a href="#mix">5. Mix, transizioni e scene</a>
+  <a href="#scaletta">6. Scaletta</a>
+  <a href="#timeline">7. Timeline</a>
+  <a href="#clipfx">8. FX audio della clip</a>
+  <a href="#uscite">9. Uscite e mapping</a>
+  <a href="#audio">10. Audio, ASIO e Ableton Link</a>
+  <a href="#rec">11. Registrazione ed export</a>
+  <a href="#player">12. Player bloccato</a>
+  <a href="#set">13. Set e progetti della Regia web</a>
+  <a href="#tasti">14. Scorciatoie</a>
+  <a href="#problemi">15. Problemi frequenti</a>
+</nav>
+<main>
+
+<h2 id="avvio">1. Primo avvio</h2>
+<p>La Regia Standalone è un programma unico: l'interfaccia che usi e un <b>motore video</b> che disegna le uscite e suona l'audio. Il motore parte da solo con la Regia e si chiude con lei. Se l'interfaccia si chiude per sbaglio, il motore continua: uscite e cue in onda vanno avanti, e alla riapertura la Regia lo riprende.</p>
+<ol>
+  <li>Apri <b>Regia Standalone</b> dall'icona sul desktop.</li>
+  <li>Per fare pratica premi <span class="ui">Set di prova</span>: carica 4 canali con generatori, una scaletta e una timeline di esempio. Uscite, mapping e audio restano i tuoi.</li>
+  <li>Scegli la scheda audio nel pannello <span class="ui">Audio</span> → <b>Uscita audio</b> (vedi <a href="#audio">capitolo 10</a>).</li>
+  <li>Apri le uscite verso proiettori o schermi nel pannello <span class="ui">Uscite e mapping</span> (vedi <a href="#uscite">capitolo 9</a>).</li>
+</ol>
+<div class="tip">In alto a destra il pallino verde e la scritta <b>Motore video</b> dicono che il motore è acceso. <span class="ui">Spegni motore</span> (due tocchi) lo chiude; <span class="ui">Accendi motore</span> lo riavvia con canali e sorgenti di prima.</div>
+
+<h2 id="finestra">2. La finestra e i layout</h2>
+<figure><img src="img/finestra.jpg" alt="La finestra della Regia Standalone con canali, programma e bus"><figcaption>Barra in alto, canali a sinistra, programma e bus A/B a destra.</figcaption></figure>
+<p><b>Barra in alto:</b> <span class="ui">Nuovo set</span>, <span class="ui">Set di prova</span>, <span class="ui">Apri…</span>, <span class="ui">Salva</span>, <span class="ui">Salva con nome…</span>, il menu <b>Layout</b>, <span class="ui">Pannelli…</span>, il nome del set (con "● modifiche non salvate"), <span class="ui">Spegni motore</span>, <span class="ui">LINK</span>, <span class="ui">Guida</span> (questa pagina) e <span class="ui">i</span> (versione e licenze).</p>
+<h3>Layout pronti</h3>
+<table>
+  <tr><th>Layout</th><th>Per cosa</th></tr>
+  <tr><td>Completo</td><td>tutti i pannelli</td></tr>
+  <tr><td>Regia live / VJ</td><td>canali, effetti, mix e scene in primo piano</td></tr>
+  <tr><td>Teatro</td><td>scaletta e programma</td></tr>
+  <tr><td>Teatro + visual</td><td>scaletta con i canali a portata di mano</td></tr>
+  <tr><td>Timeline e montaggio</td><td>la timeline a tutta larghezza, in fondo (scorri in basso)</td></tr>
+  <tr><td>Mapping e uscite</td><td>uscite, corner pin e mesh</td></tr>
+</table>
+<p>Ogni pannello ha in alto a destra: <b>SX / DX / LARGO</b> (sposta di colonna o a tutta larghezza), <b>▲ ▼</b> (riordina), <b>–</b> (comprime), <b>×</b> (nasconde; si riapre da <span class="ui">Pannelli…</span>). Il bordo basso di un pannello si trascina per l'altezza, il divisore tra le colonne per la larghezza (doppio clic = com'era). Da <span class="ui">Pannelli…</span> salvi un layout tuo. <kbd>Maiusc</kbd>+<kbd>1</kbd>…<kbd>9</kbd> cambia layout.</p>
+<div class="tip">Se un pannello non si vede, la pagina probabilmente continua sotto: scorri con la rotella del mouse.</div>
+
+<h2 id="canali">3. Canali e sorgenti</h2>
+<p>Ogni canale (CH1, CH2…) è una sorgente con il suo fader. Da 1 a 16 canali: <span class="ui">+ Canale</span> e <span class="ui">− Ultimo</span> nel pannello Mix e transizioni.</p>
+<ul>
+  <li><b>Scegliere il canale:</b> tocca il suo nome (CH1…). Il pannello <b>Canale selezionato</b> mostra file, trasporto ed effetti di quel canale.</li>
+  <li><b>Sorgente:</b> tocca il nome della sorgente sotto l'anteprima: generatori (plasma, tunnel, particelle, test card, colore, testo…), file dalla libreria o dai dischi, webcam e ingressi video, NDI ("Dal vivo").</li>
+  <li><b>File del canale:</b> in Canale selezionato <span class="ui">+ Importa file</span> (anche più file insieme). Tocca un file dell'elenco per caricarlo, × per toglierlo, ⚠ se il file non c'è più.</li>
+  <li><b>Trasporto:</b> PLAY/PAUSA, DA CAPO, LOOP e la barra della posizione (tocca o trascina). Sotto: volume e MUTO dell'audio del file.</li>
+  <li><b>A / B / T:</b> manda il canale al bus A, al bus B o sempre in uscita (T = thru). Sotto: modo di fusione (Normal, Screen…) e adattamento (Riempi, Contieni, Stira).</li>
+  <li><b>UPSCALE:</b> ingrandisce le sorgenti più piccole dell'uscita (per esempio NDI 720p su 1080p). Sulle schede NVIDIA RTX lo fa NVIDIA.</li>
+</ul>
+
+<h2 id="effetti">4. Effetti e reattività audio</h2>
+<p>Il tasto <span class="ui">FX</span> di un canale apre i suoi effetti: scala, rotazione, rumore, deforma, colore, luminosità, contrasto, saturazione, sfocatura, inversione e altri. Doppio clic su un cursore = valore iniziale.</p>
+<h3>Reattività audio del canale</h3>
+<ol>
+  <li>Nel pannello <span class="ui">Audio</span>, sezione <b>Reattività audio</b>, scegli cosa ascoltare: l'audio delle clip e dei cue, un ingresso (microfono, scheda) o tutti e due. Gli indicatori bassi/medi/alti/livello/colpo devono muoversi.</li>
+  <li>Apri <span class="ui">FX</span> del canale: in fondo, <b>Reattività audio</b>. Per Scala, Rumore, Deforma, Colore e Rotazione colore scegli la <b>banda</b> (Bassi, Medi, Alti, Livello, Colpo) e con il cursore <b>quanto</b>.</li>
+</ol>
+<p>Questi valori sono <b>del canale</b>: valgono per tutto quello che suona su quel canale. Per una clip con impostazioni sue vedi il <a href="#clipfx">capitolo 8</a>.</p>
+
+<h2 id="mix">5. Mix, transizioni e scene</h2>
+<ul>
+  <li><b>Crossfader</b> tra bus A e B, <span class="ui">CUT</span> (taglio) e <span class="ui">AUTO</span> (dissolvenza nella durata scelta: 0 s … 8 s).</li>
+  <li><b>Transizione:</b> dissolvenza e le altre del menu.</li>
+  <li><b>Master</b> e <span class="ui">FTB · dissolvenza a nero</span> (tasto <kbd>K</kbd>).</li>
+  <li><b>Risoluzione del motore:</b> 720p, 1080p, 4K.</li>
+  <li><b>Scene:</b> 8 fotografie del mixer (fader, bus, tinta, effetti, reattività audio). Tasti <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> <kbd>B</kbd> <kbd>N</kbd> <kbd>M</kbd> <kbd>,</kbd> o tocca la scena nel pannello Scene per richiamarla. Per salvare: <span class="ui">REC</span>, poi tocca dove salvarla; <span class="ui">Svuota</span>, poi tocca quale svuotare. Il richiamo dura il tempo di dissolvenza.</li>
+</ul>
+
+<h2 id="scaletta">6. Scaletta</h2>
+<p>La scaletta è l'elenco dei cue dello spettacolo, da lanciare uno dopo l'altro con <span class="ui">GO</span>.</p>
+<ul>
+  <li><b>Comandi:</b> GO (<kbd>G</kbd>), cue precedente/successivo (<kbd>←</kbd> <kbd>→</kbd>), pausa (<kbd>P</kbd>), fine cue (<kbd>E</kbd>), primo cue (<kbd>Home</kbd>), sfuma tutto a nero (<kbd>Esc</kbd>).</li>
+  <li><b>In onda</b> con la barra di avanzamento (tocca o trascina per spostarti nel video) e <b>standby</b> sul prossimo (doppio clic su un cue = standby).</li>
+  <li><b>Aggiungere cue:</b> <span class="ui">+ Importa video</span>, <span class="ui">+ Cue audio…</span>, cue dai file caricati, cue di testo da un elenco.</li>
+  <li><b>Editor del cue:</b> nome, sorgente, canale, uscita su bus, <b>Scena effetti</b>, audio del video, <b>Audioreattivo</b>, entrata, sfuma gli altri, al termine (ferma, ripeti, sfuma a nero, segue il prossimo), sfumatura finale, durata, inizio/fine nel file, opacità, note.</li>
+  <li>Selezione multipla con <kbd>Ctrl</kbd>+clic o <kbd>Maiusc</kbd>+clic: le modifiche valgono per tutti. Trascina un cue per spostarlo. Vista <b>Lista</b> o <b>Striscia</b>.</li>
+  <li><span class="ui">Ricarica file mancanti</span> (in rosso) quando i file sono stati spostati: scegli i file e i cue li ritrovano dal nome.</li>
+</ul>
+
+<h2 id="timeline">7. Timeline</h2>
+<p>La timeline suona tutto a tempo, da sola: clip sui canali, automazioni, scene, audio.</p>
+<ul>
+  <li><b>Tracce CH:</b> una per canale. Doppio clic = nuova clip; trascina per spostare (anche su un altro canale), i bordi per tagliare, <kbd>Alt</kbd>+trascina per duplicare, <kbd>Canc</kbd> per eliminare.</li>
+  <li><b>Traccia Nero:</b> doppio clic = blocco che porta a nero tutta l'uscita video (per i tratti di sola musica).</li>
+  <li><b>Automazioni:</b> <span class="ui">+ Automazione…</span> per crossfader, master, fader, tinta ed effetti di ogni canale. Clic sulla corsia = nuovo punto.</li>
+  <li><b>Cue scene:</b> richiamano una scena a un tempo preciso.</li>
+  <li><b>Audio:</b> <span class="ui">+ Traccia audio</span> e <span class="ui">+ Audio…</span>, con la forma d'onda.</li>
+  <li><b>Trasporto:</b> Inizio, PLAY/PAUSA (<kbd>Maiusc</kbd>+<kbd>Spazio</kbd>), STOP (restituisce il controllo al banco), BPM, snap, zoom (<kbd>Ctrl</kbd>+rotella), loop (<kbd>Maiusc</kbd>+trascina sul righello).</li>
+  <li><span class="ui">⇐ Da scaletta</span> costruisce la timeline dalla scaletta; con <b>Auto</b> si rifà quando la scaletta cambia.</li>
+</ul>
+<p>Clic su una clip: in basso compare la sua barra (sorgente, inizio, durata, entrata, uscita, opacità, audio del video, <b>Audioreattiva</b>).</p>
+<div class="tip"><b>Chi comanda:</b> un canale con clip nella timeline attiva segue la timeline (il suo fader non conta); un canale senza clip resta al banco. GO della scaletta ferma la timeline, PLAY della timeline chiude il cue in onda.</div>
+
+<h2 id="clipfx">8. FX audio della clip</h2>
+<p>Di base una clip reagisce al suono come il suo canale. Puoi dare a una clip (o a un cue della scaletta) una <b>reattività audio sua</b>: vale solo mentre quella clip è in onda, poi il canale torna com'era.</p>
+<h3>Nella timeline</h3>
+<ol>
+  <li>Layout <b>Timeline e montaggio</b>, poi scorri in basso fino al pannello Timeline.</li>
+  <li>Clic sulla clip (per esempio "Plasma" su CH1).</li>
+  <li>Nella barra della clip, in basso: <span class="ui">Audioreattiva</span> → <b>FX audio della clip</b>.</li>
+</ol>
+<figure><img src="img/clip-audioreattiva.png" alt="Il menu Audioreattiva con le tre scelte"><figcaption>Tre scelte: Come il canale (di base), FX audio della clip, No.</figcaption></figure>
+<ol start="4">
+  <li>Sotto compare la riga <b>FX audio della clip</b> con Scala, Rumore, Deforma, Colore e Rotazione colore. Per ognuno scegli la banda; accanto compare il cursore della quantità.</li>
+  <li>Sulla clip compare "· FX audio". Premi PLAY: mentre la clip è in onda reagisce con i suoi valori.</li>
+</ol>
+<figure><img src="img/clip-fx-audio.png" alt="La riga FX audio della clip sotto la timeline, con Scala sui Bassi"><figcaption>Scala sui Bassi, con il cursore della quantità. La clip è segnata "Plasma · FX audio".</figcaption></figure>
+<h3>Nella scaletta</h3>
+<p>Nell'editor del cue: <span class="ui">Audioreattivo</span> → <b>Sì, FX audio della clip</b>. Sotto compaiono gli stessi controlli, in colonna. Con più cue selezionati valgono per tutti.</p>
+<div class="tip">La prima volta la clip parte dai valori del canale in quel momento: regoli da lì. <b>No</b> spegne la reattività della clip ma tiene da parte i suoi valori; <b>Come il canale</b> li cancella.</div>
+<div class="warn">La reattività funziona solo se la Regia sente il suono: controlla la sorgente nel pannello Audio (capitolo 4). Il set resta apribile nella Regia web, dove però la clip segue il canale.</div>
+
+<h2 id="uscite">9. Uscite e mapping</h2>
+<ol>
+  <li>Nel pannello <span class="ui">Uscite e mapping</span>: <span class="ui">+ Uscita</span>, poi scegli <b>Sorgente</b> (programma, bus A/B, un canale) e <b>Monitor</b>. <span class="ui">Identifica</span> mostra il numero su ogni schermo.</li>
+  <li>Tocca l'uscita per aprirla nell'editor del mapping: <span class="ui">CORNER PIN</span> (4 angoli) o <span class="ui">MESH</span> (griglia di punti). Trascina i punti; frecce = 1 px, <kbd>Maiusc</kbd> = 10 px, <kbd>Tab</kbd> = punto dopo, <kbd>G</kbd> = griglia sull'uscita.</li>
+  <li>Area della sorgente, bordi sfumati (edge blending), luce, specchio (retroproiezione), <span class="ui">Ruota 180°</span>, <span class="ui">Split</span> su più proiettori.</li>
+  <li><span class="ui">Salva mapping</span> lo memorizza nell'uscita (va nel set); <span class="ui">Richiama salvato</span> lo riprende.</li>
+  <li><span class="ui">Esporta file…</span> / <span class="ui">Importa file…</span>: il mapping su file <code>.json</code>, scambiabile con la Regia web.</li>
+</ol>
+<div class="warn">Un set aperto dalla Regia web arriva con le uscite chiuse (monitor "nessuno"), per sicurezza: aprile tu da qui.</div>
+
+<h2 id="audio">10. Audio, ASIO e Ableton Link</h2>
+<h3>Uscita audio</h3>
+<p>Pannello <span class="ui">Audio</span> → <b>Uscita audio</b>: scheda, <span class="ui">Aggiorna</span>, volume, ASCOLTO e livello. Nell'elenco ci sono anche i driver <b>ASIO</b> ("ASIO · nome"), con meno ritardo.</p>
+<div class="warn">Un driver ASIO si usa da <b>una sola app alla volta</b>. Se un'altra app usa la stessa scheda (per esempio il motore audio di Gaia Show con la Z1), la Regia lo dice nella nota e suona sull'uscita di Windows. Se la nota dice "la scheda è collegata e accesa?", controlla il cavo.</div>
+<h3>Ableton Link</h3>
+<p>Il pulsante <span class="ui">LINK</span> (barra in alto e barra della timeline) collega la timeline alla sessione Link della rete: Ableton Live, Resolume, TouchDesigner e altri.</p>
+<ul>
+  <li>Start da un altro programma → la timeline parte; stop → la timeline va in pausa.</li>
+  <li>PLAY della Regia → parte la sessione. Con altri collegati si parte al prossimo inizio di battuta ("attende la battuta"); PAUSA annulla.</li>
+  <li>Accanto al pulsante: quanti collegati (peer), BPM e battuta.</li>
+</ul>
+
+<h2 id="rec">11. Registrazione ed export</h2>
+<ul>
+  <li>Pannello <span class="ui">Registrazione</span>: sorgente (programma, bus, uscita), qualità, FPS, audio, cartella. <span class="ui">● REC</span> o tasto <kbd>R</kbd>. File MP4 H.264, nella cartella Video\Regia Standalone.</li>
+  <li><b>Esporta sequenza</b> (sotto la scaletta): registra in fila i cue segnati <b>Exp</b>.</li>
+  <li><span class="ui">● Esporta timeline</span> (barra della timeline): registra la timeline dall'inizio alla fine, o il loop.</li>
+</ul>
+
+<h2 id="player">12. Player bloccato</h2>
+<p>Per lasciare lo spettacolo a un tecnico senza che possa cambiarlo.</p>
+<ol>
+  <li>Nella scaletta: <span class="ui">Crea player…</span>. La Regia controlla che ci siano tutti i file, chiede nome e cartella e propone di copiare i file accanto al player.</li>
+  <li>Il tecnico apre il file <code>.regia-player</code> (doppio clic). Il player carica i file dalla sua cartella e scarta quelli diversi dagli originali.</li>
+  <li>Nel player: GO, precedente/successivo, pausa, sfuma a nero, uscite, audio. Niente file nuovi, niente modifiche alle sorgenti. <span class="ui">Ripristina scaletta originale</span> riporta ordine e tempi del regista.</li>
+</ol>
+
+<h2 id="set">13. Set e progetti della Regia web</h2>
+<ul>
+  <li>Un <b>set</b> è un file <code>.json</code> con canali, mix, scene, uscite, scaletta, timeline e layout. <span class="ui">Salva</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>), <span class="ui">Salva con nome…</span> (<kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>S</kbd>), <span class="ui">Apri…</span>. Il set si salva anche da solo.</li>
+  <li><span class="ui">Nuovo set</span> tiene uscite, mapping, layout, risoluzione e audio; il resto riparte da capo.</li>
+  <li><b>Set fatti con la Regia web (v8):</b> si aprono con <span class="ui">Apri…</span>. Il browser non salva dove sono i file, quindi:
+    <ul>
+      <li>scaletta: <span class="ui">Ricarica file mancanti</span> e scegli i file (stesso nome);</li>
+      <li>canali: ricarica il file nel canale;</li>
+      <li>timeline: importa il file con lo stesso nome nel bin del canale;</li>
+      <li>uscite: arrivano chiuse, aprile dal pannello.</li>
+    </ul>
+    Poi salva: da lì il set ricorda i percorsi. Un set salvato qui si apre anche nella Regia web.</li>
+</ul>
+
+<h2 id="tasti">14. Scorciatoie</h2>
+<table>
+  <tr><th>Tasto</th><th>Cosa fa</th></tr>
+  <tr><td><kbd>Spazio</kbd></td><td>AUTO (dissolvenza A ↔ B)</td></tr>
+  <tr><td><kbd>Invio</kbd></td><td>CUT</td></tr>
+  <tr><td><kbd>1</kbd> … <kbd>9</kbd></td><td>AUTO del canale</td></tr>
+  <tr><td><kbd>K</kbd></td><td>FTB, dissolvenza a nero</td></tr>
+  <tr><td><kbd>Z X C V B N M ,</kbd></td><td>scene 1 … 8</td></tr>
+  <tr><td><kbd>R</kbd></td><td>registrazione: avvia / ferma</td></tr>
+  <tr><td><kbd>G</kbd> · <kbd>P</kbd> · <kbd>E</kbd></td><td>scaletta: GO · pausa · fine cue</td></tr>
+  <tr><td><kbd>←</kbd> <kbd>→</kbd> · <kbd>Home</kbd></td><td>scaletta: cue precedente / successivo · primo cue</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>scaletta: sfuma tutto a nero · chiude effetti, testo e scelta della sorgente</td></tr>
+  <tr><td><kbd>Maiusc</kbd>+<kbd>Spazio</kbd></td><td>timeline: PLAY / PAUSA</td></tr>
+  <tr><td><kbd>Maiusc</kbd>+<kbd>1</kbd> … <kbd>9</kbd></td><td>cambia layout</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> · <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>S</kbd></td><td>salva · salva con nome</td></tr>
+  <tr><td><kbd>G</kbd> (nel mapping)</td><td>griglia sull'uscita</td></tr>
+</table>
+<p>Il pannello <b>Scorciatoie</b> della Regia ha lo stesso elenco.</p>
+
+<h2 id="problemi">15. Problemi frequenti</h2>
+<table>
+  <tr><th>Cosa succede</th><th>Cosa fare</th></tr>
+  <tr><td>Niente audio dalla scheda ASIO</td><td>La scheda è usata da un'altra app (una sola alla volta) o è staccata: leggi la nota nel pannello Audio, chiudi l'altra app o ricollega la scheda.</td></tr>
+  <tr><td>Gli effetti non reagiscono al suono</td><td>Pannello Audio → Reattività audio: scegli la sorgente e controlla che gli indicatori si muovano. Poi banda e quantità in FX del canale o nella clip.</td></tr>
+  <tr><td>Cue o clip con ⚠ o "File non caricato"</td><td>I file sono stati spostati: <span class="ui">Ricarica file mancanti</span> nella scaletta, o importa il file con lo stesso nome nel bin del canale.</td></tr>
+  <tr><td>Non trovo un pannello</td><td>Scorri in basso con la rotella, oppure <span class="ui">Pannelli…</span> per riaccenderlo.</td></tr>
+  <tr><td>Anteprime nere con "motore spento"</td><td><span class="ui">Accendi motore</span> nella barra in alto.</td></tr>
+  <tr><td>Le sorgenti NDI non compaiono</td><td>Serve il runtime NDI 6 (da ndi.video). Per un PC che non si trova da solo, scrivi il suo indirizzo in "NDI: cerca anche nei PC" e premi Applica.</td></tr>
+  <tr><td>Un set della Regia web si apre senza video</td><td>Normale: ricollega i file (capitolo 13).</td></tr>
+</table>
+
+</main>
+</div>
+</body>
+</html>

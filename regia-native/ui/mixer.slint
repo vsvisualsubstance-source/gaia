@@ -765,6 +765,42 @@ export component FxPanel inherits Rectangle {
     }
 }
 
+// FX audio della clip (timeline e scaletta, 11/12/2026): come la reattivita' del canale ma della
+// clip; `inline` = in fila (barra della timeline), altrimenti in colonna (scaletta)
+export component ClipAud inherits Rectangle {
+    in property <[AudRow]> rows;
+    in property <bool> inline;
+    callback band(int, int);
+    callback amount(int, float);
+    min-height: root.inline ? 30px : 0px;
+    if root.inline: HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Text { text: "FX audio della clip"; color: Theme.fg; font-size: 11px; font-weight: 800; vertical-alignment: center; }
+        for a[k] in root.rows: HorizontalLayout {
+            spacing: 4px;
+            Text { text: a.label; color: a.band > 0 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+            ComboBox { width: 82px; height: 26px; model: Mix.aud-band-opts; current-index: a.band; selected => { root.band(k, self.current-index); } }
+            if a.band > 0: HFader { width: 110px; value: a.amount; lo: 0; hi: 1; home: 0.5; centre-mark: false; changed(v) => { root.amount(k, v); } }
+        }
+    }
+    if !root.inline: VerticalLayout {
+        spacing: 4px;
+        Text { text: "FX audio della clip: valgono al posto di quelli del canale finché il cue è in onda"; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+        if Mix.aud-src-index == 0: Text { text: "Sorgente del suono spenta: sceglila nel pannello del mix."; color: Theme.warn; font-size: 10px; wrap: word-wrap; }
+        for a[k] in root.rows: VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                Text { text: a.label; color: a.band > 0 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; width: 110px; }
+                ComboBox { horizontal-stretch: 1; model: Mix.aud-band-opts; current-index: a.band; selected => { root.band(k, self.current-index); } }
+            }
+            if a.band > 0: HFader { value: a.amount; lo: 0; hi: 1; home: 0.5; centre-mark: false; changed(v) => { root.amount(k, v); } }
+        }
+    }
+}
+
 // colori rapidi del testo
 component Swatches inherits HorizontalLayout {
     in property <string> cur;

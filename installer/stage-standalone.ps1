@@ -46,6 +46,8 @@ Copy-Item (Join-Path $PSScriptRoot 'visualsubstance.ico') (Join-Path $ico 'visua
 # caratteri: sono dentro il motore; qui il LEGGIMI con autori e licenze (OFL)
 New-Item -ItemType Directory (Join-Path $stage 'fonts') | Out-Null
 Copy-Item (Join-Path $repo 'video-engine\fonts\LEGGIMI.txt') (Join-Path $stage 'fonts')
+# guida (pulsante Guida della Regia): pagina HTML con le immagini
+Copy-Item -Recurse (Join-Path $repo 'regia-native\guida') (Join-Path $stage 'guida')
 
 # versione: standalone::VERSION della Regia + commit (+ "mod" se ci sono modifiche non salvate in git)
 $ver = (Select-String -Path (Join-Path $repo 'regia-native\src\standalone.rs') -Pattern 'pub const VERSION: &str = "([^"]+)"').Matches[0].Groups[1].Value

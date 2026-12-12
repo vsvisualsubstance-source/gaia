@@ -56,6 +56,7 @@ Source: "..\dist\downloads\{#GstExe}"; DestDir: "{tmp}"; Flags: deleteafterinsta
 
 [Icons]
 Name: "{group}\Regia Standalone"; Filename: "{app}\regia-standalone.exe"; WorkingDir: "{app}"; IconFilename: "{app}\icons\regia.ico"
+Name: "{group}\Guida"; Filename: "{app}\guida\index.html"
 Name: "{group}\Licenze"; Filename: "{app}\LICENZE.txt"
 Name: "{group}\Visual Substance"; Filename: "https://visualsubstance.xyz"; IconFilename: "{app}\icons\visualsubstance.ico"
 Name: "{autodesktop}\Regia Standalone"; Filename: "{app}\regia-standalone.exe"; WorkingDir: "{app}"; IconFilename: "{app}\icons\regia.ico"; Tasks: desktop

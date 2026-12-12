@@ -9,7 +9,7 @@
 //! o portando il video a nero (`mode`), col loro volume (`vol`), entrata, uscita, fine e pausa come
 //! gli altri cue. "Sfuma audio" li sfuma tutti (`audio.stop`).
 
-use crate::{AppWindow, CueRow, Mix, Sh, StripBlk, abin, bins, common, engine, set};
+use crate::{AppWindow, CueRow, Mix, Sh, StripBlk, abin, bins, clipaud, common, engine, set};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -191,6 +191,21 @@ fn changed(editor: bool) {
     store();
     send_engine();
     push(editor);
+}
+
+fn clip_aud_edit(k: i32, band: Option<usize>, amount: Option<f64>) {
+    let l = ms_list();
+    let done = ST.with(|s| {
+        let mut s = s.borrow_mut();
+        let mut any = false;
+        for q in &l {
+            any |= clipaud::set(&mut s.show["cues"][*q], k.max(0) as usize, band, amount);
+        }
+        any
+    });
+    if done {
+        changed(true);
+    }
 }
 
 fn toast(s: String) {
@@ -508,7 +523,7 @@ fn push(editor: bool) {
                     let endl = ENDS.iter().find(|e| Some(e.0) == q["end"].as_str()).map(|e| e.1).unwrap_or("");
                     let (sub, sub2) = if p.3 > 50.0 {
                         let sl = if src == "text" && q["text"].as_str().is_some_and(|t| !t.is_empty()) { format!("Testo: {}", q["text"].as_str().unwrap().lines().next().unwrap_or("")) } else { src_label(src) };
-                        (format!("{}{}", if ms { "⚠ " } else { "" }, sl), format!("{} · in {}s · {}{}{}", fmt_t(cue_len(q, def)), num(&q["fi"]), endl, if q["audio"].as_bool() == Some(false) { " · muto" } else { "" }, if q["ar"].as_bool() == Some(false) { " · no AR" } else { "" }))
+                        (format!("{}{}", if ms { "⚠ " } else { "" }, sl), format!("{} · in {}s · {}{}{}", fmt_t(cue_len(q, def)), num(&q["fi"]), endl, if q["audio"].as_bool() == Some(false) { " · muto" } else { "" }, match clipaud::mode(q) { 2 => " · no AR", 1 => " · FX audio", _ => "" }))
                     } else {
                         (String::new(), format!("{}{}{} · vol {}%", if ms { "⚠ " } else { "" }, fmt_t(cue_len(q, def)), if a && q["mode"].as_str() == Some("black") { " · a nero" } else { "" }, (q["vol"].as_f64().unwrap_or(1.0) * 100.0).round()))
                     };
@@ -662,7 +677,8 @@ fn push(editor: bool) {
                     g.set_ed_vol(num(&q["vol"]).into());
                     g.set_ed_amode(if q["mode"].as_str() == Some("black") { 1 } else { 0 });
                     g.set_ed_audio(if q["audio"].as_bool() == Some(false) { 1 } else { 0 });
-                    g.set_ed_ar(if q["ar"].as_bool() == Some(false) { 1 } else { 0 });
+                    g.set_ed_ar(clipaud::mode(q));
+                    g.set_ed_aud(clipaud::model(1, q));
                 }
                 None => g.set_ed_k(-1),
             }
@@ -1222,6 +1238,9 @@ fn wire(ui: &AppWindow) {
         });
         changed(false);
     });
+    // FX audio del cue (tutti i cue selezionati che li hanno)
+    g.on_aud_band(|k, b| clip_aud_edit(k, Some(b.max(0) as usize), None));
+    g.on_aud_amount(|k, v| clip_aud_edit(k, None, Some(v as f64)));
     g.on_ed_idx(|key, i| {
         let l = ms_list();
         let i = i.max(0) as usize;
@@ -1232,8 +1251,20 @@ fn wire(ui: &AppWindow) {
             "end" => json!(ENDS.get(i).map(|e| e.0).unwrap_or("hold")),
             "scene" => json!(i as i64 - 1),
             "mode" => json!(if i == 1 { "black" } else { "over" }),
-            // audio del video e audioreattivita' (motore: Chan::clip_mute / clip_aud_off)
-            "audio" | "ar" => json!(i == 0),
+            // audio del video (motore: Chan::clip_mute)
+            "audio" => json!(i == 0),
+            // audioreattivita': come il canale, FX audio del cue, no (motore: clip_aud / clip_aud_off)
+            "ar" => {
+                ST.with(|s| {
+                    let mut s = s.borrow_mut();
+                    for k in &l {
+                        let ch = s.show["cues"][*k]["ch"].as_i64().filter(|c| *c >= 0).map(|c| c as usize);
+                        clipaud::set_mode(&mut s.show["cues"][*k], i as i32, ch);
+                    }
+                });
+                changed(true);
+                return;
+            }
             _ => return,
         };
         let key = key.to_string();

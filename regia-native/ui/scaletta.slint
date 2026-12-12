@@ -5,7 +5,7 @@
 
 import { ComboBox, LineEdit, TextEdit, ListView, CheckBox, ScrollView, Slider } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
-import { Mix } from "mixer.slint";
+import { Mix, AudRow, ClipAud } from "mixer.slint";
 import { ExpSeqRow } from "rec.slint";
 
 export struct CueRow {
@@ -106,9 +106,12 @@ export global Sh {
     in property <bool> ed-is-text;
     in property <bool> ed-is-audio;
     in-out property <string> ed-vol;
-    // cue video: audio del video e audioreattivita' (0 si', 1 no)
+    // cue video: audio del video (0 si', 1 no) e audioreattivita' (0 come il canale, 1 FX audio del cue, 2 no)
     in-out property <int> ed-audio;
     in-out property <int> ed-ar;
+    in property <[AudRow]> ed-aud;
+    callback aud-band(int, int);
+    callback aud-amount(int, float);
     in-out property <int> ed-amode;
     in property <bool> au-on;
     in property <string> au-line;
@@ -517,7 +520,8 @@ component CueEditor inherits VerticalLayout {
             if !Sh.ed-is-audio: Field { label: "Uscita su"; ComboBox { model: Sh.bus-opts; current-index <=> Sh.ed-bus; selected => { Sh.ed-idx("bus", self.current-index); } } }
             if !Sh.ed-is-audio: Field { label: "Scena effetti"; ComboBox { model: Sh.scene-opts; current-index <=> Sh.ed-scene; selected => { Sh.ed-idx("scene", self.current-index); } } }
             if Sh.ed-is-file: Field { label: "Audio del video"; ComboBox { model: ["Sì (se il file ce l'ha)", "No, muto"]; current-index <=> Sh.ed-audio; selected => { Sh.ed-idx("audio", self.current-index); } } }
-            if !Sh.ed-is-audio: Field { label: "Audioreattivo"; ComboBox { model: ["Sì (come il canale)", "No"]; current-index <=> Sh.ed-ar; selected => { Sh.ed-idx("ar", self.current-index); } } }
+            if !Sh.ed-is-audio: Field { label: "Audioreattivo"; ComboBox { model: ["Sì (come il canale)", "Sì, FX audio della clip", "No"]; current-index <=> Sh.ed-ar; selected => { Sh.ed-idx("ar", self.current-index); } } }
+            if !Sh.ed-is-audio && Sh.ed-ar == 1: ClipAud { rows: Sh.ed-aud; band(k, b) => { Sh.aud-band(k, b); } amount(k, v) => { Sh.aud-amount(k, v); } }
         }
         VerticalLayout {
             spacing: 4px;

@@ -6,6 +6,7 @@
 import { ComboBox, LineEdit, CheckBox, Slider } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn } from "../../ui-kit/widgets.slint";
 import { Rec } from "rec.slint";
+import { AudRow, ClipAud } from "mixer.slint";
 
 export struct TlRow {
     y: float,
@@ -100,7 +101,11 @@ export global Tl {
     in property <bool> i-miss;
     // clip video: audio del video e audioreattivita' (di base accesi)
     in property <bool> i-audio: true;
-    in property <bool> i-ar: true;
+    // audioreattivita': 0 come il canale, 1 FX audio della clip, 2 no
+    in-out property <int> i-arm;
+    in property <[AudRow]> i-aud;
+    callback aud-band(int, int);
+    callback aud-amount(int, float);
     in property <[string]> src-opts;
     in property <[string]> lane-names;
 
@@ -417,7 +422,11 @@ export component TlInsp inherits HorizontalLayout {
         }
         if Tl.sel-kind == 4: Fld { label: "Volume (0–2)"; key: "vol"; value <=> Tl.i-vol; w: 48px; }
         if Tl.sel-kind == 1 && Tl.i-is-file: Btn { text: Tl.i-audio ? "Audio del video: sì" : "Audio del video: no"; width: 130px; min-height: 26px; font-size: 11px; on: Tl.i-audio; clicked => { Tl.ed("audio", Tl.i-audio ? "0" : "1"); } }
-        if Tl.sel-kind == 1: Btn { text: Tl.i-ar ? "Audioreattiva: sì" : "Audioreattiva: no"; width: 120px; min-height: 26px; font-size: 11px; on: Tl.i-ar; clicked => { Tl.ed("ar", Tl.i-ar ? "0" : "1"); } }
+        if Tl.sel-kind == 1: HorizontalLayout {
+            spacing: 4px;
+            Lbl { text: "Audioreattiva"; }
+            ComboBox { width: 150px; height: 26px; model: ["Come il canale", "FX audio della clip", "No"]; current-index <=> Tl.i-arm; selected => { Tl.ed-idx("armode", self.current-index); } }
+        }
         if Tl.i-is-file: Fld { label: "Punto di ingresso"; key: "in"; value <=> Tl.i-in; w: 52px; }
         if Tl.i-is-file: Btn { text: "Durata = file"; width: 92px; min-height: 26px; font-size: 11px; clicked => { Tl.fit-media(); } }
         if Tl.i-is-text && Tl.sel-kind == 1: HorizontalLayout {
@@ -471,4 +480,5 @@ export component TlPanel inherits VerticalLayout {
     TlCanvas { }
     Slider { height: 16px; minimum: 0; maximum: max(Tl.smax, 0.001); value: Tl.sx; changed(v) => { Tl.scroll(v); } }
     if !Tl.locked: TlInsp { }
+    if !Tl.locked && Tl.sel-kind == 1 && Tl.i-arm == 1: ClipAud { inline: true; rows: Tl.i-aud; band(k, b) => { Tl.aud-band(k, b); } amount(k, v) => { Tl.aud-amount(k, v); } }
 }

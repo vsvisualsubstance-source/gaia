@@ -38,6 +38,8 @@ export component AppWindow inherits Window {
     in property <string> app-version;
     in property <bool> has-licenses;
     in property <string> credits;
+    // Guida (guida/index.html accanto all'exe) nel browser
+    callback guide-open();
     in-out property <bool> info-open: false;
     callback open-site();
     callback open-licenses();
@@ -111,6 +113,7 @@ export component AppWindow inherits Window {
                 preferred-width: 10px;
                 horizontal-alignment: right;
             }
+            if root.standalone: Btn { text: "Guida"; width: 64px; min-height: 28px; font-size: 12px; clicked => { root.guide-open(); } }
             InfoBtn { clicked => { root.info-open = true; } }
         }
         Rectangle {

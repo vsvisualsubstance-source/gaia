@@ -39,6 +39,8 @@ pub struct VItem {
     pub audio: bool,
     /// audioreattivita' del canale (clip video; di base si')
     pub ar: bool,
+    /// FX audio della clip al posto di quelli del canale (campo "aud")
+    pub aud: Option<Aud>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,7 +116,8 @@ fn items(v: &Value) -> Vec<VItem> {
         Some(VItem { t: num(it, "t", 0.0).max(0.0), d, fi, fo: num(it, "fo", 0.0).clamp(0.0, d - fi), op: num(it, "op", 1.0).clamp(0.0, 1.0),
                      inn: num(it, "in", 0.0).max(0.0), src: if black { String::new() } else { it["src"].as_str()?.to_string() },
                      txt: it["txt"].is_object().then(|| it["txt"].clone()), vol: num(it, "vol", 1.0).clamp(0.0, 2.0),
-                     audio: it["audio"].as_bool() != Some(false), ar: it["ar"].as_bool() != Some(false) })
+                     audio: it["audio"].as_bool() != Some(false), ar: it["ar"].as_bool() != Some(false),
+                     aud: clip_aud(it) })
     }).collect()).unwrap_or_default()
 }
 
@@ -230,6 +233,7 @@ impl Engine {
                 c.tl_fader = false;
                 c.clip_mute = false;
                 c.clip_aud_off = false;
+                c.clip_aud = None;
                 if c.kind() == Kind::File { c.paused = false; }
             }
         }
@@ -278,6 +282,7 @@ impl Engine {
                             c.tl_fader = false;
                             c.clip_mute = false;
                             c.clip_aud_off = false;
+                            c.clip_aud = None;
                             if c.kind() == Kind::File { c.paused = false; }
                         }
                         continue;
@@ -289,6 +294,7 @@ impl Engine {
                         c.tl_fader = fader_lanes.contains(&i);
                         c.clip_mute = false;
                         c.clip_aud_off = false;
+                        c.clip_aud = None;
                         continue;
                     };
                     let speed = self.chans[i].cfg.speed.clamp(0.1, 4.0);
@@ -303,6 +309,7 @@ impl Engine {
                     c.tl_fader = fader_lanes.contains(&i);
                     c.clip_mute = !it.audio;
                     c.clip_aud_off = !it.ar;
+                    c.clip_aud = it.aud;
                     if c.kind() == Kind::File && !c.loading {
                         let dur = c.player.as_ref().filter(|p| !p.is_still()).map(|p| p.duration).unwrap_or(0.0);
                         if dur > 0.0 {
@@ -488,5 +495,31 @@ mod tests {
         assert!(e.chans[i].clip_mute && e.chans[i].clip_aud_off);
         e.handle(&json!({ "cmd": "ch.set", "ch": i, "src": "bars" })).unwrap();
         assert!(!e.chans[i].clip_mute, "una sorgente nuova dal banco torna alle impostazioni del canale");
+    }
+
+    #[test]
+    fn fx_audio_della_clip() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "ch.count", "n": 1 })).unwrap();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "aud": { "scale": { "b": "low", "a": 0.5 } } })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.set", "tl": { "dur": 60, "tracks": [
+            { "type": "clip", "ch": 0, "items": [
+                { "t": 0, "d": 5, "src": "plasma", "aud": { "noise": { "b": "beat", "a": 0.9 } } },
+                { "t": 5, "d": 30, "src": "tunnel" }] } ] } })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.play" })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        let a = *e.chans[0].aud_eff();
+        assert_eq!((a.t[0].0, a.t[1]), (0, (5, 0.9)), "la clip usa i suoi FX audio, non quelli del canale");
+        assert_eq!(e.chans[0].cfg.aud.t[0], (1, 0.5), "il canale resta com'era");
+        e.tick(0.0, 5.0, (0.0, false)); // t = 6: clip senza FX audio propri
+        assert!(e.chans[0].clip_aud.is_none() && e.chans[0].aud_eff().t[0] == (1, 0.5));
+        // scaletta: il cue porta i suoi, una sorgente nuova dal banco li toglie
+        e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
+        e.handle(&json!({ "cmd": "model.set", "model": { "cues": [{ "src": "plasma", "aud": { "color": { "b": "high", "a": 1 } } }] } })).unwrap();
+        e.handle(&json!({ "cmd": "cue.go" })).unwrap();
+        let i = e.live.as_ref().unwrap().ch;
+        assert_eq!(e.chans[i].aud_eff().t[3], (3, 1.0));
+        e.handle(&json!({ "cmd": "ch.set", "ch": i, "src": "bars" })).unwrap();
+        assert!(e.chans[i].clip_aud.is_none());
     }
 }

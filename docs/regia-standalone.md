@@ -509,3 +509,35 @@ Per compilare serve CMake: `.cargo/config.toml` punta a quello dei Build Tools d
   firmata (www.steinberg.net/asiosdk).
 
 LICENZE.txt del Setup riporta entrambi i testi.
+
+## FX audio della clip (11/12/2026, 0.8.2)
+
+Oltre la v8: una clip della timeline o un cue della scaletta può avere la sua reattività audio,
+diversa da quella del canale.
+
+- **Audioreattiva** ha tre scelte: *Come il canale* (di base), *FX audio della clip*, *No*. Timeline:
+  nell'ispettore della clip, con "FX audio della clip" sotto compare una fila con banda e quantità
+  per Scala, Rumore, Deforma, Colore, Rotazione colore. Scaletta: nell'editor del cue, in colonna
+  (vale per tutti i cue selezionati che li hanno). Sulla clip e nella scaletta "· FX audio".
+- **Dati**: campo `aud` della clip o del cue, nello stesso formato di quello del canale
+  (`{scale: {b: "low", a: 0.4}, ...}`). La prima volta parte dalla reattività del canale com'è in
+  quel momento. "No" scrive `ar: false` e tiene `aud` da parte; "Come il canale" li toglie tutti e
+  due. La v8 ignora `aud`: lì la clip segue il canale. La timeline generata dalla scaletta copia `aud`.
+- **Motore**: `Chan::clip_aud` (`engine::clip_aud`), letto dal cue (`cue.go`) e dalla clip in onda
+  (`vtl.rs`). Finché è in onda vale al posto di `cfg.aud` (anche per la rotazione della tinta);
+  si toglie come `clip_aud_off` (sorgente nuova dal banco, timeline che lascia il canale).
+  Il canale non cambia. Test `fx_audio_della_clip`, `clipaud::modi_della_clip`.
+
+## Guida (12/12/2026, 0.8.3)
+
+Pulsante **Guida** nella barra in alto (solo Standalone, anche nel player): apre nel browser
+`guida\index.html` accanto all'exe; nelle prove quella del sorgente (`regia-native/guida/`).
+`stage-standalone.ps1` copia la cartella nel Setup; nel menu Start c'è la voce "Guida". Una pagina
+sola in italiano, 15 capitoli (avvio, layout, canali, effetti e reattività, mix e scene, scaletta,
+timeline, FX audio della clip, uscite e mapping, audio/ASIO/Link, registrazione, player, set e
+progetti v8, scorciatoie, problemi frequenti), immagini in `guida/img`. Va aggiornata con le
+funzioni nuove.
+
+0.8.3 corregge anche la riga "FX audio della clip": le tendine non si aprivano (`clip: true` del
+contenitore tagliava i popup; il modello delle righe rifatto a ogni ridisegno della timeline le
+richiudeva: ora un modello per pannello, `clipaud::model`).

@@ -17,6 +17,7 @@
 mod abin;
 mod bins;
 mod bridge;
+mod clipaud;
 mod common;
 mod engine;
 mod layout;
@@ -72,6 +73,14 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_credits("Upscaler video: NVIDIA RTX Video Super Resolution. NVIDIA e RTX sono marchi di NVIDIA Corporation.".into());
     }
     ui.on_open_site(|| { let _ = std::process::Command::new("explorer").arg("https://visualsubstance.xyz").spawn(); });
+    // Guida della Standalone: guida\index.html accanto all'exe (Setup) o nel sorgente (prove)
+    ui.on_guide_open(|| {
+        let near = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("guida").join("index.html")));
+        let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("guida").join("index.html");
+        if let Some(p) = near.filter(|p| p.exists()).or_else(|| dev.exists().then_some(dev)) {
+            let _ = std::process::Command::new("explorer").arg(p).spawn();
+        }
+    });
     ui.on_open_licenses(move || { if let Some(p) = &licenses { let _ = std::process::Command::new("notepad").arg(p).spawn(); } });
     ui.set_status("Collegamento al motore video...".into());
     ui.set_standalone(solo);
