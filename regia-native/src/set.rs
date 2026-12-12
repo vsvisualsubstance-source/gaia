@@ -10,8 +10,14 @@
 //!   Le uscite di un set della v8 arrivano chiuse (monitor "nessuno"): si aprono dal pannello.
 //! - Layout a pannelli (`ui`): layout.rs, si apre e si salva col set.
 //! - Nuovo: come la v8, tiene uscite, mapping, risoluzione, audio e layout; il resto da capo.
+//! - Modalita' progetto (`--progetto`, 12/12/2026): il set e' quello del progetto aperto nella
+//!   Plancia (bridge `/api/show/regia-set`, file data/regia/<progetto>.regia.json). Si carica
+//!   all'avvio, Salva lo riscrive li'; Apri… importa un file nel progetto, Salva con nome… ne fa
+//!   una copia su file. Il motore e' quello dello show: uscite, risoluzione e ingresso audio del set
+//!   non si applicano (sono della Regia di Gaia Show), e Nuovo non tocca la timeline della Plancia.
 
 use crate::{AppWindow, common, engine};
+use slint::ComponentHandle;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -20,13 +26,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// qualcosa e' cambiato dopo l'ultimo salvataggio (lo segna engine::send)
 pub static DIRTY: AtomicBool = AtomicBool::new(false);
 
+/// dove va il salvataggio in attesa del modello
+enum Target {
+    File(PathBuf),
+    Project,
+}
+
 #[derive(Default)]
 struct SetState {
     path: Option<PathBuf>,
+    /// modalita' progetto: id e nome del progetto della Plancia (None = si lavora su file)
+    proj: Option<(String, String)>,
     /// il set aperto com'e': i campi non gestiti qui si riscrivono uguali
     base: Value,
     /// salvataggio in attesa del modello del motore
-    pending: Option<PathBuf>,
+    pending: Option<Target>,
     saved_at: String,
     /// Crea player in attesa del modello: file, titolo, elenco dei file, loro percorsi
     player: Option<(PathBuf, String, Vec<Value>, Vec<PathBuf>)>,
@@ -34,6 +48,19 @@ struct SetState {
 
 thread_local! {
     static SET: RefCell<SetState> = RefCell::new(SetState::default());
+    /// bridge della Plancia (modalita' progetto)
+    static PLANCIA: RefCell<String> = RefCell::new(String::new());
+}
+
+static PROJECT_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_project_mode(on: bool) {
+    PROJECT_MODE.store(on, Ordering::Relaxed);
+}
+
+/// Regia in modalita' progetto (gaia-regia --progetto)
+pub fn project_mode() -> bool {
+    PROJECT_MODE.load(Ordering::Relaxed)
 }
 
 const GENS: [&str; 12] = ["plasma", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
@@ -48,18 +75,40 @@ fn set_name(p: &Option<PathBuf>) -> String {
     p.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Set senza nome".into())
 }
 
+fn shown_name(s: &SetState) -> String {
+    match &s.proj {
+        Some((_, n)) => format!("Progetto: {n}"),
+        None => set_name(&s.path),
+    }
+}
+
 pub fn refresh(ui: &AppWindow) {
     SET.with(|s| {
         let s = s.borrow();
-        ui.set_set_name(set_name(&s.path).into());
+        ui.set_set_name(shown_name(&s).into());
         let d = DIRTY.load(Ordering::Relaxed);
         ui.set_set_note(if d { "● modifiche non salvate".into() } else if s.saved_at.is_empty() { "".into() } else { format!("salvato alle {}", s.saved_at).into() });
         ui.set_set_dirty(d);
     });
 }
 
-/// all'avvio: il set dell'ultima volta (solo il nome e i campi da tenere: lo stato vero lo ha il motore)
-pub fn init(ui: &AppWindow) {
+/// all'avvio: il set dell'ultima volta (solo il nome e i campi da tenere: lo stato vero lo ha il motore).
+/// In modalita' progetto: il set del progetto aperto nella Plancia
+pub fn init(ui: &AppWindow, plancia: &str) {
+    if project_mode() {
+        PLANCIA.with(|p| *p.borrow_mut() = plancia.to_string());
+        DIRTY.store(false, Ordering::Relaxed);
+        crate::layout::init(ui, &Value::Null);
+        refresh(ui);
+        common::info(ui, "Carico il set del progetto dalla Plancia…".into());
+        let host = plancia.to_string();
+        let w = ui.as_weak();
+        std::thread::spawn(move || {
+            let r = crate::bridge::http_get(&host, "/api/show/regia-set");
+            let _ = w.upgrade_in_event_loop(move |ui| project_loaded(&ui, r, &host));
+        });
+        return;
+    }
     let v: Value = std::fs::read(settings_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     if let Some(p) = v["set"].as_str().map(PathBuf::from).filter(|p| p.exists()) {
         let base = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
@@ -98,18 +147,22 @@ pub fn save(ui: &AppWindow, as_new: bool) {
         common::err(ui, "Motore video non collegato: set non salvato".into());
         return;
     }
-    let cur = SET.with(|s| s.borrow().path.clone());
-    let path = match cur {
-        Some(p) if !as_new => p,
-        _ => {
-            let name = format!("{}.json", set_name(&cur));
+    let (cur, proj) = SET.with(|s| {
+        let s = s.borrow();
+        (s.path.clone(), s.proj.as_ref().map(|p| p.1.clone()))
+    });
+    let target = match (cur, proj) {
+        (_, Some(_)) if !as_new => Target::Project,
+        (Some(p), None) if !as_new => Target::File(p),
+        (cur, proj) => {
+            let name = format!("{}.json", proj.unwrap_or_else(|| set_name(&cur)));
             match dialog().set_file_name(name).save_file() {
-                Some(p) => p,
+                Some(p) => Target::File(p),
                 None => return,
             }
         }
     };
-    SET.with(|s| s.borrow_mut().pending = Some(path));
+    SET.with(|s| s.borrow_mut().pending = Some(target));
     engine::send(json!({ "cmd": "model.get" }));
 }
 
@@ -159,10 +212,29 @@ pub fn on_model(ui: &AppWindow, m: &Value) {
         write_player(ui, m, path, title, files, paths);
         return;
     }
-    let Some(path) = SET.with(|s| s.borrow_mut().pending.take()) else { return };
-    let base = SET.with(|s| s.borrow().base.clone());
+    let Some(target) = SET.with(|s| s.borrow_mut().pending.take()) else { return };
+    let (base, proj) = SET.with(|s| {
+        let s = s.borrow();
+        (s.base.clone(), s.proj.clone())
+    });
+    let path = match target {
+        Target::Project => {
+            let Some((id, name)) = proj else { return };
+            save_project(ui, to_v8(m, &base, &name), id, name);
+            return;
+        }
+        Target::File(p) => p,
+    };
     let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let out = to_v8(m, &base, &name);
+    if proj.is_some() {
+        // modalita' progetto: Salva con nome fa solo una copia su file
+        match std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap_or_default()) {
+            Ok(_) => common::info(ui, format!("Copia del set salvata: {}", path.display())),
+            Err(e) => common::err(ui, format!("Copia non salvata ({}): {e}", path.display())),
+        }
+        return;
+    }
     match std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap_or_default()) {
         Ok(_) => {
             SET.with(|s| {
@@ -184,6 +256,40 @@ pub fn on_model(ui: &AppWindow, m: &Value) {
     if CLOSE_AFTER_SAVE.swap(false, Ordering::Relaxed) {
         let _ = slint::quit_event_loop();
     }
+}
+
+/// Salva in modalita' progetto: il set va al bridge (PUT /api/show/regia-set?id=)
+fn save_project(ui: &AppWindow, out: Value, id: String, name: String) {
+    SET.with(|s| s.borrow_mut().base = out.clone());
+    // le modifiche fatte durante l'invio restano segnate; se l'invio fallisce si rimette il segno
+    DIRTY.store(false, Ordering::Relaxed);
+    refresh(ui);
+    let host = PLANCIA.with(|p| p.borrow().clone());
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let body = json!({ "set": out }).to_string();
+        let q: String = id.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let r = crate::bridge::http_req(&host, "PUT", &format!("/api/show/regia-set?id={q}"), Some(&body));
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            match r {
+                Some(r) if r["ok"].as_bool() == Some(true) => {
+                    SET.with(|s| s.borrow_mut().saved_at = now_hm());
+                    common::info(&ui, format!("Set salvato nel progetto {name}"));
+                    refresh(&ui);
+                    if CLOSE_AFTER_SAVE.swap(false, Ordering::Relaxed) {
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+                r => {
+                    DIRTY.store(true, Ordering::Relaxed);
+                    CLOSE_AFTER_SAVE.store(false, Ordering::Relaxed);
+                    let why = r.and_then(|r| r["error"].as_str().map(String::from)).unwrap_or_else(|| format!("Plancia non raggiungibile ({host})"));
+                    common::err(&ui, format!("Set non salvato nel progetto {name}: {why}"));
+                    refresh(&ui);
+                }
+            }
+        });
+    });
 }
 
 fn now_hm() -> String {
@@ -244,13 +350,15 @@ pub fn open(ui: &AppWindow) {
         common::err(ui, "Il file non è un set di Regia".into());
         return;
     }
-    apply(&v, true);
-    crate::layout::from_set(&v["ui"]);
-    crate::bins::from_set(&v["ch"]);
-    crate::abin::from_set(&v["abin"]);
-    crate::rec::from_set(&v["recCfg"]);
-    crate::show::from_set(&v["show"]);
-    crate::tl::from_set(&v["tl"], v["ch"].as_array().map(|a| a.len()).unwrap_or(4).clamp(1, 16));
+    load(&v);
+    if let Some(name) = SET.with(|s| s.borrow().proj.as_ref().map(|p| p.1.clone())) {
+        // modalita' progetto: il file entra nel progetto, si scrive con Salva
+        SET.with(|s| s.borrow_mut().base = v);
+        DIRTY.store(true, Ordering::Relaxed);
+        common::info(ui, format!("{} importato nel progetto {name} · Salva per scriverlo", set_name(&Some(path))));
+        refresh(ui);
+        return;
+    }
     SET.with(|s| {
         let mut s = s.borrow_mut();
         s.path = Some(path.clone());
@@ -260,6 +368,47 @@ pub fn open(ui: &AppWindow) {
     DIRTY.store(false, Ordering::Relaxed);
     remember();
     common::info(ui, format!("Set aperto: {}", set_name(&Some(path))));
+    refresh(ui);
+}
+
+/// un set (aperto da file o dal progetto) va al motore e ai pannelli. Fuori dalla modalita'
+/// progetto anche uscite, risoluzione e audio del set
+fn load(v: &Value) {
+    apply(v, !project_mode());
+    crate::layout::from_set(&v["ui"]);
+    crate::bins::from_set(&v["ch"]);
+    crate::abin::from_set(&v["abin"]);
+    crate::rec::from_set(&v["recCfg"]);
+    crate::show::from_set(&v["show"]);
+    crate::tl::from_set(&v["tl"], v["ch"].as_array().map(|a| a.len()).unwrap_or(4).clamp(1, 16));
+}
+
+/// risposta del bridge all'avvio in modalita' progetto
+fn project_loaded(ui: &AppWindow, r: Option<Value>, host: &str) {
+    let Some(r) = r.filter(|r| r["ok"].as_bool() == Some(true)) else {
+        common::err(ui, format!("Plancia non raggiungibile ({host}): il set del progetto non è caricato. Si lavora su file"));
+        return;
+    };
+    let (Some(id), Some(name)) = (r["project"]["id"].as_str(), r["project"]["name"].as_str()) else {
+        common::err(ui, "Nessun progetto aperto nella Plancia: aprilo lì, poi riapri il Montaggio. Intanto si lavora su file".into());
+        return;
+    };
+    SET.with(|s| {
+        let mut s = s.borrow_mut();
+        s.proj = Some((id.to_string(), name.to_string()));
+        s.path = None;
+        s.saved_at.clear();
+    });
+    let set = &r["set"];
+    if set.is_object() && (set["ch"].is_array() || set["tl"].is_object()) {
+        load(set);
+        SET.with(|s| s.borrow_mut().base = set.clone());
+        DIRTY.store(false, Ordering::Relaxed);
+        common::info(ui, format!("Set del progetto {name} aperto"));
+    } else {
+        SET.with(|s| s.borrow_mut().base = json!({}));
+        common::info(ui, format!("Progetto {name}: ancora nessun set della Regia · Salva per crearlo con quello che c'è adesso"));
+    }
     refresh(ui);
 }
 
@@ -283,7 +432,10 @@ fn fresh(ui: &AppWindow, demo: bool) {
     ]);
     apply(&json!({ "ch": ch, "xf": 0, "master": 1, "scenes": [null, null, null, null, null, null, null, null] }), false);
     engine::send(json!({ "cmd": "model.set", "model": { "cues": [], "sb": 0 } }));
-    engine::send(json!({ "cmd": "tl.set", "active": false, "clips": [] }));
+    // la timeline del bridge (VIDEO MOTORE della Plancia) nel motore dello show resta com'e'
+    if !project_mode() {
+        engine::send(json!({ "cmd": "tl.set", "active": false, "clips": [] }));
+    }
     crate::bins::clear();
     crate::abin::clear();
     if demo {
@@ -304,13 +456,15 @@ fn fresh(ui: &AppWindow, demo: bool) {
         }
         k
     });
-    SET.with(|s| {
+    let proj = SET.with(|s| {
         let mut s = s.borrow_mut();
         s.path = None;
         s.base = keep;
         s.saved_at.clear();
+        s.proj.is_some()
     });
-    DIRTY.store(false, Ordering::Relaxed);
+    // nel progetto il set nuovo si scrive con Salva
+    DIRTY.store(proj, Ordering::Relaxed);
     remember();
     common::info(ui, if demo { "Set di prova della v8 caricato · uscite e mapping mantenuti" } else { "Nuovo set pronto · uscite e mapping mantenuti" }.into());
     refresh(ui);
@@ -336,8 +490,8 @@ fn engine_src(c: &Value) -> String {
     }
 }
 
-/// i campi della v8 diventano comandi al motore. `outputs`: con `with_outs` le uscite del set
-/// (chiuse se il set non dice il monitor)
+/// i campi della v8 diventano comandi al motore. Con `with_outs` anche le cose della macchina: uscite
+/// del set (chiuse se il set non dice il monitor), uscita audio, risoluzione e ingresso audio
 fn apply(v: &Value, with_outs: bool) {
     if let Some(chs) = v["ch"].as_array().filter(|a| !a.is_empty()) {
         let n = chs.len().min(16);
@@ -382,7 +536,7 @@ fn apply(v: &Value, with_outs: bool) {
     }
     let mut rm = json!({ "cmd": "regia.model" });
     let mut any = false;
-    if v["res"]["w"].is_number() && v["res"]["h"].is_number() {
+    if with_outs && v["res"]["w"].is_number() && v["res"]["h"].is_number() {
         rm["res"] = v["res"].clone();
         any = true;
     }
@@ -416,7 +570,7 @@ fn apply(v: &Value, with_outs: bool) {
             engine::send(json!({ "cmd": "scene.set", "k": k, "scene": if s.is_object() { s } else { Value::Null } }));
         }
     }
-    if v["audio"].is_object() {
+    if with_outs && v["audio"].is_object() {
         let a = &v["audio"];
         let mut m = json!({ "cmd": "audio.in" });
         if let Some(src) = v["gaia"]["audio_src"].as_str() {

@@ -541,3 +541,103 @@ funzioni nuove.
 0.8.3 corregge anche la riga "FX audio della clip": le tendine non si aprivano (`clip: true` del
 contenitore tagliava i popup; il modello delle righe rifatto a ogni ridisegno della timeline le
 richiudeva: ora un modello per pannello, `clipaud::model`).
+
+## Dai progetti della Plancia (12/12/2026)
+
+Plancia → 📁 Progetti → **🎞 Esporta per Regia Standalone** (`src/92-projects.js` `regiaExport`):
+il bridge (`POST /api/show/regia-export`, `plancia/regia-export.js`) fa un set nel formato v8 e la
+pagina lo scarica come `<progetto>.regia.json`; nella Standalone si apre con Apri….
+- Traccia VIDEO MOTORE: le clip di `engineClips` (le stesse che il bridge manda al motore: tempi,
+  dissolvenze incrociate, punto di ingresso) a canali alternati CH1/CH2 (bus T); l'ultima, senza
+  fine nella Plancia, dura 60 s. File con il percorso vero nei bin dei canali, clip per nome
+  (`m:nome`; percorso intero se due file hanno lo stesso nome).
+- Traccia AUDIO: i segmenti di `audioSegments` (brani, playlist in fila, dissolvenze) su una traccia
+  audio, file nella `abin`.
+- Non passano: PatchDeck (patch di TD), luci, laser, teste. Resoconto: clip, brani, cue PatchDeck
+  saltate, file/brani/playlist non trovati. BPM dello show nella timeline.
+- Provato: LT 28/11 Mauro (4 clip, 2 brani; un video su E: e una playlist mancanti su touring) si
+  apre nella Standalone con canali, clip e traccia audio al posto giusto. Test
+  `plancia/test/regia-export.test.js`.
+
+## Punto d'unione Plancia / Show / Regia (12/12/2026)
+
+Oggi il motore ha due timeline video che non si conoscono: `tl.set` (traccia VIDEO MOTORE della
+Plancia, una clip dopo l'altra sull'orologio dello show) e `vtl.set` (timeline della Regia: tracce per
+canale, automazioni, scene, Nero, FX audio della clip; trasporto suo o Ableton Link). Per questo il
+montaggio della Regia non si vede nella Plancia.
+
+**Decisioni (12/12/2026):**
+
+- **La Regia è l'app di riferimento per il video** (montaggio, timeline, scaletta, mixer). La Plancia
+  progetta luci, laser, audio e tiene il progetto; l'app Show fa andare lo show. Eccezione voluta
+  alla regola del 2/12 "web per progettare": il montaggio video si fa nella Regia nativa.
+- **Il set della Regia è un file a parte**, `<progetto>.regia.json` accanto al progetto della Plancia
+  (non dentro il JSON del progetto: i progetti grandi hanno già dato problemi, vedi la perdita di
+  memoria del bridge). È lo stesso formato che apre la Regia Standalone.
+- **Nella Plancia, corsie REGIA in sola lettura** (clip per canale, scene, Nero) allineate alle altre
+  tracce, con "Apri in Regia". Piccole modifiche (spostare una clip) forse più avanti.
+- **Una sola app Regia** (`gaia-regia`) con le due modalità, Gaia Show e `--standalone`.
+
+**Fasi:**
+
+1. **Orologio dello show per `vtl`** (fatto, 12/12): comando `vtl.follow {on, offset}`. Tempo =
+   orologio − offset, play/pausa dall'orologio; i comandi di trasporto della Regia rispondono
+   "la timeline segue l'orologio dello show". Si arma quando l'orologio suona (chiude il cue in onda
+   come PLAY); in pausa resta armata; uno STOP dello show (fermo a 0 dopo aver suonato) restituisce
+   il banco e continua a seguire. Le scene della traccia cue partono andando avanti senza salti
+   (passo ≤ 1 s). Uno STOP della Regia, un GO della scaletta o il panico tolgono il collegamento
+   (banco manuale = LIVE). Accendendolo, Link si ferma. Stato: `vtl.follow`, `vtl.offset`.
+   Test `segue_l_orologio_dello_show`.
+2. **Modalità progetto della Regia** (fatto, 12/12): `gaia-regia --progetto [--bridge host:porta]`,
+   aperta anche dal pulsante **MONTAGGIO ↗** della Regia di Gaia Show. È l'interfaccia della
+   Standalone (scaletta, timeline, bin, registrazione) sul **motore dello show** (8791, o `--ws`):
+   non lo accende, non lo spegne uscendo, non applica uscite, risoluzione e ingresso audio del set
+   (sono della Regia di Gaia Show) e Nuovo non tocca la traccia VIDEO MOTORE della Plancia.
+   - Il set è quello del **progetto aperto nella Plancia**: bridge `GET /api/show/regia-set`
+     (`?id=` per un altro), file `plancia/data/regia/<progetto>.regia.json` (`plancia/regia-sets.js`;
+     non in `data/projects`, dove il bridge toglie i `.json` che non sono progetti). Si carica
+     all'avvio; **Salva** lo riscrive (`PUT /api/show/regia-set?id=` `{set}`); **Apri…** importa un
+     file nel progetto (poi Salva); **Salva con nome…** ne fa una copia su file. Senza Plancia o
+     senza progetto aperto lo dice e si lavora su file.
+   - Dati dell'utente a parte (`%LOCALAPPDATA%\RegiaStandalone\progetto`), libreria in comune con
+     la Standalone. Titolo "Gaia · Montaggio · Progetto: <nome>".
+   - Barra della Timeline: **SEGUI SHOW** / **SEGUE LO SHOW** (`vtl.follow`): PLAY spento e LINK
+     nascosto mentre segue; STOP (o un GO della scaletta) torna al banco manuale.
+   - Se si cambia progetto nella Plancia, il Montaggio va riaperto.
+   - Il pannello **Uscite e mapping** non c'è (nel menu Pannelli: "nella Regia di Gaia Show").
+   - Corretto anche per la Standalone: aprendo un set con più canali di quelli che il motore aveva,
+     uno stato arrivato prima del nuovo `ch.count` toglieva dalla timeline le tracce dei canali in
+     più (e Salva le perdeva). Ora la timeline aspetta (al massimo 5 s) che il motore abbia i canali
+     del set.
+3. **Corsie REGIA nella timeline della Plancia** (fatto, 12/12; `plancia/src/55-regia-lanes.js`):
+   traccia "Regia · montaggio (sola lettura)" (si vede da sola con un progetto aperto, si nasconde
+   da ☰ Tracce): una corsia per traccia del set con contenuto, nell'ordine Nero, CH1…, AUDIO, SCENE,
+   con le clip al loro tempo (nome del file o del generatore, entrata/uscita, "FX audio", "non
+   audioreattiva"), la testina dello show, niente da toccare o trascinare. Senza progetto o senza
+   set una corsia sola con il messaggio. La pagina chiede il set ogni 5 s
+   (`/api/show/regia-set?id=&since=<mtime>`: il set intero solo se il file è cambiato), così dopo
+   Salva nella Regia si aggiorna da sola. Pulsante **REGIA ↗** (`POST /api/show/regia-open`):
+   apre sul PC della Plancia `target\release\gaia-regia.exe --progetto` (o `GAIA_REGIA_EXE`).
+   Il tempo della Regia è quello dello show (offset 0).
+4. **Traccia REGIA nello show** (fatto, 12/12):
+   - **Pacchetto:** "Esporta show" mette nel layout del pacchetto `regiaSet` (il montaggio del
+     progetto da `data/regia`, senza `gaia.engine`); con la copia dei file anche i file usati dalle
+     clip del montaggio (media `r:<percorso>`, `show-package.js` `regiaFiles`). Caricando lo show,
+     se i file non ci sono, il montaggio si riscrive verso le copie (`remapRegia`) e diventa il set
+     del progetto dello show (`data/regia/show-….regia.json`: corsie della Plancia, Montaggio).
+   - **App Show:** traccia REGIA (gaia-link `timeline.rs`, solo se lo show ha `regiaSet`; anche
+     nella vista SHOW della Regia), interruttore LIVE / TIMELINE = `regiaTimeline.active`
+     (`/api/show/run/active`, di base LIVE). I motori dell'app (`engines/mod.rs`) con lo show
+     caricato e APP SHOW: un collegamento manda il montaggio al motore quando cambia (gaia-link
+     `regia.rs` `engine_commands`: canali, mix, transizione, scene, `vtl.set` con i file risolti dai
+     bin; niente uscite, risoluzione, ingresso audio), un altro manda `vtl.follow` (TIMELINE = segue
+     l'orologio dello show; LIVE o app spenta = banco). Così cambiare LIVE / TIMELINE non rimanda i
+     canali. Riga dei motori: "REGIA: montaggio caricato (N comandi) · segue lo show / LIVE", e
+     se un GO o uno STOP nella Regia ha tolto il collegamento: "TIMELINE, ma nel motore è al banco"
+     (si riprende con LIVE → TIMELINE). Senza montaggio l'app non manda niente alla Regia.
+   - **Converti:** nella Plancia, corsia REGIA senza montaggio e con cue VIDEO MOTORE: pulsante
+     **CONVERTI** (`POST /api/show/regia-convert`, codice di `regia-export.js`): crea il montaggio
+     del progetto, mai sopra uno che c'è già. VIDEO MOTORE resta: va messa in LIVE per non vedere
+     tutto due volte. `tl.set` resta per i progetti vecchi.
+   - Prova del motore con i comandi dell'app Show: `montaggio_dall_app_show` (gaia-video, con
+     gaia-link come dev-dependency).

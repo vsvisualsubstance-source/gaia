@@ -63,3 +63,38 @@ test('impronta dello show: uguale nel bridge e nella pagina, senza gli interrutt
   l2.laserTimeline.cues[0].time = 3;
   assert.notStrictEqual(sp.showSig(l2, td), s1);
 });
+
+test('montaggio della Regia nel pacchetto: file usati, copia e ricollocazione', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gaiashow-rg-'));
+  const src = path.join(tmp, 'src'); fs.mkdirSync(src);
+  const giro = path.join(src, 'giro.mov').replace(/\\/g, '/'), brano = path.join(src, 'brano.wav').replace(/\\/g, '/');
+  fs.writeFileSync(giro, 'video'); fs.writeFileSync(brano, 'audio');
+  const regiaSet = {
+    ch: [{ src: 'video', bin: [giro, 'Z:/non/usato.mp4'] }, { src: 'plasma' }],
+    abin: [brano],
+    tl: { dur: 60, tracks: [
+      { type: 'clip', ch: 0, items: [{ t: 0, d: 10, src: 'm:giro.mov' }, { t: 20, d: 5, src: 'plasma' }] },
+      { type: 'audio', items: [{ t: 0, d: 30, src: 'a:brano.wav' }] },
+    ] },
+  };
+  // solo i file usati dalle clip (non tutto il bin)
+  assert.deepStrictEqual(sp.regiaFiles(regiaSet), { video: [giro], audio: [brano] });
+  const lay = { _projectName: 'Rg', pages: [{ widgets: [] }], regiaSet };
+  const here = { videoFile: () => null, audioFile: async () => { throw new Error('no'); } };
+  const dir = path.join(tmp, 'shows');
+  const r = await sp.exportShow({ format: 'gaia-show', name: 'Rg', layout: lay }, { ...here, dir, media: true });
+  assert.strictEqual(r.copied, 2);
+  assert.deepStrictEqual(r.missing, []);
+  const { pkg, file } = await sp.readShow(path.basename(r.file), dir);
+  // altra macchina: i file non ci sono -> il montaggio va verso le copie accanto al pacchetto
+  fs.rmSync(src, { recursive: true, force: true });
+  const m = await sp.placeMedia(pkg, file, here);
+  assert.deepStrictEqual(m.moved.sort(), ['r:' + brano, 'r:' + giro].sort());
+  const rs = pkg.layout.regiaSet;
+  assert.ok(rs.ch[0].bin[0].endsWith('/video/giro.mov') && rs.ch[0].bin[0] !== giro);
+  assert.strictEqual(rs.ch[0].bin[1], 'Z:/non/usato.mp4');
+  assert.ok(rs.abin[0].endsWith('/audio/brano.wav'));
+  // le clip per nome restano per nome: si risolvono dal bin (ora verso la copia)
+  assert.strictEqual(rs.tl.tracks[0].items[0].src, 'm:giro.mov');
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

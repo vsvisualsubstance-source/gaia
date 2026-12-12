@@ -20,7 +20,12 @@
 //! mentre il clip e' in onda (Chan::clip_mute / clip_aud_off).
 //!
 //! Comandi: `vtl.set {tl}` (oggetto `tl` della v8, sorgenti gia' risolte), `vtl.play` (play/pausa),
-//! `vtl.stop`, `vtl.seek {t}`. Stato: `vtl {t, playing, armed, dur}`.
+//! `vtl.stop`, `vtl.seek {t}`, `vtl.follow {on, offset}`. Stato: `vtl {t, playing, armed, dur, follow, offset}`.
+//!
+//! Orologio dello show (12/12/2026, punto d'unione Plancia / Show / Regia): con `vtl.follow` la
+//! timeline non ha piu' il suo trasporto, segue l'orologio dello show come le altre tracce. Si arma
+//! quando l'orologio suona; uno STOP dello show (fermo a 0 dopo aver suonato) restituisce il banco.
+//! Le scene della traccia cue partono solo andando avanti senza salti (> 1 s = salto: nessuna).
 
 use super::*;
 
@@ -66,6 +71,11 @@ pub struct Vtl {
     pub armed: bool,
     /// quanto nero mette la traccia Nero adesso (0..1): moltiplica il master del compositore
     pub black: f64,
+    /// segue l'orologio dello show (Gaia Show, 12/12/2026): tempo = orologio - offset, play/pausa
+    /// dall'orologio; i comandi di trasporto della Regia non valgono. Lo spegne STOP (anche il GO
+    /// della scaletta e il panico): il banco torna manuale (LIVE)
+    pub follow: bool,
+    pub offset: f64,
 }
 
 fn num(v: &Value, k: &str, d: f64) -> f64 { v[k].as_f64().filter(|x| x.is_finite()).unwrap_or(d) }
@@ -175,6 +185,23 @@ impl Engine {
                 self.vtl.from_json(&v["tl"]);
                 if self.vtl.armed { self.vtl_release(false); } // le tracce cambiate riprendono i canali al prossimo passo
             }
+            "vtl.play" | "vtl.seek" if self.vtl.follow && v["internal"].as_bool() != Some(true) => {
+                return Err("la timeline segue l'orologio dello show".into());
+            }
+            "vtl.follow" => {
+                let on = v["on"].as_bool().unwrap_or(!self.vtl.follow);
+                self.vtl.offset = num(v, "offset", self.vtl.offset);
+                if on == self.vtl.follow { return Ok(()); }
+                if on {
+                    if self.link_on() { self.link_request_stop(); }
+                    self.vtl.playing = false;
+                    self.vtl.follow = true;
+                } else {
+                    self.vtl.follow = false;
+                    self.vtl.playing = false;
+                    if self.vtl.armed { self.vtl.armed = false; self.vtl_release(true); }
+                }
+            }
             "vtl.play" => {
                 let on = v["on"].as_bool().unwrap_or(!self.vtl.playing);
                 // Ableton Link (link.rs): PLAY e PAUSA della Regia vanno alla sessione; la partenza
@@ -189,21 +216,13 @@ impl Engine {
                 }
                 if on && !self.vtl.playing {
                     if self.vtl.t >= self.vtl.dur - 0.01 { self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 }; }
-                    self.vtl.armed = true;
-                    // PLAY chiude il cue in onda della scaletta senza sfumarlo: non conta piu' e non
-                    // lancia il successivo (l'audio dei cue continua)
-                    if let Some(l) = self.live.take() {
-                        let c = &mut self.chans[l.ch];
-                        if c.tl_a.is_none() && c.kind() == Kind::File { c.paused = false; }
-                        self.dirty = true;
-                    }
-                    let t = self.vtl.t;
-                    for (k, f) in self.vtl.cues_between(t - 1e-4, t) { let _ = self.scene_go(k, f); }
+                    self.vtl_arm();
                 }
                 self.vtl.playing = on;
             }
             "vtl.stop" => {
                 if v["internal"].as_bool() != Some(true) { self.link_request_stop(); }
+                self.vtl.follow = false;
                 self.vtl.playing = false;
                 self.vtl.armed = false;
                 self.vtl.t = if self.vtl.loop_on() { self.vtl.la } else { 0.0 };
@@ -216,6 +235,44 @@ impl Engine {
             _ => return Err(format!("comando sconosciuto: {cmd}")),
         }
         Ok(())
+    }
+
+    /// la timeline prende i canali. PLAY chiude il cue in onda della scaletta senza sfumarlo: non
+    /// conta piu' e non lancia il successivo (l'audio dei cue continua); le scene nel punto di
+    /// partenza partono
+    fn vtl_arm(&mut self) {
+        self.vtl.armed = true;
+        if let Some(l) = self.live.take() {
+            let c = &mut self.chans[l.ch];
+            if c.tl_a.is_none() && c.kind() == Kind::File { c.paused = false; }
+            self.dirty = true;
+        }
+        let t = self.vtl.t;
+        for (k, f) in self.vtl.cues_between(t - 1e-4, t) { let _ = self.scene_go(k, f); }
+    }
+
+    /// trasporto dall'orologio dello show (vtl.follow)
+    fn vtl_follow(&mut self, clock: (f64, bool)) {
+        let raw = clock.0 - self.vtl.offset;
+        let t = raw.clamp(0.0, self.vtl.dur);
+        let (prev, was_playing) = (self.vtl.t, self.vtl.playing);
+        self.vtl.playing = clock.1 && raw < self.vtl.dur;
+        if self.vtl.armed && !clock.1 && was_playing && raw <= 1e-3 {
+            // STOP dello show: il banco torna manuale, i fader restano dove si vedevano
+            self.vtl.t = 0.0;
+            self.vtl.armed = false;
+            self.vtl_release(true);
+            return;
+        }
+        self.vtl.t = t;
+        if !self.vtl.armed {
+            if clock.1 { self.vtl_arm(); }
+            return;
+        }
+        let step = t - prev;
+        if step > 0.0 && step <= 1.0 {
+            for (k, f) in self.vtl.cues_between(prev, t) { let _ = self.scene_go(k, f); }
+        }
     }
 
     /// il banco torna libero, video che ripartono. `freeze` (STOP): ogni fader prende il livello che
@@ -240,8 +297,10 @@ impl Engine {
     }
 
     /// un passo della timeline: avanza il trasporto, poi (se armata) comanda canali e parametri
-    pub(super) fn vtl_tick(&mut self, dt: f64, loads: &mut Vec<Load>) {
-        if self.vtl.playing {
+    pub(super) fn vtl_tick(&mut self, dt: f64, clock: (f64, bool), loads: &mut Vec<Load>) {
+        if self.vtl.follow {
+            self.vtl_follow(clock);
+        } else if self.vtl.playing {
             let (mut a, mut b) = (self.vtl.t, self.vtl.t + dt);
             let mut scenes = Vec::new();
             if self.vtl.loop_on() && a < self.vtl.lb && b >= self.vtl.lb {
@@ -375,6 +434,7 @@ impl Engine {
 
     pub(super) fn vtl_state(&self) -> Value {
         json!({ "t": (self.vtl.t * 1000.0).round() / 1000.0, "playing": self.vtl.playing, "armed": self.vtl.armed, "dur": self.vtl.dur, "link": self.link_state(),
+                "follow": self.vtl.follow, "offset": self.vtl.offset,
                 "black": (self.vtl.black * 1000.0).round() / 1000.0 })
     }
 }
@@ -521,5 +581,70 @@ mod tests {
         assert_eq!(e.chans[i].aud_eff().t[3], (3, 1.0));
         e.handle(&json!({ "cmd": "ch.set", "ch": i, "src": "bars" })).unwrap();
         assert!(e.chans[i].clip_aud.is_none());
+    }
+
+    #[test]
+    fn segue_l_orologio_dello_show() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "ch.count", "n": 2 })).unwrap();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "plasma", "fader": 0.5 })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.set", "tl": { "dur": 60, "tracks": [
+            { "type": "clip", "ch": 0, "items": [{ "t": 10, "d": 20, "src": "plasma" }] } ] } })).unwrap();
+        e.handle(&json!({ "cmd": "vtl.follow", "on": true, "offset": 5 })).unwrap();
+        // orologio fermo: il banco resta manuale
+        e.tick(0.0, 0.1, (20.0, false));
+        assert!(!e.vtl.armed && e.chans[0].tl_a.is_none());
+        // i comandi di trasporto della Regia non valgono
+        assert!(e.handle(&json!({ "cmd": "vtl.play", "on": true })).is_err());
+        assert!(e.handle(&json!({ "cmd": "vtl.seek", "t": 3 })).is_err());
+        // l'orologio suona: tempo = orologio - offset, la timeline prende il canale
+        e.tick(0.0, 0.1, (20.0, true));
+        assert!(e.vtl.armed && e.vtl.playing && (e.vtl.t - 15.0).abs() < 1e-9);
+        assert!(e.chans[0].tl_a.is_some());
+        e.tick(0.0, 0.1, (40.0, true));
+        assert!((e.vtl.t - 35.0).abs() < 1e-9);
+        // pausa: resta armata
+        e.tick(0.0, 0.1, (40.0, false));
+        assert!(e.vtl.armed && !e.vtl.playing);
+        // STOP dello show (fermo a 0): il banco torna manuale, segue ancora
+        e.tick(0.0, 0.1, (40.0, true));
+        e.tick(0.0, 0.1, (0.0, false));
+        assert!(!e.vtl.armed && e.vtl.follow && e.chans[0].tl_a.is_none());
+        // un GO della scaletta (vtl.stop interno) toglie il collegamento: LIVE
+        e.tick(0.0, 0.1, (20.0, true));
+        assert!(e.vtl.armed);
+        e.handle(&json!({ "cmd": "vtl.stop", "internal": true })).unwrap();
+        assert!(!e.vtl.follow && !e.vtl.armed);
+        e.tick(0.0, 0.1, (25.0, true));
+        assert!(!e.vtl.armed);
+        assert!(e.handle(&json!({ "cmd": "vtl.play", "on": true })).is_ok());
+    }
+
+    #[test]
+    fn montaggio_dall_app_show() {
+        // set della Regia come nel pacchetto dello show: l'app Show lo manda con gaia-link
+        let set = json!({
+            "ch": [{ "src": "plasma", "fader": 0, "ab": "A" }, { "src": "tunnel", "fader": 0, "ab": "B" }],
+            "xf": 0, "master": 1, "trans": "dissolve", "scenes": [null, null, null, null, null, null, null, null],
+            "tl": { "dur": 60, "tracks": [
+                { "type": "black", "items": [] },
+                { "type": "clip", "ch": 0, "items": [{ "t": 0, "d": 20, "src": "plasma", "fi": 2, "fo": 2 }] },
+                { "type": "clip", "ch": 1, "items": [{ "t": 10, "d": 30, "src": "tunnel" }] },
+                { "type": "auto", "path": "xf", "mode": "linear", "keys": [{ "t": 0, "v": 0 }, { "t": 20, "v": 1 }] },
+                { "type": "cue", "items": [] } ] },
+        });
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        for c in gaia_link::regia::engine_commands(&set) {
+            e.handle(&c).unwrap_or_else(|err| panic!("comando rifiutato {c}: {err}"));
+        }
+        assert_eq!(e.chans.len(), 2);
+        assert_eq!(e.vtl.tracks.len(), 5);
+        e.handle(&json!({ "cmd": "vtl.follow", "on": true, "offset": 0 })).unwrap();
+        e.tick(0.0, 0.1, (15.0, true));
+        assert!(e.vtl.armed && (e.vtl.t - 15.0).abs() < 1e-9);
+        assert!(e.chans[0].tl_a.is_some() && e.chans[1].tl_a.is_some());
+        assert!((e.xf - 0.75).abs() < 0.01, "crossfader dalla corsia: {}", e.xf);
+        e.handle(&json!({ "cmd": "vtl.follow", "on": false })).unwrap();
+        assert!(!e.vtl.armed && e.chans[0].tl_a.is_none());
     }
 }

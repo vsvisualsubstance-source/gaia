@@ -15,7 +15,7 @@ static TX: OnceLock<Sender<String>> = OnceLock::new();
 pub fn send(v: Value) {
     if let Some(tx) = TX.get() {
         // il set ha modifiche da salvare (Regia Standalone): ogni comando che non sia una domanda
-        if !matches!(v["cmd"].as_str(), Some("state" | "preview" | "model.get" | "quit" | "ping" | "vtl.play" | "vtl.stop" | "vtl.seek")) {
+        if !matches!(v["cmd"].as_str(), Some("state" | "preview" | "model.get" | "quit" | "ping" | "vtl.play" | "vtl.stop" | "vtl.seek" | "vtl.follow")) {
             crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         let _ = tx.send(v.to_string());

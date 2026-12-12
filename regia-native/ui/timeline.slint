@@ -66,6 +66,10 @@ export global Tl {
     // Ableton Link: acceso, e la riga di stato (peer, BPM, attesa battuta)
     in property <bool> link-on;
     in property <string> link-s;
+    // modalita' progetto: la timeline segue l'orologio dello show (vtl.follow)
+    in property <bool> can-follow;
+    in property <bool> show-follow;
+    callback show-follow-toggle();
     in property <string> time-s: "0:00.00";
     in property <string> beat-s: "1.1";
     in property <string> rem-s;
@@ -164,12 +168,13 @@ export component TlBar inherits VerticalLayout {
     spacing: 6px;
     height: 30px;
     if !Tl.locked: Btn { text: "Inizio"; width: 54px; min-height: 28px; font-size: 13px; clicked => { Tl.home(); } }
-    Btn { text: Tl.playing ? "PAUSA" : "▶ PLAY"; width: 76px; min-height: 28px; font-size: 12px; on: Tl.playing; on-color: Theme.ok; clicked => { Tl.play(); } }
+    Btn { text: Tl.playing ? "PAUSA" : "▶ PLAY"; width: 76px; min-height: 28px; font-size: 12px; enabled: !Tl.show-follow; on: Tl.playing; on-color: Theme.ok; clicked => { Tl.play(); } }
     Btn { text: "■ STOP"; width: 70px; min-height: 28px; font-size: 12px; clicked => { Tl.stop(); } }
     Text { text: Tl.time-s; color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; min-width: 76px; }
     Text { text: Tl.beat-s; color: Theme.warn; font-size: 12px; vertical-alignment: center; min-width: 34px; }
     Text { text: Tl.rem-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; min-width: 130px; }
-    Btn { text: "LINK"; width: 50px; min-height: 28px; font-size: 11px; on: Tl.link-on; on-color: Theme.ok; clicked => { Tl.link-toggle(); } }
+    if Tl.can-follow: Btn { text: Tl.show-follow ? "SEGUE LO SHOW" : "SEGUI SHOW"; width: 116px; min-height: 28px; font-size: 11px; on: Tl.show-follow; on-color: Theme.ok; clicked => { Tl.show-follow-toggle(); } }
+    if !Tl.show-follow: Btn { text: "LINK"; width: 50px; min-height: 28px; font-size: 11px; on: Tl.link-on; on-color: Theme.ok; clicked => { Tl.link-toggle(); } }
     if Tl.link-on: Text { text: Tl.link-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 210px; overflow: elide; }
     if !Tl.locked: HorizontalLayout {
     spacing: 6px;

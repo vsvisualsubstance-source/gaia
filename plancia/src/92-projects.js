@@ -43,6 +43,26 @@ function projExport(id){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`plancia-${name.replace(/[^\w.-]+/g,'_')}.json`;document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
 }
+/* 12/12/2026: Esporta per Regia Standalone (plancia/regia-export.js). Il bridge trasforma la traccia
+   VIDEO MOTORE (clip su CH1/CH2 alternati) e la traccia AUDIO (brani e playlist) nella timeline di un
+   set della Regia v8, con i percorsi veri dei file; la pagina lo scarica. PatchDeck, luci e laser no. */
+async function regiaExport(){
+  const name=L._projectName||'Plancia';
+  showInfo('Preparo il set per la Regia Standalone…');
+  try{
+    const r=await fetch('/api/show/regia-export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({layout:projSnapshot(),name})}).then(x=>x.json());
+    if(!r.ok)throw new Error(r.error||'errore del bridge');
+    const rep=r.report||{},miss=rep.missing||[];
+    if(!rep.clips&&!rep.audio){showError('Niente da esportare: la Regia Standalone prende la traccia VIDEO MOTORE e la traccia AUDIO, e qui sono vuote'+(rep.skipped?.patchdeck?` (le ${rep.skipped.patchdeck} cue PatchDeck non passano)`:'')+'.');return}
+    const blob=new Blob([JSON.stringify(r.set,null,1)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${name.replace(/[^\w.-]+/g,'_')}.regia.json`;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+    const parts=[`${rep.clips} clip video`,`${rep.audio} brani`];
+    if(rep.skipped?.patchdeck)parts.push(`${rep.skipped.patchdeck} cue PatchDeck non passano`);
+    if(miss.length)parts.push(`file non trovati: ${miss.slice(0,4).join(', ')}${miss.length>4?'…':''}`);
+    (miss.length?showError:showInfo)(`Set per la Regia Standalone scaricato (${parts.join(' · ')}). Aprilo nella Regia con Apri…`);
+  }catch(e){showError('Esporta per Regia Standalone: '+e.message)}
+}
 /* 3/12/2026: pacchetto SHOW (plancia/show-package.js) per l'app Show nativa: il progetto aperto, la
    timeline delle luci gia' pronta per DMX Master (scene per nome, dal catalogo di TD) e, a scelta,
    la copia dei file video e audio. Il bridge lo salva nella cartella degli show; l'app Show (o
@@ -97,7 +117,7 @@ function openProjects(){
       <section class="pr-cur">
         ${cur?`<div class="row" style="align-items:center"><input id="prName" value="${esc(cur.name)}" style="flex:1" aria-label="Nome del progetto"><button class="btn sm ghost" id="prRename">Rinomina</button></div>
           <p class="hint">${dirty?'<b class="pr-dirty">● Modifiche non salvate nel progetto</b>':'✓ Tutto salvato nel progetto'} · ultimo salvataggio ${esc(projDate(cur.updated))} · ${esc(projMeta(L))}</p>
-          <div class="row"><button class="btn primary" id="prSave"${dirty?'':' disabled'}>💾 Salva</button><button class="btn" id="prSaveAsShow">Salva come…</button><button class="btn ghost" id="prExportCur">⤓ Esporta</button><button class="btn" id="prShowExport" title="Pacchetto show finito per l'app Show nativa: timeline per DMX Master, anteprime, file usati">🎬 Esporta show</button></div>`
+          <div class="row"><button class="btn primary" id="prSave"${dirty?'':' disabled'}>💾 Salva</button><button class="btn" id="prSaveAsShow">Salva come…</button><button class="btn ghost" id="prExportCur">⤓ Esporta</button><button class="btn" id="prShowExport" title="Pacchetto show finito per l'app Show nativa: timeline per DMX Master, anteprime, file usati">🎬 Esporta show</button><button class="btn" id="prRegiaExport" title="Set per la Regia Standalone (si apre con Apri…): traccia VIDEO MOTORE e traccia AUDIO, con i percorsi dei file">🎞 Esporta per Regia Standalone</button></div>`
         :`<p class="hint"><b>Nessun progetto aperto.</b> Stai lavorando sul layout autosalvato su OPS (${esc(projMeta(L))}). Dagli un nome per ritrovarlo.</p>`}
         <div class="row" id="prSaveAsRow"${cur?' hidden':''}><input id="prNewName" placeholder="Nome del progetto (es. BASE 31/10)" style="flex:1"><button class="btn primary" id="prSaveAs">Salva come nuovo progetto</button></div>
       </section>
@@ -120,6 +140,7 @@ function openProjects(){
     if(q('#prSaveAsShow'))q('#prSaveAsShow').onclick=()=>{q('#prSaveAsRow').hidden=false;q('#prNewName').focus()};
     if(q('#prRename'))q('#prRename').onclick=()=>{const n=q('#prName').value.trim();if(!n)return;projRename(L._projectId,n);paint();updateProjChip()};
     if(q('#prShowExport'))q('#prShowExport').onclick=()=>showExport();
+    if(q('#prRegiaExport'))q('#prRegiaExport').onclick=()=>regiaExport();
     if(q('#prExportCur'))q('#prExportCur').onclick=()=>{if(projDirty())projExport(null);else projExport(L._projectId)};
     q('#prSaveAs').onclick=()=>{const n=q('#prNewName').value.trim();if(!n){q('#prNewName').focus();return}if(projSaveAs(n)===null)return;showInfo(`Progetto "${n}" creato.`);paint();updateProjChip()};
     q('#prNewName').onkeydown=e=>{if(e.key==='Enter')q('#prSaveAs').click()};

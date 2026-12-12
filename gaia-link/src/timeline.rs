@@ -193,6 +193,13 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
     }));
     lanes.push(doc_lane("video", "VIDEO", "videoTimeline", &|c| lab(c, "Video".into())));
     lanes.push(doc_lane("vmotore", "VIDEO MOTORE", "engineVideoTimeline", &|c| lab(c, src_label(c["src"].as_str().unwrap_or("")))));
+    // 12/12: montaggio della Regia del progetto (regiaSet nel layout dello show, regia.rs). Le clip
+    // dei canali possono sovrapporsi: qui una fila sola, con il canale nell'etichetta. LIVE /
+    // TIMELINE: `regiaTimeline.active` (l'app Show accende o spegne vtl.follow nel motore)
+    if l["regiaSet"].is_object() {
+        let b = crate::regia::blocks(&l["regiaSet"]).into_iter().map(|(t0, t1, label)| Block { t0, t1: t1.min(duration.max(t0)), label, thumb: String::new() }).collect();
+        lanes.push(Lane { id: "regia", name: "REGIA", blocks: b, toggle: Toggle::Doc("regiaTimeline"), doc_active: Some(doc("regiaTimeline")["active"].as_bool().unwrap_or(false)) });
+    }
     lanes.push(doc_lane("audio", "AUDIO", "audioTimeline", &|c| {
         let k = c["src"]["kind"].as_str().unwrap_or("");
         lab(c, match k { "playlist" => "Playlist".into(), "stop" => "■ Stop".into(), _ => "Brano".into() })
@@ -360,6 +367,18 @@ mod tests {
         assert_eq!((s.project.as_str(), s.duration, s.bpm), ("t1", 60.0, 120.0));
         let names: Vec<&str> = s.lanes.iter().map(|l| l.name).collect();
         assert_eq!(names, ["LUCI", "SEQUENZE", "EFFETTI", "TESTE MOV.", "VIDEO", "VIDEO MOTORE", "AUDIO", "LASER"]);
+        // con il montaggio della Regia: la traccia REGIA dopo VIDEO MOTORE, col suo interruttore
+        let mut l2 = layout();
+        l2["regiaSet"] = json!({ "tl": { "tracks": [{ "type": "clip", "ch": 0, "items": [{ "t": 2, "d": 3, "src": "plasma" }] }] } });
+        l2["regiaTimeline"] = json!({ "active": true });
+        let s2 = from_layout(&l2, 0.0);
+        let r = s2.lanes.iter().position(|x| x.id == "regia").unwrap();
+        assert_eq!(s2.lanes[r - 1].id, "vmotore");
+        assert_eq!(s2.lanes[r].blocks[0].t0, 2.0);
+        assert_eq!(s2.lanes[r].blocks[0].t1, 5.0);
+        assert!(s2.lanes[r].blocks[0].label.starts_with("CH1 · "));
+        assert_eq!(s2.lanes[r].toggle, Toggle::Doc("regiaTimeline"));
+        assert_eq!(s2.lanes[r].doc_active, Some(true));
         // luci: fino alla cue dopo, l'ultima fino in fondo
         let luci = &s.lanes[0].blocks;
         assert_eq!((luci[0].t1, luci[2].t1), (10.0, 60.0));

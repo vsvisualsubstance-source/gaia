@@ -49,9 +49,17 @@ fn main() -> Result<(), slint::PlatformError> {
     // Regia Standalone (standalone.rs): il suo motore su una porta privata, niente Plancia
     // player bloccato (player.rs): un file .regia-player, sempre nella Standalone
     let player = player::detect(&args);
-    let solo = standalone::detect(&args) || player.is_some();
+    // modalita' progetto (12/12/2026, punto d'unione Plancia / Show / Regia): l'interfaccia della
+    // Standalone sul motore dello show (8791), col set del progetto aperto nella Plancia (bridge,
+    // data/regia/<progetto>.regia.json). Non accende e non spegne il motore, non tocca uscite e mapping
+    let progetto = player.is_none() && args.iter().any(|a| a == "--progetto");
+    set::set_project_mode(progetto);
+    let solo = standalone::detect(&args) || player.is_some() || progetto;
     // il player ha il suo motore (porta dopo quella della Standalone): aperti insieme non si mischiano
-    let url = get("--ws").unwrap_or_else(|| if solo { format!("ws://127.0.0.1:{}", standalone::PORT + player.is_some() as u16) } else { "ws://127.0.0.1:8791".into() });
+    let url = get("--ws").unwrap_or_else(|| if solo && !progetto { format!("ws://127.0.0.1:{}", standalone::PORT + player.is_some() as u16) } else { "ws://127.0.0.1:8791".into() });
+    // il motore e' nostro (lo si spegne uscendo): Standalone senza --ws e senza progetto
+    let own_engine = solo && !progetto && get("--ws").is_none();
+    let plancia = get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into());
     let bridge = if solo { local::HOST.to_string() } else { get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into()) };
     let bridge_show = bridge.clone();
     let mqtt = get("--mqtt").unwrap_or_else(|| "127.0.0.1:11883".into());
@@ -84,8 +92,19 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_open_licenses(move || { if let Some(p) = &licenses { let _ = std::process::Command::new("notepad").arg(p).spawn(); } });
     ui.set_status("Collegamento al motore video...".into());
     ui.set_standalone(solo);
+    ui.set_project_mode(progetto);
+    ui.global::<Tl>().set_can_follow(progetto);
+    // Gaia Show: "Montaggio" apre questa stessa app in modalita' progetto
+    ui.on_montage_open({
+        let plancia = plancia.clone();
+        move || {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).args(["--progetto", "--bridge", &plancia]).spawn();
+            }
+        }
+    });
     if solo {
-        if get("--ws").is_none() {
+        if own_engine {
             let port = url.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(standalone::PORT);
             ui.set_status(standalone::ensure_engine(port, &args).into());
             // motore video acceso e spento dalla barra in alto (spento: l'uscita si chiude, il modello resta)
@@ -125,7 +144,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             });
         }
-        set::init(&ui);
+        set::init(&ui, &plancia);
         ui.on_set_new({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::new_set(&ui); } } });
         ui.on_set_demo({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::demo_set(&ui); } } });
         ui.on_set_open({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::open(&ui); } } });
@@ -243,7 +262,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     let r = ui.run();
-    if solo {
+    if solo && !progetto {
         standalone::quit_engine(&url);
     }
     r

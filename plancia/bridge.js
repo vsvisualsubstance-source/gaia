@@ -220,6 +220,8 @@ function applySharedPatch(patch, ws, clientRevision) {
 // ── pacchetti SHOW (show-package.js, 3/12/2026) ─────────────────────────
 const showPkg = require('./show-package');
 const showImport = require('./show-import');
+const regiaExport = require('./regia-export');
+const regiaSets = require('./regia-sets').create(path.dirname(STATE_FILE));
 // SHOW IN CORSO: il pacchetto caricato e' uno slot a parte. Le timeline del bridge (PatchDeck, laser,
 // audio, motore video, teste) eseguono lui e l'app Show mostra lui, qualunque progetto si apra nella
 // Plancia per lavorarci. Finche' non si scarica (anche dopo un riavvio: data/show-run.json).
@@ -271,10 +273,67 @@ function showRoute(req, res) {
     showPkg.listShows().then(shows => reply(200, { ok: true, dir: showPkg.DIR, shows }), fail);
   } else if (p === '/api/show/export' && req.method === 'POST') {
     body(96 * 1024 * 1024, j => {
-      audioLib.playlists().then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(), analysisDir: audioLib.CACHE,
+      // 12/12: il montaggio della Regia del progetto (data/regia) va nel pacchetto, senza la copia
+      // del modello del motore che la Regia ci mette dentro (gaia.engine)
+      const pid = j.pkg?.layout?._projectId;
+      (pid ? regiaSets.read(pid).catch(() => null) : Promise.resolve(null)).then(rs => {
+        if (rs?.set && j.pkg?.layout) {
+          const set = { ...rs.set };
+          if (set.gaia && typeof set.gaia === 'object') { const { engine, ...g } = set.gaia; set.gaia = g; }
+          j.pkg.layout = { ...j.pkg.layout, regiaSet: set };
+        }
+        return audioLib.playlists();
+      }).then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(), analysisDir: audioLib.CACHE,
         thumb: async k => { try { return await fs.promises.readFile(thumbFile(k)); } catch { return null; } } }))
         .then(r => reply(200, { ok: true, ...r }), fail);
     });
+  } else if (p === '/api/show/regia-export' && req.method === 'POST') {
+    // Esporta per Regia Standalone (regia-export.js): {layout, name} -> set della Regia v8 con i percorsi veri
+    body(96 * 1024 * 1024, j => {
+      Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(j.layout || {}, {
+        name: j.name, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile,
+        lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
+      })).then(r => reply(200, { ok: true, ...r }), fail);
+    });
+  } else if (p === '/api/show/regia-set' && (req.method === 'GET' || req.method === 'PUT')) {
+    // set della Regia del progetto (regia-sets.js): ?id= o il progetto aperto nella Plancia.
+    // GET -> {project, path, set (null se non c'e' ancora), mtime}; PUT {set} lo scrive
+    const q = new URL(req.url, 'http://x').searchParams;
+    const id = q.get('id') || sharedState.layout?._projectId || null;
+    const entry = id && (sharedState.projects || []).find(x => x && x.id === id);
+    if (!id || !entry) return reply(200, { ok: true, project: null, set: null });
+    const project = { id, name: entry.name || sharedState.layout?._projectName || id };
+    // ?since=<mtime>: la Plancia lo chiede ogni pochi secondi, il set (grande) solo se e' cambiato
+    const since = Number(q.get('since'));
+    if (req.method === 'GET' && since > 0) {
+      fs.promises.stat(regiaSets.file(id)).then(st => st.mtimeMs === since ? reply(200, { ok: true, project, unchanged: true, mtime: since }) : regiaSets.read(id).then(r => reply(200, { ok: true, project, ...r })),
+        e => e.code === 'ENOENT' ? reply(200, { ok: true, project, set: null, mtime: 0 }) : fail(e));
+    } else if (req.method === 'GET') regiaSets.read(id).then(r => reply(200, { ok: true, project, ...r }), fail);
+    else body(96 * 1024 * 1024, j => regiaSets.write(id, j.set).then(r => reply(200, { ok: true, project, ...r }), fail));
+  } else if (p === '/api/show/regia-convert' && req.method === 'POST') {
+    // "Converti in timeline Regia": dalla traccia VIDEO MOTORE (e AUDIO) del progetto aperto il suo
+    // montaggio della Regia (regia-export.js). Non sostituisce un montaggio che c'e' gia'
+    body(4096, () => {
+      const lay = sharedState.layout, id = lay?._projectId;
+      if (!id) return reply(200, { ok: false, error: 'nessun progetto aperto' });
+      regiaSets.read(id).then(cur => {
+        if (cur.set) return reply(200, { ok: false, error: 'il progetto ha già un montaggio della Regia' });
+        return Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(lay, {
+          name: lay._projectName, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile,
+          lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
+        })).then(r => regiaSets.write(id, r.set).then(w => reply(200, { ok: true, ...w, report: r.report })));
+      }).catch(fail);
+    });
+  } else if (p === '/api/show/regia-open' && req.method === 'POST') {
+    // "Apri in Regia" dalla timeline: la Regia nativa in modalita' progetto, su questo PC
+    const exe = process.env.GAIA_REGIA_EXE || path.resolve(__dirname, '..', 'target', 'release', 'gaia-regia.exe');
+    if (!fs.existsSync(exe)) return reply(200, { ok: false, error: `Regia non trovata (${exe})` });
+    try {
+      const ch = require('child_process').spawn(exe, ['--progetto', '--bridge', `127.0.0.1:${PORT}`], { detached: true, stdio: 'ignore', windowsHide: false });
+      ch.on('error', e => console.error(`Regia non avviata: ${e.message}`));
+      ch.unref();
+      reply(200, { ok: true, exe });
+    } catch (e) { fail(e); }
   } else if (p === '/api/show/pkg' && req.method === 'GET') {
     // show da un'altra macchina (show-import.js): pacchetto, elenco dei file copiati, un file
     let f; try { f = path.join(showPkg.DIR, showImport.pkgName(new URL(req.url, 'http://x').searchParams.get('file'))); } catch (e) { return fail(e); }
@@ -318,7 +377,8 @@ function showRoute(req, res) {
     // interruttore LIVE / TIMELINE di una traccia dello show caricato (app Show)
     body(4096, j => {
       if (!showRun) return reply(409, { ok: false, error: 'nessuno show caricato' });
-      if (!RUN_KEYS.includes(j.key)) return reply(400, { ok: false, error: 'traccia sconosciuta' });
+      // regiaTimeline (12/12): la traccia REGIA, la esegue l'app Show (vtl.follow nel motore)
+      if (!RUN_KEYS.includes(j.key) && j.key !== 'regiaTimeline') return reply(400, { ok: false, error: 'traccia sconosciuta' });
       const d = showRun.layout[j.key] && typeof showRun.layout[j.key] === 'object' ? { ...showRun.layout[j.key] } : { cues: [] };
       d.active = !!j.on;
       if (j.key === 'headTimeline' && j.on) d.engine = 'ops';
@@ -369,6 +429,9 @@ async function loadShow(fileName) {
   // nell'elenco dei progetti della Plancia (per ritoccarlo), senza aprirlo: il progetto aperto non cambia
   const id = 'show-' + showPkg.slug(pkg.name).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40);
   const lay = { ...pkg.layout, _projectId: id };
+  // montaggio della Regia del pacchetto: diventa quello del progetto dello show (corsie REGIA della
+  // Plancia, Regia in modalita' progetto); l'app Show lo legge dallo show caricato
+  if (lay.regiaSet && typeof lay.regiaSet === 'object') await regiaSets.write(id, lay.regiaSet).catch(e => console.error(`Montaggio della Regia non scritto: ${e.message}`));
   const projects = (sharedState.projects || []).filter(x => x.id !== id).concat([{ id, name: 'SHOW · ' + pkg.name, updated: Date.now() }]);
   applySharedPatch({ projects, projectData: { set: { [id]: lay }, del: [] } }, null, 0);
   setShowRun({ name: pkg.name, file: path.basename(file), project: id, rev: (showRun?.rev || 0) + 1, loaded: new Date().toISOString(), sig, td: pkg.td || null, layout: lay });

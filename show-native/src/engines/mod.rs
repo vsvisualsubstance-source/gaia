@@ -18,6 +18,11 @@ use std::time::{Duration, Instant};
 /// tracce che i motori di qui sanno eseguire
 pub const KEYS: [&str; 5] = ["engineVideoTimeline", "videoTimeline", "laserTimeline", "headTimeline", "audioTimeline"];
 
+/// vtl.follow per il motore (offset 0: il tempo della Regia e' quello dello show).
+fn follow_cmd(on: bool) -> String {
+    json!({ "cmd": "vtl.follow", "on": on, "offset": 0 }).to_string()
+}
+
 /// dove sono i motori e i dispositivi (argomenti dell'app)
 pub struct Opts {
     pub engine_url: String,
@@ -42,6 +47,9 @@ pub struct Status {
     pub laser: laser::Status,
     pub heads: heads::Status,
     pub audio: audio::Status,
+    /// montaggio della Regia: nello show caricato, comandi mandati e stato del motore
+    pub regia: Option<engine_video::Status>,
+    pub regia_on: bool,
 }
 
 pub struct Engines {
@@ -50,6 +58,12 @@ pub struct Engines {
     lz: laser::Laser,
     hd: heads::Heads,
     au: audio::Audio,
+    /// montaggio della Regia (12/12): un collegamento carica il set nel motore, l'altro accende e
+    /// spegne vtl.follow (LIVE / TIMELINE senza rimandare i canali)
+    rg: engine_video::EngineVideo,
+    rf: engine_video::EngineVideo,
+    rg_has: bool,
+    rg_on: bool,
     /// spenti: le tracce le esegue il bridge
     off: bool,
     lease_at: Option<Instant>,
@@ -63,6 +77,10 @@ pub struct Engines {
 impl Engines {
     pub fn start(o: Opts, off: bool) -> Engines {
         Engines {
+            rg: engine_video::EngineVideo::start(o.engine_url.clone()),
+            rf: engine_video::EngineVideo::start(o.engine_url.clone()),
+            rg_has: false,
+            rg_on: false,
             ev: engine_video::EngineVideo::start(o.engine_url),
             pd: patchdeck::PatchDeck::new(o.patchdeck),
             lz: laser::Laser::new(o.laser),
@@ -96,6 +114,12 @@ impl Engines {
         let doc = |k: &str| l.sh.lock().unwrap().run.as_ref().map(|r| r[k].clone()).unwrap_or_default();
         if on && (self.rev != rev || self.was_off) {
             self.ev.set(&doc("engineVideoTimeline"));
+            self.regia(&doc("regiaSet"), doc("regiaTimeline")["active"] == true);
+        }
+        if !on && self.rg_on {
+            // l'app non esegue piu' lo show: la timeline della Regia torna al banco (LIVE)
+            self.rf.send_raw(follow_cmd(false));
+            self.rg_on = false;
         }
         if on {
             // PatchDeck segue l'orologio: a ogni giro, con la traccia presa una volta per giro
@@ -112,6 +136,23 @@ impl Engines {
         self.rev = rev;
         self.was_off = !on;
         self.lease(l, on);
+    }
+
+    /// montaggio della Regia dello show caricato: il set al motore quando cambia, poi segue o no
+    /// l'orologio dello show. Senza montaggio non si manda niente (la Regia resta di chi la usa)
+    fn regia(&mut self, set: &serde_json::Value, active: bool) {
+        self.rg_has = set.is_object();
+        if !self.rg_has {
+            if self.rg_on {
+                self.rf.send_raw(follow_cmd(false));
+                self.rg_on = false;
+            }
+            return;
+        }
+        let m: Vec<String> = gaia_link::regia::engine_commands(set).iter().map(|c| c.to_string()).collect();
+        self.rg.send_raw(m.join("\n"));
+        self.rf.send_raw(follow_cmd(active));
+        self.rg_on = active;
     }
 
     /// permesso al bridge ogni 3 s (in un thread: il bridge puo' metterci)
@@ -144,6 +185,12 @@ impl Engines {
             laser: self.lz.status.clone(),
             heads: self.hd.status.clone(),
             audio: self.au.status.clone(),
+            regia: self.rg_has.then(|| {
+                let mut s = self.rg.status.lock().unwrap().clone();
+                s.follow = self.rf.status.lock().unwrap().follow;
+                s
+            }),
+            regia_on: self.rg_on,
         }
     }
 }

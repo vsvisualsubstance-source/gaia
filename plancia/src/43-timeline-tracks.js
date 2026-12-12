@@ -32,6 +32,8 @@ function tlTrackDefs(){
     {id:'vmotore',label:'Video motore',html:evLaneHtml,count:()=>evDoc().cues.length,edit:openEngineVideoCueEditor,
       list:()=>evDoc().cues,store:cues=>{L.engineVideoTimeline={...evDoc(),cues}},
       fresh:t=>({time:t,label:'',fade:2,src:''}),copy:c=>({...c})},
+    // 12/12: montaggio della Regia del progetto, sola lettura (55-regia-lanes.js)
+    {id:'regia',label:'Regia · montaggio (sola lettura)',html:rgLaneHtml,count:rgCount},
     {id:'audio',label:'Audio',html:audioLaneHtml,count:()=>audioDoc().cues.length,edit:openAudioCueEditor,
       list:()=>audioDoc().cues,store:cues=>{L.audioTimeline={...audioDoc(),cues}},
       fresh:t=>({time:t,label:'',fade:4,src:{kind:'track',id:''}}),copy:c=>({...c,src:{...(c.src||{})}})},
@@ -67,6 +69,7 @@ function tlTrackRelevant(id){
   if(id==='video')return has('wall')||has('projector')||(typeof devIds==='function'&&devIds('patchdeck').length>0)||(L.pages||[]).some(p=>p.widgets.some(w=>w.type==='patchdeck'));
   // 2/12: sequenze ed effetti con qualunque luce DMX (prima solo scegliendole da "Tracce")
   if(id==='chase'||id==='fx')return fx.some(f=>!TL_NOT_LIGHT.has(f.type));
+  if(id==='regia')return!!L._projectId;
   if(id==='vmotore')return!!(typeof G==='object'&&G.evTlSt&&G.evTlSt.engine);
   if(id==='audio')return!!(typeof AU==='object'&&AU.live)||(L.pages||[]).some(p=>p.widgets.some(w=>/^audio(deck|mixer|lib)$/.test(w.type)));
   if(id==='heads'||id==='motion')return has('mh');

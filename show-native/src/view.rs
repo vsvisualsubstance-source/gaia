@@ -208,6 +208,17 @@ pub fn engines_text(st: &engines::Status) -> String {
         format!(" · TESTE: {}", hd.scene)
     };
     s += &if !au.connected { " · AUDIO: motore NON collegato".to_string() } else if au.label.is_empty() { " · AUDIO".to_string() } else { format!(" · AUDIO: {}", au.label) };
+    if let Some(r) = &st.regia {
+        s += &format!(
+            " · REGIA: {}{}",
+            if !r.connected { "motore NON collegato".to_string() } else { format!("montaggio caricato ({} comandi)", r.sent) },
+            match (st.regia_on, r.follow) {
+                (true, Some(false)) => " · TIMELINE, ma nel motore è al banco (STOP o GO della Regia)",
+                (true, _) => " · segue lo show",
+                (false, _) => " · LIVE (banco della Regia)",
+            }
+        );
+    }
     s += if st.lease_ok { " · bridge in pausa su queste tracce" } else { " · bridge non raggiungibile (vanno da sole)" };
     s
 }
@@ -233,6 +244,14 @@ mod tests {
         let s = engines_text(&st);
         assert!(s.starts_with("Eseguite qui · VIDEO MOTORE: motore NON collegato"));
         assert!(s.ends_with("bridge in pausa su queste tracce"));
+        assert!(!s.contains("REGIA"));
+        // montaggio della Regia nello show: TIMELINE ma il motore e' tornato al banco
+        st.regia = Some(engines::engine_video::Status { connected: true, sent: 14, follow: Some(false), ..Default::default() });
+        st.regia_on = true;
+        let s = engines_text(&st);
+        assert!(s.contains("REGIA: montaggio caricato (14 comandi) · TIMELINE, ma nel motore è al banco"));
+        st.regia_on = false;
+        assert!(engines_text(&st).contains("REGIA: montaggio caricato (14 comandi) · LIVE"));
     }
 
     #[test]

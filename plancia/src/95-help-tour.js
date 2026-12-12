@@ -10,7 +10,7 @@ const HELP_PAGES={
   Luci:'Le luci una per una: vedi il colore che esce davvero e cambi la palette di singole luci o gruppi.',
   DMX:'Controlli DMX completi: scene, palette dei rig, chase, fade, strobo e livelli dei gruppi.',
   'Teste mobili':'Programmatore delle teste: selezione, posizione, colore, gobo, dimmer, zoom e fuoco.',
-  Timeline:'Pagina per PREPARARE: componi la timeline dello show, crea e cattura le scene, scegli palette e posizioni.',
+  Timeline:'Pagina per PREPARARE: componi la timeline dello show, crea e cattura le scene, scegli palette e posizioni. Il montaggio video si fa nella Regia (REGIA ↗) e qui si vede nelle corsie REGIA.',
   Palco:'Design del palco: pianta con la patch DMX, render, LED wall.',
   Gaia:'Gaia: mood, pensieri e chat dell\'agente, luci della stanza.',
   PatchDeck:'PatchDeck: i due deck video, effetti e controller.',

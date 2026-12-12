@@ -996,7 +996,7 @@ impl Engine {
                 if !self.tl_active { for s in 0..TL_POOL { self.tl_pool[s] = Chan::default(); self.tl_slot[s] = None; } }
             }
             "link" => self.link_cmd(v),
-            "vtl.set" | "vtl.play" | "vtl.stop" | "vtl.seek" => {
+            "vtl.set" | "vtl.play" | "vtl.stop" | "vtl.seek" | "vtl.follow" => {
                 self.vtl_cmd(cmd, v)?;
                 if cmd != "vtl.set" { return Ok(loads); }
             }
@@ -1017,7 +1017,7 @@ impl Engine {
         let mut loads = Vec::new();
         for c in &mut self.chans { tick_chan(c, now, dt, clock); }
         self.link_tick();
-        self.vtl_tick(dt, &mut loads);
+        self.vtl_tick(dt, clock, &mut loads);
         self.tl_tick(clock.0, &mut loads);
         for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
         if self.tl_fx.hspin != 0.0 { self.tl_hph = (self.tl_hph + self.tl_fx.hspin * dt as f32).rem_euclid(360.0); }

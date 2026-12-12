@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// vista SHOW: tracce mostrate (luci in sola lettura, per sapere dove si e')
-const SV_LANES: [&str; 3] = ["luci", "video", "vmotore"];
+// "regia" (12/12) per ultima: c'e' solo con il montaggio nello show, e l'indice delle righe resta quello di qui
+const SV_LANES: [&str; 4] = ["luci", "video", "vmotore", "regia"];
 
 #[derive(Default)]
 struct SvState {

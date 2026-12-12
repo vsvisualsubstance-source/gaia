@@ -56,6 +56,12 @@ struct St {
     playing: bool,
     /// stato Ableton Link dal motore (vtl.link)
     link: Value,
+    /// la timeline segue l'orologio dello show (vtl.follow)
+    follow: bool,
+    /// set appena aperto: i canali che deve avere il motore. Finche' lo stato dice ancora quelli
+    /// di prima (per al massimo 5 s) le tracce non si sistemano, se no si perderebbero le clip
+    /// dei canali in piu'
+    expect: Option<(usize, std::time::Instant)>,
     armed: bool,
     sx: f64,
     view_w: f64,
@@ -67,7 +73,7 @@ struct St {
 
 impl Default for St {
     fn default() -> Self {
-        Self { tl: def_tl(), sel: Sel::None, track: None, t: 0.0, playing: false, link: Value::Null, armed: false, sx: 0.0, view_w: 800.0, drag: None, sig: String::new(), lpar: Vec::new() }
+        Self { tl: def_tl(), sel: Sel::None, track: None, t: 0.0, playing: false, link: Value::Null, follow: false, expect: None, armed: false, sx: 0.0, view_w: 800.0, drag: None, sig: String::new(), lpar: Vec::new() }
     }
 }
 
@@ -416,6 +422,7 @@ pub fn from_set(v: &Value, n: usize) {
         let mut s = s.borrow_mut();
         s.tl = fix_tl(v, n.max(1));
         s.lpar = build_lpar(n.max(1));
+        s.expect = Some((n.max(1), std::time::Instant::now()));
         s.sel = Sel::None;
         s.track = None;
         s.sx = 0.0;
@@ -463,7 +470,13 @@ pub fn adopt(v: &Value) {
         s.playing = vt["playing"].as_bool().unwrap_or(false);
         s.armed = vt["armed"].as_bool().unwrap_or(false);
         s.link = vt["link"].clone();
-        if n > 0 && s.lpar.iter().filter(|x| x.0.ends_with(".fader")).count() != n {
+        s.follow = vt["follow"].as_bool().unwrap_or(false);
+        if let Some((want, t0)) = s.expect {
+            if n == want || t0.elapsed().as_secs_f64() > 5.0 {
+                s.expect = None;
+            }
+        }
+        if n > 0 && s.expect.is_none() && s.lpar.iter().filter(|x| x.0.ends_with(".fader")).count() != n {
             s.lpar = build_lpar(n);
             let tl = s.tl.clone();
             s.tl = fix_tl(&tl, n);
@@ -826,6 +839,7 @@ fn push() {
         let lk = &s.link;
         g.set_link_on(lk["on"].as_bool().unwrap_or(false));
         g.set_link_s(link_str(lk).into());
+        g.set_show_follow(s.follow);
         g.set_time_s(fmt_tl(s.t).into());
         let b = 60.0 / clamp(f(tl, "bpm", 120.0), 20.0, 300.0);
         let beat = (s.t / b).floor() as i64;
@@ -1857,6 +1871,11 @@ fn wire(ui: &AppWindow) {
     let g = ui.global::<Tl>();
     g.on_play(|| engine::send(json!({ "cmd": "vtl.play" })));
     g.on_stop(|| engine::send(json!({ "cmd": "vtl.stop" })));
+    // modalita' progetto: segue l'orologio dello show; spento = banco manuale (LIVE)
+    g.on_show_follow_toggle(|| {
+        let on = ST.with(|s| s.borrow().follow);
+        engine::send(json!({ "cmd": "vtl.follow", "on": !on }));
+    });
     // Link si accende col BPM della timeline; da li' in poi il tempo e' quello della sessione
     g.on_link_toggle(|| {
         let (on, bpm) = ST.with(|s| {

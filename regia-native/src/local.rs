@@ -24,6 +24,9 @@ pub fn data_dir() -> PathBuf {
     // player bloccato: i suoi dati a parte (player.rs)
     if let Some(id) = crate::player::data_sub() {
         d = d.join("player").join(id);
+    } else if crate::set::project_mode() {
+        // modalita' progetto: layout, bin e scaletta a parte da quelli della Standalone
+        d = d.join("progetto");
     }
     let _ = std::fs::create_dir_all(&d);
     d
@@ -46,7 +49,9 @@ fn slash(p: &Path) -> String {
 }
 
 fn roots_file() -> PathBuf {
-    data_dir().join("libreria.json")
+    // la libreria e' la stessa della Standalone anche in modalita' progetto
+    let d = if crate::set::project_mode() { data_dir().parent().map(|p| p.to_path_buf()).unwrap_or_else(data_dir) } else { data_dir() };
+    d.join("libreria.json")
 }
 
 fn load_roots() -> Vec<(String, String)> {

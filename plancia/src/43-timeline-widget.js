@@ -78,7 +78,7 @@ registerWidget('timeline',{addrLabel:'Indirizzo base OSC',
       const snd=el.querySelector('.tl-send');if(snd)snd.classList.toggle('dirty',!!L.tlTdDirty);
       el.querySelectorAll('.tl-vst').forEach(s=>{const on=s.textContent.startsWith('▶');if(s.classList.contains('run')!==on)s.classList.toggle('run',on)});
       const tap=el.querySelector('.tl-tap b');if(tap&&tap.textContent!==String(liveBpm()))tap.textContent=liveBpm();
-      el.querySelectorAll('.tl-lane>.tl-ph').forEach(p=>p.style.left=r.t/D*100+'%');paintChaseLane(el,w,D,r.t);paintFxLane(el,w,D,r.t);paintHeadMotionLane(el,w,D,r.t);paintVideoLane(el,w,D,r.t);paintLaserLane(el,w,D,r.t);paintAudioLane(el,w,D,r.t);paintEngineVideoLane(el,w,D,r.t);el.querySelector('.tl-tc').textContent=tc(r.t);
+      el.querySelectorAll('.tl-lane>.tl-ph').forEach(p=>p.style.left=r.t/D*100+'%');paintChaseLane(el,w,D,r.t);paintFxLane(el,w,D,r.t);paintHeadMotionLane(el,w,D,r.t);paintVideoLane(el,w,D,r.t);paintLaserLane(el,w,D,r.t);paintAudioLane(el,w,D,r.t);paintEngineVideoLane(el,w,D,r.t);paintRegiaLane(el,w,D,r.t);el.querySelector('.tl-tc').textContent=tc(r.t);
       const sample=clockFollow(w)?showClockSample():null;
       const controlled=clockFollow(w),locked=controlled&&(!sample||!showClockFresh(sample));
       el.querySelector('[data-act="start"]').disabled=locked;
@@ -97,4 +97,4 @@ registerWidget('timeline',{addrLabel:'Indirizzo base OSC',
       // sequenza dal vivo che gira sopra la timeline (2026-11-07: "le scene continuano a muoversi")
       const cw=el.querySelector('.tl-chwarn');if(cw){const ch=chaseRun(),txt=ch&&ch.where!=='timeline'?`⚠ SEQUENZA ${ch.where.toUpperCase()} "${ch.name}" copre le cue · ■ STOP`:'';if(cw.textContent!==txt){cw.textContent=txt;cw.hidden=!txt}}
   },
-  help:w=>['Timeline dello show',w.readonly?'Segue l\'orologio dello show di DMX Master. LIVE/TIMELINE dice chi comanda le luci: in TIMELINE vanno da sole con le cue, in LIVE comandi tu.':'Le cue dello show: tocca un blocco per modificarlo, "Cue" per l\'editor (scena e fade di ogni cue). Play/stop/inizio comandano l\'orologio. Sotto, la corsia VIDEO per PatchDeck.']});
+  help:w=>['Timeline dello show',w.readonly?'Segue l\'orologio dello show di DMX Master. LIVE/TIMELINE dice chi comanda le luci: in TIMELINE vanno da sole con le cue, in LIVE comandi tu. Le corsie REGIA sono il montaggio della Regia del progetto.':'Le cue dello show: tocca un blocco per modificarlo, "Cue" per l\'editor (scena e fade di ogni cue). Play/stop/inizio comandano l\'orologio. Sotto, le altre tracce (VIDEO per PatchDeck, VIDEO MOTORE, AUDIO, LASER…). Le corsie REGIA mostrano il montaggio della Regia del progetto in sola lettura: REGIA ↗ apre la Regia per cambiarlo, CONVERTI lo crea dalla traccia VIDEO MOTORE.']});

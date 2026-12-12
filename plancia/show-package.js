@@ -23,7 +23,42 @@ const slug = name => String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, ''
 const fileOf = (name, dir = DIR) => path.join(dir, slug(name) + EXT);
 const mediaDirOf = (file) => file.slice(0, -EXT.length) + '-media';
 
-// sorgenti usate dal pacchetto: clip del motore video, brani e playlist dell'audio
+// montaggio della Regia (regiaSet, 12/12/2026): file usati dalle clip della timeline e dai canali,
+// risolti come la Regia (nome -> percorso dai bin dei canali e dal bin audio). {video:[...], audio:[...]}
+const isAbs = p => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/') || p.startsWith('\\\\');
+const baseName = p => String(p).split(/[\\/]/).pop();
+function regiaFiles(set) {
+  const video = new Set(), audio = new Set();
+  if (!set || typeof set !== 'object') return { video: [], audio: [] };
+  const bins = [], abin = (Array.isArray(set.abin) ? set.abin : []).map(x => typeof x === 'string' ? x : x?.path).filter(Boolean);
+  for (const c of Array.isArray(set.ch) ? set.ch : []) {
+    for (const p of Array.isArray(c?.bin) ? c.bin : []) if (typeof p === 'string') bins.push(p);
+    if (typeof c?.file === 'string' && c.file) { bins.push(c.file); if (isAbs(c.file)) video.add(c.file); }
+  }
+  const find = (n, list) => isAbs(n) ? n : list.find(p => p === n || baseName(p) === n) || null;
+  for (const tr of set.tl?.tracks || []) for (const it of tr?.items || []) {
+    const src = String(it?.src || '');
+    if (tr.type === 'clip' && src.startsWith('m:')) { const f = find(src.slice(2), bins); if (f) video.add(f); }
+    if (tr.type === 'audio' && src.startsWith('a:')) { const f = find(src.slice(2), abin); if (f) audio.add(f); }
+  }
+  return { video: [...video], audio: [...audio] };
+}
+// riscrive i percorsi del montaggio verso le copie accanto al pacchetto (map: vecchio -> nuovo)
+function remapRegia(set, map) {
+  if (!set || !map.size) return;
+  const re = p => map.get(p) ?? p;
+  for (const c of Array.isArray(set.ch) ? set.ch : []) {
+    if (Array.isArray(c?.bin)) c.bin = c.bin.map(p => typeof p === 'string' ? re(p) : p);
+    if (typeof c?.file === 'string') c.file = re(c.file);
+  }
+  if (Array.isArray(set.abin)) set.abin = set.abin.map(x => typeof x === 'string' ? re(x) : x && x.path ? { ...x, path: re(x.path) } : x);
+  for (const tr of set.tl?.tracks || []) for (const it of tr?.items || []) {
+    const src = String(it?.src || ''), k = src.slice(0, 2);
+    if ((k === 'm:' || k === 'a:') && map.has(src.slice(2))) it.src = k + map.get(src.slice(2));
+  }
+}
+
+// sorgenti usate dal pacchetto: clip del motore video, brani e playlist dell'audio, file del montaggio
 function mediaRefs(layout, playlists = []) {
   const video = new Set(), audio = new Set();
   for (const c of layout?.engineVideoTimeline?.cues || []) if (typeof c?.src === 'string' && c.src.startsWith('m:')) video.add(c.src);
@@ -32,7 +67,8 @@ function mediaRefs(layout, playlists = []) {
     if (s.kind === 'track' && s.id) audio.add(String(s.id));
     if (s.kind === 'playlist') for (const id of (playlists.find(p => p.id === s.id)?.tracks || [])) audio.add(String(id));
   }
-  return { video: [...video], audio: [...audio] };
+  const rg = regiaFiles(layout?.regiaSet);
+  return { video: [...video], audio: [...audio], regia: [...rg.video.map(f => ({ type: 'video', f })), ...rg.audio.map(f => ({ type: 'audio', f }))] };
 }
 
 // playlist usate dalla traccia AUDIO (per id)
@@ -67,6 +103,11 @@ async function resolveMedia(refs, { videoFile, audioFile }) {
     try { file = await audioFile(ref); } catch { file = null; }
     out.push({ type: 'audio', ref, file, size: file ? await stat(file) : null });
   }
+  // file del montaggio della Regia: percorso assoluto ("r:<percorso>")
+  for (const { type, f } of refs.regia || []) {
+    const size = await stat(f);
+    out.push({ type, ref: 'r:' + f, file: size == null ? null : f, size });
+  }
   return out;
 }
 
@@ -97,7 +138,7 @@ async function exportShow(pkg, { media = false, dir = DIR, videoFile, audioFile,
       if (!same) { await fs.promises.copyFile(m.file, dst); copied++; bytes += m.size || 0; }
       m.copy = rel;
       // analisi del brano accanto (e i suoi punti, se ci sono)
-      if (m.type === 'audio' && analysisDir) {
+      if (m.type === 'audio' && analysisDir && !m.ref.startsWith('r:')) {
         const a = path.join(analysisDir, m.ref + '.json');
         if (fs.existsSync(a)) {
           await fs.promises.mkdir(path.join(mdir, 'analysis'), { recursive: true });
@@ -149,7 +190,16 @@ async function readShow(file, dir = DIR) {
 async function placeMedia(pkg, file, { videoFile, audioFile }) {
   const mdir = mediaDirOf(file), ok = [], moved = [], missing = [], audio = [];
   const remap = new Map();
+  const rmap = new Map();
   for (const m of pkg.media || []) {
+    // file del montaggio della Regia: al suo percorso, o la copia accanto al pacchetto
+    if (String(m.ref).startsWith('r:')) {
+      const p = m.ref.slice(2), copy = m.copy ? path.join(mdir, ...m.copy.split('/')) : null;
+      if (fs.existsSync(p)) ok.push(m.ref);
+      else if (copy && fs.existsSync(copy)) { rmap.set(p, copy.replace(/\\/g, '/')); moved.push(m.ref); }
+      else missing.push({ type: m.type, ref: m.ref, name: m.name || baseName(p), copy: null });
+      continue;
+    }
     let here = null;
     if (m.type === 'video') here = videoFile(m.ref.slice(2));
     else { try { here = await audioFile(m.ref); } catch { here = null; } }
@@ -169,6 +219,7 @@ async function placeMedia(pkg, file, { videoFile, audioFile }) {
     const cues = pkg.layout?.engineVideoTimeline?.cues || [];
     for (const c of cues) if (remap.has(c.src)) c.src = remap.get(c.src);
   }
+  remapRegia(pkg.layout?.regiaSet, rmap);
   return { ok, moved, missing, mediaDir: remap.size ? mdir : null, audio, audioDir: audio.length ? path.join(mdir, 'audio') : null };
 }
 
@@ -224,4 +275,4 @@ function showSig(layout, td) {
   return hash53(stableStr({ td: t, docs }));
 }
 
-module.exports = { showSig, stableStr, hash53, DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, usedPlaylists, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia, installAudio, mergePlaylists };
+module.exports = { regiaFiles, remapRegia, showSig, stableStr, hash53, DIR, EXT, slug, fileOf, mediaDirOf, mediaRefs, usedPlaylists, thumbKeys, validPackage, exportShow, listShows, readShow, placeMedia, installAudio, mergePlaylists };

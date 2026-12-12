@@ -62,6 +62,10 @@ pub struct Status {
     pub connected: bool,
     pub clips: usize,
     pub active: bool,
+    /// la timeline della Regia segue l'orologio dello show (stato del motore, `vtl.follow`)
+    pub follow: Option<bool>,
+    /// comandi mandati (montaggio della Regia)
+    pub sent: usize,
 }
 
 /// collegamento al motore in un thread: tiene l'ultimo comando e lo rimanda a ogni ricollegamento
@@ -108,10 +112,13 @@ impl EngineVideo {
                     let Some(w) = ws.as_mut() else { continue };
                     let mut dead = false;
                     if let Some(m) = want.as_ref().filter(|m| sent.as_ref() != Some(m)) {
-                        if w.send(tungstenite::Message::text(m.clone())).is_ok() {
+                        // piu' comandi in fila: uno per riga (montaggio della Regia)
+                        let lines: Vec<&str> = m.lines().filter(|x| !x.trim().is_empty()).collect();
+                        if lines.iter().all(|x| w.send(tungstenite::Message::text(x.to_string())).is_ok()) {
                             sent = Some(m.clone());
-                            if let Ok(v) = serde_json::from_str::<Value>(m) {
-                                let mut s = st.lock().unwrap();
+                            let mut s = st.lock().unwrap();
+                            s.sent = lines.len();
+                            if let Ok(v) = serde_json::from_str::<Value>(lines.first().copied().unwrap_or("")) {
                                 s.clips = v["clips"].as_array().map(|a| a.len()).unwrap_or(0);
                                 s.active = v["active"] == true;
                             }
@@ -119,9 +126,18 @@ impl EngineVideo {
                             dead = true;
                         }
                     }
-                    // il motore manda il suo stato di continuo: si legge e si scarta
+                    // il motore manda il suo stato di continuo: si legge, se ne tiene vtl.follow
                     loop {
                         match w.read() {
+                            Ok(tungstenite::Message::Text(t)) => {
+                                if t.contains("\"follow\"") {
+                                    if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                                        if let Some(f) = v["vtl"]["follow"].as_bool() {
+                                            st.lock().unwrap().follow = Some(f);
+                                        }
+                                    }
+                                }
+                            }
                             Ok(_) => {}
                             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => break,
                             Err(_) => {
@@ -143,12 +159,18 @@ impl EngineVideo {
 
     /// documento della traccia dello show: al motore solo se e' cambiato
     pub fn set(&mut self, doc: &Value) {
-        let m = message(doc);
-        if m != self.last {
+        self.send_raw(message(doc));
+    }
+
+    /// comandi gia' pronti (uno per riga): al motore solo se sono cambiati; li rimanda quando il
+    /// motore si ricollega
+    pub fn send_raw(&mut self, m: String) {
+        if m != self.last && !m.is_empty() {
             self.last = m.clone();
             let _ = self.tx.send(m);
         }
     }
+
 }
 
 #[cfg(test)]

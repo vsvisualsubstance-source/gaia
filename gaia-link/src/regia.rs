@@ -1,0 +1,230 @@
+//! Montaggio della Regia per l'app Show (12/12/2026, punto d'unione Plancia / Show / Regia,
+//! docs/regia-standalone.md): il set della Regia v8 del progetto (`regiaSet` nel layout dello show)
+//! diventa i comandi per il motore video, come fa la Regia aprendo un set in modalita' progetto
+//! (regia-native/src/set.rs `apply` senza le cose della macchina, tl.rs `send_engine`): canali, mix,
+//! transizione, scene e la timeline con i file risolti (nomi -> percorsi dai bin dei canali e dal bin
+//! audio). Niente uscite, risoluzione o ingresso audio: sono della Regia di Gaia Show.
+//! Le clip della timeline per la traccia REGIA della timeline dello show: `blocks`.
+
+use serde_json::{Value, json};
+
+const GENS: [&str; 12] = ["plasma", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+
+fn base(p: &str) -> &str {
+    p.rsplit(['/', '\\']).next().unwrap_or(p)
+}
+
+fn is_abs(p: &str) -> bool {
+    let b = p.as_bytes();
+    (b.len() > 2 && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')) || p.starts_with('/') || p.starts_with("\\\\")
+}
+
+/// sorgente del motore per un canale della v8
+fn chan_src(c: &Value) -> String {
+    if let Some(f) = c["file"].as_str().filter(|f| !f.is_empty()) {
+        return format!("m:{f}");
+    }
+    match c["src"].as_str().unwrap_or("") {
+        s if GENS.contains(&s) => s.into(),
+        "webcam" => format!("cam:{}", c["dev"].as_str().unwrap_or("")),
+        s if s.starts_with("ndi:") || s.starts_with("cam:") || s.starts_with("m:") => s.into(),
+        _ => String::new(),
+    }
+}
+
+/// file di tutti i bin dei canali (percorsi)
+fn bin_files(set: &Value) -> Vec<String> {
+    let mut v = Vec::new();
+    for c in set["ch"].as_array().into_iter().flatten() {
+        for p in c["bin"].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
+            if !v.iter().any(|x: &String| x == p) {
+                v.push(p.to_string());
+            }
+        }
+        if let Some(f) = c["file"].as_str().filter(|f| !f.is_empty() && !v.iter().any(|x| x == f)) {
+            v.push(f.to_string());
+        }
+    }
+    v
+}
+
+fn abin_files(set: &Value) -> Vec<String> {
+    set["abin"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from).or_else(|| p["path"].as_str().map(String::from))).collect()
+}
+
+/// sorgente di una clip della timeline con il file risolto
+pub fn clip_src(src: &str, audio: bool, bins: &[String], abin: &[String]) -> String {
+    let find = |n: &str, list: &[String]| -> Option<String> {
+        if is_abs(n) {
+            return Some(n.to_string());
+        }
+        list.iter().find(|p| p.as_str() == n || base(p) == n).cloned()
+    };
+    if audio {
+        if let Some(n) = src.strip_prefix("a:") {
+            return format!("a:{}", find(n, abin).unwrap_or_else(|| n.to_string()));
+        }
+        return src.to_string();
+    }
+    if let Some(n) = src.strip_prefix("m:") {
+        return find(n, bins).map(|p| format!("m:{p}")).unwrap_or_else(|| src.to_string());
+    }
+    if src == "webcam" {
+        return "cam:".into();
+    }
+    src.to_string()
+}
+
+/// la timeline della v8 con le sorgenti risolte (comando `vtl.set`)
+pub fn engine_tl(set: &Value) -> Value {
+    let (bins, abin) = (bin_files(set), abin_files(set));
+    let mut tl = if set["tl"].is_object() { set["tl"].clone() } else { json!({ "dur": 60, "tracks": [] }) };
+    for tr in tl["tracks"].as_array_mut().into_iter().flatten() {
+        let audio = tr["type"] == "audio";
+        if tr["type"] != "clip" && !audio {
+            continue;
+        }
+        for it in tr["items"].as_array_mut().into_iter().flatten() {
+            let s = clip_src(it["src"].as_str().unwrap_or(""), audio, &bins, &abin);
+            it["src"] = json!(s);
+        }
+    }
+    tl
+}
+
+/// i comandi per il motore, in ordine: canali, mix, transizione, scene, timeline
+pub fn engine_commands(set: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    if let Some(chs) = set["ch"].as_array().filter(|a| !a.is_empty()) {
+        let n = chs.len().min(16);
+        out.push(json!({ "cmd": "ch.count", "n": n }));
+        for (i, c) in chs.iter().take(n).enumerate() {
+            let mut m = json!({ "cmd": "ch.set", "ch": i, "src": chan_src(c), "fader": c["fader"].as_f64().unwrap_or(0.0), "fade": 0,
+                                "bus": c["ab"].as_str().unwrap_or("T"), "fit": c["fit"].as_str().unwrap_or("cover"),
+                                "speed": c["speed"].as_f64().unwrap_or(1.0), "hue": c["hue"].as_f64().unwrap_or(0.0),
+                                "blend": c["blend"].as_str().unwrap_or("source-over"),
+                                "vol": c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0), "amute": c["amute"].as_bool().unwrap_or(false),
+                                "up": c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) });
+            if let Some(l) = c["loop"].as_bool() {
+                m["loop"] = json!(l);
+            }
+            for k in ["fx", "aud", "txt"] {
+                if c[k].is_object() {
+                    m[k] = c[k].clone();
+                }
+            }
+            out.push(m);
+        }
+    }
+    if let Some(x) = set["xf"].as_f64() {
+        out.push(json!({ "cmd": "xf", "v": x, "fade": 0 }));
+    }
+    if let Some(x) = set["master"].as_f64() {
+        out.push(json!({ "cmd": "master", "v": x, "fade": 0 }));
+    }
+    if let Some(t) = set["trans"].as_str() {
+        out.push(json!({ "cmd": "regia.model", "trans": t, "transBlend": set["transBlend"].as_str().unwrap_or("difference") }));
+    }
+    if let Some(sc) = set["scenes"].as_array() {
+        for k in 0..8 {
+            let s = sc.get(k).cloned().filter(|s| s.is_object()).unwrap_or(Value::Null);
+            out.push(json!({ "cmd": "scene.set", "k": k, "scene": s }));
+        }
+    }
+    out.push(json!({ "cmd": "vtl.set", "tl": engine_tl(set) }));
+    out
+}
+
+/// clip della timeline della Regia per la traccia REGIA dello show: (inizio, fine, etichetta),
+/// in ordine di tempo, con il canale davanti
+pub fn blocks(set: &Value) -> Vec<(f64, f64, String)> {
+    let mut v = Vec::new();
+    for tr in set["tl"]["tracks"].as_array().into_iter().flatten() {
+        let ty = tr["type"].as_str().unwrap_or("");
+        if !matches!(ty, "clip" | "black") || tr["mute"] == true {
+            continue;
+        }
+        for it in tr["items"].as_array().into_iter().flatten() {
+            let t = it["t"].as_f64().unwrap_or(0.0).max(0.0);
+            let d = it["d"].as_f64().unwrap_or(1.0).max(0.05);
+            let label = if ty == "black" {
+                "Nero".to_string()
+            } else {
+                let src = it["src"].as_str().unwrap_or("");
+                let name = it["txt"]["text"].as_str().filter(|s| !s.is_empty()).map(String::from)
+                    .unwrap_or_else(|| crate::timeline::src_label(src.strip_prefix("m:").map(base).map(|b| format!("m:{b}")).as_deref().unwrap_or(src)));
+                format!("CH{} · {name}", tr["ch"].as_u64().unwrap_or(0) + 1)
+            };
+            v.push((t, t + d, label));
+        }
+    }
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set() -> Value {
+        json!({
+            "ch": [
+                { "src": "video", "file": "C:/media/intro.mp4", "bin": ["C:/media/intro.mp4", "D:\\clip\\giro.mov"], "fader": 1, "ab": "A", "fx": { "zoom": 1 }, "aud": { "gain": 1 } },
+                { "src": "plasma", "hue": 20, "ab": "B", "fader": 0.5, "loop": false },
+                { "src": "webcam", "dev": "Cam 1" },
+            ],
+            "abin": ["E:/musica/brano.wav"],
+            "xf": 0.25, "master": 1, "trans": "dissolve",
+            "scenes": [null, { "ch": [] }],
+            "tl": { "dur": 120, "tracks": [
+                { "type": "clip", "ch": 0, "items": [{ "t": 0, "d": 10, "src": "m:giro.mov" }, { "t": 20, "d": 5, "src": "m:Z:/altrove/x.mp4" }, { "t": 30, "d": 5, "src": "m:manca.mp4" }] },
+                { "type": "clip", "ch": 1, "items": [{ "t": 5, "d": 10, "src": "webcam" }, { "t": 40, "d": 4, "src": "text", "txt": { "text": "Fine" } }] },
+                { "type": "audio", "items": [{ "t": 0, "d": 60, "src": "a:brano.wav" }] },
+                { "type": "black", "items": [{ "t": 50, "d": 2 }] },
+                { "type": "auto", "path": "xf", "keys": [] },
+            ] },
+        })
+    }
+
+    #[test]
+    fn comandi_del_set() {
+        let c = engine_commands(&set());
+        let cmds: Vec<&str> = c.iter().map(|m| m["cmd"].as_str().unwrap()).collect();
+        assert_eq!(cmds[..5], ["ch.count", "ch.set", "ch.set", "ch.set", "xf"]);
+        assert_eq!(c[0]["n"], 3);
+        assert_eq!(c[1]["src"], "m:C:/media/intro.mp4");
+        assert_eq!(c[1]["bus"], "A");
+        assert!(c[1]["aud"].is_object() && c[1]["fx"].is_object());
+        assert_eq!(c[2]["src"], "plasma");
+        assert_eq!(c[2]["loop"], false);
+        assert_eq!(c[3]["src"], "cam:Cam 1");
+        assert_eq!(cmds.iter().filter(|x| **x == "scene.set").count(), 8);
+        assert!(!cmds.contains(&"aout") && !cmds.contains(&"audio.in"));
+        // niente uscite o risoluzione nel regia.model
+        let rm = c.iter().find(|m| m["cmd"] == "regia.model").unwrap();
+        assert!(rm["outputs"].is_null() && rm["res"].is_null());
+        assert_eq!(*cmds.last().unwrap(), "vtl.set");
+    }
+
+    #[test]
+    fn timeline_con_i_file_risolti() {
+        let tl = engine_tl(&set());
+        let it = |k: usize, i: usize| tl["tracks"][k]["items"][i]["src"].as_str().unwrap().to_string();
+        assert_eq!(it(0, 0), "m:D:\\clip\\giro.mov");
+        assert_eq!(it(0, 1), "m:Z:/altrove/x.mp4");
+        assert_eq!(it(0, 2), "m:manca.mp4");
+        assert_eq!(it(1, 0), "cam:");
+        assert_eq!(it(2, 0), "a:E:/musica/brano.wav");
+    }
+
+    #[test]
+    fn blocchi_per_la_traccia_regia() {
+        let b = blocks(&set());
+        assert_eq!(b.len(), 6);
+        assert_eq!(b[0].2, "CH1 · giro.mov");
+        assert_eq!((b[1].0, b[1].1), (5.0, 15.0));
+        assert!(b[1].2.starts_with("CH2 · "));
+        assert!(b.iter().any(|x| x.2 == "CH2 · Fine"));
+        assert!(b.iter().any(|x| x.2 == "Nero" && x.0 == 50.0 && x.1 == 52.0));
+    }
+}

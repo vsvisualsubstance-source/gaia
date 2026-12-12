@@ -13,13 +13,16 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
 - **Trasporto:** tempo grande (verde quando suona), durata, BPM, loop; **INIZIO** (salto a 0),
   **PLAY / PAUSA**, **STOP** (chiede conferma: un secondo tocco entro 3 s), **BACK**, **GO**.
   Toccando il righello si salta in quel punto.
-- **Tracce:** LUCI, SEQUENZE, EFFETTI, TESTE MOV., VIDEO (PatchDeck), VIDEO MOTORE, AUDIO, LASER,
+- **Tracce:** LUCI, SEQUENZE, EFFETTI, TESTE MOV., VIDEO (PatchDeck), VIDEO MOTORE, AUDIO, LASER
+  (e REGIA, il montaggio della Regia, se lo show ce l'ha: 12/12, docs/regia-standalone.md "Punto d'unione"),
   con i blocchi come nella Plancia (un blocco dura fino alla cue dopo, o fino al suo bordo destro).
   Il blocco in onda si accende; sotto il nome della traccia c'è cosa sta andando. Testina rossa.
 - **LIVE / TIMELINE** per traccia, con conferma (secondo tocco):
   - LUCI: servizio `show_active` di DMX Master (come il pulsante della Plancia; tornando in
     TIMELINE DMX Master riapplica subito, senza fade, la scena del tempo corrente);
   - SEQUENZE, EFFETTI: mute di DMX Master (`show_mute_chases`, `show_mute_effects`): MUTO / TIMELINE;
+  - REGIA: `regiaTimeline.active`; l'app manda al motore il montaggio e `vtl.follow` (TIMELINE =
+    segue l'orologio dello show, LIVE = banco della Regia; di base LIVE);
   - TESTE MOV., VIDEO, VIDEO MOTORE, AUDIO, LASER: flag `active` della traccia nel progetto,
     mandato al bridge come modifica del layout condiviso: lo segue il bridge (che esegue quelle
     tracce) e lo vedono subito i tablet.
