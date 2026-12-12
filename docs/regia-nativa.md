@@ -1,5 +1,11 @@
 # Regia video nativa (`gaia-regia`, Slint)
 
+> **12/12/2026: una Regia sola.** Le schede MIXER, USCITE E MAPPING e SHOW descritte qui sotto non
+> ci sono più: la Regia di Gaia Show è l'interfaccia a pannelli della Regia Standalone in modalità
+> progetto (canali, mixer, uscite e mapping, scaletta, montaggio, registrazione sul motore dello
+> show, set del progetto della Plancia). Lo show si fa andare dall'app Show. Vedi
+> docs/regia-standalone.md, "Una Regia sola". Questo documento resta per la storia del codice.
+
 > 1/12/2026: **uscite e mapping** (prima parte) e **canali e mixer** (seconda parte). Poi effetti,
 > scene, scaletta, timeline, registrazione. Stessi componenti della Console Audio nativa
 > (`ui-kit/widgets.slint`), stesso motore video della Regia web.
@@ -172,7 +178,7 @@ target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:808
 
 - Parte ingrandita, sulla vista MIXER; `--finestra` = misura normale. `--bridge` = Plancia per la
   cartella video.
-- Collegamento "Regia video" sul desktop e nel menu Start: `ops/setup/console-shortcut.ps1`.
+- Collegamento "Regia" (fino al 12/12/2026 "Regia video") sul desktop e nel menu Start: `ops/setup/console-shortcut.ps1`.
 - Compilare: `cargo build --release -p gaia-regia` (workspace Cargo in `C:\gaia`, eseguibile in `target\release`).
 
 ## Codice (3/12)
@@ -187,7 +193,7 @@ target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:808
 | `outputs.rs` | uscite e mapping: stato, uscite in onda, editor, tasti (`mapping.rs` geometria, `raster.rs` disegno) |
 | `mixer_ui.rs` | pannello del mixer: righe, monitor e miniature, tasti (`mixer.rs` logica e comandi) |
 | `sources.rs` | sorgenti per i canali: dal vivo, cartella video, dischi |
-| `showview.rs` | vista SHOW |
+| ~~`showview.rs`~~ | vista SHOW (tolta il 12/12/2026) |
 | `common.rs` | immagini, modelli fissi, timer con nome, avvisi |
 
 ## Da fare

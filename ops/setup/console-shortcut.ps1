@@ -2,7 +2,7 @@
 Collegamenti delle interfacce native sul desktop e nel menu Start dell'utente (cartella Gaia),
 ciascuno con la sua icona:
   - Console Audio (console-native/, gaia-console.exe)
-  - Regia video (regia-native/, gaia-regia.exe)
+  - Regia (regia-native/, gaia-regia.exe; fino al 12/12/2026 "Regia video")
   - Show (show-native/, gaia-show.exe)
 Da rifare solo se si sposta il repo. Un programma non ancora compilato si salta.
 
@@ -13,10 +13,14 @@ $repo = Split-Path (Split-Path $PSScriptRoot)
 $apps = @(
   @{ name = 'Console Audio'; exe = 'target\release\gaia-console.exe'; ico = 'console-native\ui\icon.ico'; desc = 'Gaia: Console Audio nativa (comanda il motore audio)' },
   # la Regia comanda il motore video dello stesso PC: senza motore video (OPS) niente icona
-  @{ name = 'Regia video'; exe = 'target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video nativa, mixer, uscite e mapping (comanda il motore video)'; needs = 'target\release\gaia-video.exe' },
+  @{ name = 'Regia'; exe = 'target\release\gaia-regia.exe'; ico = 'regia-native\ui\icon.ico'; desc = 'Gaia: Regia video, canali, mixer, uscite e mapping, scaletta e montaggio del progetto (comanda il motore video)'; needs = 'target\release\gaia-video.exe' },
   @{ name = 'Show'; exe = 'target\release\gaia-show.exe'; ico = 'show-native\ui\icon.ico'; desc = 'Gaia: lo show dal vivo, timeline, GO, LIVE/TIMELINE per traccia' }
 )
 $sh = New-Object -ComObject WScript.Shell
+# 12/12/2026: il vecchio nome della Regia
+foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Gaia'))) {
+  $old = Join-Path $dir 'Regia video.lnk'; if (Test-Path $old) { Remove-Item $old; "Tolto $old" }
+}
 foreach ($a in $apps) {
   $exe = Join-Path $repo $a.exe
   if (-not (Test-Path $exe)) { "Manca $exe : compilare prima (cargo build --release). Salto $($a.name)."; continue }

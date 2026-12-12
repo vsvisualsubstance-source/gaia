@@ -589,7 +589,7 @@ montaggio della Regia non si vede nella Plancia.
    (banco manuale = LIVE). Accendendolo, Link si ferma. Stato: `vtl.follow`, `vtl.offset`.
    Test `segue_l_orologio_dello_show`.
 2. **Modalità progetto della Regia** (fatto, 12/12): `gaia-regia --progetto [--bridge host:porta]`,
-   aperta anche dal pulsante **MONTAGGIO ↗** della Regia di Gaia Show. È l'interfaccia della
+   (dal 12/12 sera è la Regia di Gaia Show: vedi "Una Regia sola"). È l'interfaccia della
    Standalone (scaletta, timeline, bin, registrazione) sul **motore dello show** (8791, o `--ws`):
    non lo accende, non lo spegne uscendo, non applica uscite, risoluzione e ingresso audio del set
    (sono della Regia di Gaia Show) e Nuovo non tocca la traccia VIDEO MOTORE della Plancia.
@@ -600,10 +600,10 @@ montaggio della Regia non si vede nella Plancia.
      file nel progetto (poi Salva); **Salva con nome…** ne fa una copia su file. Senza Plancia o
      senza progetto aperto lo dice e si lavora su file.
    - Dati dell'utente a parte (`%LOCALAPPDATA%\RegiaStandalone\progetto`), libreria in comune con
-     la Standalone. Titolo "Gaia · Montaggio · Progetto: <nome>".
+     la Standalone. Titolo "Gaia · Regia · Progetto: <nome>".
    - Barra della Timeline: **SEGUI SHOW** / **SEGUE LO SHOW** (`vtl.follow`): PLAY spento e LINK
      nascosto mentre segue; STOP (o un GO della scaletta) torna al banco manuale.
-   - Se si cambia progetto nella Plancia, il Montaggio va riaperto.
+   - Se si cambia progetto nella Plancia, la Regia va riaperta.
    - Il pannello **Uscite e mapping** non c'è (nel menu Pannelli: "nella Regia di Gaia Show").
    - Corretto anche per la Standalone: aprendo un set con più canali di quelli che il motore aveva,
      uno stato arrivato prima del nuovo `ch.count` toglieva dalla timeline le tracce dei canali in
@@ -624,9 +624,8 @@ montaggio della Regia non si vede nella Plancia.
      progetto da `data/regia`, senza `gaia.engine`); con la copia dei file anche i file usati dalle
      clip del montaggio (media `r:<percorso>`, `show-package.js` `regiaFiles`). Caricando lo show,
      se i file non ci sono, il montaggio si riscrive verso le copie (`remapRegia`) e diventa il set
-     del progetto dello show (`data/regia/show-….regia.json`: corsie della Plancia, Montaggio).
-   - **App Show:** traccia REGIA (gaia-link `timeline.rs`, solo se lo show ha `regiaSet`; anche
-     nella vista SHOW della Regia), interruttore LIVE / TIMELINE = `regiaTimeline.active`
+     del progetto dello show (`data/regia/show-….regia.json`: corsie della Plancia, Regia).
+   - **App Show:** traccia REGIA (gaia-link `timeline.rs`, solo se lo show ha `regiaSet`), interruttore LIVE / TIMELINE = `regiaTimeline.active`
      (`/api/show/run/active`, di base LIVE). I motori dell'app (`engines/mod.rs`) con lo show
      caricato e APP SHOW: un collegamento manda il montaggio al motore quando cambia (gaia-link
      `regia.rs` `engine_commands`: canali, mix, transizione, scene, `vtl.set` con i file risolti dai
@@ -641,3 +640,28 @@ montaggio della Regia non si vede nella Plancia.
      tutto due volte. `tl.set` resta per i progetti vecchi.
    - Prova del motore con i comandi dell'app Show: `montaggio_dall_app_show` (gaia-video, con
      gaia-link come dev-dependency).
+
+## Una Regia sola (12/12/2026, sera)
+
+C'erano quattro "Regie": la Regia video di Gaia Show (schede MIXER / USCITE E MAPPING / SHOW), il
+Montaggio (modalità progetto), la Regia Standalone e la Regia web v8. Le prime tre erano già lo
+stesso exe. Decisione del 12/12: **tre app, un nome ciascuna**.
+
+| app | cosa fa | dove |
+|---|---|---|
+| **Plancia** (web) | progetta luci, laser, audio; tiene il progetto; mostra il montaggio (corsie REGIA, sola lettura) | Gaia Show |
+| **Regia** (`gaia-regia`) | tutto il video: canali, mixer, effetti, uscite e mapping, scaletta, montaggio, registrazione | Gaia Show (modalità progetto) e Setup a parte (Standalone) |
+| **Show** (`gaia-show`) | fa andare lo show: orologio, tutte le tracce, LIVE / TIMELINE, REGIA compresa | Gaia Show |
+
+- `gaia-regia` senza `--standalone` (e con un nome dell'exe senza "standalone") parte in
+  **modalità progetto**: è la Regia di Gaia Show. Le schede MIXER / USCITE E MAPPING / SHOW, il
+  pulsante MONTAGGIO ↗ e la vista SHOW (`showview.rs`, `showview.slint`) sono tolti; il pannello
+  **Uscite e mapping** torna anche in modalità progetto (le uscite restano della macchina, nel
+  modello del motore: il set del progetto non le applica). Collegamenti "Regia" (Setup di Gaia
+  Show, `ops/setup/console-shortcut.ps1`), quelli vecchi "Regia video" si tolgono.
+- Senza Plancia o senza progetto aperto la Regia lo dice e lavora su file; su un PC dove si
+  sistemano solo i proiettori basta non aprire un progetto.
+- **VIDEO MOTORE** nella Plancia è in sola lettura (niente tocchi, CUE e trascinamenti; si vede
+  solo se ha cue): resta l'interruttore LIVE / TIMELINE per i progetti vecchi, CONVERTI nella
+  corsia REGIA ne fa il montaggio. Il motore e l'app Show la eseguono ancora (`tl.set`).
+- La **Regia web v8** resta solo come sorgente da importare (Apri… legge i suoi set).

@@ -1,8 +1,8 @@
 # Show nativo (gaia-show)
 
 > 2/12/2026, prima parte. Scelta del 2/12: la Plancia web serve a **progettare** (cue, scene,
-> sorgenti, mapping), lo show **dal vivo** si fa andare con le app native: Console Audio, Regia video
-> e questa. Più avanti, una vista semplificata con le sole tracce video anche nella Regia video.
+> sorgenti, mapping), lo show **dal vivo** si fa andare con le app native: Console Audio, Regia
+> e questa. (12/12/2026: la Regia non ha più una sua vista SHOW: lo show lo fa andare questa app.)
 
 ## Cosa è
 
@@ -45,7 +45,7 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
 | cosa | da / verso |
 |---|---|
 | posizione dell'orologio | UDP 47810 dal master (motore audio, 50 al secondo, unicast e multicast 239.255.42.99); se tace da 2 s, `gaia/show/clock/state` su MQTT (solo se di adesso) |
-| codice comune | crate `gaia-link`: `link.rs` (orologio, broker, bridge) e `timeline.rs` (tracce): li usa anche la vista SHOW della Regia video |
+| codice comune | crate `gaia-link`: `link.rs` (orologio, broker, bridge) e `timeline.rs` (tracce): `regia.rs` (montaggio della Regia per la traccia REGIA) |
 | codice dell'app | `engines/` motori dello show (senza interfaccia), `state.rs` stato, `view.rs` dai dati alle righe e ai testi (funzioni pure), `screen.rs` aggiornamento 30/s, `actions.rs` tasti, `main.rs` avvio |
 | comandi all'orologio | MQTT `gaia/show/clock/command` `{action: toggle / stop / seek / go / back / cue, value}` (docs/show-clock.md) |
 | tracce e cue | bridge della Plancia `ws://127.0.0.1:8080/`: `hello` (layout), poi `shared_patch` / `shared_update` |
@@ -106,7 +106,7 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   aggiungono, quelle con lo stesso id restano come sono. La cartella degli show entra una volta sola fra
   le cartelle video e musica (ne sono ammesse al massimo 20).
 - **Show in corso:** il pacchetto caricato è uno slot a parte nel bridge (`data/show-run.json`, resta dopo
-  un riavvio). Le timeline del bridge eseguono lui e l'app Show (e la vista SHOW della Regia) mostrano
+  un riavvio). Le timeline del bridge eseguono lui e l'app Show mostra
   lui, qualunque progetto si apra nella Plancia per lavorarci; nella Plancia un'etichetta "🎬 In show"
   lo ricorda. Gli interruttori LIVE / TIMELINE dell'app Show cambiano lo show caricato
   (`/api/show/run/active`). **SCARICA** (app Show, o l'etichetta nella Plancia) torna a seguire il

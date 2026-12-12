@@ -4,7 +4,7 @@ possono lavorare da sole in posti diversi o insieme con compiti diversi (docs/in
 
 Cosa fa, nell'ordine (si puo' rilanciare: rifa' solo quello che serve):
   1. controlla Rust, GStreamer (con pkg-config), NDI Runtime e il runtime Visual C++;
-  2. compila motore audio, motore video, Console Audio, Regia video e Show (cargo build --release);
+  2. compila motore audio, motore video, Console Audio, Regia e Show (cargo build --release);
      un programma aperto non si puo' sovrascrivere: chiuderlo o fermare il servizio prima;
   3. crea i collegamenti sul desktop e nel menu Start (console-shortcut.ps1);
   4. aggiunge all'agent (ops/agent/services.local.json) i servizi audio, video e video_curtain se

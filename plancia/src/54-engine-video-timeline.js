@@ -26,12 +26,13 @@ function evLaneHtml(w,D){
   const blocks=cues.map((c,i)=>{const nx=cues[i+1]?.time??D,u=+c.until,e=Number.isFinite(u)&&u>c.time&&u<nx?u:(c.src==='stop'?Math.min(nx,c.time+Math.max(.5,+c.fade||0)):nx);
     // 3/12: un fotogramma della clip come sfondo (come le scene delle luci); generatori e dal vivo no
     const th=String(c.src||'').startsWith('m:')||EV_GENS.some(g=>g[0]===c.src)?`/api/video/thumb?src=${encodeURIComponent(c.src)}`:'';
-    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${evDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(.4,(e-c.time)/D*100)}%;--ic:${c.src==='stop'?'#5d6573':'#b98cff'}${th?`;--th:url('${th}')`:''}"><span>${esc(c.label||evSrcText(c.src))}</span><em>${esc(c.label?evSrcText(c.src):(c.fade?`dissolvenza ${c.fade} s`:''))}</em><i class="tl-rz"></i></div>`}).join('');
+    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${evDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(.4,(e-c.time)/D*100)}%;--ic:${c.src==='stop'?'#5d6573':'#b98cff'}${th?`;--th:url('${th}')`:''}"><span>${esc(c.label||evSrcText(c.src))}</span><em>${esc(c.label?evSrcText(c.src):(c.fade?`dissolvenza ${c.fade} s`:''))}</em></div>`}).join('');
+  // 12/12/2026: sola lettura. Il video si monta nella Regia (corsie REGIA, CONVERTI porta qui le cue
+  // di questa traccia); resta l'interruttore LIVE / TIMELINE per i progetti che la usano ancora
   return`<div class="tl-trk"><div class="tl-vhead"><span class="k">VIDEO MOTORE</span>
     <button class="tl-live tl-evlive" data-act="evlive"${w.readonly?' disabled':''} title="VIDEO MOTORE · TIMELINE: il motore video mostra i clip di questa traccia seguendo l'orologio dello show, sopra il mix della Regia. LIVE: la traccia non si vede">—</button>
-    ${w.readonly?'':'<button class="tl-vcue" data-act="evcue" title="Elenco delle cue del motore video">CUE</button>'}
     </div>
-    <div class="tl-vlane tl-tlane" data-trk="vmotore"${w.readonly?'':' title="Tocca un punto per far partire un video, tocca un blocco per cambiarlo, trascinalo per spostarlo, tira il bordo destro per farlo finire prima"'}><div class="tl-cues">${blocks}</div><span class="tl-vst tl-evst"></span><div class="tl-ph tl-evph"></div></div></div>`;
+    <div class="tl-vlane tl-evlane" title="Traccia vecchia, sola lettura: il video ora si monta nella Regia. CONVERTI (corsia REGIA) ne fa il montaggio; poi mettila in LIVE"><div class="tl-cues">${blocks}</div><span class="tl-vst tl-evst"></span><div class="tl-ph tl-evph"></div></div></div>`;
 }
 function paintEngineVideoLane(el,w,D,t){
   const b=el.querySelector('.tl-evlive');if(!b)return;

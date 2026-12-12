@@ -353,12 +353,6 @@ pub fn tick(ui: &AppWindow) {
             draw_editor(&ui);
 }
 
-/// cambiata la vista: l'editor si ridisegna
-pub fn view_changed(ui: &AppWindow) {
-    with(|a| a.rev += 1);
-    draw_editor(ui);
-}
-
 /// i modelli delle liste all'interfaccia (una volta, all'avvio)
 pub fn attach(ui: &AppWindow) {
     ui.global::<OutUi>().set_outs(OUT_MODEL.with(|m| ModelRc::from(m.clone())));

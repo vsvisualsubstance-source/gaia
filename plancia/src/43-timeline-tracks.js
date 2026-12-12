@@ -29,7 +29,7 @@ function tlTrackDefs(){
     {id:'video',label:'Video',html:videoLaneHtml,count:()=>videoDoc().cues.length,edit:openVideoCueEditor,
       list:()=>videoDoc().cues,store:cues=>{L.videoTimeline={...videoDoc(),cues}},
       fresh:t=>({time:t,label:'Video',deck:'A',patch:null,show:null,fx:{}}),copy:c=>({...c,fx:{...(c.fx||{})}})},
-    {id:'vmotore',label:'Video motore',html:evLaneHtml,count:()=>evDoc().cues.length,edit:openEngineVideoCueEditor,
+    {id:'vmotore',label:'Video motore (vecchia, sola lettura)',html:evLaneHtml,count:()=>evDoc().cues.length,edit:openEngineVideoCueEditor,
       list:()=>evDoc().cues,store:cues=>{L.engineVideoTimeline={...evDoc(),cues}},
       fresh:t=>({time:t,label:'',fade:2,src:''}),copy:c=>({...c})},
     // 12/12: montaggio della Regia del progetto, sola lettura (55-regia-lanes.js)
@@ -70,7 +70,8 @@ function tlTrackRelevant(id){
   // 2/12: sequenze ed effetti con qualunque luce DMX (prima solo scegliendole da "Tracce")
   if(id==='chase'||id==='fx')return fx.some(f=>!TL_NOT_LIGHT.has(f.type));
   if(id==='regia')return!!L._projectId;
-  if(id==='vmotore')return!!(typeof G==='object'&&G.evTlSt&&G.evTlSt.engine);
+  // 12/12: VIDEO MOTORE e' in sola lettura (il video si monta nella Regia): si vede solo se ha cue
+  if(id==='vmotore')return false;
   if(id==='audio')return!!(typeof AU==='object'&&AU.live)||(L.pages||[]).some(p=>p.widgets.some(w=>/^audio(deck|mixer|lib)$/.test(w.type)));
   if(id==='heads'||id==='motion')return has('mh');
   return false;

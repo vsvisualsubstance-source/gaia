@@ -10,7 +10,7 @@
 | `gaia-audio.exe` | `audio-engine/` | motore audio (Console, orologio dello show) — servizio dell'agent `audio` |
 | `gaia-video.exe` | `video-engine/` | motore video (uscite, mixer, timeline video) — servizi `video` e `video_curtain` |
 | `gaia-console.exe` | `console-native/` | Console Audio |
-| `gaia-regia.exe` | `regia-native/` | Regia video (mixer, uscite e mapping, vista SHOW) |
+| `gaia-regia.exe` | `regia-native/` | Regia (canali, mixer, uscite e mapping, scaletta, montaggio del progetto; dal 12/12/2026 senza vista SHOW) |
 | `gaia-show.exe` | `show-native/` | lo show dal vivo: timeline, GO, scene |
 
 Più la Plancia (bridge, `plancia/`) e l'agent (`ops/agent/`), come prima.
@@ -30,7 +30,7 @@ Più la Plancia (bridge, `plancia/`) e l'agent (`ops/agent/`), come prima.
    powershell -NoProfile -ExecutionPolicy Bypass -File C:\gaia\ops\setup\native-setup.ps1 [-NoClock] [-AudioDevice "Nome scheda"] [-NdiIps 192.168.1.73]
    ```
 
-   Compila i 5 programmi, crea i collegamenti (Console Audio, Regia video, Show) e aggiunge all'agent
+   Compila i 5 programmi, crea i collegamenti (Console Audio, Regia, Show) e aggiunge all'agent
    i servizi `audio`, `video`, `video_curtain` se mancano (`ops/agent/services.local.json`, copia di
    prima accanto). Quelli che ci sono già non li tocca. `-SkipBuild` salta la compilazione,
    `-NoServices` i servizi.
@@ -58,7 +58,7 @@ su OPS vanno aggiunte a mano nel servizio `audio` se servono le stesse cose.
 
   | app | parametri per comandare l'altra macchina (ALTRA = suo indirizzo) |
   |---|---|
-  | Regia video | `--ws ws://ALTRA:8080/video-engine --bridge ALTRA:8080 --mqtt ALTRA:11883` |
+  | Regia | `--ws ws://ALTRA:8080/video-engine --bridge ALTRA:8080 --mqtt ALTRA:11883` |
   | Show | `--bridge ALTRA:8080 --mqtt ALTRA:11883` |
   | Console Audio | `--ws ws://ALTRA:8080/audio-engine` |
 

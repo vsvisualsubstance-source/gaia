@@ -65,7 +65,7 @@ fn presets() -> Vec<(&'static str, &'static str, Lay)> {
 }
 
 fn known(id: &str) -> bool {
-    PANELS.iter().any(|p| p.0 == id) && !(id == "out" && set::project_mode())
+    PANELS.iter().any(|p| p.0 == id)
 }
 
 /// fixLay della v8: pannelli validi e una volta sola, divisore tra 0.2 e 0.8
@@ -258,9 +258,7 @@ fn push() {
         g.set_lay_index(keys.iter().position(|k| *k == u.cur).map(|i| i as i32).unwrap_or(0));
         g.set_lay_names(ModelRc::new(VecModel::from(names)));
         u.menu = keys;
-        // modalita' progetto: uscite e mapping sono della Regia di Gaia Show
-        let title = |p: &(&str, &str, &str)| if known(p.0) { SharedString::from(p.1) } else { SharedString::from(format!("{} (nella Regia di Gaia Show)", p.1)) };
-        g.set_titles(ModelRc::new(VecModel::from(PANELS.iter().map(title).collect::<Vec<_>>())));
+        g.set_titles(ModelRc::new(VecModel::from(PANELS.iter().map(|p| SharedString::from(p.1)).collect::<Vec<_>>())));
         g.set_vis(ModelRc::new(VecModel::from(PANELS.iter().map(|p| known(p.0) && zone_of(&u.lay, p.0).is_some()).collect::<Vec<_>>())));
         let is_m = u.cur.starts_with("m:");
         let bk = base_key(&u.cur).to_string();

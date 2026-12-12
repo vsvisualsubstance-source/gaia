@@ -1,4 +1,4 @@
-; Setup.exe di Gaia Show (5/12/2026): Show, Console Audio e Regia video con broker MQTT, bridge della
+; Setup.exe di Gaia Show (5/12/2026): Show, Console Audio e Regia con broker MQTT, bridge della
 ; Plancia e motori audio e video, accesi in background all'accesso (host\host.js). Gli show arrivano
 ; dalla Plancia di un altro PC (scheda SHOW dell'app Show). Si compila con installer\stage.ps1 -Setup.
 ; Cartella C:\GaiaShow: ricalca C:\gaia, cosi' bridge e motori trovano le loro cartelle da soli.
@@ -67,10 +67,15 @@ Source: "..\dist\stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubd
 Source: "..\dist\downloads\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "..\dist\downloads\{#GstExe}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: video; Check: GstMissing
 
+[InstallDelete]
+; 12/12/2026: la "Regia video" a schede e' diventata la Regia (modalita' progetto): via i collegamenti vecchi
+Type: files; Name: "{group}\Regia video.lnk"
+Type: files; Name: "{autodesktop}\Regia video.lnk"
+
 [Icons]
 Name: "{group}\Show"; Filename: "{app}\target\release\gaia-show.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\show.ico"
 Name: "{group}\Console Audio"; Filename: "{app}\target\release\gaia-console.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\console.ico"
-Name: "{group}\Regia video"; Filename: "{app}\target\release\gaia-regia.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\regia.ico"; Tasks: video
+Name: "{group}\Regia"; Filename: "{app}\target\release\gaia-regia.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\regia.ico"; Tasks: video
 Name: "{group}\Plancia"; Filename: "http://localhost:8080/"
 Name: "{group}\Servizi (stato e riavvio)"; Filename: "http://127.0.0.1:8797/"
 Name: "{group}\Avvia servizi"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\host\start-hidden.vbs"""; IconFilename: "{app}\icons\show.ico"
@@ -79,7 +84,7 @@ Name: "{group}\Licenze"; Filename: "{app}\LICENZE.txt"
 Name: "{group}\Visual Substance"; Filename: "https://visualsubstance.xyz"; IconFilename: "{app}\icons\visualsubstance.ico"
 Name: "{autodesktop}\Show"; Filename: "{app}\target\release\gaia-show.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\show.ico"; Tasks: desktop
 Name: "{autodesktop}\Console Audio"; Filename: "{app}\target\release\gaia-console.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\console.ico"; Tasks: desktop
-Name: "{autodesktop}\Regia video"; Filename: "{app}\target\release\gaia-regia.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\regia.ico"; Tasks: desktop and video
+Name: "{autodesktop}\Regia"; Filename: "{app}\target\release\gaia-regia.exe"; WorkingDir: "{app}\target\release"; IconFilename: "{app}\icons\regia.ico"; Tasks: desktop and video
 Name: "{commonstartup}\Gaia Show servizi"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\host\start-hidden.vbs"""; IconFilename: "{app}\icons\show.ico"; Tasks: autostart
 
 [Run]

@@ -1,7 +1,7 @@
 # Setup.exe di Gaia Show (5/12/2026)
 
 Un Setup.exe da installare su qualsiasi PC Windows 10/11 a 64 bit per fare lo show senza il repo:
-app **Show**, **Console Audio** e **Regia video**, con broker MQTT, bridge della Plancia e motori audio
+app **Show**, **Console Audio** e **Regia**, con broker MQTT, bridge della Plancia e motori audio
 e video accesi in background dall'avviatore ([gaia-show-host.md](gaia-show-host.md)). Gli show si
 prendono dalla Plancia di un altro PC (rete o file, scheda SHOW: [show-nativo.md](show-nativo.md)).
 TouchDesigner non è compreso.
@@ -16,7 +16,7 @@ TouchDesigner non è compreso.
 - **Esecuzione automatica** (scelta): l'avviatore parte senza finestra all'accesso di qualunque utente.
 - **Firewall** (scelta): regola "Gaia Show" in ingresso per node.exe (Plancia 8080, broker 11883 / 19001,
   bridge per gli altri PC), gaia-audio.exe e gaia-video.exe, su ogni profilo di rete.
-- Menu Start → Gaia Show: Show, Console Audio, Regia video, Plancia (http://localhost:8080), Servizi
+- Menu Start → Gaia Show: Show, Console Audio, Regia (fino al 12/12/2026 "Regia video": il Setup toglie il collegamento vecchio), Plancia (http://localhost:8080), Servizi
   (http://127.0.0.1:8797), Avvia servizi, Cartella degli show. Icone sul desktop a scelta.
 - Aggiornamento: si lancia il Setup nuovo sopra; prima di copiare chiede all'avviatore di fermare tutto.
   Show, analisi, playlist e configurazione della macchina restano.

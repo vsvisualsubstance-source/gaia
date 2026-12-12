@@ -32,11 +32,9 @@ mod rec;
 mod set;
 mod show;
 mod tl;
-mod showview;
 mod sources;
 mod standalone;
 
-use gaia_link::link;
 use serde_json::json;
 use slint::ComponentHandle;
 use std::time::Duration;
@@ -52,7 +50,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // modalita' progetto (12/12/2026, punto d'unione Plancia / Show / Regia): l'interfaccia della
     // Standalone sul motore dello show (8791), col set del progetto aperto nella Plancia (bridge,
     // data/regia/<progetto>.regia.json). Non accende e non spegne il motore, non tocca uscite e mapping
-    let progetto = player.is_none() && args.iter().any(|a| a == "--progetto");
+    // 12/12: e' anche la Regia di Gaia Show (la vecchia "Regia video" a schede MIXER / USCITE /
+    // SHOW non c'e' piu'): senza --standalone (o nome dell'exe) si parte in modalita' progetto
+    let progetto = player.is_none() && (args.iter().any(|a| a == "--progetto") || !standalone::detect(&args));
     set::set_project_mode(progetto);
     let solo = standalone::detect(&args) || player.is_some() || progetto;
     // il player ha il suo motore (porta dopo quella della Standalone): aperti insieme non si mischiano
@@ -60,9 +60,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // il motore e' nostro (lo si spegne uscendo): Standalone senza --ws e senza progetto
     let own_engine = solo && !progetto && get("--ws").is_none();
     let plancia = get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into());
-    let bridge = if solo { local::HOST.to_string() } else { get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into()) };
-    let bridge_show = bridge.clone();
-    let mqtt = get("--mqtt").unwrap_or_else(|| "127.0.0.1:11883".into());
+    // libreria e sfoglia dischi: dal disco (local.rs), anche in modalita' progetto
+    let bridge = local::HOST.to_string();
     // renderer software: ridisegna solo le zone cambiate (come la Console Audio)
     if std::env::var_os("SLINT_BACKEND").is_none() {
         // SAFETY: all'avvio, prima di ogni altro thread
@@ -70,7 +69,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let ui = AppWindow::new()?;
     // Informazioni (ui-kit InfoPanel): versione, sito e LICENZE.txt dell'installazione (C:\GaiaShow)
-    ui.set_app_version(if solo { format!("{} ({})", standalone::VERSION, env!("GAIA_COMMIT")) } else { concat!(env!("CARGO_PKG_VERSION"), " (", env!("GAIA_COMMIT"), ")").to_string() }.into());
+    ui.set_app_version(if !progetto { format!("{} ({})", standalone::VERSION, env!("GAIA_COMMIT")) } else { concat!(env!("CARGO_PKG_VERSION"), " (", env!("GAIA_COMMIT"), ")").to_string() }.into());
     // accanto all'exe (setup della Regia Standalone) o tre cartelle sopra (C:\GaiaShow\target\release)
     let licenses = std::env::current_exe().ok()
         .and_then(|e| e.ancestors().skip(1).take(3).map(|d| d.join("LICENZE.txt")).find(|p| p.exists()));
@@ -94,15 +93,6 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_standalone(solo);
     ui.set_project_mode(progetto);
     ui.global::<Tl>().set_can_follow(progetto);
-    // Gaia Show: "Montaggio" apre questa stessa app in modalita' progetto
-    ui.on_montage_open({
-        let plancia = plancia.clone();
-        move || {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).args(["--progetto", "--bridge", &plancia]).spawn();
-            }
-        }
-    });
     if solo {
         if own_engine {
             let port = url.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(standalone::PORT);
@@ -166,7 +156,6 @@ fn main() -> Result<(), slint::PlatformError> {
     engine::start(url.clone(), ui.as_weak());
     let w = ui.as_weak();
     outputs::attach(&ui);
-    // vista SHOW (orologio e tracce dello show, link.rs): non nella Standalone, che non ascolta la rete
     mixer_ui::wire(&ui, bridge);
     if solo {
         abin::init();
@@ -179,22 +168,6 @@ fn main() -> Result<(), slint::PlatformError> {
             Some(Err(e)) => common::err(&ui, format!("Player non aperto: {e}")),
             None => {}
         }
-    }
-    let sv_timer = slint::Timer::default();
-    if !solo {
-        let show_link = link::Link::start(&bridge_show, &mqtt, "gaia-regia");
-        showview::wire(&ui, show_link.clone());
-        sv_timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), {
-            let w = ui.as_weak();
-            let l = show_link.clone();
-            move || {
-                if let Some(ui) = w.upgrade() {
-                    if ui.get_view() == 2 {
-                        showview::tick(&ui, &l);
-                    }
-                }
-            }
-        });
     }
     outputs::wire(&ui);
 
@@ -223,35 +196,21 @@ fn main() -> Result<(), slint::PlatformError> {
     pv.start(slint::TimerMode::Repeated, Duration::from_millis(1000), {
         let w = w.clone();
         move || {
-            let Some(ui) = w.upgrade() else { return };
+            if w.upgrade().is_none() {
+                return;
+            }
             let mut want = serde_json::Map::new();
-            if solo {
-                // Standalone: i pannelli che si vedono
-                if layout::shown("pgm") || layout::shown("ch") {
-                    mixer_ui::preview_wants(&mut want);
-                }
-                if layout::shown("out") {
-                    outputs::preview_wants(&mut want);
-                }
-            } else {
-                match ui.get_view() {
-                    0 => mixer_ui::preview_wants(&mut want),
-                    1 => outputs::preview_wants(&mut want),
-                    _ => {}
-                }
+            // i pannelli che si vedono
+            if layout::shown("pgm") || layout::shown("ch") {
+                mixer_ui::preview_wants(&mut want);
+            }
+            if layout::shown("out") {
+                outputs::preview_wants(&mut want);
             }
             engine::send(json!({"cmd": "preview", "from": "regia-nativa", "want": want}));
         }
     });
 
-    ui.on_view_changed({
-        let w = w.clone();
-        move |_| {
-            if let Some(ui) = w.upgrade() {
-                outputs::view_changed(&ui);
-            }
-        }
-    });
     ui.invoke_focus_mixer();
     if !args.iter().any(|a| a == "--finestra") {
         let w2 = w.clone();
