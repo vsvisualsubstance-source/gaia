@@ -58,6 +58,7 @@ dell'immagine.
 | gaia-video → gaia-audio | VBAN :6981 | UDP | audio delle clip / NDI sulla striscia VIDEO della Console |
 | gaia-audio → gaia-video | VBAN :6982 | UDP | mix della Console come ingresso del motore video |
 | TD DMX Master | OSC (IP da `dmx-master.js`) + MQTT | OSC / MQTT | luci; timeline TD dalla Plancia |
+| gaia-mcp (agente) | stdio | MCP (JSON-RPC) | un agente legge progetti, Regia, motori, servizi; sola lettura per ora (`docs/gaia-mcp.md`) |
 
 ## 3. Chi comanda cosa
 

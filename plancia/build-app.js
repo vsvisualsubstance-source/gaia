@@ -50,6 +50,7 @@ const appModules = [
   '71-gaia-widgets.js',
   '72-gaia-interactions.js',
   '73-gaia-simulation.js',
+  '74-show-assistant.js',
   '80-animation-loop.js',
   '90-settings-and-bootstrap.js',
   '92-projects.js',

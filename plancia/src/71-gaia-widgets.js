@@ -4,6 +4,7 @@ function gInner(w){
     case 'gaia': return `<div class="ga"><div class="ga-l"><div class="ga-orbw"><canvas></canvas><div class="ga-mood"><b>—</b><span></span></div></div>
       <div class="ga-dims">${DIMS.map(([k,l])=>`<div class="ga-dim"><span>${l}</span><div class="ga-bar"><i data-bar="${k}"></i></div><button data-nudge="${k}" data-d="-1" aria-label="Meno ${l}">−</button><button data-nudge="${k}" data-d="1" aria-label="Più ${l}">+</button></div>`).join('')}</div></div>
       <div class="ga-r"><div class="ga-th"><span class="k">PENSIERO</span><p>—</p></div><div class="ga-chat" aria-live="polite"></div>
+      <div class="ga-who" role="group" aria-label="Chi risponde"><button type="button" data-gwho="gaia" aria-pressed="true">Gaia</button><button type="button" data-gwho="show" aria-pressed="false" title="Assistente dello show: guarda progetti, Regia e motori (sola lettura)">Show</button><select class="ga-model" hidden aria-label="Modello dell'assistente"></select></div>
       <form class="ga-in"><input type="text" placeholder="Scrivi a Gaia…" aria-label="Messaggio per Gaia" autocomplete="off"><button type="submit">Invia</button></form></div></div>`;
     case 'patchdeck': return `<div class="gw"><div class="gw-h"><i class="dot"></i><b class="gw-n">${esc(w.label)}</b><span class="gw-s"></span><button class="gw-btn" data-deck>Deck</button></div><div class="pd-grid"></div></div>`;
     case 'tddevice': return `<div class="gw"><div class="gw-h"><i class="dot"></i><b class="gw-n">${esc(w.label)}</b><span class="gw-s"></span></div><div class="dv-body"></div></div>`;
@@ -23,9 +24,10 @@ function gPaint(el,w){
     el.querySelector('.ga-mood span').textContent=G.ok||G.sim?(m.s.lifeIndex!=null?`life index ${Math.round(m.s.lifeIndex)}`:(G.sim?'simulazione':'')):'non collegata';
     DIMS.forEach(([k,,mx])=>{const b=el.querySelector(`[data-bar="${k}"]`);if(b)b.style.width=clamp((+m.s[k]||0)/mx)*100+'%'});
     const th=G.canvas?.thought||G.canvas?.thoughts?.[0]?.text||G.nr?.thought||G.canvas?.lastMemory||'—',p=el.querySelector('.ga-th p');if(p.textContent!==th)p.textContent=th;
-    const ch=el.querySelector('.ga-chat');
-    if(ch._v!==G.chatV){ch._v=G.chatV;
-      ch.innerHTML=G.chat.slice(-14).map(c=>`<div class="msg ${c.who}"><em>${c.who==='gaia'?'GAIA':c.who==='tu'?'TU':'VOCE'}${c.room?' · '+esc(c.room):''} · ${new Date(c.ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</em>${esc(c.text)}</div>`).join('')||'<p class="dv-empty">Qui compaiono le frasi che dici a Gaia e quelle che lei pronuncia nelle stanze.</p>';
+    saPaintBar(el);
+    const ch=el.querySelector('.ga-chat'),cv=SA.who==='show'?'s'+SA.v:'g'+G.chatV;
+    if(ch._v!==cv){ch._v=cv;
+      if(SA.who==='show')ch.innerHTML=saChatHtml();else ch.innerHTML=G.chat.slice(-14).map(c=>`<div class="msg ${c.who}"><em>${c.who==='gaia'?'GAIA':c.who==='tu'?'TU':'VOCE'}${c.room?' · '+esc(c.room):''} · ${new Date(c.ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</em>${esc(c.text)}</div>`).join('')||'<p class="dv-empty">Qui compaiono le frasi che dici a Gaia e quelle che lei pronuncia nelle stanze.</p>';
       ch.scrollTop=ch.scrollHeight}
     return;
   }

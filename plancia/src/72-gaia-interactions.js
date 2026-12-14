@@ -32,7 +32,7 @@ function dragSlider(e,el,sl,apply){
 }
 document.addEventListener('change',e=>{const s=e.target.closest?.('select.dv-sel');if(!s||s.value==='cur')return;
   const p=devParams(s.dataset.dev).find(x=>x.n===s.dataset.par);if(p)devCmd(s.dataset.dev,{action:'set',param:p.n,value:p.options[+s.value]})});
-document.addEventListener('submit',e=>{const f=e.target.closest('.ga-in');if(!f)return;e.preventDefault();const i=f.querySelector('input');gSay(i.value);i.value='';G.dirty=true});
+document.addEventListener('submit',e=>{const f=e.target.closest('.ga-in');if(!f)return;e.preventDefault();const i=f.querySelector('input');if(SA.who==='show')saAsk(i.value);else gSay(i.value);i.value='';G.dirty=true});
 
 /* ---------- tipi di widget della famiglia Gaia (MQTT, nessun indirizzo OSC) ---------- */
 // gaia = mood, pensieri e chat; patchdeck = i due deck; tddevice = pannello di un
@@ -46,7 +46,7 @@ const gaiaWidget=(size,label,extra={})=>({size,label,showsValue:false,showsAddr:
       return `${T!=='gaia'?`<label>${T==='gaiadmx'?'Stanza':'Device'}<select id="gDev"><option value="">Automatico</option>${(T==='gaiadmx'?Object.keys(G.dmx).sort():deviceOptions).map(x=>`<option value="${esc(x)}"${x===(T==='gaiadmx'?w.stanza:w.device)?' selected':''}>${esc(x)}</option>`).join('')}</select></label>`:''}
     ${T==='patchdeck'?`<label>Deck<select id="gDeck"><option value="a">Deck A</option><option value="b">Deck B</option></select></label>`:''}
     ${T==='tddevice'?`<label>Tipo di device (per la scelta automatica)<select id="gFam"><option value="">Qualsiasi</option><option value="patchdeck">PatchDeck</option><option value="mixeraudio">Controller (mixeraudio)</option><option value="dmx">DMX V8</option></select></label>`:''}
-    ${T==='gaia'?`<label>Stanza della chat<input id="gSt2" class="mono"></label><p class="hint">I messaggi vanno su <code>gaia/voice/command/&lt;stanza&gt;</code> come un comando vocale. I tasti − e + spostano il mood via <code>gaia/touchdesigner/mood</code>: in Admin → Automazioni va acceso "touchdesignerMood".</p>`:''}
+    ${T==='gaia'?`<label>Stanza della chat<input id="gSt2" class="mono"></label><p class="hint">I messaggi vanno su <code>gaia/voice/command/&lt;stanza&gt;</code> come un comando vocale. I tasti − e + spostano il mood via <code>gaia/touchdesigner/mood</code>: in Admin → Automazioni va acceso "touchdesignerMood".</p><p class="hint"><b>Gaia | Show</b> sopra il campo: con <b>Show</b> risponde l\'assistente dello show: guarda progetti, cue, Regia e motori con gli strumenti di gaia-mcp, in sola lettura. Nel menu: <b>Ollama</b> (su questo PC, offline), <b>Claude</b> (l\'abbonamento di Claude Code di questo PC, serve internet; spento quando si è in scena) o <b>Auto</b> (Ollama, se non risponde Claude). La scelta resta su questo dispositivo.</p>`:''}
     ${T!=='gaia'?'<p class="hint">Device e stanze compaiono qui quando pubblicano il loro stato sul broker di Gaia.</p>':''}`},
     bind(w,{on,val}){const T=w.type;
   if($('#gDev')){val('#gDev',T==='gaiadmx'?(w.stanza||''):(w.device||''));

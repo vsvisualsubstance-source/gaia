@@ -1,0 +1,11 @@
+[package]
+name = "gaia-mcp"
+version.workspace = true
+edition.workspace = true
+description = "Server MCP di Gaia: un agente legge lo stato della piattaforma show (fase 1, sola lettura)"
+
+[dependencies]
+gaia-link = { path = "../gaia-link" }
+rumqttc.workspace = true
+serde_json.workspace = true
+tungstenite.workspace = true

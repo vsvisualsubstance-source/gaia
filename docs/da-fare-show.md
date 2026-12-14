@@ -45,6 +45,8 @@ se richiesto. Riferimento: `knowledge/fixture-import.md`.
 
 ## 3. Server MCP per Gaia
 
+**Stato (14/12/2026):** fase 1, sola lettura, fatta: `gaia-mcp`, vedi `docs/gaia-mcp.md`.
+
 **Cosa.** Un server MCP (`gaia-mcp`, Rust nel workspace, stdio) per far leggere e preparare lo show a un
 agente: Claude Code, Codex, o Ollama in un harness MCP.
 

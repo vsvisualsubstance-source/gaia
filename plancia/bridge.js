@@ -17,6 +17,8 @@ const dgram = require('dgram');
 const net = require('net');
 const { WebSocketServer } = require('ws');
 const stageAI = require('./stage-ai');
+const showAssistant = require('./show-assistant');
+let showMcp = null; // gaia-mcp per l'assistente dello show, avviato alla prima domanda
 const { createLibrary } = require('./fixture-lib');
 
 const PORT = +process.env.PORT || 8080;
@@ -607,6 +609,22 @@ const server = http.createServer((req, res) => {
       // il nome e' l'hash del contenuto: non cambia mai
       res.writeHead(200, { 'content-type': type, 'cache-control': 'max-age=31536000, immutable' }); res.end(buf);
     }, () => { res.writeHead(404); res.end(); });
+  } else if (req.url.split('?')[0] === '/api/assistant/info' && req.method === 'GET') {
+    // Assistente dello show (show-assistant.js): modelli di Ollama e quale si usa di default
+    showAssistant.info().then(out => { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify({ ok: true, ...out, inScena: out.inScena || !!showRun })); });
+  } else if (req.url.split('?')[0] === '/api/assistant/chat' && req.method === 'POST') {
+    // una domanda all'assistente: il bridge fa da agente tra Ollama e gli strumenti di gaia-mcp
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 65536) req.destroy(); });
+    req.on('end', () => {
+      const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+      let j = {}; try { j = JSON.parse(body); } catch { /* sotto */ }
+      if (!showMcp) showMcp = new showAssistant.Mcp();
+      // in scena (show caricato qui, o modalita' show dell'agente): niente cloud, lo decide ask()
+      const provider = ['ollama', 'claude', 'auto'].includes(j.provider) ? j.provider : 'ollama';
+      showAssistant.ask(showMcp, { messages: j.messages, model: typeof j.model === 'string' ? j.model : '', provider, inScena: !!showRun })
+        .then(out => reply(200, { ok: true, ...out }), err => reply(502, { ok: false, error: err.message }));
+    });
   } else if (req.url.split('?')[0] === '/api/stage-ai' && req.method === 'POST') {
     // "Palco da descrizione": i tablet non possono chiamare Ollama (gira su
     // OPS, origini limitate), quindi passa dal bridge. Vedi stage-ai.js.

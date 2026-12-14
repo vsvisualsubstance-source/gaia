@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "gaia": {
+      "type": "stdio",
+      "command": "C:\\gaia\\target\\release\\gaia-mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  }
+}

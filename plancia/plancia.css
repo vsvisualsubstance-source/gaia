@@ -325,6 +325,13 @@ button{cursor:pointer}
 .msg.voce{align-self:flex-end;opacity:.75}
 .msg em{display:block;font-style:normal;font-family:var(--mono);font-size:10px;color:var(--dim);margin-bottom:2px}
 .ga-in{display:flex;gap:6px}
+.ga-who{display:flex;gap:4px;align-items:center}
+.ga-who button{background:var(--panel2);border:1px solid var(--line2);border-radius:6px;padding:4px 12px;font-size:12px;color:var(--dim)}
+.ga-who button[aria-pressed="true"]{background:var(--mc);border-color:var(--mc);color:#14110c;font-weight:600}
+.ga-model{margin-left:auto;max-width:60%;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:3px 6px;font-size:12px;color:inherit}
+.msg.show{align-self:flex-start;border-color:color-mix(in srgb,var(--accent) 45%,var(--line));white-space:pre-wrap}
+.msg.show.err{border-color:#b54;color:#e99}
+.sa-steps{display:block;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
 .ga-in input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:9px 11px;font-size:14px;user-select:text;-webkit-user-select:text}
 .ga-in button{background:var(--mc);border:0;border-radius:6px;padding:0 16px;font-weight:600;color:#14110c}
 .pill.sim i{background:var(--accent)}
