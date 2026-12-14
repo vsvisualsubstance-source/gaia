@@ -80,6 +80,58 @@ dell'ora di Windows serve.
 - **Bridge** (`video-timeline.js`: `clockReceive`, `clockAlive`,
   `clockUsable`): timeline audio, laser, video e movimento teste.
 
+## Timecode esterno: MTC, LTC, Art-Net (dal 14/12/2026)
+
+L'orologio può **inseguire** un timecode invece di andare da solo
+(`audio-engine/src/timecode.rs` decodifica e logica, `tc_io.rs` ingressi).
+Tutto il resto non cambia: video, bridge e TD seguono lo stato come sempre.
+
+| sorgente | da dove | note |
+|---|---|---|
+| `internal` | — | default |
+| `mtc` | porta MIDI (`port`: parte del nome, vuoto = la prima) | quarter frame + full frame (locate) |
+| `ltc` | ingresso audio di Windows (`device`, `channel` 1 = L, 2 = R, 0 = somma) | biphase mark, fps dal segnale, 29,97 dal bit di drop frame |
+| `artnet` | UDP 6454 (riuso della porta, la usa anche TD) | ArtTimeCode 0x9700 |
+
+Comando (su `command`):
+`{"action":"source","value":{"kind":"ltc","device":"Z1","channel":1,"offset":"01:00:00:00","freewheel":1}}`
+(oppure solo `"value":"mtc"`; i campi assenti restano quelli di prima).
+- `offset`: timecode che vale lo show a 0 (`hh:mm:ss:ff` o secondi); prima dell'offset lo show resta a 0.
+- `freewheel`: secondi in cui si continua a correre se il segnale cade; poi si ferma sull'ultimo timecode ricevuto.
+- Timecode che avanza = play (e si risalta se lo scarto supera 80 ms, altrimenti correzione di velocità
+  entro ±1000 ppm, senza salti); timecode fermo = locate da fermo.
+- Mentre insegue, `play/pause/toggle/stop/seek/go/back/cue` sono **rifiutati** (comanda il timecode).
+- La scelta è salvata in `<cache>/clock-source.json` e torna al riavvio. Un ingresso assente
+  (porta, scheda) riprova ogni 2 s.
+- `{"action":"inputs"}` pubblica su `inputs` (non retained) `{midi_in:[...], audio_in:[{name,channels,default}], kinds}`.
+
+Nello stato (MQTT e UDP) c'è `source`: `{kind, label, open, err, ok, running, tc, fps, age_ms, offset, freewheel}`
+(`ok` = lettura più giovane di 0,5 s; con `internal` solo `{kind}`).
+
+### Timecode in uscita
+
+`audio-engine/src/tc_gen.rs`, spento di default. Segue la posizione dello show (+ offset), anche
+quando l'orologio insegue un timecode in ingresso.
+`{"action":"output","value":{"mtc_port":"loopMIDI","midi_clock":true,"ltc_device":"CABLE Input","ltc_channel":1,"fps":"25","offset":"01:00:00:00"}}`
+(porta / scheda vuota = spenta; i campi assenti restano).
+- MTC: 4 quarter frame per frame mentre corre, full frame (locate) da fermo o quando salta.
+- MIDI clock (stessa porta): 24 ppqn dal BPM della timeline, Song Position + Continue (Start da 0) al play, Stop alla pausa.
+- LTC: su un canale di un'uscita audio di Windows (WASAPI; non la scheda ASIO del motore), -12 dBFS,
+  silenzio da fermo.
+- Salvato in `<cache>/clock-output.json`; nello stato `output`: `{mtc_port, midi_clock, ltc_device, ltc_channel, fps, offset, mtc{on,open,err}, ltc{on,open,err}}`.
+- `inputs` elenca anche `midi_out` e `audio_out`.
+
+### App Show: scheda TC
+
+Quarta scheda a destra (CUE · SCENE · SHOW · TC): sorgente (INTERNO / MTC / LTC / ART-NET) con
+porta o ingresso, canale, offset, freewheel, timecode letto e spia; uscite MTC / MIDI clock / LTC
+con fps e offset. APPLICA chiede conferma. Con un timecode in ingresso la barra in alto mostra
+`TC <tipo> <timecode>` e PLAY / STOP / GO / righello avvisano invece di comandare.
+
+Prova completa senza toccare l'orologio vero: un motore di prova con `--no-audio --port 8797
+--cache <cartella di prova> --clock tc-test --clock-topic gaia/test/clock --clock-udp none`
+e i pacchetti Art-Net da `scratch/tc/artnet_e2e.py` (non nel repo).
+
 ## Precisione misurata
 
 Prova `clock_sim.py` (motore vero + `show_clock.py` e `clock_follow` veri
@@ -100,5 +152,5 @@ prefisso dei topic, solo per le prove.
 
 1. Flusso UDP a 50 Hz sulla LAN per chi vuole precisione al millisecondo.
 2. Follower leggero per TD DMX su Pi.
-3. MTC (timecode MIDI) via rtpMIDI verso Resolume.
+3. (inseguimento fatto 14/12: MTC / LTC / Art-Net, vedi sopra) (fatto 14/12) MTC / MIDI clock / LTC in uscita, scheda TC nell'app Show.
 4. (fatto 11/12, start/stop e tempo) Ableton Link nell'app Show: vedi `docs/show-nativo.md`, "Ableton Link".

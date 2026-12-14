@@ -18,6 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const CLOCK_STATE: &str = "gaia/show/clock/state";
 pub const CLOCK_COMMAND: &str = "gaia/show/clock/command";
+/// porte MIDI e schede audio del motore dell'orologio (risposta all'azione "inputs")
+pub const CLOCK_INPUTS: &str = "gaia/show/clock/inputs";
 const UDP_PORT: u16 = 47810;
 const UDP_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 42, 99);
 
@@ -70,6 +72,9 @@ pub struct Td {
 #[derive(Default)]
 pub struct Shared {
     pub clock: Option<Clock>,
+    /// elenco porte e schede per il timecode (CLOCK_INPUTS) e quante volte e' arrivato
+    pub clock_io: Value,
+    pub clock_io_rev: u64,
     pub layout: Value,
     /// cresce a ogni cambio del layout
     pub layout_rev: u64,
@@ -399,6 +404,7 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                 match ev {
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
                         let _ = sub.try_subscribe(CLOCK_STATE, rumqttc::QoS::AtMostOnce);
+                        let _ = sub.try_subscribe(CLOCK_INPUTS, rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/device/+/status", rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/devices/+/show_scenes", rumqttc::QoS::AtMostOnce);
                         let _ = sub.try_subscribe("gaia/devices/+/patch_thumb/+", rumqttc::QoS::AtMostOnce);
@@ -407,7 +413,12 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                         sh.lock().unwrap().mqtt_ok = true;
                     }
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
-                        if p.topic == CLOCK_STATE {
+                        if p.topic == CLOCK_INPUTS {
+                            let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
+                            let mut s = sh.lock().unwrap();
+                            s.clock_io = v;
+                            s.clock_io_rev += 1;
+                        } else if p.topic == CLOCK_STATE {
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
                             // lo stato retained puo' essere vecchio di ore: vale solo se e' di adesso
                             if (now_ms() - v["sent_ms"].as_f64().unwrap_or(0.0)).abs() > 5000.0 {

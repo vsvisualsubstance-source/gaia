@@ -20,6 +20,7 @@ mod actions;
 mod engines;
 mod screen;
 mod state;
+mod tc;
 mod view;
 
 use gaia_link::link::Link;

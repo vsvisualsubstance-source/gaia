@@ -48,6 +48,9 @@ mod engine;
 mod library;
 mod rtt;
 mod serve;
+mod tc_gen;
+mod tc_io;
+mod timecode;
 mod vban;
 mod vban_in;
 

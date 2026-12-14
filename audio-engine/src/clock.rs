@@ -11,14 +11,27 @@
 //!   "prio" nello stato: 2 = motore audio, 1 (o assente) = TD. Un TD in ruolo "auto"
 //!   segue chi ha prio piu' alta e, se tace, fa da master di riserva dalla sua posizione.
 //!
+//! Timecode (14/12/2026, timecode.rs / tc_io.rs): con l'azione "source" l'orologio puo'
+//! inseguire MTC, LTC o Art-Net timecode invece di andare da solo. Mentre insegue, play /
+//! seek / GO arrivano dal timecode e i comandi di trasporto si rifiutano. La scelta e'
+//! salvata (<cache>/clock-source.json) e torna al riavvio. L'azione "inputs" pubblica su
+//! {topic}/inputs le porte MIDI e le schede audio (ingressi e uscite).
+//! In uscita (tc_gen.rs, azione "output"): MTC e MIDI clock su una porta MIDI, LTC su un canale
+//! audio, dalla posizione dello show; salvato in <cache>/clock-output.json.
+//!
 //! Il tempo: contatore ad alta precisione (Instant = QueryPerformanceCounter), corretto
 //! lentamente sul clock della scheda audio (campioni contati dal motore), cosi' la musica
 //! e lo show non si allontanano anche in ore di show. Senza scheda: correzione 1.0.
 
 use crate::engine::AudioCounter;
+use crate::tc_gen::{self, OutCfg};
+use crate::tc_io::{self, FeedRef, SourceCfg};
+use crate::timecode::{Act, Chase, Offset, Tc};
 use rumqttc::{Client, Event, MqttOptions, Packet, QoS};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -126,6 +139,11 @@ impl Transport {
     fn seek(&mut self, now: f64, p: f64) {
         self.t0 = now;
         self.pos0 = self.wrap(p.max(0.0));
+    }
+
+    /// fine corsa senza loop: a questa posizione lo show e' finito
+    fn at_end(&self, p: f64) -> bool {
+        self.length > 0.0 && !self.looping && p >= self.length
     }
 
     fn set_playing(&mut self, now: f64, on: bool) {
@@ -378,7 +396,17 @@ pub struct ClockOpts {
     pub port: u16,
     /// destinazioni dello stato in UDP (UDP_HZ al secondo), vuoto = niente UDP
     pub udp: Vec<std::net::SocketAddr>,
+    /// dove si salva la sorgente scelta (None = non si salva, orologio interno all'avvio)
+    pub source_file: Option<PathBuf>,
+    /// dove si salvano le uscite del timecode (None = spente all'avvio, non si salvano)
+    pub output_file: Option<PathBuf>,
 }
+
+/// azioni di trasporto rifiutate mentre l'orologio insegue un timecode
+const TRANSPORT: [&str; 8] = ["play", "pause", "toggle", "stop", "seek", "go", "back", "cue"];
+
+/// segnale considerato presente se l'ultima lettura e' piu' giovane di cosi'
+const SIGNAL_S: f64 = 0.5;
 
 /// Stato anche in UDP (26/11/2026, docs/show-clock.md): lo stesso JSON di {topic}/state, UDP_HZ volte
 /// al secondo, piu' "u" (contatore dei pacchetti) e "via":"udp". Niente broker in mezzo: chi lo
@@ -414,12 +442,87 @@ struct Shared {
     adopted: bool,     // posizione gia' ripresa (da un master vivo o dal mio stato)
     resume: Option<(bool, f64)>, // dallo stato di un altro master rimasto nel broker
     other: Option<(String, f64)>, // altro master con la mia prio o piu' alta, visto a...
+    src: SourceCfg,
+    chase: Option<Chase>,
+    out: OutCfg,
+}
+
+fn new_chase(c: &SourceCfg) -> Option<Chase> {
+    c.chasing().then(|| Chase::new(Offset::parse(&c.offset).unwrap_or_default(), c.freewheel))
+}
+
+/// "source" nello stato: dove legge, se c'e' segnale, l'ultimo timecode
+fn source_state(src: &SourceCfg, chase: Option<&Chase>, feed: &FeedRef, now: f64) -> Value {
+    if !src.chasing() {
+        return json!({"kind": "internal"});
+    }
+    let f = feed.lock().ok();
+    let last = chase.and_then(|c| c.last());
+    let age = chase.and_then(|c| c.age(now));
+    let fps = last.map(|r| r.tc.fps);
+    // timecode di adesso: l'ultima lettura piu' il tempo passato, se corre
+    let tc = last.map(|r| {
+        let run = if chase.is_some_and(|c| c.running()) { age.unwrap_or(0.0).max(0.0) } else { 0.0 };
+        Tc::from_seconds(r.secs + run, r.tc.fps).text()
+    });
+    json!({
+        "kind": src.kind, "label": src.label(),
+        "port": src.port, "device": src.device, "channel": src.channel,
+        "open": f.as_ref().and_then(|f| f.open.clone()),
+        "err": f.as_ref().and_then(|f| f.err.clone()),
+        "ok": age.is_some_and(|a| a < SIGNAL_S),
+        "running": chase.is_some_and(|c| c.running()),
+        "tc": tc, "fps": fps.map(|x| x.label()),
+        "age_ms": age.map(|a| (a * 1000.0).round() as i64),
+        "offset": src.offset, "freewheel": src.freewheel,
+    })
 }
 
 /// avvia l'orologio: un thread per MQTT, uno per il tempo. Non blocca.
 pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
     let now = crate::engine::mono;
-    let sh = Arc::new(Mutex::new(Shared { tr: Transport::new(), seq: 0, dirty: true, ready: false, adopted: false, resume: None, other: None }));
+    let src0 = o.source_file.as_deref().map(tc_io::load).unwrap_or_default();
+    let sh = Arc::new(Mutex::new(Shared {
+        tr: Transport::new(), seq: 0, dirty: true, ready: false, adopted: false, resume: None, other: None,
+        chase: new_chase(&src0), src: src0.clone(),
+        out: o.output_file.as_deref().map(tc_gen::load).unwrap_or_default(),
+    }));
+    // --- ingressi del timecode: un thread tiene aperto quello scelto
+    let feed: FeedRef = Arc::new(Mutex::new(tc_io::Feed::default()));
+    let (src_tx, src_rx) = mpsc::channel::<SourceCfg>();
+    {
+        let feed = feed.clone();
+        thread::Builder::new().name("clock-tc".into()).spawn(move || {
+            let mut cur: Option<tc_io::Input> = None;
+            for c in src_rx {
+                drop(cur.take());
+                if c.chasing() {
+                    println!("orologio: segue il timecode {} ({}), offset {:?}", c.kind.to_uppercase(), c.label(), c.offset);
+                } else {
+                    println!("orologio: interno");
+                }
+                cur = tc_io::start(&c, feed.clone());
+            }
+        }).expect("thread timecode");
+    }
+    let _ = src_tx.send(src0);
+    // --- timecode in uscita: posizione dello show per i generatori, un thread tiene aperte le uscite
+    let play: tc_gen::PlayRef = Arc::new(Mutex::new(tc_gen::Play::default()));
+    let out_st: tc_gen::StatusRef = Arc::new(Mutex::new(tc_gen::OutStatus::default()));
+    let (out_tx, out_rx) = mpsc::channel::<OutCfg>();
+    {
+        let (play, out_st) = (play.clone(), out_st.clone());
+        thread::Builder::new().name("clock-tc-out".into()).spawn(move || {
+            let mut cur: Option<tc_gen::Output> = None;
+            for c in out_rx {
+                drop(cur.take());
+                cur = tc_gen::start(&c, play.clone(), out_st.clone());
+            }
+        }).expect("thread timecode in uscita");
+    }
+    if let Ok(s) = sh.lock() {
+        let _ = out_tx.send(s.out.clone());
+    }
     let mut mo = MqttOptions::new(format!("{}-clock", o.id), o.host.clone(), o.port);
     mo.set_keep_alive(Duration::from_secs(5));
     mo.set_clean_session(true);
@@ -433,6 +536,8 @@ pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
         let client = client.clone();
         let id = o.id.clone();
         let topic = topic.clone();
+        let source_file = o.source_file.clone();
+        let output_file = o.output_file.clone();
         thread::Builder::new().name("clock-mqtt".into()).spawn(move || {
             let mut was_err = false;
             for ev in conn.iter() {
@@ -466,7 +571,68 @@ pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
                                 let action = d.get("action").and_then(Value::as_str).unwrap_or("").to_string();
                                 let value = d.get("value").cloned().unwrap_or(Value::Null);
                                 let from = d.get("from").and_then(Value::as_str).unwrap_or("?").to_string();
+                                let a = action.trim().to_lowercase();
+                                if a == "inputs" {
+                                    // elencare schede e porte puo' metterci un po': fuori da questo thread
+                                    let (client, topic) = (client.clone(), topic.clone());
+                                    thread::spawn(move || {
+                                        let mut v = tc_io::list_inputs();
+                                        if let (Some(m), Value::Object(o)) = (v.as_object_mut(), tc_gen::list_outputs()) {
+                                            m.extend(o);
+                                        }
+                                        let _ = client.try_publish(format!("{topic}/inputs"), QoS::AtMostOnce, false, v.to_string());
+                                    });
+                                    continue;
+                                }
+                                if a == "output" {
+                                    let Ok(mut s) = sh.lock() else { continue };
+                                    match s.out.apply(&value) {
+                                        Ok(c) => {
+                                            if c != s.out {
+                                                s.out = c.clone();
+                                                if let Some(p) = &output_file {
+                                                    if let Err(e) = tc_gen::save(p, &c) {
+                                                        eprintln!("orologio: uscite non salvate in {}: {e}", p.display());
+                                                    }
+                                                }
+                                                let _ = out_tx.send(c);
+                                            }
+                                            println!("orologio: timecode in uscita MTC {:?}{} LTC {:?} {} fps (da {from})", s.out.mtc_port, if s.out.midi_clock { " + clock" } else { "" }, s.out.ltc_device, s.out.fps);
+                                        }
+                                        Err(e) => println!("orologio: uscita rifiutata: {e} (da {from})"),
+                                    }
+                                    s.dirty = true;
+                                    continue;
+                                }
+                                if a == "source" {
+                                    let Ok(mut s) = sh.lock() else { continue };
+                                    match s.src.apply(&value) {
+                                        Ok(c) => {
+                                            if c != s.src {
+                                                s.chase = new_chase(&c);
+                                                if !c.chasing() {
+                                                    s.tr.set_disc(t, 1.0); // torna la correzione sul clock audio
+                                                }
+                                                s.src = c.clone();
+                                                if let Some(p) = &source_file {
+                                                    if let Err(e) = tc_io::save(p, &c) {
+                                                        eprintln!("orologio: sorgente non salvata in {}: {e}", p.display());
+                                                    }
+                                                }
+                                                let _ = src_tx.send(c);
+                                            }
+                                            println!("orologio: sorgente {} (da {from})", s.src.kind);
+                                        }
+                                        Err(e) => println!("orologio: sorgente rifiutata: {e} (da {from})"),
+                                    }
+                                    s.dirty = true;
+                                    continue;
+                                }
                                 if let Ok(mut s) = sh.lock() {
+                                    if s.src.chasing() && TRANSPORT.contains(&a.as_str()) {
+                                        println!("orologio: comando {action} rifiutato: l'orologio segue il timecode {} (da {from})", s.src.kind.to_uppercase());
+                                        continue;
+                                    }
                                     match s.tr.command(t, &action, &value) {
                                         Ok(m) => println!("orologio: {m} (da {from})"),
                                         Err(e) => println!("orologio: comando {action} rifiutato: {e} (da {from})"),
@@ -555,6 +721,8 @@ pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
         };
         let mut next_udp = 0.0;
         let mut udp_n: u64 = 0;
+        let mut feed_n: u64 = 0;
+        let mut src_sig = (String::new(), false, false, None::<String>);
         loop {
             thread::sleep(Duration::from_millis(5));
             let t = now();
@@ -576,7 +744,61 @@ pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
             if s.tr.tick(t) {
                 s.dirty = true;
             }
-            if t >= next_disc {
+            // --- timecode: nuove letture, poi cosa fare sul trasporto
+            if s.src.chasing() {
+                let fresh = feed.lock().ok().and_then(|f| {
+                    (f.kind == s.src.kind && f.n != feed_n).then(|| (f.n, f.latest))
+                });
+                let sh2 = &mut *s;
+                if let (Some((n, latest)), Some(ch)) = (fresh, sh2.chase.as_mut()) {
+                    feed_n = n;
+                    if let Some((r, at)) = latest {
+                        ch.input(r, at);
+                    }
+                }
+                let pos = sh2.tr.pos(t);
+                let playing = sh2.tr.playing;
+                if let Some(ch) = sh2.chase.as_mut() {
+                    match ch.decide(t, pos, playing) {
+                        Act::None => {}
+                        Act::Rate(r) => {
+                            if (r - sh2.tr.rate()).abs() > 1e-6 {
+                                sh2.tr.set_disc(t, r);
+                            }
+                        }
+                        Act::Pause => {
+                            sh2.tr.set_playing(t, false);
+                            sh2.dirty = true;
+                        }
+                        Act::Seek { pos: p, play } => {
+                            // a fine show (senza loop) resta fermo sull'ultimo istante
+                            let play = play && !sh2.tr.at_end(p);
+                            if play != playing || (p - pos).abs() > 1e-3 {
+                                if (p - pos).abs() > 0.2 || play != playing {
+                                    println!("orologio: timecode -> {} @ {p:.2}s", if play { "play" } else { "fermo" });
+                                }
+                                sh2.tr.set_disc(t, 1.0);
+                                sh2.tr.adopt(t, play, p);
+                                sh2.dirty = true;
+                            }
+                        }
+                    }
+                }
+                let ss = source_state(&s.src, s.chase.as_ref(), &feed, t);
+                let sg = (s.src.kind.clone(), ss["ok"] == json!(true), ss["running"] == json!(true), ss["err"].as_str().map(String::from));
+                if sg != src_sig {
+                    src_sig = sg;
+                    s.dirty = true;
+                }
+            } else if !src_sig.0.is_empty() {
+                src_sig = (String::new(), false, false, None);
+                s.dirty = true;
+            }
+            // posizione per i generatori del timecode in uscita
+            if let Ok(mut p) = play.lock() {
+                *p = tc_gen::Play { playing: s.tr.playing, pos: s.tr.pos(t), at: t, rate: s.tr.rate(), bpm: num(&s.tr.bpm).unwrap_or(0.0) };
+            }
+            if t >= next_disc && !s.src.chasing() {
                 next_disc = t + 1.0;
                 let fs = audio.fs.load(Ordering::Relaxed);
                 if let Some(r) = audio.load().and_then(|(frames, at)| disc.sample(at, frames, fs)) {
@@ -605,6 +827,8 @@ pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
                         m.insert("kind".into(), json!("audio"));
                         m.insert("seq".into(), json!(s.seq));
                         m.insert("u".into(), json!(udp_n));
+                        m.insert("source".into(), source_state(&s.src, s.chase.as_ref(), &feed, t));
+                        m.insert("output".into(), tc_gen::state(&s.out, &out_st));
                         m.insert("via".into(), json!("udp"));
                         m.insert("sent_ms".into(), json!(epoch_ms()));
                     }
@@ -625,6 +849,8 @@ pub fn start(o: ClockOpts, audio: Arc<AudioCounter>) {
                 m.insert("kind".into(), json!("audio"));
                 m.insert("seq".into(), json!(s.seq));
                 m.insert("sent_ms".into(), json!(epoch_ms()));
+                m.insert("source".into(), source_state(&s.src, s.chase.as_ref(), &feed, t));
+                m.insert("output".into(), tc_gen::state(&s.out, &out_st));
                 let body = st.to_string();
                 drop(s);
                 if client.try_publish(format!("{topic}/state"), QoS::AtMostOnce, true, body).is_ok() {

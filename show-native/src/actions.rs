@@ -16,10 +16,15 @@ pub fn wire(ui: &AppWindow, link: &Arc<Link>) {
         state::engines(|e| e.toggle());
     });
     shows(ui, link);
+    crate::tc::wire(ui, link);
 }
 
 /// comando all'orologio dello show (MQTT)
 fn clock(l: &Link, action: &'static str, value: Option<Value>) {
+    if let Some(m) = crate::tc::chasing(l) {
+        state::say(m);
+        return;
+    }
     if !l.clock_cmd(action, value) {
         state::say("Broker non collegato: comando non inviato");
     }

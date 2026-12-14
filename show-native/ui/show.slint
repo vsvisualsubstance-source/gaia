@@ -2,7 +2,7 @@
 // preparano nella Plancia (web); qui si fa andare lo show: trasporto, GO, LIVE/TIMELINE per traccia.
 // Dati e comandi in src/main.rs (orologio dello show, bridge della Plancia, MQTT).
 
-import { ScrollView, LineEdit } from "std-widgets.slint";
+import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
 
 export struct LaneRow {
@@ -135,6 +135,33 @@ export component AppWindow inherits Window {
     callback seek(float);
     callback cue(int);
     callback toggle-lane(int);
+    // TIMECODE (14/12/2026): l'orologio segue MTC / LTC / Art-Net; MTC, MIDI clock, LTC in uscita
+    in property <string> tc-badge;
+    in property <bool> tc-badge-ok;
+    in property <string> tc-in-tc;
+    in property <string> tc-in-status;
+    in property <bool> tc-in-ok;
+    in property <string> tc-out-status;
+    in property <bool> tc-out-err;
+    in property <[string]> tc-midi-in;
+    in property <[string]> tc-audio-in;
+    in property <[string]> tc-midi-out;
+    in property <[string]> tc-audio-out;
+    in-out property <int> tc-kind;
+    in-out property <string> tc-in-port;
+    in-out property <string> tc-in-dev;
+    in-out property <string> tc-in-ch: "1";
+    in-out property <string> tc-in-offset;
+    in-out property <string> tc-in-fw: "1";
+    in-out property <string> tc-out-mtc: "spento";
+    in-out property <bool> tc-out-clock;
+    in-out property <string> tc-out-ltc: "spento";
+    in-out property <string> tc-out-ch: "1";
+    in-out property <string> tc-out-fps: "25";
+    in-out property <string> tc-out-offset;
+    callback tc-refresh();
+    callback tc-apply-in();
+    callback tc-apply-out();
 
     property <length> lane-h: 52px;
     property <length> label-w: 200px;
@@ -160,6 +187,7 @@ export component AppWindow inherits Window {
             Text { text: root.run-name != "" ? "🎬 SHOW: " + root.run-name : root.project != "" ? "Progetto aperto nella Plancia: " + root.project : "Progetto: (dal bridge della Plancia)"; color: root.run-name != "" ? Theme.ok : Theme.fg; font-size: 13px; font-weight: root.run-name != "" ? 800 : 400; vertical-alignment: center; }
             Dot { ok: root.bridge-ok; text: "Plancia"; }
             Dot { ok: root.clock-ok; text: "Orologio " + root.clock-via + (root.master != "" ? " · " + root.master : ""); }
+            if root.tc-badge != "": Dot { ok: root.tc-badge-ok; text: root.tc-badge; }
             Dot { ok: root.mqtt-ok; text: "Broker"; }
             Text { text: root.note; color: Theme.bad; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             InfoBtn { clicked => { root.info-open = true; } }
@@ -321,9 +349,101 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         height: 32px;
                         spacing: 6px;
-                        Btn { text: "CUE TIMELINE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 0; on-color: Theme.warn; clicked => { root.right-tab = 0; } }
+                        Btn { text: "CUE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 0; on-color: Theme.warn; clicked => { root.right-tab = 0; } }
                         Btn { text: "SCENE"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 1; on-color: Theme.warn; clicked => { root.right-tab = 1; } }
                         Btn { text: "SHOW"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 2; on-color: Theme.warn; clicked => { root.right-tab = 2; root.shows-refresh(); } }
+                        Btn { text: "TC"; horizontal-stretch: 1; min-height: 30px; font-size: 12px; on: root.right-tab == 3; on-color: Theme.warn; clicked => { root.right-tab = 3; root.tc-refresh(); } }
+                    }
+                    if root.right-tab == 3: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 6px;
+                            padding-right: 12px;
+                            Text { text: "INGRESSO · l'orologio dello show segue"; color: Theme.warn; font-size: 12px; font-weight: 800; }
+                            Rectangle {
+                                height: 64px;
+                                border-radius: 6px;
+                                background: #111419;
+                                border-width: 1px;
+                                border-color: root.tc-kind == 0 ? Theme.line : root.tc-in-ok ? Theme.ok : Theme.bad;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    Text { text: root.tc-in-tc; color: root.tc-in-ok ? Theme.ok : Theme.dim; font-size: 24px; font-weight: 800; horizontal-alignment: center; }
+                                    Text { text: root.tc-in-status; color: root.tc-in-ok || root.tc-kind == 0 ? Theme.dim : Theme.bad; font-size: 10px; horizontal-alignment: center; overflow: elide; }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 4px;
+                                Btn { text: "INTERNO"; horizontal-stretch: 1; font-size: 10px; on: root.tc-kind == 0; on-color: Theme.warn; clicked => { root.tc-kind = 0; } }
+                                Btn { text: "MTC"; horizontal-stretch: 1; font-size: 10px; on: root.tc-kind == 1; on-color: Theme.warn; clicked => { root.tc-kind = 1; } }
+                                Btn { text: "LTC"; horizontal-stretch: 1; font-size: 10px; on: root.tc-kind == 2; on-color: Theme.warn; clicked => { root.tc-kind = 2; } }
+                                Btn { text: "ART-NET"; horizontal-stretch: 1; font-size: 10px; on: root.tc-kind == 3; on-color: Theme.warn; clicked => { root.tc-kind = 3; } }
+                            }
+                            if root.tc-kind == 1: HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Porta MIDI"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: root.tc-midi-in; current-value <=> root.tc-in-port; }
+                            }
+                            if root.tc-kind == 2: HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Ingresso audio"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: root.tc-audio-in; current-value <=> root.tc-in-dev; }
+                            }
+                            if root.tc-kind == 2: HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Canale"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: ["1", "2", "3", "4", "5", "6", "7", "8", "somma"]; current-value <=> root.tc-in-ch; }
+                            }
+                            if root.tc-kind != 0: HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Offset"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "01:00:00:00 = show a 0"; text <=> root.tc-in-offset; }
+                            }
+                            if root.tc-kind != 0: HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Freewheel (s)"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: ["0.5", "1", "2", "5", "10"]; current-value <=> root.tc-in-fw; }
+                            }
+                            if root.tc-kind != 0: Text { text: "Mentre segue il timecode PLAY, STOP, GO e il righello non comandano: comanda chi manda il timecode."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                            ConfirmBtn { label: "APPLICA INGRESSO"; ask: "Cambiare la sorgente? tocca ancora"; min-height: 32px; font-size: 11px; confirmed => { root.tc-apply-in(); } }
+                            Rectangle { height: 6px; }
+                            Text { text: "USCITA · timecode verso altre macchine"; color: Theme.warn; font-size: 12px; font-weight: 800; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "MTC su"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: root.tc-midi-out; current-value <=> root.tc-out-mtc; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 6px;
+                                Text { text: "MIDI clock"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                Btn { text: root.tc-out-clock ? "ACCESO (dal BPM)" : "SPENTO"; horizontal-stretch: 1; font-size: 10px; on: root.tc-out-clock; clicked => { root.tc-out-clock = !root.tc-out-clock; } }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "LTC su"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: root.tc-audio-out; current-value <=> root.tc-out-ltc; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Canale LTC"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: ["1", "2", "3", "4", "5", "6", "7", "8", "tutti"]; current-value <=> root.tc-out-ch; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Fps"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { horizontal-stretch: 1; model: ["24", "25", "29.97df", "30"]; current-value <=> root.tc-out-fps; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "Offset"; width: 90px; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "01:00:00:00 = show a 0"; text <=> root.tc-out-offset; }
+                            }
+                            Text { text: root.tc-out-status; color: root.tc-out-err ? Theme.bad : Theme.dim; font-size: 10px; wrap: word-wrap; }
+                            ConfirmBtn { label: "APPLICA USCITA"; ask: "Cambiare le uscite? tocca ancora"; min-height: 32px; font-size: 11px; confirmed => { root.tc-apply-out(); } }
+                            Btn { text: "↻ porte e schede"; min-height: 28px; font-size: 11px; clicked => { root.tc-refresh(); } }
+                        }
                     }
                     if root.right-tab == 2: VerticalLayout {
                         vertical-stretch: 1;

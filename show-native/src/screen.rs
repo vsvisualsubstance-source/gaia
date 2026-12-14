@@ -32,6 +32,7 @@ pub fn attach(ui: &AppWindow) {
 /// a ogni giro: motori, poi interfaccia
 pub fn tick(ui: &AppWindow, l: &Arc<Link>) {
     refresh(ui, l);
+    crate::tc::tick(ui, l);
     if let Some(st) = state::engines(|e| {
         e.tick(l);
         e.status()

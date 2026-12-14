@@ -852,7 +852,7 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
     if let Some(id) = &o.clock {
         let (host, port) = crate::clock::parse_broker(&o.clock_broker)?;
         let counter = engine.lock().map_err(|_| "motore")?.counter.clone();
-        crate::clock::start(crate::clock::ClockOpts { id: id.clone(), topic: o.clock_topic.clone(), host, port, udp: crate::clock::parse_udp(&o.clock_udp) }, counter);
+        crate::clock::start(crate::clock::ClockOpts { id: id.clone(), topic: o.clock_topic.clone(), host, port, udp: crate::clock::parse_udp(&o.clock_udp), source_file: Some(crate::tc_io::default_file(&o.cache)), output_file: Some(crate::tc_gen::default_file(&o.cache)) }, counter);
     }
 
     let listener = TcpListener::bind(("127.0.0.1", o.port)).map_err(|e| format!("porta {}: {e}", o.port))?;

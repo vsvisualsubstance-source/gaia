@@ -5,6 +5,11 @@ Ordine = priorità. Ogni voce: cosa, dove nel codice, come lo fa Sentinel (rifer
 
 ## 1. Clock: MTC, MIDI clock, LTC (e Art-Net timecode)
 
+**Stato (14/12/2026): fatto.** Nel motore audio: inseguimento MTC / LTC / Art-Net (offset,
+freewheel, spia) e uscite MTC / MIDI clock / LTC, scelte salvate; scheda TC nell'app Show
+(`docs/show-clock.md`, "Timecode esterno"). Da provare con apparecchi veri (interfaccia MIDI,
+LTC da un registratore); manca la scelta nella Plancia web.
+
 **Cosa.** L'orologio dello show (gaia-audio, `audio-engine/src/clock.rs`, UDP 47810) oggi è solo
 interno. Serve:
 - **inseguire** un timecode esterno: MTC (MIDI), LTC (audio SMPTE su un ingresso), Art-Net timecode;
