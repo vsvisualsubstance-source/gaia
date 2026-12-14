@@ -665,3 +665,8 @@ stesso exe. Decisione del 12/12: **tre app, un nome ciascuna**.
   solo se ha cue): resta l'interruttore LIVE / TIMELINE per i progetti vecchi, CONVERTI nella
   corsia REGIA ne fa il montaggio. Il motore e l'app Show la eseguono ancora (`tl.set`).
 - La **Regia web v8** resta solo come sorgente da importare (Apri… legge i suoi set).
+
+## 0.8.4 (14/12/2026)
+
+Allineamento al codice di main (punto d'unione Plancia / Show / Regia, una Regia sola, etichette),
+nessuna funzione nuova nella Standalone. Setup `RegiaStandalone-0.8.4.exe`.
