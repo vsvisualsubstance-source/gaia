@@ -1,0 +1,77 @@
+# Da fare — piattaforma show
+
+Elenco aperto il 14/12/2026, dopo aver guardato Sentinel (OOD Labs, v0.7.5, installato su msi).
+Ordine = priorità. Ogni voce: cosa, dove nel codice, come lo fa Sentinel (riferimento, non da copiare).
+
+## 1. Clock: MTC, MIDI clock, LTC (e Art-Net timecode)
+
+**Cosa.** L'orologio dello show (gaia-audio, `audio-engine/src/clock.rs`, UDP 47810) oggi è solo
+interno. Serve:
+- **inseguire** un timecode esterno: MTC (MIDI), LTC (audio SMPTE su un ingresso), Art-Net timecode;
+- **generare** MTC / MIDI clock (24 ppqn, dal BPM) / LTC per agganciare altre macchine (Ableton, console luci,
+  mixer, TD).
+
+**Come.**
+- Sorgente dell'orologio: `interna` | `mtc:<porta>` | `ltc:<ingresso>:<L|R|mix>` | `artnet`, con
+  `offset`, `fps` (24/25/29.97df/30), `freewheel` (quanti frame tenere se il segnale cade) e una spia
+  (ok / perso / da quanto).
+- In inseguimento il resto non cambia: gaia-video, bridge e TD seguono già l'UDP 47810.
+- La sorgente si sceglie dalla Console e dall'app Show; si salva nello show.
+- Art-Net arriva sulla UDP 6454, che TD usa già sulla stessa macchina: aprirla con riuso della porta, oppure
+  farsela girare da TD.
+
+**Sentinel.** Tre nodi ricevono il timecode (`dmxin` Art-Net, `midiin` MTC, `audio` LTC con `ltc_input`).
+Il transport del progetto ha `clock = internal | video:<id> | timecode:<nodo>` con `tc_rate`, `tc_offset`,
+`tc_freewheel` e una spia; espone `tc_hours…tc_frames`, `tc_fps`, `tc_drop_frame` e `tc_age_ms`.
+Riferimento sul msi: `C:\Users\nicol\Sentinel\workspace\knowledge\timecode.md`.
+
+## 2. GDTF e MVR
+
+**Cosa.** Importare i fixture da file **GDTF** (zip con `description.xml`: modi, canali, attributi,
+fisica del fascio) e il rig intero da **MVR** (zip con `GeneralSceneDescription.xml`: fixture, patch
+universo/indirizzo, posizioni). Oggi i fixture della Plancia si descrivono a mano.
+
+**Come.**
+- Parser nel bridge (Node, zip + xml), con un test su un GDTF e un MVR veri.
+- GDTF → definizione fixture della Plancia (canali per modo, attributi dimmer/colore/pan/tilt/gobo, 8/16 bit).
+- MVR → patch del progetto (fixture, universo, indirizzo, posizione per la vista 3D/stage).
+- Export MVR del rig, da portare in console o previs.
+- I GDTF dei costruttori restano in una cartella libreria fuori dal repo (licenze), come fa Sentinel con
+  `library_dir`.
+
+**Sentinel.** Un nodo `fixturerig` importa l'MVR e risolve i tipi contro una cartella di GDTF; un tool
+MCP `sentinel_fixture` copre `import_mvr`, `validate` ed export. "Collect" copia i GDTF nello show solo
+se richiesto. Riferimento: `knowledge/fixture-import.md`.
+
+## 3. Server MCP per Gaia
+
+**Cosa.** Un server MCP (`gaia-mcp`, Rust nel workspace, stdio) per far leggere e preparare lo show a un
+agente: Claude Code, Codex, o Ollama in un harness MCP.
+
+**Come.**
+- Parla con quello che c'è già: bridge HTTP :8080 (progetti, cue, scene, `/api/show/regia-set`), gaia-audio WS
+  :8790, gaia-video WS :8791, MQTT :11883 (agente: stato e servizi).
+- Tool, prima fase in **sola lettura**:
+  - `gaia_state`: motori, orologio, show caricato, servizi;
+  - `gaia_project`: elenco, lettura di cue, scene e tracce;
+  - `gaia_regia`: il montaggio.
+- Tool, seconda fase, in **scrittura**: modificare cue e scene, il montaggio della Regia, comandi ai motori
+  (lista bianca), play/stop/seek dell'orologio.
+- Sicurezza:
+  - scrittura spenta di default;
+  - rifiuta tutto se è caricato uno show o la modalità show è accesa;
+  - mai uscite sul proiettore;
+  - mai toccare `data/projects` senza conferma.
+- Accanto al server, una **cartella di lavoro per l'agente**, come quella di Sentinel: `CLAUDE.md`/`AGENTS.md`
+  con le regole, `knowledge/` (si parte da `docs/schema-comunicazione.md`) e qualche skill (preparare uno
+  show, convertire VIDEO MOTORE → Regia, controllo prima dello show).
+
+**Sentinel.** `sentinel-mcp.exe` (Rust) è un server stdio che parla con l'app C++ via ZeroMQ (porta 5555).
+I tool sono raggruppati per area con un parametro `action`: `sentinel_app`, `sentinel_state`
+(list/get/set/invoke su percorsi tipo `/sentinel/pipelines/root/actions/seek`), `sentinel_pipeline`,
+`sentinel_conductor` e `sentinel_fixture`. La cartella di lavoro ha:
+- `.mcp.json`, `CLAUDE.md`/`AGENTS.md`/`GEMINI.md`;
+- 23 skill e circa 45 note in `knowledge/`;
+- uno spazio `personal/` e `knowledge/user/` che gli aggiornamenti non toccano.
+
+Riferimento: `C:\Users\nicol\Sentinel\workspace` sul msi.
