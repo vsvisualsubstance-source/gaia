@@ -5,11 +5,14 @@ const GKEY='plancia.gaia.v1';
 // vive TouchDesigner/PatchDeck) indipendentemente dal profilo di rete
 // scelto in Plancia -- per questo e' lo stesso valore in entrambi.
 const NET_DEFAULT={
-  casa:{name:'Casa',broker:'192.168.1.142',wsPort:9001,fallback:'100.94.220.65',nodered:'192.168.1.240',noderedPort:1881,admin:'192.168.1.142',adminPort:8765,osc:'192.168.1.142',oscPort:9008,video:'192.168.1.240',videoPort:8788},
+  casa:{name:'Casa',broker:'192.168.1.142',wsPort:9001,fallback:'100.94.220.65',nodered:'192.168.1.142',noderedPort:1880,admin:'192.168.1.142',adminPort:8765,osc:'192.168.1.142',oscPort:9008,video:'192.168.1.240',videoPort:8788},
   ops:{name:'Portatile (OPS)',broker:'192.168.1.240',wsPort:19001,fallback:'',nodered:'192.168.1.240',noderedPort:1881,admin:'192.168.1.240',adminPort:1881,osc:'192.168.1.240',oscPort:9008,video:'192.168.1.240',videoPort:8788}};
 let GC=Object.assign({on:true,stanza:'studio',profile:'casa',profiles:JSON.parse(JSON.stringify(NET_DEFAULT))},store.get(GKEY)||{});
 if(GC.broker){GC.profiles.casa={...GC.profiles.casa,broker:GC.broker,wsPort:GC.port||9001,fallback:GC.fallback??''};delete GC.broker;delete GC.port;delete GC.fallback}   // migrazione dal formato precedente
 for(const k in NET_DEFAULT)if(!GC.profiles[k])GC.profiles[k]=JSON.parse(JSON.stringify(NET_DEFAULT[k]));
+// 16/12/2026: a casa Gaia e' il Node-RED del Core (con il tab Show), non piu' quello portatile di
+// OPS sul .240:1881 (ora spento a casa). Migrazione una tantum di chi aveva ancora il vecchio valore.
+{const c=GC.profiles.casa;if(c&&c.nodered==='192.168.1.240'&&+c.noderedPort===1881){c.nodered='192.168.1.142';c.noderedPort=1880;store.set(GKEY,GC)}}
 if(!GC.profiles[GC.profile])GC.profile='casa';
 // avvio da URL (kiosk, tablet): ?profilo=ops  oppure  ?broker=192.168.1.240&nodered=…&admin=…&osc=…&stanza=…
 (()=>{try{const q=new URLSearchParams(location.search);if(!q.toString())return;
