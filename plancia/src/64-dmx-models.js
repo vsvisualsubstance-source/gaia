@@ -60,11 +60,12 @@ function openModelEditor(){
       <div class="md-row" data-model="${esc(m.model)}"><span class="md-sw" style="background:${sw(m)}"></span>
         <b>${esc(m.model)}</b><span class="hint">${m.footprint} ch · ${esc((m.color_mix||[]).join('+')||'nessun colore')} · ${esc(m.source||'')}${m.complete===false?' · <b>ruoli da completare</b>':''}</span>
         <button class="btn sm ghost" data-md="edit">✎ Modifica</button></div>`).join('')}</div>`).join('')}
-    <div class="row"><button class="btn" id="mdNew">＋ Nuovo modello</button><button class="btn ghost" id="mdLib" title="Cerca tra migliaia di modelli: Open Fixture Library e libreria DDF di DMXControl">🔎 Libreria</button><button class="btn ghost" id="mdMagicQ" title="Legge le personalità da un file show di ChamSys MagicQ (.shw)">⇪ Da MagicQ (.shw)</button></div>
+    <div class="row"><button class="btn" id="mdNew">＋ Nuovo modello</button><button class="btn ghost" id="mdLib" title="Cerca tra migliaia di modelli: Open Fixture Library e libreria DDF di DMXControl">🔎 Libreria</button><button class="btn ghost" id="mdGdtf" title="Legge un file GDTF del produttore (.gdtf, gdtf-share.com): un modello per ogni modo DMX">⇪ Da GDTF</button><button class="btn ghost" id="mdMagicQ" title="Legge le personalità da un file show di ChamSys MagicQ (.shw)">⇪ Da MagicQ (.shw)</button></div>
   </div>`;
   s.querySelector('#mdClose').onclick=closeSheet;
   s.querySelector('#mdNew').onclick=()=>openModelForm(null,{back:openModelEditor});
   s.querySelector('#mdMagicQ').onclick=()=>importMagicQModels(openModelEditor);
+  s.querySelector('#mdGdtf').onclick=()=>importGdtfModels(openModelEditor);
   s.querySelector('#mdLib').onclick=()=>openFixtureLibrary(openModelEditor);
   s.querySelector('#mdAlign')?.addEventListener('click',()=>alignProjectModels().then(()=>openModelEditor()));
   s.querySelectorAll('.md-row').forEach(r=>r.querySelector('[data-md="edit"]').onclick=()=>openModelForm(tdModels().find(m=>m.model===r.dataset.model),{back:openModelEditor}));

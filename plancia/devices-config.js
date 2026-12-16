@@ -37,7 +37,9 @@ function pickOut(outputs, cfg) {
   const want = cfg?.midi?.out;
   if (want === 'none') return null;
   if (want) return outputs.includes(want) ? want : null;
-  return outputs.find(n => !/GS Wavetable/i.test(n) && roleOf(n, cfg) === 'generic') || null;
+  // 16/12: mai l'uscita di un controller con profilo (APC): i suoi LED li comanda control-live.js
+  const surface = n => !!require('./control-profiles').forPort(n);
+  return outputs.find(n => !/GS Wavetable/i.test(n) && roleOf(n, cfg) === 'generic' && !surface(n)) || null;
 }
 
 function clean(cfg) {

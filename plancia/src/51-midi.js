@@ -22,6 +22,7 @@ async function midiLearn(label,fn){
 // messaggio grezzo dal bridge: {port, kind:'cc'|'note', ch, n, v, on}
 function midiFromBridge(m){
   log('in',{address:`MIDI ${m.kind==='cc'?'CC':'nota'} ${m.n} · ch ${m.ch}`,args:[m.v]});
+  ctlMidiIn(m);   // finestra Mappature controller (51b-control.js)
   if(!MIDI_LEARN||(m.kind==='note'&&!m.on))return;   // si impara alla pressione, non al rilascio
   const{fn,timer}=MIDI_LEARN;
   if(fn(m)===false)return;   // messaggio non adatto: si continua ad aspettare

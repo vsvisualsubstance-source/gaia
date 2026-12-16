@@ -344,4 +344,4 @@ function createLibrary({ dir, fetchImpl = globalThis.fetch, log = console } = {}
   };
 }
 
-module.exports = { createLibrary, oflToModels, ddfToModels, parseXml, search, roleFromName, ddf2MenuRanges };
+module.exports = { createLibrary, oflToModels, ddfToModels, parseXml, search, roleFromName, ddf2MenuRanges, finish, find, findAll };

@@ -27,6 +27,8 @@ const STATE_FILE = process.env.PLANCIA_STATE_FILE || path.join(__dirname, 'data'
 // planimetrie caricate dalla Pianta (sfondo), accanto allo stato
 const PLAN_DIR = path.join(path.dirname(STATE_FILE), 'plans'), PLAN_MAX = 20 * 1024 * 1024;
 const fixtureLib = createLibrary({ dir: path.join(path.dirname(STATE_FILE), 'fixture-lib') });
+// GDTF e MVR: i .gdtf importati (anche quelli dentro un MVR) restano in data/gdtf-lib
+const gdtfMvrRoute = require('./gdtf-mvr').route({ dir: path.join(path.dirname(STATE_FILE), 'gdtf-lib') });
 const audioLib = require('./audio-lib');
 const laserLib = require('./laser-lib');
 const videoLib = require('./video-lib');
@@ -655,6 +657,25 @@ const server = http.createServer((req, res) => {
     const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
     const job = u.pathname === '/api/fixture-lib' ? fixtureLib.search(q.get('q') || '', q.get('refresh') === '1') : fixtureLib.fixture(q.get('src') || '', q.get('id') || '').then(models => ({ models }));
     job.then(out => reply(200, { ok: true, ...out }), err => reply(502, { ok: false, error: err.message }));
+  } else if (req.url.split('?')[0].startsWith('/api/control/')) {
+    // controller MIDI: profili (APC), mappatura di partenza, stato delle porte e del motore video
+    const p = req.url.split('?')[0];
+    const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    if (p === '/api/control/profiles' && req.method === 'GET') return reply(200, { ok: true, profiles: require('./control-profiles').describe(), targets: require('./control-map').TARGETS });
+    if (p === '/api/control/status' && req.method === 'GET') return reply(200, { ok: true, ...control.status(), inputs: midiPorts.ports().map(name => ({ name, profile: require('./control-profiles').forPort(name)?.id || null })) });
+    if (p === '/api/control/defaults' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 200000) req.destroy(); });
+      req.on('end', () => {
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch { return reply(400, { ok: false, error: 'JSON non valido' }); }
+        try { reply(200, { ok: true, maps: require('./control-map').defaultMaps(String(j.profile || ''), { scenes: j.scenes, groups: j.groups }) }); } catch (e) { reply(400, { ok: false, error: e.message }); }
+      });
+      return;
+    }
+    reply(404, { ok: false, error: 'non trovato' });
+  } else if (['/api/gdtf', '/api/mvr', '/api/mvr/export'].includes(req.url.split('?')[0]) && req.method === 'POST') {
+    // GDTF -> modelli; MVR -> rig (luci, patch, posizioni); rig -> MVR
+    gdtfMvrRoute(req, res);
   } else if (req.url.split('?')[0] === '/api/audio/cues' && req.method === 'POST') {
     // Console Audio: cue e hot cue salvati con la traccia
     const id = new URL(req.url, 'http://plancia').searchParams.get('id') || '';
@@ -989,16 +1010,31 @@ function onMidi(m, port) {
     broadcast({ type: 'osc', address: o.address, args: o.args, channel: o.channel, echo: true });
   }
   for (const q of r.mqtt) if (midiMqtt) midiMqtt.publish(q.topic, JSON.stringify(q.payload));
+  // mappature dei controller del progetto (control-map.js): Show, luci, Regia, LED degli APC
+  control.onMidi(m, port);
   const acts = r.hits.filter(h => midiIn.ACTIONS.includes(h));
   if (acts.length) console.log(`MIDI ${acts.join(', ').toUpperCase()} da "${port}"`);
 }
 // nessuna esclusione automatica: un controller (es. APC40) ha lo stesso nome in
 // ingresso e in uscita, e la Plancia non rimanda in MIDI cio' che arriva dal MIDI
 // (niente anelli). Con una porta virtuale di loopback limitare con MIDI_IN.
+// mappature dei controller (control-live.js): prima di startMidiIn, che chiama onPorts subito
+function sendOscOut(address, args, channel = 'default') {
+  if (laserLive(address, args)) { broadcast({ type: 'osc', address, args, channel, echo: true }); return; }
+  const to = routeOf(address, channel);
+  if (to) udp.send(encode(address, args), to.port, to.host, () => {});
+  control.observeOsc(address, args);
+  broadcast({ type: 'osc', address, args, channel, echo: true });
+}
+const control = require('./control-live').startControl({
+  getLayout: () => persistedState?.layout, sendOsc: sendOscOut, timed: diag.timed,
+  publish: (topic, payload) => { if (midiMqtt) midiMqtt.publish(topic, JSON.stringify(payload)); },
+  videoPort: VIDEO_ENGINE.port,
+});
 const midiPorts = midiIn.startMidiIn({ onMessage: onMidi, timed: diag.timed, isOff: name => devCfgLib.roleOf(name, devCfg) === 'off',
   // la prima scansione gira dentro startMidiIn, prima che midiPorts esista: il resto al giro dopo
   // porte cambiate: anche l'uscita dei LED della Z1 si riapre (dopo un riattacco la vecchia non arriva piu')
-  onPorts: inputs => { broadcast({ type: 'midi_ports', inputs }); setImmediate(() => { if (!midiOut) openMidiOut(); try { audioMidi.reopen(); } catch { /* non ancora pronto */ } broadcast(devicesMsg()); }); } });
+  onPorts: inputs => { control.onPorts(inputs); broadcast({ type: 'midi_ports', inputs }); setImmediate(() => { if (!midiOut) openMidiOut(); try { audioMidi.reopen(); } catch { /* non ancora pronto */ } broadcast(devicesMsg()); }); } });
 // finestra "Controller MIDI e schede audio" della Plancia (src/97-devices.js)
 function devicesMsg() {
   const open = midiPorts.ports();
@@ -1074,6 +1110,7 @@ wss.on('connection', (ws, req) => {
     } else if (m.type === 'osc' && typeof m.address === 'string' && m.address.startsWith('/')) {
       const args = Array.isArray(m.args) ? m.args : [];
       const channel = typeof m.channel === 'string' ? m.channel : 'default';
+      control.observeOsc(m.address, args);
       if (laserLive(m.address, args)) { broadcast({ type: 'osc', address: m.address, args, channel, echo: true }, ws); return; }
       const to = routeOf(m.address, channel);
       if (!to) {
@@ -1108,6 +1145,7 @@ udp.on('message', (buf, rinfo) => {
   try {
     for (const msg of decode(buf)) {
       const channel = channelFromSource(rinfo.address);
+      if (msg.address) control.observeOsc(msg.address, msg.args);
       broadcast({ type: 'osc', ...msg, ...(channel !== undefined ? { channel } : {}) });
     }
   } catch { /* pacchetto non valido */ }

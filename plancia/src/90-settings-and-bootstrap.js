@@ -10,7 +10,7 @@ function openSheet(){
     </section>
     <section><h3 style="font-size:14px">Controller MIDI e schede audio</h3>
       <p class="note">Cosa fa ogni controller MIDI collegato (Z1, LPD8, Impara MIDI, spento), la porta MIDI in uscita e le schede del motore audio (master, cuffia, luci).</p>
-      <div class="row"><button class="btn primary" id="sDevices">Apri</button></div>
+      <div class="row"><button class="btn primary" id="sDevices">Apri</button><button class="btn" id="sCtl" title="APC40, APC20, APC mini e altri controller: fader, pad e tasti sulle funzioni dello show (Show, luci, Regia), con Impara, LED, esporta e importa">🎛 Mappature controller</button></div>
     </section>
     <section><h3 style="font-size:14px">Gaia</h3>
       <label class="chk"><input id="gOn" type="checkbox"> Collega a Gaia</label>
@@ -105,6 +105,7 @@ function openSheet(){
   // ci metteva secondi ad aprirsi (30/11). Si riempie solo con Copia, se gli appunti non vanno.
   bindMidiSettings(s);
   $('#sDevices').onclick=()=>{closeSheet();openDevices()};
+  $('#sCtl').onclick=()=>{closeSheet();openControlMaps()};
   $('#sClose').onclick=closeSheet; s.onpointerdown=e=>{if(e.target===s)closeSheet()};
   const tmsg=t=>$('#tMsg').textContent=t;
   s.querySelectorAll('[data-tadd]').forEach(b=>b.onclick=()=>{const t=TPL[b.dataset.tadd],ps=t.pages();L.pages.push(...ps);pi=L.pages.length-ps.length;selId=null;save();render();initShow();tmsg(`Aggiunto "${t.name}" (${ps.length} ${ps.length>1?'pagine':'pagina'}).`);$('#sJson').value=JSON.stringify(L,null,1)});

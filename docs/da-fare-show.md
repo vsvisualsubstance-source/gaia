@@ -32,6 +32,21 @@ Riferimento sul msi: `C:\Users\nicol\Sentinel\workspace\knowledge\timecode.md`.
 
 ## 2. GDTF e MVR
 
+**Stato (16/12/2026): fatto nella Plancia**, provato con file sintetici (test e pagina); manca la prova
+con un GDTF e un MVR veri (da gdtf-share.com o esportati da Vectorworks / grandMA3).
+- `plancia/gdtf-mvr.js`: zip letto e scritto senza dipendenze; GDTF → un modello di DMX Master per modo DMX
+  (ruoli dagli attributi, 16/24 bit come `_fine`, canali virtuali saltati, pixel delle barre dai
+  `GeometryReference`, ruote colori con colore CIE → rgb, gobo, shutter "open", lampada, range pan/tilt);
+  MVR → luci con nome, patch (assoluta o `u.a`), posizione composta tra layer e gruppi, modello dal .gdtf
+  incluso o dalla libreria; export MVR 1.6 con uuid stabili e i .gdtf della libreria dentro.
+- Bridge: `POST /api/gdtf?name=`, `POST /api/mvr`, `POST /api/mvr/export`. I .gdtf letti restano in
+  `plancia/data/gdtf-lib` (fuori dal repo).
+- Plancia: Modelli → **⇪ Da GDTF**; Palco → Strumenti → **⇪ MVR** (anteprima, aggiungi o sostituisci le luci
+  DMX, ricentra se l'origine è lontana) e **⇩ MVR**. Coordinate: y Plancia = profondità palco − Y MVR, z = Z.
+  Dopo l'import, "⇪ TD" allinea i modelli mancanti e manda la patch.
+- Non gestiti: canali su altri break DMX (contati nelle note del modello), truss e oggetti di scena
+  dell'MVR (contati e saltati), rotazione delle luci in export (solo yaw).
+
 **Cosa.** Importare i fixture da file **GDTF** (zip con `description.xml`: modi, canali, attributi,
 fisica del fascio) e il rig intero da **MVR** (zip con `GeneralSceneDescription.xml`: fixture, patch
 universo/indirizzo, posizioni). Oggi i fixture della Plancia si descrivono a mano.
