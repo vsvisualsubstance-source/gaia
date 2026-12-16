@@ -22,19 +22,23 @@
 # motivo di deploy_ops_web.sh).
 set -euo pipefail
 
-REPO="/home/core/core-node-0"
-OPS_LAN="192.168.1.240"
-OPS_TAILSCALE="100.91.251.83"
-OPS_HOST=$(python3 -c "
-import sys
-sys.path.insert(0, '$REPO/minipc/script')
-import net_resolve
-host = net_resolve.resolve_best('deploy-ops', [
-    {'kind': 'lan', 'host': '$OPS_LAN', 'port': 22},
-    {'kind': 'tailscale', 'host': '$OPS_TAILSCALE', 'port': 22},
-], ttl=0)
-print(host or '$OPS_LAN')
-")
+# 16/12/2026: lo stack "Gaia Portable" (gaia-portable-nodered, porta 1881) monta la stessa
+# cartella C:\gaia-docker-cfg\core-node-0: la destinazione non cambia. OPS si cerca prima
+# via Tailscale (in trasferta e' l'unica via) e si controlla l'hostname: l'IP LAN storico
+# 192.168.1.240 a casa puo' averlo un'altra macchina (il 16/12 la touring).
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+OPS_TAILSCALE="${OPS_TAILSCALE:-100.91.251.83}"
+OPS_LAN="${OPS_LAN:-192.168.1.240}"
+OPS_HOSTNAME="SilverMini2"
+NR_PORT=1881
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o LogLevel=ERROR)
+OPS_HOST=""
+for h in "$OPS_TAILSCALE" "$OPS_LAN"; do
+    name=$(ssh "${SSH_OPTS[@]}" "vsvis@$h" hostname 2>/dev/null | tr -d '\r' || true)
+    if [ "$name" = "$OPS_HOSTNAME" ]; then OPS_HOST="$h"; break; fi
+    [ -n "$name" ] && echo "  $h risponde ma e' \"$name\", non OPS: salto"
+done
+[ -n "$OPS_HOST" ] || { echo "ERRORE: OPS ($OPS_HOSTNAME) non raggiungibile via SSH" >&2; exit 1; }
 OPS_PI_DEST="C:/gaia-docker-cfg/core-node-0/pi"
 
 STAGING=$(mktemp -d)
@@ -42,19 +46,24 @@ trap 'rm -rf "$STAGING"' EXIT
 
 for svc in yolo mediapipe voice camera agent; do
     mkdir -p "$STAGING/$svc"
-    rsync -a --exclude 'venv' --exclude '__pycache__' --exclude '*.pyc' \
-        "$REPO/pi/$svc/" "$STAGING/$svc/"
+    # rsync dove c'e' (Core); altrimenti (Git Bash sulla touring) copia e toglie gli stessi file
+    if command -v rsync >/dev/null; then
+        rsync -a --exclude 'venv' --exclude '__pycache__' --exclude '*.pyc' \
+            "$REPO/pi/$svc/" "$STAGING/$svc/"
+    else
+        tar -C "$REPO/pi/$svc" --exclude venv --exclude __pycache__ --exclude '*.pyc' -cf - . | tar -C "$STAGING/$svc" -xf -
+    fi
 done
 
 echo "Deploy pi/{yolo,mediapipe,voice,camera,agent} su OPS (${OPS_HOST})..."
 # Le sottocartelle esistono gia' (l'OTA le serve gia' oggi, solo stantie) --
 # nessun mkdir preventivo necessario.
 for svc in yolo mediapipe voice camera agent; do
-    scp -r "$STAGING/$svc"/* "vsvis@${OPS_HOST}:${OPS_PI_DEST}/${svc}/"
+    scp "${SSH_OPTS[@]}" -q -r "$STAGING/$svc"/* "vsvis@${OPS_HOST}:${OPS_PI_DEST}/${svc}/"
 done
 
 echo "--- verifica (endpoint OTA reale) ---"
 for f in agent/agent.py agent/discovery.py yolo/main.py mediapipe/mediapipe_node.py voice/main.py; do
-    code=$(curl -s -o /dev/null -w "%{http_code}" "http://${OPS_HOST}:1880/gaia/ota/$f")
+    code=$(curl -s -o /dev/null -w "%{http_code}" "http://${OPS_HOST}:${NR_PORT}/gaia/ota/$f")
     echo "  $f -> HTTP $code"
 done

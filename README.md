@@ -277,23 +277,28 @@ journalctl -u gaia-listener -f
 
 ## Node-RED — sincronizzazione flows
 
-**Dall'8 agosto 2026 Node-RED gira su OPS** (container Docker
-`gaia-nodered-test`, repo montato allo stesso path assoluto Linux di
-Core), non più localmente su Core — vedi `docs/architettura.md` §1. Il
-repo tiene la copia sorgente in `node-red/flows.json`; il deploy verso
-OPS **passa sempre da `scripts/deploy_ops_nodered.sh`**, mai da un
-copia-incolla manuale: lo script rigenera ad ogni esecuzione la patch
-degli IP (broker/OpenHAB/memory → `192.168.1.142`, necessaria perché lo
-stesso `flows.json` gira su una macchina diversa da Core) prima di
-pubblicarlo via l'API `/flows` — un deploy della copia non patchata ha
-disconnesso il broker in produzione per decine di secondi, tre volte,
-prima che questo script esistesse.
+**Dal 16 dicembre 2026 Gaia a casa è il Node-RED del Core** (porta 1880,
+`node-red/flows.json` con `host.docker.internal:8000` → `localhost:8000`).
+**OPS è in trasferta** (Genova), isolato: si raggiunge solo via Tailscale e
+gira lo stack "Gaia Portable" (`ops/gaia-portable/docker-compose.yml`):
+Node-RED `gaia-portable-nodered` sulla porta **1881** col suo broker
+(`mosquitto`), la sua memoria e il suo qdrant, cioè un Gaia a sé. Il vecchio
+container `gaia-nodered-test` (1880, broker e memoria sul Core) è fermo da
+ottobre.
+
+Il deploy verso OPS **passa sempre da `scripts/deploy_ops_nodered.sh`**, mai
+da un copia-incolla manuale. Lo script controlla di parlare davvero con OPS
+(hostname: l'IP LAN storico `192.168.1.240` a casa può averlo un'altra
+macchina), salva i flows attuali su OPS, cambia solo il broker in `mosquitto`,
+copia il file su OPS e lo pubblica da lì via `/flows` (passato da stdin
+attraverso ssh e cmd.exe rompeva accenti ed emoji), poi rilegge e confronta.
+Si lancia da qualunque macchina col repo che raggiunga OPS via SSH.
 
 ```bash
-# Deploy repo -> OPS (unico modo corretto)
+# Deploy repo -> Node-RED di OPS (unico modo corretto); --dry-run = solo confronto
 bash scripts/deploy_ops_nodered.sh
 
-# Deploy repo -> web statico su OPS (gaia-web)
+# Deploy ops/gaia-portable/web -> pagine servite da OPS su :1881 (solo i file cambiati)
 bash scripts/deploy_ops_web.sh
 
 # Deploy pi/{yolo,mediapipe,voice,camera,agent} -> OTA servito da OPS

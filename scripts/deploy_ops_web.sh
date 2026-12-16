@@ -1,43 +1,72 @@
 #!/bin/bash
-# Deploy dei file web/ (admin.html, dashboard.html, ecc.) su OPS -- stesso
-# principio di deploy_ops_nodered.sh: il Node-RED su OPS gira in un
-# container Docker che monta come sua cartella statica una copia SEPARATA
-# su Windows (C:\gaia-docker-cfg\core-node-0\web), non il repo -- ogni
-# modifica ai file web/ va ricopiata li' a mano, altrimenti resta invisibile
-# a chi apre le pagine da OPS (192.168.1.240:1880), anche se il repo e la
-# copia locale di Core sono gia' aggiornati (scoperto dal vivo 2026-08-11,
-# admin.html coi nuovi preset Herbarium non comparivano su OPS).
+# Deploy delle pagine web di Gaia servite da OPS -- stesso principio di
+# deploy_ops_nodered.sh.
 #
-# Usa scp, non rsync: OPS e' Windows/OpenSSH, rsync non e' detto sia
-# installato li'. scp -r su web/* esclude gia' da solo i file nascosti
-# (.bak_*), quindi non serve un filtro esplicito.
+# 16/12/2026: OPS gira lo stack "Gaia Portable" (ops/gaia-portable/docker-compose.yml):
+# il container gaia-portable-nodered serve come cartella statica (porta 1881)
+# C:\gaia-docker-cfg\gaia-portable-web, che e' la copia di ops/gaia-portable/web/ del repo
+# (le pagine di web/ adattate a OPS: Node-RED 1881, broker WebSocket 19001). Le modifiche
+# a web/ (Core) vanno riportate a mano in ops/gaia-portable/web/ prima di questo deploy.
+# Il vecchio schema (web/ copiato in C:\gaia-docker-cfg\core-node-0\web per il container
+# gaia-nodered-test) e' fermo da ottobre.
+#
+# Copia solo i file cambiati (confronto senza badare ai fine riga), non tocca quelli che
+# esistono solo su OPS (qr/, backup .bak_*). Node-RED serve i file subito, senza riavvio.
+#
+#   bash scripts/deploy_ops_web.sh             deploy
+#   bash scripts/deploy_ops_web.sh --dry-run   elenca cosa cambierebbe
 set -euo pipefail
 
-REPO="/home/core/core-node-0"
-OPS_LAN="192.168.1.240"
-# Fallback Tailscale (2026-08-21): a differenza di altri usi di
-# net_resolve.py, qui non si può interrogare /gaia/devices/profiles per
-# scoprire l'IP Tailscale di OPS -- quel registro è servito DA OPS stesso
-# (Node-RED, porta 1880): se la LAN verso OPS è giù non si raggiunge
-# nemmeno il registro. Costante di ultima istanza (va aggiornata se OPS
-# viene mai ri-autenticato su Tailscale), stesso principio del
-# "cold-bootstrap" già documentato in docs/discovery-protocol.md per
-# Pi→Core.
-OPS_TAILSCALE="100.91.251.83"
-OPS_HOST=$(python3 -c "
-import sys
-sys.path.insert(0, '$REPO/minipc/script')
-import net_resolve
-host = net_resolve.resolve_best('deploy-ops', [
-    {'kind': 'lan', 'host': '$OPS_LAN', 'port': 22},
-    {'kind': 'tailscale', 'host': '$OPS_TAILSCALE', 'port': 22},
-], ttl=0)
-print(host or '$OPS_LAN')
-")
-OPS_WEB_DEST="C:/gaia-docker-cfg/core-node-0/web"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$REPO/ops/gaia-portable/web"
+DEST="C:/gaia-docker-cfg/gaia-portable-web"
+DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
+# Tailscale per primo (in trasferta e' l'unica via); l'IP LAN storico solo se e' davvero OPS
+OPS_TAILSCALE="${OPS_TAILSCALE:-100.91.251.83}"
+OPS_LAN="${OPS_LAN:-192.168.1.240}"
+OPS_HOSTNAME="SilverMini2"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o LogLevel=ERROR)
 
-echo "Deploy web/ su OPS (${OPS_HOST})..."
-scp -r "$REPO"/web/* "vsvis@${OPS_HOST}:${OPS_WEB_DEST}/"
+PY=""
+for c in python3 python; do if command -v "$c" >/dev/null && "$c" -c 1 2>/dev/null; then PY="$c"; break; fi; done
+[ -n "$PY" ] || { echo "ERRORE: serve python3 (o python)" >&2; exit 1; }
 
-echo "--- verifica (dentro il container) ---"
-ssh "vsvis@${OPS_HOST}" "docker exec gaia-nodered-test sh -c \"ls /media/core/D/gaia-web | wc -l\""
+OPS_HOST=""
+for h in "$OPS_TAILSCALE" "$OPS_LAN"; do
+  name=$(ssh "${SSH_OPTS[@]}" "vsvis@$h" hostname 2>/dev/null | tr -d '\r' || true)
+  if [ "$name" = "$OPS_HOSTNAME" ]; then OPS_HOST="$h"; break; fi
+  [ -n "$name" ] && echo "  $h risponde ma e' \"$name\", non OPS: salto"
+done
+[ -n "$OPS_HOST" ] || { echo "ERRORE: OPS ($OPS_HOSTNAME) non raggiungibile via SSH" >&2; exit 1; }
+echo "OPS: $OPS_HOST ($OPS_HOSTNAME)"
+
+TMP="$(mktemp -d -t gaia-ops-web-XXXXXX)"
+trap 'rm -rf "$TMP"' EXIT
+scp "${SSH_OPTS[@]}" -q -r "vsvis@$OPS_HOST:$DEST" "$TMP/ops"
+
+"$PY" - "$SRC" "$TMP/ops" > "$TMP/changed.txt" << 'PYEOF'
+import os, sys, hashlib
+src, ops = sys.argv[1:3]
+h = lambda p: hashlib.md5(open(p, 'rb').read().replace(b'\r\n', b'\n')).hexdigest()
+for d, _, fs in os.walk(src):
+    for f in fs:
+        p = os.path.join(d, f); rel = os.path.relpath(p, src).replace('\\', '/')
+        if rel == 'README.md':
+            continue
+        o = os.path.join(ops, rel)
+        if not os.path.exists(o) or h(p) != h(o):
+            print(rel)
+PYEOF
+
+if [ ! -s "$TMP/changed.txt" ]; then echo "Pagine su OPS gia' uguali al repo: niente da copiare"; exit 0; fi
+echo "Da copiare:"; sed 's/^/  /' "$TMP/changed.txt"
+if [ "$DRY" = 1 ]; then echo "--dry-run: niente copiato"; exit 0; fi
+
+while read -r rel; do
+  dir=$(dirname "$rel")
+  if [ "$dir" != "." ]; then
+    ssh "${SSH_OPTS[@]}" "vsvis@$OPS_HOST" "if not exist \"${DEST//\//\\}\\${dir//\//\\}\" mkdir \"${DEST//\//\\}\\${dir//\//\\}\"" >/dev/null
+  fi
+  scp "${SSH_OPTS[@]}" -q "$SRC/$rel" "vsvis@$OPS_HOST:$DEST/$rel"
+done < "$TMP/changed.txt"
+echo "Copiati $(wc -l < "$TMP/changed.txt") file in $DEST (serviti subito su :1881)"
