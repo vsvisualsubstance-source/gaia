@@ -5,6 +5,7 @@
 //   ruolo di una porta in ingresso:
 //     z1      Console Audio, Traktor Kontrol Z1 (deck, mixer, LED)
 //     lpd8    Console Audio, Akai LPD8 (hot cue, play, CUE, FINE)
+//     partymix Console Audio, Numark Party Mix MKII (deck, mixer, pad hot cue)
 //     generic Impara MIDI: widget e azioni PANIC/GO/BACK del layout
 //     off     non si apre
 //   Z1 e LPD8 valgono anche per Impara MIDI, come prima.
@@ -17,12 +18,14 @@ const ROLES = {
   generic: 'Impara MIDI (widget, PANIC/GO/BACK)',
   z1: 'Console Audio · Traktor Kontrol Z1',
   lpd8: 'Console Audio · Akai LPD8',
+  partymix: 'Console Audio · Numark Party Mix',
   off: 'Spento (non si apre)',
 };
 
 function autoRole(name) {
   if (/kontrol z1/i.test(name)) return 'z1';
   if (/lpd8/i.test(name)) return 'lpd8';
+  if (/party ?mix/i.test(name)) return 'partymix';
   return 'generic';
 }
 

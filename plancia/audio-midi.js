@@ -128,6 +128,54 @@ function lpd8Commands(m, st) {
   return [];
 }
 
+// Numark Party Mix MKII (porta "Party Mix MKII", OPS), letta dal vivo il 2026-12-16 a Genova
+// (registro partymix-midi-2026-12-16T16-58-21-432Z.jsonl su OPS). Canale 1 = deck A, 2 = deck B, 16 = centro.
+// Visti su A e su B: CC9 pitch, CC23-26 le quattro manopole del canale (centro 64), nota 27 cuffia
+// (la console manda lo stato nuovo, e spegne da sola l'altro canale), CC28 fader del canale, note
+// 0 PLAY, 1 CUE, 2 SYNC (prova dal vivo del 16/12: tutto arriva al motore). Pad note 20-23 sul canale 5
+// (A); B sul canale 6 per simmetria, da verificare. Centro: CC8 crossfader, CC0 manopola browse
+// (1 / 127), note 2/3 LOAD A/B, CC10 una manopola ancora da riconoscere
+// (browse e LOAD non hanno un comando nel motore: restano a Impara MIDI).
+// Le quattro manopole seguono l'ordine Numark (23 alti, 24 medi, 25 bassi, 26 filtro): DA VERIFICARE
+// girandole una per volta con la Console Audio aperta. Tasti dei modi dei pad e SHIFT non
+// ancora letti. JOG (visto il 16/12 su A e B): CC6 relativo, 1 = un passo in senso orario, 127 = antiorario,
+// piu' la nota 6 a ogni scatto (ignorata): ogni passo = FINE di 1 ms, come i pad dell'LPD8 (mai una
+// posizione assoluta). Con la traccia AUDIO in TIMELINE fader, crossfader, pitch, JOG e trasporto si ignorano.
+const PM_DECK = { 1: 'A', 2: 'B' }, PM_PADS = { 5: 'A', 6: 'B' };
+function partyMixCommands(m, st) {
+  const deck = PM_DECK[m.ch];
+  if (m.kind === 'cc' && deck) {
+    const set = values => [{ cmd: 'mix.set', ch: deck, values }];
+    switch (m.n) {
+      case 6: {
+        if (st.timeline || m.v === 0 || m.v === 64) return [];
+        return lpdTrimStep(deck, m.v < 64 ? m.v : m.v - 128, st);
+      }
+      case 9: return st.timeline ? [] : [{ cmd: 'deck.tempo', deck, value: round(bipolar(m.v)) }];
+      case 23: return set({ hi: round(bipolar(m.v)) });
+      case 24: return set({ mid: round(bipolar(m.v)) });
+      case 25: return set({ lo: round(bipolar(m.v)) });
+      case 26: return set({ filter: round(bipolar(m.v)) });
+      case 28: return st.timeline ? [] : set({ fader: round(m.v / 127) });
+    }
+    return [];
+  }
+  if (m.kind === 'cc' && m.ch === 16 && m.n === 8) return st.timeline ? [] : [{ cmd: 'mix.set', values: { xfader: round(bipolar(m.v)) } }];
+  if (m.kind !== 'note') return [];
+  const down = m.v > 0;
+  if (deck) {
+    if (m.n === 27) return [{ cmd: 'mix.set', ch: deck, values: { cue: down } }];
+    if (st.timeline) return [];
+    if (m.n === 0) return down ? [{ cmd: 'deck.play', deck }] : [];
+    if (m.n === 1) return [{ cmd: down ? 'deck.cue_down' : 'deck.cue_up', deck }];
+    if (m.n === 2) return down ? [{ cmd: 'deck.sync', deck }] : [];
+    return [];
+  }
+  const pdeck = PM_PADS[m.ch];
+  if (pdeck && m.n >= 20 && m.n <= 23 && down && !st.timeline) return [{ cmd: 'deck.hotcue', deck: pdeck, n: m.n - 20, op: 'go' }];
+  return [];
+}
+
 // livello (picco lineare) -> 0..127 per i LED: scala in dB da -36 a 0
 const meterLed = p => { const db = 20 * Math.log10(Math.max(1e-6, +p || 0)); return Math.max(0, Math.min(127, Math.round((db + 36) / 36 * 127))); };
 
@@ -161,6 +209,7 @@ const meterDue = (v, last, now, z1At = -Infinity) => now - z1At >= Z1_QUIET_MS &
 function startAudioMidi({ engine, isTimeline = () => false, log = console.log, timed = (w, f) => f(), note = () => {}, z1Out = () => null }) {
   const st = { fx: { A: true, B: true }, filter: { A: 0, B: 0 }, cue: { A: false, B: false }, timeline: false };
   const lpd = { timeline: false, eng: null, pads: {} };
+  const pm = { timeline: false, eng: null };   // Party Mix (st.trim: passi del JOG)
   let holdT = null;   // ripetizione del pad FINE tenuto
   let out = null, outTried = 0, sent = {}, meterAt = {}, z1At = -Infinity;   // z1At = ultimo messaggio dalla Z1
   const openOut = () => {
@@ -209,6 +258,12 @@ function startAudioMidi({ engine, isTimeline = () => false, log = console.log, t
         if (m.kind === 'cc' && m.ch === 3 && (m.n === 1 || m.n === 2)) delete sent[`3:${m.n}`];
         return true;
       }
+      if (role === 'partymix') {
+        pm.timeline = !!isTimeline();
+        pm.eng = engine.state();
+        for (const c of partyMixCommands(m, pm)) engine.send(c);
+        return true;
+      }
       if (role === 'lpd8') {
         lpd.timeline = !!isTimeline();
         lpd.eng = engine.state();
@@ -234,4 +289,4 @@ function startAudioMidi({ engine, isTimeline = () => false, log = console.log, t
   };
 }
 
-module.exports = { z1Commands, z1Leds, meterLed, meterDue, lpd8Commands, startAudioMidi };
+module.exports = { z1Commands, z1Leds, meterLed, meterDue, lpd8Commands, partyMixCommands, startAudioMidi };

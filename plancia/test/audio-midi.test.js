@@ -110,3 +110,45 @@ test('Z1 VU: al massimo ogni 200 ms e solo con cambi di almeno 3 passi', () => {
   assert.equal(meterDue(53, { v: 50, at: 1000 }, 1700, 1000), true, 'Z1 ferma da 0,7 s: VU di nuovo');
   assert.equal(meterDue(50, undefined, 1100, 1000), false, 'anche il primo invio aspetta');
 });
+
+test('Party Mix MKII: messaggi letti dal vivo il 16/12', () => {
+  const { partyMixCommands } = require('../audio-midi');
+  const st = { timeline: false };
+  const c = (ch, n, v) => ({ kind: 'cc', ch, n, v });
+  const nt = (ch, n, v) => ({ kind: 'note', ch, n, v });
+  assert.deepEqual(partyMixCommands(c(1, 28, 127), st), [{ cmd: 'mix.set', ch: 'A', values: { fader: 1 } }]);
+  assert.deepEqual(partyMixCommands(c(2, 9, 0), st), [{ cmd: 'deck.tempo', deck: 'B', value: -1 }]);
+  assert.deepEqual(partyMixCommands(c(16, 8, 64), st), [{ cmd: 'mix.set', values: { xfader: 0 } }]);
+  assert.deepEqual(partyMixCommands(c(1, 23, 0), st), [{ cmd: 'mix.set', ch: 'A', values: { hi: -1 } }]);
+  assert.deepEqual(partyMixCommands(c(2, 26, 127), st), [{ cmd: 'mix.set', ch: 'B', values: { filter: 1 } }]);
+  // cuffia: la console manda lo stato nuovo di entrambi i canali
+  assert.deepEqual(partyMixCommands(nt(1, 27, 127), st), [{ cmd: 'mix.set', ch: 'A', values: { cue: true } }]);
+  assert.deepEqual(partyMixCommands(nt(2, 27, 0), st), [{ cmd: 'mix.set', ch: 'B', values: { cue: false } }]);
+  assert.deepEqual(partyMixCommands(nt(1, 0, 127), st), [{ cmd: 'deck.play', deck: 'A' }]);
+  assert.deepEqual(partyMixCommands(nt(1, 0, 0), st), [], 'play: solo alla pressione');
+  assert.deepEqual(partyMixCommands(nt(1, 1, 127), st), [{ cmd: 'deck.cue_down', deck: 'A' }]);
+  assert.deepEqual(partyMixCommands(nt(1, 1, 0), st), [{ cmd: 'deck.cue_up', deck: 'A' }]);
+  assert.deepEqual(partyMixCommands(nt(1, 2, 127), st), [{ cmd: 'deck.sync', deck: 'A' }]);
+  assert.deepEqual(partyMixCommands(nt(5, 22, 127), st), [{ cmd: 'deck.hotcue', deck: 'A', n: 2, op: 'go' }]);
+  assert.deepEqual(partyMixCommands(c(16, 0, 1), st), [], 'browse: a Impara MIDI');
+  // JOG: CC6 relativo (1 orario, 127 antiorario) = FINE di 1 ms dal valore del motore
+  const j = { timeline: false, eng: { decks: { B: { trim_ms: 3 } } }, now: 1000 };
+  assert.deepEqual(partyMixCommands(c(2, 6, 1), j), [{ cmd: 'deck.trim', deck: 'B', ms: 4 }]);
+  j.now = 1100;
+  assert.deepEqual(partyMixCommands(c(2, 6, 127), j), [{ cmd: 'deck.trim', deck: 'B', ms: 3 }], 'passo appena fatto, non il motore');
+  assert.deepEqual(partyMixCommands(nt(2, 6, 127), j), [], 'nota del JOG ignorata');
+  assert.deepEqual(partyMixCommands(nt(16, 2, 127), st), [], 'LOAD: a Impara MIDI');
+  st.timeline = true;
+  assert.deepEqual(partyMixCommands(c(1, 28, 10), st), [], 'timeline: niente fader');
+  assert.deepEqual(partyMixCommands(c(16, 8, 10), st), [], 'timeline: niente crossfader');
+  assert.deepEqual(partyMixCommands(nt(1, 0, 127), st), [], 'timeline: niente play');
+  assert.deepEqual(partyMixCommands(c(1, 6, 1), st), [], 'timeline: niente JOG');
+  assert.equal(partyMixCommands(c(1, 25, 10), st).length, 1, 'timeline: EQ a mano');
+  assert.equal(partyMixCommands(nt(2, 27, 127), st).length, 1, 'timeline: cuffia a mano');
+});
+
+test('Party Mix: ruolo automatico dal nome della porta', () => {
+  const { roleOf } = require('../devices-config');
+  assert.equal(roleOf('Party Mix MKII', {}), 'partymix');
+  assert.equal(roleOf('Party Mix MKII', { midi: { roles: { 'Party Mix MKII': 'generic' } } }), 'generic');
+});
