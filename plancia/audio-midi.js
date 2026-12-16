@@ -139,9 +139,10 @@ function lpd8Commands(m, st) {
 // Le quattro manopole seguono l'ordine Numark (23 alti, 24 medi, 25 bassi, 26 filtro): DA VERIFICARE
 // girandole una per volta con la Console Audio aperta. Tasti dei modi dei pad e SHIFT non
 // ancora letti. JOG (visto il 16/12 su A e B): CC6 relativo, 1 = un passo in senso orario, 127 = antiorario,
-// piu' la nota 6 a ogni scatto (ignorata): ogni passo = FINE di 1 ms, come i pad dell'LPD8 (mai una
+// piu' la nota 6 a ogni scatto (ignorata): ogni passo = FINE di 0,1 ms, come i pad dell'LPD8 (mai una
 // posizione assoluta). Con la traccia AUDIO in TIMELINE fader, crossfader, pitch, JOG e trasporto si ignorano.
 const PM_DECK = { 1: 'A', 2: 'B' }, PM_PADS = { 5: 'A', 6: 'B' };
+const PM_JOG_MS = 0.1;   // 16/12: a 1 ms per scatto un giro veloce arrivava a 50 ms in mezzo secondo
 function partyMixCommands(m, st) {
   const deck = PM_DECK[m.ch];
   if (m.kind === 'cc' && deck) {
@@ -149,7 +150,7 @@ function partyMixCommands(m, st) {
     switch (m.n) {
       case 6: {
         if (st.timeline || m.v === 0 || m.v === 64) return [];
-        return lpdTrimStep(deck, m.v < 64 ? m.v : m.v - 128, st);
+        return lpdTrimStep(deck, (m.v < 64 ? m.v : m.v - 128) * PM_JOG_MS, st);
       }
       case 9: return st.timeline ? [] : [{ cmd: 'deck.tempo', deck, value: round(bipolar(m.v)) }];
       case 23: return set({ hi: round(bipolar(m.v)) });

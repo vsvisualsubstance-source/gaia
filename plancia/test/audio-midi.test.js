@@ -131,11 +131,12 @@ test('Party Mix MKII: messaggi letti dal vivo il 16/12', () => {
   assert.deepEqual(partyMixCommands(nt(1, 2, 127), st), [{ cmd: 'deck.sync', deck: 'A' }]);
   assert.deepEqual(partyMixCommands(nt(5, 22, 127), st), [{ cmd: 'deck.hotcue', deck: 'A', n: 2, op: 'go' }]);
   assert.deepEqual(partyMixCommands(c(16, 0, 1), st), [], 'browse: a Impara MIDI');
-  // JOG: CC6 relativo (1 orario, 127 antiorario) = FINE di 1 ms dal valore del motore
+  // JOG: CC6 relativo (1 orario, 127 antiorario) = FINE di 0,1 ms dal valore del motore
   const j = { timeline: false, eng: { decks: { B: { trim_ms: 3 } } }, now: 1000 };
-  assert.deepEqual(partyMixCommands(c(2, 6, 1), j), [{ cmd: 'deck.trim', deck: 'B', ms: 4 }]);
+  assert.deepEqual(partyMixCommands(c(2, 6, 1), j), [{ cmd: 'deck.trim', deck: 'B', ms: 3.1 }]);
   j.now = 1100;
   assert.deepEqual(partyMixCommands(c(2, 6, 127), j), [{ cmd: 'deck.trim', deck: 'B', ms: 3 }], 'passo appena fatto, non il motore');
+  assert.deepEqual(partyMixCommands(c(2, 6, 125), j), [{ cmd: 'deck.trim', deck: 'B', ms: 2.7 }], 'tre scatti insieme');
   assert.deepEqual(partyMixCommands(nt(2, 6, 127), j), [], 'nota del JOG ignorata');
   assert.deepEqual(partyMixCommands(nt(16, 2, 127), st), [], 'LOAD: a Impara MIDI');
   st.timeline = true;
