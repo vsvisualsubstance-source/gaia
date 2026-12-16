@@ -940,6 +940,9 @@ const broadcast = (msg, except) => {
 const videoTimeline = require('./video-timeline').startVideoTimeline({ paused: () => nativeRuns('videoTimeline'), getDoc: () => runLayout()?.videoTimeline, broadcast });
 // Timeline laser (ops/laser): stessa idea, verso il laser gateway. Scene in layout.laserScenes.
 const laserTimeline = require('./laser-timeline').startLaserTimeline({ paused: () => nativeRuns('laserTimeline'), getDoc: () => runLayout()?.laserTimeline, getScenes: () => require('./laser-compose').scenesWithPresets(runLayout()?.laserScenes, runLayout()?.laserPresets), broadcast });
+// Traccia GAIA (gaia-timeline.js, 16/12/2026): battute, umore, sogni e ricordi di Gaia, mandati al
+// suo Node-RED (tab Show) su gaia/show/gaia/cue quando il tempo dello show li attraversa.
+const gaiaTimeline = require('./gaia-timeline').startGaiaTimeline({ getDoc: () => runLayout()?.gaiaTimeline, broadcast });
 // Movimento teste (head-motion-engine.js): scene in layout.headMotions, timeline in
 // layout.headTimeline, /mh/pantilt verso DMX Master sul canale OSC predefinito.
 const headMotion = require('./head-motion-engine').startHeadMotion({ tdId: () => dmxMaster.id(), paused: () => nativeRuns('headTimeline'),
@@ -1069,6 +1072,8 @@ wss.on('connection', (ws, req) => {
         return;
       }
       applySharedPatch(m.patch, ws, m.clientRevision);
+    } else if (m.type === 'gaia_cue_test') {
+      gaiaTimeline?.test(m.cue);   // prova di una cue dall'editor della traccia Gaia
     } else if (m.type === 'video_cue_table_send') {
       videoTimeline?.sendTable();
     } else if (m.type === 'head_motion') {

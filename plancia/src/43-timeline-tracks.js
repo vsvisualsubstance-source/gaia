@@ -39,7 +39,11 @@ function tlTrackDefs(){
       fresh:t=>({time:t,label:'',fade:4,src:{kind:'track',id:''}}),copy:c=>({...c,src:{...(c.src||{})}})},
     {id:'laser',label:'Laser',html:laserLaneHtml,count:()=>laserDoc().cues.length,edit:openLaserCueEditor,
       list:()=>laserDoc().cues,store:cues=>{L.laserTimeline={...laserDoc(),cues}},
-      fresh:t=>({time:t,label:'Laser',cube:'all',mode:'scene',scene:laserScenes()[0]?.id||''}),copy:c=>({...c})}
+      fresh:t=>({time:t,label:'Laser',cube:'all',mode:'scene',scene:laserScenes()[0]?.id||''}),copy:c=>({...c})},
+    // 16/12: battute, umore, sogni e ricordi di Gaia (72b-gaia-timeline.js, eseguita dal bridge: gaia-timeline.js)
+    {id:'gaia',label:'Gaia',html:gaiaLaneHtml,count:()=>gaiaDoc().cues.length,edit:openGaiaCueEditor,
+      list:()=>gaiaDoc().cues,store:cues=>{L.gaiaTimeline={...gaiaDoc(),cues}},
+      fresh:t=>({time:t,label:'Gaia',action:'say',text:''}),copy:c=>({...c})}
   ];
 }
 const tlTrackDef=id=>tlTrackDefs().find(d=>d.id===id);
@@ -74,6 +78,7 @@ function tlTrackRelevant(id){
   if(id==='vmotore')return false;
   if(id==='audio')return!!(typeof AU==='object'&&AU.live)||(L.pages||[]).some(p=>p.widgets.some(w=>/^audio(deck|mixer|lib)$/.test(w.type)));
   if(id==='heads'||id==='motion')return has('mh');
+  if(id==='gaia')return typeof GC==='object'&&!!GC.on;
   return false;
 }
 function tlTrackVisible(d,w){if(Array.isArray(w.onlyTracks))return w.onlyTracks.includes(d.id);

@@ -17,6 +17,7 @@ function connect(){
   ws.onclose=()=>{ws=null;sharedConnectionLost();status();saveStatus(sharedDirty?'Offline · layout in copia locale':'Server OPS non connesso');retry=setTimeout(connect,3000)};
   ws.onerror=()=>{};
   ws.onmessage=ev=>{let m;try{m=JSON.parse(ev.data)}catch{return}
+  if(m.type==='gaia_tl'){G.gaiaTlSt=m.state||null;return} // stato della traccia Gaia dal bridge (gaia-timeline.js)
   if(m.type==='laser'){G.laserSt=m.state||null;return} // stato della timeline laser dal bridge
   if(m.type==='chase'){G.chaseSt=m.state||null;return} // chase dal vivo nel bridge
   if(m.type==='head_motion'){G.hmSt=m.state||null;return} // stato del motore del movimento teste
