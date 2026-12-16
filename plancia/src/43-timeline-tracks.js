@@ -179,6 +179,24 @@ async function headsLaneTap(w,t,blk){
     if(doc)sendTimelineToTD(w);else showInfo('Traccia TESTE cambiata.');
   }catch(e){showError('Teste: '+e.message)}
 }
+// 16/12: blocco LUCI trascinato (43-timeline-widget.js). Se la timeline e' quella di DMX Master
+// si riparte dal suo documento e si rimanda subito (con conferma), come la traccia TESTE POS.;
+// altrimenti si cambiano le cue del progetto. La cue si ritrova dal tempo, non dall'indice:
+// le cue dell'orologio e quelle del documento possono non avere lo stesso ordine.
+function moveLightCue(w,cue,to){
+  const doc=tdFollows(w)?tdTimelineDoc():null;
+  const list=doc?timelineFromTD(doc):parseCues(w).map(c=>({t:c.t,name:c.name,targets:cueTargets(c)}));
+  const i=list.findIndex(c=>Math.abs(c.t-cue.t)<.01);
+  if(i<0){showError('Cue non trovata nella timeline: riprova dopo che si è aggiornata.');refresh(w);return}
+  let t=+to.toFixed(2);while(list.some((c,j)=>j!==i&&Math.abs(c.t-t)<.005))t=+(t+.01).toFixed(2);
+  list[i].t=t;
+  w.cues=serializeCues(list.sort((a,b)=>a.t-b.t));
+  if(doc){w.duration=Math.max(1,+doc.length||w.duration);if(+doc.bpm>0)w.bpm=+doc.bpm;w.tdBaseRev=doc.rev}
+  syncShowWidgets(w);save();refreshShowTimelines();
+  if(doc){sendTimelineToTD(w);return}
+  if(clockFollow(w))tlMarkTd();
+  showInfo(`Cue spostata a ${formatCueTime(t)}.${clockFollow(w)?' ⇪ TD per mandarla a DMX Master.':''}`);
+}
 // 2026-11-03: ogni timeline mostra le sue tracce; una sola timeline dello show in tutte le pagine (uiRev 13)
 function migrateUiTracks(){
   if((L.uiRev||0)>=13)return;

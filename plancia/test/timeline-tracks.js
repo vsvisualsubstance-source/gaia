@@ -49,6 +49,22 @@ async function main() {
     const shows = await ev(`[...new Set(window.__planciaTest.L.pages.flatMap(p=>p.widgets).filter(w=>w.type==='timeline'&&w.addr==='/show').map(w=>w.cues+'|'+w.duration))].length`);
     check(shows === 1, `una sola timeline dello show in tutte le pagine (${shows})`);
 
+    // 16/12: LUCI si trascina come le altre tracce, anche quando comanda l'orologio dello show
+    const shows$ = `window.__planciaTest.L.pages.flatMap(p=>p.widgets).filter(w=>w.type==='timeline'&&w.addr==='/show')`;
+    await ev(`(()=>{${shows$}.forEach(w=>w.cues=(w.cues?w.cues+'\\n':'')+'0:10 Prova > @rosso');window.__planciaTest.render();return 1})()`); await sleep(300);
+    const lightT = () => ev(`(()=>{const m=${shows$}[0].cues.match(/^(\\d+):(\\S+) Prova/m);return m?+m[1]*60+ +m[2]:null})()`);
+    const dragLights = () => ev(`(()=>{const l=document.querySelector('.tl-trk-main .tl-lane'),b=l&&[...l.querySelectorAll('.tl-blk')].find(x=>x.textContent.includes('Prova'));if(!b)return 'manca';
+      const r=b.getBoundingClientRect(),W=l.getBoundingClientRect().width,o=x=>({bubbles:true,clientX:x,clientY:r.top+3,pointerId:1});
+      b.dispatchEvent(new PointerEvent('pointerdown',o(r.left+4)));let e=b;while(e&&!e.onpointermove)e=e.parentElement;if(!e)return 'non si trascina';
+      e.onpointermove(new PointerEvent('pointermove',o(r.left+4+W*.1)));e.onpointerup(new PointerEvent('pointerup',o(r.left+4+W*.1)));return 'ok'})()`);
+    const l0 = await lightT(), d1 = await dragLights(); await sleep(300); const l1 = await lightT();
+    check(d1 === 'ok' && l1 > l0, `LUCI: trascinata da ${l0} a ${l1} (${d1})`);
+    await ev(`(()=>{const T=window.__planciaTest;T.showClock.authority=true;T.L.tlTdDirty=false;
+      T.G.devices['td-dmx-win'].params.show_cues=[{time:${l1},label:'Prova',scene:'rosso'}];T.render();return 1})()`); await sleep(300);
+    const d2 = await dragLights(); await sleep(300); const l2 = await lightT();
+    check(d2 === 'ok' && l2 > l1 && await L('tlTdDirty') === true, `LUCI con l'orologio: trascinata da ${l1} a ${l2}, ⇪ TD da mandare (${d2})`);
+    await ev(`(()=>{const T=window.__planciaTest;T.showClock.authority=false;delete T.G.devices['td-dmx-win'].params.show_cues;T.render();return 1})()`); await sleep(200);
+
     // SEQUENZE: tocco, poi su un blocco si cambia e si toglie
     await goto('Sequenze ed effetti'); await sleep(400);
     check(await ev(`document.querySelector('.tl-cst').textContent`) === 'tocca qui per far partire un chase', 'SEQUENZE vuota dice cosa fare');

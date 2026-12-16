@@ -46,24 +46,22 @@ registerWidget('timeline',{addrLabel:'Indirizzo base OSC',
       const lane=e.target.closest('.tl-lane'); if(!lane)return;
       const block=e.target.closest('.tl-blk');
       if(block){
-        if(clockFollow(w)){
-          e.preventDefault();
-          const cue=timelineCues(w)[+block.dataset.k];
-          if(cue)showClockCommand(w,'cue',cue.index||(+block.dataset.k+1));
-          return;
-        }
-        // sola lettura (pagina Show): il blocco salta alla cue, non si sposta
-        if(w.readonly){e.preventDefault();const cue=parseCues(w)[+block.dataset.k];if(cue)seek(w,cue.t);return}
-        e.preventDefault();el.setPointerCapture(e.pointerId);
-        const cues=parseCues(w).map(c=>({t:c.t,name:c.name,targets:cueTargets(c)})),i=+block.dataset.k,r=lane.getBoundingClientRect(),startX=e.clientX,startT=cues[i]?.t??0;
+        e.preventDefault();
+        const k=+block.dataset.k,cue=timelineCues(w)[k];if(!cue)return;
+        // tocco: con l'orologio dello show richiama la cue, senza apre l'editor (sola lettura: salta alla cue)
+        const tap=()=>{if(clockFollow(w))showClockCommand(w,'cue',cue.index||(k+1));else if(w.readonly)seek(w,cue.t);else openCueEditor(w)};
+        if(w.readonly){tap();return}
+        // 16/12: trascinamento = sposta la cue anche quando comanda l'orologio dello show,
+        // come le altre tracce (prima il blocco LUCI richiamava soltanto la cue)
+        el.setPointerCapture(e.pointerId);
+        const r=lane.getBoundingClientRect(),startX=e.clientX,D=timelineDuration(w),at=ev=>clamp(cue.t+(ev.clientX-startX)/r.width*D,0,Math.max(0,D-.01));
         block.classList.add('dragging');
-        const move=ev=>{const t=clamp(startT+(ev.clientX-startX)/r.width*w.duration,0,Math.max(0,w.duration-.01));block.style.left=t/w.duration*100+'%'};
-        el.onpointermove=move;
+        el.onpointermove=ev=>{if(Math.abs(ev.clientX-startX)>=5)block.style.left=at(ev)/D*100+'%'};
         el.onpointerup=el.onpointercancel=ev=>{
-          const delta=Math.abs(ev.clientX-startX);el.onpointermove=el.onpointerup=el.onpointercancel=null;
-          if(delta<5){openCueEditor(w);return}
-          cues[i].t=clamp(startT+(ev.clientX-startX)/r.width*w.duration,0,Math.max(0,w.duration-.01));
-          w.cues=serializeCues(cues);syncShowWidgets(w);save();refresh(w);
+          el.onpointermove=el.onpointerup=el.onpointercancel=null;block.classList.remove('dragging');
+          if(ev.type==='pointercancel'){refresh(w);return}
+          if(Math.abs(ev.clientX-startX)<5){tap();return}
+          moveLightCue(w,cue,at(ev));
         };
         return;
       }

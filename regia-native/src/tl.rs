@@ -2012,6 +2012,36 @@ mod tests {
         assert_eq!(eval("smooth", &[(0.0, 0.0), (14.0, 0.0), (20.0, 1.0)], 17.0).map(|v| (v * 100.0).round()), Some(50.0));
         assert_eq!(build_lpar(4).len(), 2 + 4 * 15);
     }
+
+    // 16/12: la bandierina di una cue di scena (luci) si trascina col mouse come le clip,
+    // anche con l'orologio dello show. Solo giu' e trascina: su() scriverebbe il file vero.
+    #[test]
+    fn cue_di_scena_si_trascina() {
+        for follow in [false, true] {
+            ST.with(|s| {
+                let mut s = s.borrow_mut();
+                *s = St::default();
+                s.follow = follow;
+                let tl = &mut s.tl;
+                let ci = tl["tracks"].as_array().unwrap().iter().position(|x| x["type"] == "cue").unwrap();
+                tl["tracks"][ci]["items"] = json!([{ "id": 90, "t": 5.0, "k": 0, "f": 1 }]);
+            });
+            let (x, y, ci) = ST.with(|s| {
+                let s = s.borrow();
+                let r = rows(&s.tl).into_iter().find(|r| s.tl["tracks"][r.tr]["type"] == "cue").unwrap();
+                (TLH + (5.0 - s.sx) * zoom(&s.tl) + 10.0, r.y + 10.0, r.tr)
+            });
+            down(x, y, false, false);
+            drag(x + 70.0, y);
+            drag(x + 140.0, y);
+            let t = ST.with(|s| {
+                let mut s = s.borrow_mut();
+                s.drag = None;
+                f(&s.tl["tracks"][ci]["items"][0], "t", 0.0)
+            });
+            assert!(t > 5.0 + 9.0, "cue ferma a {t} (orologio {follow})");
+        }
+    }
 }
 
 /// durata di un file (video o audio) misurata dal motore; la prima volta la chiede e risponde None
