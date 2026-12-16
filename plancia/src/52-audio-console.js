@@ -29,10 +29,10 @@ async function auLoadLibrary(refresh){
   catch{AU.tracks=[];AU.libState='Libreria non raggiungibile dal bridge.'}
 }
 function auB64(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
-async function auLoad(deck,id){
+async function auLoad(deck,id,via){
   const d=AU.decks[deck];if(d.playing){showError(`Deck ${deck} in onda: fermalo prima di caricare.`);return}
   // col motore: carica lui (e legge i punti salvati); la pagina prende solo cio' che serve a disegnare
-  if(AU.live)emit({type:'audio',cmd:'deck.load',deck,track:id},true);
+  if(AU.live)emit({type:'audio',cmd:'deck.load',deck,track:id,...(via?{via}:{})},true);
   await auFetchTrack(deck,id);
 }
 async function auFetchTrack(deck,id){
@@ -656,10 +656,36 @@ function auPaintLib(el){
   const ctl=t=>pl?`<td class="au-plctl"><button class="au-btn" data-au="plup" data-i="${t.plIndex}"${t.plIndex?'':' disabled'} title="Su">▲</button><button class="au-btn" data-au="pldown" data-i="${t.plIndex}"${t.plIndex<n-1?'':' disabled'} title="Giù">▼</button><button class="au-btn" data-au="plrm" data-i="${t.plIndex}" title="Togli dalla playlist">✕</button></td>`
     :`<td class="au-plctl"><button class="au-btn" data-au="pladd" data-id="${t.id}" title="Aggiungi a una playlist">＋</button></td>`;
   tab.innerHTML=`<table><thead><tr><th></th>${pl?'<th>#</th>':''}${th('title','Titolo')}${th('artist','Artista')}${th('bpm','BPM')}${th('seconds','Durata')}${th('confidence','Griglia')}${pl?'':th('folder','Cartella')}<th></th></tr></thead><tbody>
-    ${rows.slice(0,400).map(t=>`<tr${loaded.includes(t.id)?' class="on"':played[t.id]?' class="au-played"':''}${t.missing||t.offline?' class="au-miss"':''}${t.offline?' title="Disco non collegato"':''}><td class="au-load">${t.missing||t.offline?'':`<button class="au-btn" data-au="load" data-deck="A" data-id="${t.id}">A</button><button class="au-btn" data-au="load" data-deck="B" data-id="${t.id}">B</button>`}</td>
+    ${rows.slice(0,400).map(t=>`<tr data-id="${esc(t.id)}"${loaded.includes(t.id)?' class="on"':played[t.id]?' class="au-played"':''}${t.missing||t.offline?' class="au-miss"':''}${t.offline?' title="Disco non collegato"':''}><td class="au-load">${t.missing||t.offline?'':`<button class="au-btn" data-au="load" data-deck="A" data-id="${t.id}">A</button><button class="au-btn" data-au="load" data-deck="B" data-id="${t.id}">B</button>`}</td>
       ${pl?`<td class="num dim">${t.plIndex+1}</td>`:''}<td>${played[t.id]?`<span class="au-pl-tag" title="Già suonato in questa sessione">✓ ${new Date(played[t.id]).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</span> `:''}${esc(t.title)}</td><td class="dim">${esc(t.artist)}</td><td class="num">${t.bpm?t.bpm.toFixed(2):'—'}</td><td class="num">${t.missing?'—':auFmt(t.seconds)}</td>
       <td>${t.missing?'':t.locked?'<span class="au-gr ok">a mano</span>':t.variable?'<span class="au-gr bad" title="Il tempo cambia lungo il brano (suonato dal vivo): controlla la griglia">variabile</span>':t.confidence>=.4?`<span class="au-gr ok"${t.residual_ms!=null?` title="colpi di cassa a ${t.residual_ms} ms dalla griglia"`:''}>ok</span>`:'<span class="au-gr bad">incerta</span>'}${t.missing||t.offline?'':` <button class="au-btn au-rean" data-au="reana" data-id="${t.id}" title="Rianalisi avanzata: BPM letto male? Rifà l’analisi di questo brano con la gamma di tempo giusta">⟳</button>`}</td>${pl?'':`<td class="dim">${esc(t.folder)}${t.offline?' · non collegata':''}</td>`}${ctl(t)}</tr>`).join('')}
     </tbody></table>${pl&&!n?'<p class="hint">Playlist vuota: torna a "Tutta la libreria" e aggiungi i brani con ＋.</p>':''}${rows.length>400?`<p class="hint">Prime 400 di ${rows.length}: cerca o scegli una cartella.</p>`:''}`;
+  auPaintCursor(box,false);
+}
+
+// Manopola browse e LOAD A/B della Numark Party Mix (16/12; il resto della console lo comanda il
+// bridge, audio-midi.js): il cursore scorre la lista dei brani COSI' COME E' su questa pagina (ricerca,
+// cartella, playlist, ordine) e LOAD carica il brano evidenziato. Solo con la Console Audio a schermo.
+// Con piu' tablet aperti carica il primo che arriva: il bridge scarta gli altri LOAD MIDI per 0,8 s.
+const AU_PM_PORT=/party ?mix/i;
+function auMidiBrowse(m){
+  if(m.ch!==16||!AU_PM_PORT.test(m.port||''))return;
+  const box=document.querySelector('.au-lib');if(!box||document.visibilityState!=='visible')return;
+  const rows=auLibRows().slice(0,400).filter(t=>!t.missing&&!t.offline);if(!rows.length)return;
+  let i=rows.findIndex(t=>t.id===AU.cursor);
+  if(m.kind==='cc'&&m.n===0){
+    const d=m.v<64?m.v:m.v-128;if(!d)return;
+    i=i<0?(d>0?0:rows.length-1):Math.max(0,Math.min(rows.length-1,i+d));
+    AU.cursor=rows[i].id;auPaintCursor(box,true);return}
+  if(m.kind==='note'&&(m.n===2||m.n===3)&&m.v>0){
+    if(i<0){showError('Party Mix: scegli prima un brano con la manopola browse.');return}
+    if(auMode()==='timeline'){showError('Console Audio in TIMELINE: i deck li comanda la traccia AUDIO.');return}
+    auLoad(m.n===2?'A':'B',rows[i].id,'midi')}
+}
+function auPaintCursor(box,scroll){
+  box.querySelectorAll('.au-libtab tr.au-cur').forEach(r=>r.classList.remove('au-cur'));
+  const tr=AU.cursor&&box.querySelector(`.au-libtab tr[data-id="${CSS.escape(AU.cursor)}"]`);
+  if(tr){tr.classList.add('au-cur');if(scroll)tr.scrollIntoView({block:'nearest'})}
 }
 
 /* ----- tocco ----- */

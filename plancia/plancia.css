@@ -712,6 +712,7 @@ button{cursor:pointer}
 .au-libtab td{padding:3px 6px;border-top:1px solid var(--line);white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .au-libtab td.dim{color:var(--dim)}.au-libtab td.num{font-family:var(--mono);text-align:right}
 .au-libtab tr.on td{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.au-libtab tr.au-cur td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}.au-libtab tr.au-cur td:first-child{box-shadow:inset 3px 0 0 var(--accent),inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
 .au-load{display:flex;gap:4px}.au-load .au-btn{min-width:30px;min-height:28px;padding:2px 6px}
 .au-gr{font-size:11px;padding:1px 6px;border-radius:9px;border:1px solid}
 .au-gr.ok{color:var(--ok);border-color:#4fd18b55}.au-gr.bad{color:var(--bad);border-color:#ff5d5d55}

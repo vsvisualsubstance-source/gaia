@@ -22,7 +22,7 @@ function connect(){
   if(m.type==='chase'){G.chaseSt=m.state||null;return} // chase dal vivo nel bridge
   if(m.type==='head_motion'){G.hmSt=m.state||null;return} // stato del motore del movimento teste
   if(m.type==='video'){VIDEO_ST=m.state||null;return} // stato della timeline video dal bridge
-  if(m.type==='midi_in'){midiFromBridge(m);devMidiIn(m);return}     // MIDI in ingresso (eseguito dal bridge)
+  if(m.type==='midi_in'){midiFromBridge(m);devMidiIn(m);auMidiBrowse(m);return}     // MIDI in ingresso (eseguito dal bridge)
   if(m.type==='audio_state'){auApplyState(m);AU.lastState=m;lfAudio(m);if(renderRec?.audio)recAudioSync(renderRec.audio,m);return}  // motore audio gaia-audio (Console Audio)
   if(m.type==='audio_tl'){G.audioTlSt=m.state||null;return}  // timeline audio eseguita dal bridge
   if(m.type==='show_run'){G.showRun=m.name?{name:m.name,sig:m.sig||null,file:m.file||null}:null;showRunChip();return}   // show caricato nel bridge (show-package.js)

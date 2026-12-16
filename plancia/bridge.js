@@ -992,6 +992,7 @@ const chase = require('./chase-engine').startChase({ broadcast, tdId: () => dmxM
 // grezzo (per "Impara MIDI")
 const midiIn = require('./midi-in');
 const midiState = {};
+const midiLoadAt = {};   // ultimo LOAD MIDI per deck (vedi messaggi 'audio')
 let midiMqtt = null;
 try {
   midiMqtt = require('mqtt').connect(process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883',
@@ -1109,6 +1110,13 @@ wss.on('connection', (ws, req) => {
       midiPorts.rescan(); openMidiOut(); audioMidi.reopen();
       broadcast(devicesMsg());
     } else if (m.type === 'audio') {
+      // LOAD dalla Party Mix (52-audio-console.js): ogni tablet con la Console Audio aperta lo manda;
+      // vale il primo, gli altri per 0,8 s si scartano
+      if (m.via === 'midi' && m.cmd === 'deck.load') {
+        const now = Date.now(), k = 'load' + m.deck;
+        if (now - (midiLoadAt[k] || 0) < 800) return;
+        midiLoadAt[k] = now;
+      }
       if (!audioEngine.send(m) && ws.readyState === 1) ws.send(JSON.stringify({ type: 'audio_error', message: 'Motore audio non collegato.' }));
     } else if (m.type === 'tempo' && +m.bpm > 0) {
       headMotion.tempo(+m.bpm); chase.tempo(+m.bpm);
