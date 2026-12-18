@@ -442,7 +442,7 @@ def _eth_connection_name() -> str:
     return ""
 
 
-def _set_eth_profile(mode: str):
+def _set_eth_profile(mode: str, force: bool = False):
     """mode='dmx' -> IP statico (no default route, mai in competizione col
     WiFi); mode='normal' -> DHCP, comportamento di sempre. No-op silenzioso
     se non c'è una connessione Ethernet (Pi senza eth0 collegato) o se
@@ -462,6 +462,12 @@ def _set_eth_profile(mode: str):
         name = _eth_connection_name()
         if not name:
             return
+        # DMX_ETH_RESERVED=1 (18/12/2026, Pi Ingresso): la porta e' solo per il DMX,
+        # resta sull'IP Art-Net (never-default) anche a servizio spento -- tornando a
+        # DHCP aveva preso il gateway dal DHCP della rete show e tolto la LAN al WiFi.
+        # force=True solo per liberare una porta che smette di essere quella DMX.
+        if mode != "dmx" and not force and _dmx_conf_value("DMX_ETH_RESERVED").lower() in ("1", "yes", "true"):
+            mode = "dmx"
         if mode == "dmx":
             addr = _dmx_eth_address()
             if not addr:

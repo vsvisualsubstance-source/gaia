@@ -41,6 +41,12 @@ DMX_ETH_ADDRESS=
 # se questo Pi ha solo una porta Ethernet (comportamento storico).
 DMX_ETH_IFACE=
 
+# 1 = la porta Ethernet sopra e' SOLO per il DMX: resta sull'IP DMX_ETH_ADDRESS
+# (senza default route) anche a servizio spento, invece di tornare a DHCP.
+# Evita che un DHCP trovato su quel cavo (es. la rete show della touring)
+# dia al Pi un gateway senza uscita e gli tolga la LAN del WiFi.
+DMX_ETH_RESERVED=
+
 # Indirizzamento Art-Net a 3 campi -- lascia a 0 se la rete ha un solo
 # universo (caso comune per una fixture singola).
 ARTNET_NET=0

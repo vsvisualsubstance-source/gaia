@@ -523,7 +523,7 @@ def _eth_connection_name() -> str:
     return ""
 
 
-def _set_eth_profile(mode: str):
+def _set_eth_profile(mode: str, force: bool = False):
     """mode='dmx' -> IP statico da DMX_ETH_ADDRESS, never-default; 'normal'
     -> DHCP. Avvolta in try/except apposta: una rete Art-Net senza DHCP fa
     restare appeso `nmcli connection up` finche' non scade il suo stesso
@@ -533,6 +533,12 @@ def _set_eth_profile(mode: str):
         name = _eth_connection_name()
         if not name:
             return
+        # DMX_ETH_RESERVED=1 (18/12/2026, Pi Ingresso): la porta e' solo per il DMX,
+        # resta sull'IP Art-Net (never-default) anche a servizio spento -- tornando a
+        # DHCP aveva preso il gateway dal DHCP della rete show e tolto la LAN al WiFi.
+        # force=True solo per liberare una porta che smette di essere quella DMX.
+        if mode != "dmx" and not force and _dmx_conf_value("DMX_ETH_RESERVED").lower() in ("1", "yes", "true"):
+            mode = "dmx"
         if mode == "dmx":
             addr = _dmx_eth_address()
             if not addr:
@@ -991,7 +997,7 @@ class PortalHandler(BaseHTTPRequestHandler):
                 # il nuovo valore -- _set_eth_profile legge DMX_ETH_IFACE
                 # da dmx.conf ad ogni chiamata, deve ancora leggere quello
                 # vecchio qui.
-                _set_eth_profile("normal")
+                _set_eth_profile("normal", force=True)
             _set_dmx_conf_value("DMX_ETH_IFACE", new_iface)
             if _svc_active("dmx"):
                 _set_eth_profile("dmx")  # ora risolve sulla nuova porta
