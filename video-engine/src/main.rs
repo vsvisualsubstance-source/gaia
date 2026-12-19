@@ -897,7 +897,9 @@ impl ApplicationHandler for App {
                     for x in &c.wins {
                         match self.pick_monitor(el, &resolve(&x.mon)) {
                             None => gone = true,
-                            Some(t) => if x.window.current_monitor().as_ref() != Some(&t) { moved = true; },
+                            // 19/12: anche risoluzione cambiata (es. 1080p -> 4K in Windows): la finestra a
+                            // schermo intero restava grande quanto all'apertura, un quarto dello schermo
+                            Some(t) => if x.window.current_monitor().as_ref() != Some(&t) || x.window.inner_size() != t.size() { moved = true; },
                         }
                     }
                 }
@@ -906,7 +908,7 @@ impl ApplicationHandler for App {
                     self.forced_window = true;
                     self.engine.outputs_rev += 1;
                 } else if moved {
-                    self.line("i monitor sono cambiati: rimetto le uscite sui monitor giusti");
+                    self.line("i monitor sono cambiati (schermo o risoluzione): rimetto le uscite sui monitor giusti");
                     self.rebuild_windows(el);
                 }
             }

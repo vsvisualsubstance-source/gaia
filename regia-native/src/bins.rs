@@ -189,6 +189,8 @@ pub fn refresh(ui: &AppWindow) {
     let live = src.starts_with("ndi:") || src.starts_with("cam:");
     g.set_tp_up_able(src.starts_with("m:") || live);
     g.set_tp_up(up as f32);
+    let crop = mixer_ui::with(|m| m.chans.get(i).map(|c| c.crop)).unwrap_or_default();
+    g.set_tp_crop(ModelRc::new(VecModel::from(crop.iter().map(|x| *x as f32).collect::<Vec<_>>())));
     let res = g.get_res().to_string();
     let dims = |s: &str| s.split_once('x').and_then(|(w, h)| Some((w.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?)));
     g.set_tp_up_info(
@@ -345,6 +347,29 @@ pub fn wire(ui: &AppWindow) {
             let i = ui.global::<Mix>().get_sel_ch().max(0) as usize;
             mixer_ui::with(|m| m.touch_fx(i));
             send(i, "up", json!(((v as f64) * 100.0).round() / 100.0));
+            changed();
+            refresh(&ui);
+        }
+    });
+    g.on_tp_set_crop({
+        let w = w.clone();
+        move |k, v| {
+            let Some(ui) = w.upgrade() else { return };
+            let i = ui.global::<Mix>().get_sel_ch().max(0) as usize;
+            let Some(key) = crate::mixer::CROP.get(k.max(0) as usize) else { return };
+            mixer_ui::with(|m| m.touch_fx(i));
+            send(i, "crop", json!({ key.0: ((v as f64) * 1000.0).round() / 1000.0 }));
+            changed();
+            refresh(&ui);
+        }
+    });
+    g.on_tp_crop_reset({
+        let w = w.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            let i = ui.global::<Mix>().get_sel_ch().max(0) as usize;
+            mixer_ui::with(|m| m.touch_fx(i));
+            send(i, "crop", json!("reset"));
             changed();
             refresh(&ui);
         }

@@ -516,6 +516,8 @@ fn apply(v: &Value, with_outs: bool) {
             m["vol"] = json!(c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0));
             m["amute"] = json!(c["amute"].as_bool().unwrap_or(false));
             m["up"] = json!(c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
+            // ritaglio (19/12): un set senza ritaglio lo azzera, non eredita quello di prima
+            m["crop"] = if c["crop"].is_object() { c["crop"].clone() } else { json!("reset") };
             engine::send(m);
         }
     }
@@ -625,6 +627,7 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "fader": c["fader"].as_f64().unwrap_or(0.0), "blend": rc["blend"].as_str().unwrap_or("source-over"),
                         "speed": c["speed"].as_f64().unwrap_or(1.0), "vol": c["vol"].as_f64().or(old["vol"].as_f64()).unwrap_or(1.0), "amute": c["amute"].as_bool().or(old["amute"].as_bool()).unwrap_or(false),
                         "up": c["up"].as_f64().or(old["up"].as_f64()).unwrap_or(0.0),
+                        "crop": if c["crop"].is_object() { c["crop"].clone() } else { old["crop"].clone() },
                         "fit": c["fit"].as_str().unwrap_or("cover"), "loop": c["loop"].as_bool().unwrap_or(true), "fx": fx,
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },

@@ -119,6 +119,19 @@ component MediaBody inherits VerticalLayout {
         Text { text: "Adatta"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
         ComboBox { width: 130px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(Mix.sel-ch, self.current-index); } }
         Rectangle { horizontal-stretch: 1; }
+        if Mix.tp-up-able: Btn { text: "Azzera ritaglio"; width: 116px; min-height: 26px; font-size: 11px; clicked => { Mix.tp-crop-reset(); } }
+    }
+    // ritaglio (19/12): toglie i bordi neri dentro il file, poi "Adatta" vale per quello che resta
+    if Mix.tp-up-able: GridLayout {
+        spacing: 6px;
+        for side[k] in ["Sinistra", "Sopra", "Destra", "Sotto"]: HorizontalLayout {
+            row: floor(k / 2);
+            col: mod(k, 2);
+            spacing: 4px;
+            height: 28px;
+            Text { text: side + " " + round(Mix.tp-crop[k] * 100) + " %"; color: Mix.tp-crop[k] > 0 ? Theme.warn : Theme.dim; font-size: 11px; width: 86px; vertical-alignment: center; }
+            HFader { horizontal-stretch: 1; height: 26px; value: Mix.tp-crop[k]; lo: 0; hi: 0.45; home: 0; centre-mark: false; changed(v) => { Mix.tp-set-crop(k, v); } }
+        }
     }
     if Mix.bin.length == 0: Text { text: "Nessun file: + Importa file (anche più insieme) o Sorgente… dalla libreria."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
     for b[k] in Mix.bin: Rectangle {

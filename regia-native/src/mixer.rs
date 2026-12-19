@@ -126,6 +126,8 @@ pub const BLENDS: [(&str, &str); 17] = [
     ("luminosity", "Luminosity"),
 ];
 
+/// lati del ritaglio, nell'ordine del motore (ChanCfg::crop)
+pub const CROP: [(&str, &str); 4] = [("l", "Sinistra"), ("t", "Sopra"), ("r", "Destra"), ("b", "Sotto")];
 pub const FITS: [(&str, &str); 3] = [("cover", "Riempi"), ("contain", "Intera"), ("stretch", "Stirata")];
 
 pub const MAXCH: usize = 16;
@@ -197,13 +199,15 @@ pub struct Chan {
     pub has_audio: bool,
     /// upscaler del video (motore): 0 spento, poi la nitidezza 0..1
     pub up: f64,
+    /// ritaglio della sorgente (19/12): sinistra, sopra, destra, sotto, 0..0.45
+    pub crop: [f64; 4],
     /// misura della sorgente dal motore ("1280x720"), "" per i generatori
     pub size: String,
 }
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -340,6 +344,7 @@ impl Mixer {
                 ch.vol = c["vol"].as_f64().unwrap_or(1.0);
                 ch.amute = c["amute"].as_bool().unwrap_or(false);
                 ch.up = c["up"].as_f64().unwrap_or(0.0);
+                for (k, key) in CROP.iter().enumerate() { ch.crop[k] = c["crop"][key.0].as_f64().unwrap_or(0.0); }
             }
             ch.size = c["size"].as_str().unwrap_or("").to_string();
             if !fresh(self.touch_fx[i]) && c["txt"].is_object() {
@@ -501,6 +506,16 @@ impl Mixer {
             "vol" => c.vol = v.as_f64()?.clamp(0.0, 2.0),
             "amute" => c.amute = v.as_bool()?,
             "up" => c.up = v.as_f64()?.clamp(0.0, 1.0),
+            // {l, t, r, b} (solo i lati dati) o "reset"
+            "crop" => {
+                if v.as_str() == Some("reset") {
+                    c.crop = [0.0; 4];
+                } else {
+                    for (k, key) in CROP.iter().enumerate() {
+                        if let Some(x) = v[key.0].as_f64() { c.crop[k] = x.clamp(0.0, 0.45); }
+                    }
+                }
+            }
             "src" => {
                 c.src = v.as_str()?.into();
                 c.status = "carico".into();

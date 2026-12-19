@@ -90,7 +90,8 @@ fn blendf(m: i32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
 const SH_CH: &str = r#"
 // a: gen, t, hue, aspect | b: scala video xy, zoom, rotazione (rad) | c: deform, dfreq, noise, seme
 // d: hue-rotate (gradi), invert, brightness %, contrast % | e: saturate %, blur px, altezza px, upscaler | f: colore
-struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>, f: vec4<f32> };
+// g: ritaglio della sorgente (sinistra, sopra, larghezza, altezza rimaste, in frazioni)
+struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>, f: vec4<f32>, g: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
 
 // luma di un texel (coordinate intere, bordi ripetuti)
@@ -136,7 +137,9 @@ fn y_up(v: vec2<f32>, sharp: f32) -> f32 {
     return clamp((y + wgt * (n + s + e + w)) / (1.0 + 4.0 * wgt), 0.0, 1.0);
 }
 fn video(q: vec2<f32>) -> vec3<f32> {
-    let v = (q - vec2<f32>(0.5)) * u.b.xy + vec2<f32>(0.5);
+    let v0 = (q - vec2<f32>(0.5)) * u.b.xy + vec2<f32>(0.5);
+    // ritaglio: 0..1 dell'area rimasta -> coordinate nel frame intero
+    let v = u.g.xy + v0 * u.g.zw;
     var rgb: vec3<f32>;
     if (u.e.w < -0.5) {
         // upscaler NVIDIA: t0 e' gia' RGB, ingrandito alla dimensione in cui il video e' disegnato
@@ -144,12 +147,12 @@ fn video(q: vec2<f32>) -> vec3<f32> {
     } else {
         var yr = textureSampleLevel(t0, smp, v, 0.0).r;
         // u.e.w: upscaler (0 spento, poi 1 + nitidezza); solo se la sorgente e' ingrandita
-        if (u.e.w > 0.5 && u.b.y * f32(textureDimensions(t0).y) < u.e.z * 0.95) { yr = y_up(v, u.e.w - 1.0); }
+        if (u.e.w > 0.5 && u.b.y * u.g.w * f32(textureDimensions(t0).y) < u.e.z * 0.95) { yr = y_up(v, u.e.w - 1.0); }
         let y = (yr - 16.0 / 255.0) * (255.0 / 219.0);
         let c = (textureSampleLevel(t1, smp, v, 0.0).rg - vec2<f32>(128.0 / 255.0)) * (255.0 / 224.0);
         rgb = clamp(vec3<f32>(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), vec3<f32>(0.0), vec3<f32>(1.0));
     }
-    let inside = all(v >= vec2<f32>(0.0)) && all(v <= vec2<f32>(1.0));
+    let inside = all(v0 >= vec2<f32>(0.0)) && all(v0 <= vec2<f32>(1.0));
     return select(vec3<f32>(0.0), rgb, inside); // fitDraw: fondo nero
 }
 fn g_plasma(q: vec2<f32>, t: f32, hue: f32) -> vec3<f32> {
@@ -568,11 +571,15 @@ struct RtxCh {
     last: u64, // ultimo frame in cui era attivo
 }
 
-/// scala del video nel canale (fitDraw della Regia), come ChanDraw::fit
-fn fit_scale(ao: f32, vw: u32, vh: u32, fit: u32) -> [f32; 2] {
-    let r = ao / (vw as f32 / vh.max(1) as f32);
+/// scala del video nel canale (fitDraw della Regia), come ChanDraw::fit; crop: la parte che resta
+/// dopo il ritaglio (l, t, r, b) e' quella che si adatta all'uscita
+fn fit_scale(ao: f32, vw: u32, vh: u32, fit: u32, crop: [f32; 4]) -> [f32; 2] {
+    let (cw, chh) = crop_wh(crop);
+    let r = ao / ((vw as f32 * cw) / (vh.max(1) as f32 * chh).max(1.0));
     match fit { 1 => [r.max(1.0), (1.0 / r).max(1.0)], 2 => [1.0, 1.0], _ => [r.min(1.0), (1.0 / r).min(1.0)] }
 }
+/// larghezza e altezza rimaste dopo il ritaglio (frazioni del frame)
+fn crop_wh(c: [f32; 4]) -> (f32, f32) { ((1.0 - c[0] - c[2]).max(0.1), (1.0 - c[1] - c[3]).max(0.1)) }
 
 /// una finestra d'uscita (un monitor)
 pub struct Win {
@@ -865,8 +872,10 @@ impl Comp {
             // l'11/12/2026, docs/regia-standalone.md), resta lo shader
             if cd.gk != 0 || cd.up <= 0.0 || cd.still { continue; }
             let Some((vw, vh)) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)) else { continue };
-            let s = fit_scale(ao, vw, vh, cd.fit);
-            let (ow, oh) = ((w as f32 / s[0]).round() as u32, (h as f32 / s[1]).round() as u32);
+            let s = fit_scale(ao, vw, vh, cd.fit, cd.crop);
+            // l'upscaler ingrandisce il frame intero: con il ritaglio, quanto serve perche' la parte rimasta riempia
+            let (cw, chh) = crop_wh(cd.crop);
+            let (ow, oh) = ((w as f32 / (s[0] * cw)).round() as u32, (h as f32 / (s[1] * chh)).round() as u32);
             // solo se la sorgente viene ingrandita davvero, fino a 4 volte e a 8K
             if oh * 100 < vh * 105 || ow > vw * 4 || oh > vh * 4 || ow > 7680 || oh > 4320 { continue; }
             while self.rtx.len() <= cd.ch { self.rtx.push(None); }
@@ -1136,7 +1145,8 @@ impl Comp {
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
             let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
-            let scale = fit_scale(ao, vw, vh, cd.fit);
+            let scale = fit_scale(ao, vw, vh, cd.fit, cd.crop);
+            let (cw, chh) = crop_wh(cd.crop);
             let rtx = cd.gk == 0 && rtx_on.get(cd.ch).copied().unwrap_or(false);
             let fx = cd.fx;
             let data = [
@@ -1146,6 +1156,7 @@ impl Comp {
                 fx.fhue, fx.inv, fx.bri, fx.con,
                 fx.sat, fx.blur, h as f32, if rtx { -1.0 } else if cd.gk == 0 && cd.up > 0.0 { 1.0 + cd.up } else { 0.0 },
                 cd.color[0], cd.color[1], cd.color[2], 1.0,
+                cd.crop[0], cd.crop[1], cw, chh,
             ];
             let u = self.ubuf(&data);
             let (a, b) = match (cd.gk, self.nv12.get(cd.ch).and_then(|x| x.as_ref())) {
@@ -1413,5 +1424,26 @@ impl Comp {
             cur = dst;
         }
         cur
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn riempimento_sulla_parte_ritagliata() {
+        // 1920x1080 senza ritaglio su 16:9: tutti e tre uguali
+        for f in 0..3 { assert_eq!(fit_scale(16.0 / 9.0, 1920, 1080, f, [0.0; 4]), [1.0, 1.0]); }
+        // tolto il 10 % a destra e a sinistra la parte rimasta e' piu' stretta dell'uscita:
+        // riempi la allarga (scala x < 1 = si campiona meno sorgente), intera lascia bande ai lati
+        let crop = [0.1, 0.0, 0.1, 0.0];
+        let cover = fit_scale(16.0 / 9.0, 1920, 1080, 0, crop);
+        assert!(cover[0] == 1.0 && cover[1] < 1.0);
+        let contain = fit_scale(16.0 / 9.0, 1920, 1080, 1, crop);
+        assert!(contain[0] > 1.0 && contain[1] == 1.0);
+        assert_eq!(fit_scale(16.0 / 9.0, 1920, 1080, 2, crop), [1.0, 1.0]);
+        let (cw, chh) = crop_wh(crop);
+        assert!((cw - 0.8).abs() < 1e-6 && chh == 1.0);
     }
 }

@@ -198,7 +198,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()) })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()) })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -348,6 +348,19 @@ pub struct OutCfg {
     pub sel: usize, // punto selezionato nell'editor della Regia
 }
 
+/// ritaglio (19/12): {l, t, r, b} in frazioni (solo le chiavi date), "reset" = niente ritaglio.
+/// Ogni lato al massimo 0.45, cosi' resta sempre almeno il 10 % dell'immagine
+pub fn apply_crop(c: &mut [f64; 4], v: &Value) {
+    if v.as_str() == Some("reset") { *c = [0.0; 4]; return; }
+    for (k, key) in ["l", "t", "r", "b"].iter().enumerate() {
+        if let Some(x) = v[*key].as_f64() { c[k] = clampf(x, 0.0, 0.45); }
+    }
+}
+pub fn crop_json(c: &[f64; 4]) -> Value {
+    let r = |x: f64| (x * 1000.0).round() / 1000.0;
+    json!({ "l": r(c[0]), "t": r(c[1]), "r": r(c[2]), "b": r(c[3]) })
+}
+
 /// un canale da disegnare in questo frame
 pub struct ChanDraw {
     pub ch: usize,
@@ -359,6 +372,7 @@ pub struct ChanDraw {
     pub hue: f32,
     pub t: f32,
     pub fit: u32, // 0 cover, 1 contain, 2 stretch
+    pub crop: [f32; 4], // ritaglio della sorgente: sinistra, sopra, destra, sotto (frazioni)
     pub fx: Fx,
     pub up: f32, // upscaler: 0 spento, nitidezza 0..1
     pub still: bool, // immagine ferma: l'upscaler NVIDIA (fatto per il video compresso) non la tocca
@@ -396,6 +410,9 @@ pub struct ChanCfg {
     pub fader: f64,
     pub bus: String, // A, B, T (phase 2: crossfader); oggi T va sopra
     pub fit: String, // cover, contain, stretch
+    /// ritaglio della sorgente prima del riempimento (19/12): sinistra, sopra, destra, sotto, 0..0.45
+    /// ciascuno. Per i file con bordi neri dentro l'immagine: si tagliano, poi riempi/intera/stirata
+    pub crop: [f64; 4],
     pub looping: bool,
     pub speed: f64,
     pub color: [f32; 3],
@@ -423,7 +440,7 @@ pub struct ChanCfg {
 
 impl Default for ChanCfg {
     fn default() -> Self {
-        Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
+        Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), crop: [0.0; 4], looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
                blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
@@ -694,6 +711,7 @@ impl Engine {
         let c = &mut self.chans[i];
         if let Some(b) = v["bus"].as_str() { if ["A", "B", "T"].contains(&b) { c.cfg.bus = b.into(); } }
         if let Some(f) = v["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { c.cfg.fit = f.into(); } }
+        apply_crop(&mut c.cfg.crop, &v["crop"]);
         if let Some(s) = v["speed"].as_f64() { c.cfg.speed = clampf(s, 0.0, 4.0); }
         if let Some(x) = v["vol"].as_f64() { c.cfg.vol = clampf(x, 0.0, 2.0); }
         if let Some(b) = v["amute"].as_bool() { c.cfg.amute = b; }
@@ -845,7 +863,7 @@ impl Engine {
                 self.chans[i].clip_aud_off = false;
                 self.chans[i].clip_aud = None;
                 if let Some(l) = self.load_src(i, src, looping, start) { loads.push(l); }
-                self.apply_cfg(i, &json!({ "fader": v["fader"], "fade": v["fade"], "bus": v["bus"], "fit": v["fit"], "speed": v["speed"], "color": v["color"], "sync": v["sync"], "t": v["t"], "in": v["in"] }), &mut loads);
+                self.apply_cfg(i, &json!({ "fader": v["fader"], "fade": v["fade"], "bus": v["bus"], "fit": v["fit"], "crop": v["crop"], "speed": v["speed"], "color": v["color"], "sync": v["sync"], "t": v["t"], "in": v["in"] }), &mut loads);
             }
             "master" => {
                 let to = clampf(v["v"].as_f64().ok_or("manca v")?, 0.0, 1.0);
@@ -1297,6 +1315,7 @@ impl Engine {
                 if let Some(b) = c["ab"].as_str() { if ["A", "B", "T"].contains(&b) { ch.cfg.bus = b.into(); } }
                 if let Some(b) = c["blend"].as_str() { ch.cfg.blend = code_of(&BLENDS, b); }
                 if let Some(f) = c["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { ch.cfg.fit = f.into(); } }
+                if !c["crop"].is_null() { ch.cfg.crop = [0.0; 4]; apply_crop(&mut ch.cfg.crop, &c["crop"]); }
                 ch.cfg.sync = Sync::Free;
                 ch.cfg.d = 0.0;
                 let looping = c["loop"].as_bool().unwrap_or(true);
@@ -1408,7 +1427,7 @@ impl Engine {
             let pos = p.map(|p| if p.is_still() { 0.0 } else if c.cfg.looping { c.time.rem_euclid(p.duration) } else { c.time.clamp(0.0, p.duration) });
             json!({
                 "i": i, "src": c.cfg.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
-                "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
+                "bus": c.cfg.bus, "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "speed": c.cfg.speed,
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
                 "txt": if c.cfg.src == "text" { c.cfg.txt.json() } else { Value::Null },
@@ -1451,7 +1470,7 @@ impl Engine {
     pub fn model(&self) -> Value {
         let ch: Vec<Value> = self.chans.iter().map(|c| json!({
             // in dissolvenza si salva dove sta andando: al riavvio ci si ritrova li'
-            "src": c.cfg.src, "fader": c.fade.map(|f| f.to).unwrap_or(c.cfg.fader), "bus": c.cfg.bus, "fit": c.cfg.fit, "loop": c.cfg.looping, "speed": c.cfg.speed,
+            "src": c.cfg.src, "fader": c.fade.map(|f| f.to).unwrap_or(c.cfg.fader), "bus": c.cfg.bus, "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "speed": c.cfg.speed,
             "color": format!("#{:02x}{:02x}{:02x}", (c.cfg.color[0] * 255.0) as u8, (c.cfg.color[1] * 255.0) as u8, (c.cfg.color[2] * 255.0) as u8),
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
@@ -1466,7 +1485,7 @@ impl Engine {
         // quelli dell'ultimo regia.model / regia.frame
         let mut rm = if self.regia_model.is_object() { self.regia_model.clone() } else { json!({}) };
         rm["ch"] = json!(self.chans.iter().map(|c| json!({ "src": c.cfg.src, "ab": c.cfg.bus, "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"),
-                                                             "fit": c.cfg.fit, "loop": c.cfg.looping, "hspin": c.cfg.fx.hspin, "aud": c.cfg.aud.json() })).collect::<Vec<_>>());
+                                                             "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "hspin": c.cfg.fx.hspin, "aud": c.cfg.aud.json() })).collect::<Vec<_>>());
         rm["trans"] = json!(TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"));
         rm["transBlend"] = json!(BLENDS.get(self.tblend as usize).copied().unwrap_or("difference"));
         let mut rf = if self.regia_frame.is_object() { self.regia_frame.clone() } else { json!({}) };
@@ -1563,6 +1582,24 @@ mod tests {
             t += 0.01;
             e.tick(t, 0.01, (0.0, false));
         }
+    }
+
+    #[test]
+    fn ritaglio_del_canale() {
+        let mut e = Engine::new(PathBuf::from("C:/video"), 2);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "crop": { "l": 0.12, "t": 0.09, "r": 0.9, "b": -1 } })).unwrap();
+        // limiti: 0..0.45 per lato
+        assert_eq!(e.chans[1].cfg.crop, [0.12, 0.09, 0.45, 0.0]);
+        assert_eq!(e.state()["ch"][1]["crop"], json!({ "l": 0.12, "t": 0.09, "r": 0.45, "b": 0.0 }));
+        // solo le chiavi date
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "crop": { "b": 0.1 } })).unwrap();
+        assert_eq!(e.chans[1].cfg.crop, [0.12, 0.09, 0.45, 0.1]);
+        // salvato e ripreso al riavvio
+        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
+        e2.restore(&e.model(), 0.0);
+        assert_eq!(e2.chans[1].cfg.crop, [0.12, 0.09, 0.45, 0.1]);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "crop": "reset" })).unwrap();
+        assert_eq!(e.chans[1].cfg.crop, [0.0; 4]);
     }
 
     #[test]

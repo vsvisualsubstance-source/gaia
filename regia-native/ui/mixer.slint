@@ -227,6 +227,10 @@ export global Mix {
     in property <float> tp-up;
     in property <string> tp-up-info;
     callback tp-set-up(float);
+    // ritaglio del canale selezionato (19/12): sinistra, sopra, destra, sotto in frazioni 0..0.45
+    in property <[float]> tp-crop: [0, 0, 0, 0];
+    callback tp-set-crop(int, float);
+    callback tp-crop-reset();
     callback bin-add();
     callback bin-pick(int);
     callback bin-del(int);

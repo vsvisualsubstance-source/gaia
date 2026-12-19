@@ -541,7 +541,9 @@ const TPRE={title:['Titolo',{font:'Bebas Neue',w:400,size:16,align:'center',vali
   words:['Parole',{font:'Archivo Black',w:400,size:24,align:'center',valign:'middle',anim:'words',up:true,ol:0,bg:'none'}],
   roll:['Titoli di coda',{font:'Inter',w:400,size:4.5,align:'center',anim:'roll',lh:1.6,ol:0,up:false,bg:'none'}]};
 const FLOADED=new Set();function ensureFont(f,w){const k=w+' '+f;if(FLOADED.has(k))return;FLOADED.add(k);try{document.fonts&&document.fonts.load(`${w} 40px "${f}"`).catch(()=>{})}catch(e){}}
-function mkch(src,hue,ab,fader,blend){return {src,hue,ab,fader,blend,speed:1,fit:'cover',fx:{...FXDEF},aud:defAud(),txt:defTxt()}}
+function mkch(src,hue,ab,fader,blend){return {src,hue,ab,fader,blend,speed:1,fit:'cover',crop:{...CROP0},fx:{...FXDEF},aud:defAud(),txt:defTxt()}}
+// ritaglio della sorgente (19/12): frazioni tolte a sinistra, sopra, destra, sotto (max 0.45), poi Adatta
+const CROP0={l:0,t:0,r:0,b:0};
 const defMap=()=>({mode:'corners',corners:[[0,0],[1,0],[1,1],[0,1]],n:4,off:Array.from({length:16},()=>[0,0]),show:false});
 const defOut=(id,name)=>({id,name,src:'pgm',x:0,y:0,w:100,h:100,mirror:false,fl:0,fr:0,ft:0,fb:0,bri:1,screen:-1,map:defMap()});
 const MAXCH=16;
@@ -589,7 +591,7 @@ function fixMap(m){const d=defMap();if(!m||typeof m!=='object')return d;const r=
   if(!Array.isArray(r.off)||r.off.length!==r.n*r.n)r.off=Array.from({length:r.n*r.n},()=>[0,0]);return r}
 function merge(d,o){if(!o||typeof o!=='object')return d;
   for(const k in d){if(!(k in o))continue;
-    if(k==='ch')d.ch=(Array.isArray(o.ch)&&o.ch.length?o.ch.slice(0,MAXCH):d.ch).map((x,i)=>{const c=d.ch[i]||mkch('testcard',(i*53)%360,'T',0,'source-over');if(!x||x===c)return c;const a=defAud();for(const t in a)a[t]={...a[t],...((x.aud||{})[t]||{})};return {...c,...x,fx:{...FXDEF,...(x.fx||{})},aud:a,txt:{...defTxt(),...(x.txt||{})}}});
+    if(k==='ch')d.ch=(Array.isArray(o.ch)&&o.ch.length?o.ch.slice(0,MAXCH):d.ch).map((x,i)=>{const c=d.ch[i]||mkch('testcard',(i*53)%360,'T',0,'source-over');if(!x||x===c)return c;const a=defAud();for(const t in a)a[t]={...a[t],...((x.aud||{})[t]||{})};return {...c,...x,crop:{...CROP0,...(x.crop||{})},fx:{...FXDEF,...(x.fx||{})},aud:a,txt:{...defTxt(),...(x.txt||{})}}});
     else if(k==='scenes'){if(Array.isArray(o.scenes))d.scenes=Array.from({length:8},(_,i)=>o.scenes[i]||null)}
     else if(k==='outputs'){if(Array.isArray(o.outputs))d.outputs=o.outputs.map(x=>({...defOut(x.id||1,'Uscita'),...x,map:fixMap(x.map)}))}
     else if(k==='res'){if(o.res&&o.res.w&&o.res.h)d.res={w:+o.res.w,h:+o.res.h}}
@@ -692,12 +694,13 @@ const GEN={
     const L=wrap(src);block(L,yTop(L.length*lh),1,A==='pulse'?1+.06*Math.sin(t*4):1)}
 };
 function timecode(){const ms=performance.now(),f=Math.floor(ms/40)%25,s=Math.floor(ms/1000),p=n=>String(n).padStart(2,'0');return `${p(Math.floor(s/3600))}:${p(Math.floor(s/60)%60)}:${p(s%60)}:${p(f)}`}
-function fitDraw(g,m,W,H,fit){const mw=m.videoWidth||m.naturalWidth,mh=m.videoHeight||m.naturalHeight;g.fillStyle='#000';g.fillRect(0,0,W,H);if(!mw)return;
-  if(fit==='stretch'){g.drawImage(m,0,0,W,H);return}const k=fit==='contain'?Math.min(W/mw,H/mh):Math.max(W/mw,H/mh),dw=mw*k,dh=mh*k;g.drawImage(m,(W-dw)/2,(H-dh)/2,dw,dh)}
+function fitDraw(g,m,W,H,fit,crop){const fw=m.videoWidth||m.naturalWidth,fh=m.videoHeight||m.naturalHeight;g.fillStyle='#000';g.fillRect(0,0,W,H);if(!fw)return;
+  const c=crop||CROP0,sx=fw*c.l,sy=fh*c.t,mw=Math.max(1,fw*(1-c.l-c.r)),mh=Math.max(1,fh*(1-c.t-c.b));
+  if(fit==='stretch'){g.drawImage(m,sx,sy,mw,mh,0,0,W,H);return}const k=fit==='contain'?Math.min(W/mw,H/mh):Math.max(W/mw,H/mh),dw=mw*k,dh=mh*k;g.drawImage(m,sx,sy,mw,mh,(W-dw)/2,(H-dh)/2,dw,dh)}
 function msg(g,W,H,txt){g.fillStyle='#0b0b0b';g.fillRect(0,0,W,H);g.fillStyle='#777';g.textAlign='center';g.textBaseline='middle';g.font=`600 ${H*.06}px "Barlow Condensed",sans-serif`;g.fillText(txt,W/2,H/2)}
 function renderSource(i){const c=S.ch[i],r=RT[i],g=r.g,W=r.raw.width,H=r.raw.height;g.save();g.globalAlpha=1;g.globalCompositeOperation='source-over';
   if(GEN[c.src])GEN[c.src](g,W,H,r.time,c,r);
-  else if(r.media&&r.mtype===c.src){if(r.mtype==='video'){const rate=clamp(c.speed,.1,4);if(r.rate!==rate){r.media.playbackRate=rate;r.rate=rate}}fitDraw(g,r.media,W,H,c.fit)}
+  else if(r.media&&r.mtype===c.src){if(r.mtype==='video'){const rate=clamp(c.speed,.1,4);if(r.rate!==rate){r.media.playbackRate=rate;r.rate=rate}}fitDraw(g,r.media,W,H,c.fit,c.crop)}
   else msg(g,W,H,c.src==='webcam'?'Webcam non attiva':c.src==='ndi'?'NDI non collegato':'Nessun file: importa dal pannello o trascina sul canale');
   g.restore()}
 
@@ -1147,7 +1150,7 @@ function engSrc(i){const c=S.ch[i],r=RT[i];if(EGENS.has(c.src))return c.src;
 function engModel(){return {res:S.res,trans:S.trans,transBlend:S.transBlend,
   outputs:S.outputs.map((o,k)=>({id:o.id,name:o.name,src:o.src,x:o.x,y:o.y,w:o.w,h:o.h,fl:o.fl,fr:o.fr,ft:o.ft,fb:o.fb,mirror:!!o.mirror,bri:o.bri,mon:o.emon??(k===0?'*':''),map:{corners:o.map.corners,n:o.map.n,off:o.map.off},
     show:!!o.map.show||performance.now()<identUntil,mode:o.map.mode,sel:SELH.get(o.id)??0})),
-  ch:S.ch.map((c,i)=>({src:engSrc(i),ab:c.ab,blend:c.blend,fit:c.fit,loop:!(RT[i].mtype==='video'&&RT[i].media&&!RT[i].media.loop)}))}}
+  ch:S.ch.map((c,i)=>({src:engSrc(i),ab:c.ab,blend:c.blend,fit:c.fit,crop:c.crop||CROP0,loop:!(RT[i].mtype==='video'&&RT[i].media&&!RT[i].media.loop)}))}}
 function engFrame(){const q=x=>Math.round(x*1e4)/1e4;
   return {xf:q(S.xf),master:q(S.master),ch:S.ch.map((c,i)=>{const r=RT[i],e=r.eff,f=c.fx,m=r.media,v=c.src==='video'&&r.mtype==='video'&&m;
     return [q(c.fader*(r.tlA??1)),q(e.zoom),f.rot,q(e.fhue),f.inv,f.blur,f.bri,f.con,f.sat,q(e.noise),q(e.deform),f.dfreq,q(r.time),v?q(m.currentTime):null,v?!!(m.paused||r.frozen):!!r.frozen,c.hue,c.speed]})}}
@@ -1284,6 +1287,7 @@ function buildInsp(){const i=S.sel,r=RT[i],c=S.ch[i],vid=r.mtype==='video'&&r.me
     <button class="btn sm" data-act="file" data-ch="${i}">+ Importa file</button><button class="btn sm" data-act="cam" data-ch="${i}">Webcam</button>
     <label class="fld hint">Adatta <select data-path="ch.${i}.fit"><option value="cover">Riempi</option><option value="contain">Contieni</option><option value="stretch">Stira</option></select></label>
     <span class="hint">MP4 e MOV (H.264, HEVC), WebM · più file insieme · ProRes/HAP/DNxHD vanno convertiti</span></div>
+  <div class="pgrid">${[['l','Ritaglio sinistra'],['t','Ritaglio sopra'],['r','Ritaglio destra'],['b','Ritaglio sotto']].map(([k,l])=>`<label class="prow"><span>${l}</span><input type="range" min="0" max="0.45" step="0.005" data-path="ch.${i}.crop.${k}" data-def="0"><output data-out="ch.${i}.crop.${k}" data-fmt="pct"></output></label>`).join('')}</div>
   <div class="bin">${bin||'<p class="hint">Nessun file: importali o trascinali sul canale.</p>'}</div>
   <div class="transport" ${vid?'':'hidden'}>
     <button class="btn sm" data-act="play" data-ch="${i}">PLAY/PAUSA</button><button class="btn sm" data-act="restart" data-ch="${i}">DA CAPO</button>
