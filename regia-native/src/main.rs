@@ -32,6 +32,7 @@ mod rec;
 mod set;
 mod show;
 mod tl;
+mod single;
 mod sources;
 mod standalone;
 
@@ -59,6 +60,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let url = get("--ws").unwrap_or_else(|| if solo && !progetto { format!("ws://127.0.0.1:{}", standalone::PORT + player.is_some() as u16) } else { "ws://127.0.0.1:8791".into() });
     // il motore e' nostro (lo si spegne uscendo): Standalone senza --ws e senza progetto
     let own_engine = solo && !progetto && get("--ws").is_none();
+    // una sola Regia per motore (single.rs): se c'e' gia', la si porta davanti e si esce. Prima di
+    // tutto il resto: una seconda Standalone non deve accendere un secondo motore
+    let engine_port = url.rsplit(':').next().and_then(|p| p.trim_end_matches('/').parse::<u16>().ok()).unwrap_or(8791);
+    if !single::claim(single::lock_port(engine_port)) {
+        return Ok(());
+    }
     let plancia = get("--bridge").unwrap_or_else(|| "127.0.0.1:8080".into());
     // libreria e sfoglia dischi: dal disco (local.rs), anche in modalita' progetto
     let bridge = local::HOST.to_string();
@@ -217,6 +224,19 @@ fn main() -> Result<(), slint::PlatformError> {
         common::timer_start("max", slint::TimerMode::SingleShot, 150, move || {
             if let Some(ui) = w2.upgrade() {
                 ui.window().set_maximized(true);
+            }
+        });
+    }
+    // l'HWND alla prima Regia, per chi la apre una seconda volta (single.rs)
+    {
+        let w3 = w.clone();
+        common::timer_start("single", slint::TimerMode::SingleShot, 300, move || {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let Some(ui) = w3.upgrade() else { return };
+            if let Ok(h) = ui.window().window_handle().window_handle() {
+                if let RawWindowHandle::Win32(x) = h.as_raw() {
+                    single::set_window(x.hwnd.get());
+                }
             }
         });
     }
