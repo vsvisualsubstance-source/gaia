@@ -233,6 +233,15 @@ const SHOW_RUN_FILE = path.join(path.dirname(STATE_FILE), 'show-run.json');
 let showRun = null;
 try { const j = JSON.parse(fs.readFileSync(SHOW_RUN_FILE, 'utf8')); if (j && j.layout && typeof j.layout === 'object') showRun = j; } catch { /* nessuno show caricato */ }
 function runLayout() { return showRun ? showRun.layout : persistedState?.layout; }
+// 21/12: il montaggio su cui lavora la Regia. Con uno show caricato e' il suo (quello che l'app Show
+// manda al motore: aprire la Regia su un altro progetto sovrascriverebbe i canali dello show),
+// altrimenti quello del progetto aperto nella Plancia
+function regiaCurrent() {
+  const find = id => id && (sharedState.projects || []).find(x => x && x.id === id);
+  if (showRun?.project && find(showRun.project)) return { project: { id: showRun.project, name: find(showRun.project).name || showRun.name }, show: showRun.name };
+  const id = sharedState.layout?._projectId, e = find(id);
+  return e ? { project: { id, name: e.name || sharedState.layout?._projectName || id }, show: null } : { project: null, show: null };
+}
 const showRunMsg = () => JSON.stringify({ type: 'show_run', name: showRun?.name || null, rev: showRun?.rev || 0, file: showRun?.file || null, sig: showRun?.sig || null });
 function setShowRun(run) {
   showRun = run;
@@ -299,21 +308,35 @@ function showRoute(req, res) {
         lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
       })).then(r => reply(200, { ok: true, ...r }), fail);
     });
+  } else if (p === '/api/show/regia-current' && req.method === 'GET') {
+    // 21/12: quale montaggio deve avere la Regia adesso (la Regia lo chiede ogni pochi secondi)
+    reply(200, { ok: true, ...regiaCurrent() });
   } else if (p === '/api/show/regia-set' && (req.method === 'GET' || req.method === 'PUT')) {
-    // set della Regia del progetto (regia-sets.js): ?id= o il progetto aperto nella Plancia.
-    // GET -> {project, path, set (null se non c'e' ancora), mtime}; PUT {set} lo scrive
+    // set della Regia del progetto (regia-sets.js): ?id=, se no quello di regiaCurrent() (lo show
+    // caricato, o il progetto aperto nella Plancia).
+    // GET -> {project, show, path, set (null se non c'e' ancora), mtime}; PUT {set} lo scrive
     const q = new URL(req.url, 'http://x').searchParams;
-    const id = q.get('id') || sharedState.layout?._projectId || null;
+    const id = q.get('id') || regiaCurrent().project?.id || null;
     const entry = id && (sharedState.projects || []).find(x => x && x.id === id);
-    if (!id || !entry) return reply(200, { ok: true, project: null, set: null });
+    if (!id || !entry) return reply(200, { ok: true, project: null, show: null, set: null });
     const project = { id, name: entry.name || sharedState.layout?._projectName || id };
+    // il montaggio dello show caricato: salvarlo lo manda anche allo show (l'app Show lo rimanda al motore)
+    const show = showRun && showRun.project === id ? showRun.name : null;
     // ?since=<mtime>: la Plancia lo chiede ogni pochi secondi, il set (grande) solo se e' cambiato
     const since = Number(q.get('since'));
     if (req.method === 'GET' && since > 0) {
       fs.promises.stat(regiaSets.file(id)).then(st => st.mtimeMs === since ? reply(200, { ok: true, project, unchanged: true, mtime: since }) : regiaSets.read(id).then(r => reply(200, { ok: true, project, ...r })),
         e => e.code === 'ENOENT' ? reply(200, { ok: true, project, set: null, mtime: 0 }) : fail(e));
-    } else if (req.method === 'GET') regiaSets.read(id).then(r => reply(200, { ok: true, project, ...r }), fail);
-    else body(96 * 1024 * 1024, j => regiaSets.write(id, j.set).then(r => reply(200, { ok: true, project, ...r }), fail));
+    } else if (req.method === 'GET') regiaSets.read(id).then(r => reply(200, { ok: true, project, show, ...r }), fail);
+    else body(96 * 1024 * 1024, j => regiaSets.write(id, j.set).then(r => {
+      if (show && showRun && showRun.project === id && j.set && typeof j.set === 'object') {
+        // come nel pacchetto: senza la copia del modello del motore
+        const set = { ...j.set };
+        if (set.gaia && typeof set.gaia === 'object') { const { engine, ...g } = set.gaia; set.gaia = g; }
+        setShowRun({ ...showRun, layout: { ...showRun.layout, regiaSet: set }, rev: showRun.rev + 1 });
+      }
+      reply(200, { ok: true, project, show, ...r });
+    }, fail));
   } else if (p === '/api/show/regia-convert' && req.method === 'POST') {
     // "Converti in timeline Regia": dalla traccia VIDEO MOTORE (e AUDIO) del progetto aperto il suo
     // montaggio della Regia (regia-export.js). Non sostituisce un montaggio che c'e' gia'

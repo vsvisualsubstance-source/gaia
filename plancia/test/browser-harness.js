@@ -82,7 +82,9 @@ async function startPlancia({ hooks = false, state = process.env.PLANCIA_STATE |
     OSC_HOST: '127.0.0.1', OSC_PORT: '9', GAIA_OSC_HOST: '127.0.0.1', GAIA_OSC_PORT: '9',
     PATCHDECK_ID: 'smoke-nessuno', LASER_ID: 'smoke-nessuno', PLANCIA_MQTT: 'mqtt://127.0.0.1:9',
     // il motore audio vero di OPS no: solo le prove che lo chiedono (AUDIO_ENGINE_URL) ne usano uno
-    AUDIO_ENGINE_URL: process.env.AUDIO_ENGINE_URL || 'ws://127.0.0.1:9' } });
+    AUDIO_ENGINE_URL: process.env.AUDIO_ENGINE_URL || 'ws://127.0.0.1:9',
+    // ne' il motore video vero: la timeline VIDEO MOTORE gli manderebbe tl.set (21/12), il controller e i proxy i comandi
+    VIDEO_ENGINE_WS: process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:9', VIDEO_ENGINE_PORT: process.env.VIDEO_ENGINE_PORT || '9' } });
   procs.push(bridge);
   await waitHttp(`http://127.0.0.1:${port}/`, 15000);
   procs.push(spawn(browser, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${cdp}`,

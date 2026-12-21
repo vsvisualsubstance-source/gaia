@@ -37,6 +37,8 @@ struct SetState {
     path: Option<PathBuf>,
     /// modalita' progetto: id e nome del progetto della Plancia (None = si lavora su file)
     proj: Option<(String, String)>,
+    /// 21/12: il progetto e' quello dello show caricato (nome dello show): Salva lo manda anche allo show
+    show: Option<String>,
     /// il set aperto com'e': i campi non gestiti qui si riscrivono uguali
     base: Value,
     /// salvataggio in attesa del modello del motore
@@ -77,7 +79,10 @@ fn set_name(p: &Option<PathBuf>) -> String {
 
 fn shown_name(s: &SetState) -> String {
     match &s.proj {
-        Some((_, n)) => format!("Progetto: {n}"),
+        Some((_, n)) => match &s.show {
+            Some(sh) => format!("SHOW IN CORSO: {sh} · Salva lo manda allo show"),
+            None => format!("Progetto: {n}"),
+        },
         None => set_name(&s.path),
     }
 }
@@ -106,6 +111,13 @@ pub fn init(ui: &AppWindow, plancia: &str) {
         std::thread::spawn(move || {
             let r = crate::bridge::http_get(&host, "/api/show/regia-set");
             let _ = w.upgrade_in_event_loop(move |ui| project_loaded(&ui, r, &host));
+        });
+        // 21/12: segue il progetto: con uno show caricato il suo montaggio, se no quello aperto nella Plancia
+        let w = ui.as_weak();
+        common::timer_start("follow-project", slint::TimerMode::Repeated, 5000, move || {
+            if let Some(ui) = w.upgrade() {
+                follow_tick(&ui);
+            }
         });
         return;
     }
@@ -274,7 +286,10 @@ fn save_project(ui: &AppWindow, out: Value, id: String, name: String) {
             match r {
                 Some(r) if r["ok"].as_bool() == Some(true) => {
                     SET.with(|s| s.borrow_mut().saved_at = now_hm());
-                    common::info(&ui, format!("Set salvato nel progetto {name}"));
+                    common::info(&ui, match r["show"].as_str() {
+                        Some(sh) => format!("Montaggio salvato e mandato allo show {sh}: l'app Show lo carica nel motore"),
+                        None => format!("Set salvato nel progetto {name}"),
+                    });
                     refresh(&ui);
                     if CLOSE_AFTER_SAVE.swap(false, Ordering::Relaxed) {
                         let _ = slint::quit_event_loop();
@@ -396,6 +411,7 @@ fn project_loaded(ui: &AppWindow, r: Option<Value>, host: &str) {
     SET.with(|s| {
         let mut s = s.borrow_mut();
         s.proj = Some((id.to_string(), name.to_string()));
+        s.show = r["show"].as_str().map(String::from);
         s.path = None;
         s.saved_at.clear();
     });
@@ -410,6 +426,89 @@ fn project_loaded(ui: &AppWindow, r: Option<Value>, host: &str) {
         common::info(ui, format!("Progetto {name}: ancora nessun set della Regia · Salva per crearlo con quello che c'è adesso"));
     }
     refresh(ui);
+}
+
+static FOLLOW_BUSY: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// progetto per cui si e' risposto "resta" (non si richiede finche' non cambia di nuovo)
+    static FOLLOW_STAY: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// ogni 5 s: quale montaggio e' quello giusto adesso (bridge /api/show/regia-current)
+fn follow_tick(ui: &AppWindow) {
+    if FOLLOW_BUSY.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let host = PLANCIA.with(|p| p.borrow().clone());
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let r = crate::bridge::http_get(&host, "/api/show/regia-current");
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            follow_check(&ui, r, host);
+            FOLLOW_BUSY.store(false, Ordering::Relaxed);
+        });
+    });
+}
+
+fn follow_check(ui: &AppWindow, r: Option<Value>, host: String) {
+    let Some(r) = r.filter(|r| r["ok"].as_bool() == Some(true)) else { return };
+    let Some(id) = r["project"]["id"].as_str().map(String::from) else { return };
+    let name = r["project"]["name"].as_str().unwrap_or(&id).to_string();
+    let show = r["show"].as_str().map(String::from);
+    let cur = SET.with(|s| s.borrow().proj.as_ref().map(|p| p.0.clone()));
+    if cur.as_deref() == Some(id.as_str()) {
+        // stesso progetto: magari lo show e' stato caricato o scaricato (cambia solo la scritta)
+        let changed = SET.with(|s| {
+            let mut s = s.borrow_mut();
+            let c = s.show != show;
+            s.show = show;
+            c
+        });
+        if changed {
+            refresh(ui);
+        }
+        FOLLOW_STAY.with(|f| *f.borrow_mut() = None);
+        return;
+    }
+    if FOLLOW_STAY.with(|f| f.borrow().as_deref() == Some(id.as_str())) || save_pending() || ASKING_FOLLOW.load(Ordering::Relaxed) {
+        return;
+    }
+    let what = match &show { Some(sh) => format!("lo show caricato \"{sh}\""), None => format!("il progetto \"{name}\" della Plancia") };
+    if !DIRTY.load(Ordering::Relaxed) {
+        common::info(ui, format!("Ora c'è {what}: carico il suo montaggio"));
+        switch_to(ui, id, host);
+        return;
+    }
+    let old = SET.with(|s| s.borrow().proj.as_ref().map(|p| p.1.clone())).unwrap_or_default();
+    ASKING_FOLLOW.store(true, Ordering::Relaxed);
+    common::ask(
+        ui,
+        "Regia",
+        format!("Ora c'è {what}, ma il montaggio di \"{old}\" ha modifiche non salvate.\n\nSì: le salvo, poi passo al nuovo.\nNo: passo al nuovo senza salvarle.\nAnnulla: resto su \"{old}\"."),
+        rfd::MessageButtons::YesNoCancel,
+        rfd::MessageLevel::Warning,
+        move |ui, a| {
+            ASKING_FOLLOW.store(false, Ordering::Relaxed);
+            match a {
+                // salvato, il giro dopo (non piu' modifiche in sospeso) passa da solo
+                rfd::MessageDialogResult::Yes => save(ui, false),
+                rfd::MessageDialogResult::No => switch_to(ui, id, host),
+                _ => FOLLOW_STAY.with(|f| *f.borrow_mut() = Some(id)),
+            }
+        },
+    );
+}
+
+static ASKING_FOLLOW: AtomicBool = AtomicBool::new(false);
+
+fn switch_to(ui: &AppWindow, id: String, host: String) {
+    DIRTY.store(false, Ordering::Relaxed);
+    let q: String = id.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let r = crate::bridge::http_get(&host, &format!("/api/show/regia-set?id={q}"));
+        let _ = w.upgrade_in_event_loop(move |ui| project_loaded(&ui, r, &host));
+    });
 }
 
 /// Nuovo set: canali, scene, scaletta e timeline da capo; uscite, mapping, risoluzione, audio restano
