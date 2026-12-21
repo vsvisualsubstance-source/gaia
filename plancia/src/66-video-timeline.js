@@ -39,18 +39,18 @@ function videoLaneHtml(w,D){
   const blocks=cues.map((c,i)=>{const e=cues[i+1]?.time??D;
     // 3/12: miniatura della patch di PatchDeck come sfondo (patch_thumb), come le scene delle luci
     const th=c.patch?pdPatchInfo(c.patch).img:'';
-    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${videoDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(0,e-c.time)/D*100}%;--ic:${c.deck==='B'?SWATCH[4]:SWATCH[1]}${th?`;--th:url('${th}')`:''}"><span>${c.patch?`<i data-vp="${+c.patch}" class="vp-w">${vpBadge(c.patch)}</i>`:''}${esc(c.label||'Video')}</span><em>${esc(videoCueText(c))}</em></div>`}).join('');
-  return`<div class="tl-trk"><div class="tl-vhead"><span class="k">VIDEO</span>
-    <button class="tl-live tl-vlive" data-act="vlive"${w.readonly?' disabled':''} title="VIDEO · TIMELINE: PatchDeck segue la timeline (la esegue il bridge su OPS). LIVE: comandi tu dal tablet">—</button>
-    ${w.readonly?'':'<button class="tl-vcue" data-act="vcue" title="Elenco delle cue video">CUE</button>'}
+    return`<div class="tl-blk tl-vblk${th?' tl-th':''}" data-ci="${videoDoc().cues.indexOf(c)}" style="left:${c.time/D*100}%;width:${Math.max(0,e-c.time)/D*100}%;--ic:${c.deck==='B'?SWATCH[4]:SWATCH[1]}${th?`;--th:url('${th}')`:''}"><span>${c.patch?`<i data-vp="${+c.patch}" class="vp-w">${vpBadge(c.patch)}</i>`:''}${esc(c.label||'PatchDeck')}</span><em>${esc(videoCueText(c))}</em></div>`}).join('');
+  return`<div class="tl-trk"><div class="tl-vhead"><span class="k">PATCHDECK</span>
+    <button class="tl-live tl-vlive" data-act="vlive"${w.readonly?' disabled':''} title="PATCHDECK · TIMELINE: PatchDeck segue la timeline (la esegue il bridge su OPS). LIVE: comandi tu dal tablet">—</button>
+    ${w.readonly?'':'<button class="tl-vcue" data-act="vcue" title="Elenco delle cue PatchDeck">CUE</button>'}
     </div>
-    <div class="tl-vlane tl-tlane" data-trk="video"${w.readonly?'':' title="Tocca un punto o un blocco per le cue video, trascina un blocco per spostarlo"'}><div class="tl-cues">${blocks}</div><span class="tl-vst tl-vvst"></span><div class="tl-ph tl-vph"></div></div></div>`;
+    <div class="tl-vlane tl-tlane" data-trk="video"${w.readonly?'':' title="Tocca un punto o un blocco per le cue PatchDeck, trascina un blocco per spostarlo"'}><div class="tl-cues">${blocks}</div><span class="tl-vst tl-vvst"></span><div class="tl-ph tl-vph"></div></div></div>`;
 }
 async function toggleVideoActive(){
   const doc=videoDoc(),on=!!doc.active;
-  if(!on&&!await uiConfirm('Il VIDEO segue la timeline?\nIl bridge manda subito a PatchDeck patch, deck ed effetti del tempo corrente.',{ok:'TIMELINE'}))return;
+  if(!on&&!await uiConfirm('PatchDeck segue la timeline?\nIl bridge manda subito a PatchDeck patch, deck ed effetti del tempo corrente.',{ok:'TIMELINE'}))return;
   L.videoTimeline={...doc,active:!on};save();refreshShowTimelines();
-  showInfo(on?'VIDEO LIVE: PatchDeck si comanda dal tablet.':'VIDEO TIMELINE: il bridge comanda PatchDeck secondo la timeline.');
+  showInfo(on?'PATCHDECK LIVE: si comanda dal tablet.':'PATCHDECK TIMELINE: il bridge comanda PatchDeck secondo la timeline.');
 }
 function paintVideoLane(el,w,D,t){
   const b=el.querySelector('.tl-vlive');if(!b)return;
@@ -75,11 +75,11 @@ function openVideoCueEditor(w,cues,meta={}){
     <button class="btn sm danger vc-del" title="Togli">×</button>
     <details class="vc-fx"${Object.keys(c.fx||{}).length?' open':''}><summary>Effetti (vuoto = invariato)</summary><div class="vc-fxs">${VIDEO_FX.map(([k,t])=>`<label>${t}<input class="vc-fxv" data-k="${k}" type="number" min="0" max="1" step="0.05" value="${c.fx?.[k]??''}"></label>`).join('')}</div></details>
   </div>`).join('');
-  s.innerHTML=`<div class="sheet" role="dialog" aria-label="Timeline video">
-    <div class="top"><h3>Timeline video · PatchDeck</h3><button class="btn ghost" id="vcClose">Chiudi</button></div>
+  s.innerHTML=`<div class="sheet" role="dialog" aria-label="Timeline PatchDeck">
+    <div class="top"><h3>Timeline PatchDeck</h3><button class="btn ghost" id="vcClose">Chiudi</button></div>
     <p class="hint">Ogni cue, all'istante indicato, carica una <b>patch</b> su un <b>deck</b>, decide cosa si <b>vede</b> (A, B, entrambi) e imposta gli <b>effetti</b>. Come le scene, si sommano: un campo vuoto lascia com'era. Le patch per un deck nascosto partono da sole 2 secondi prima della cue (precarica), così la dissolvenza non scatta. Con <b>Fade</b> (solo A o solo B) il passaggio è una dissolvenza col mix A/B di PatchDeck; vuoto = stacco netto. Le cue le esegue il bridge su OPS seguendo l'orologio dello show (durata ${formatCueTime(D)}).</p>
-    <div class="vcue-list">${rows||'<p class="hint">Nessuna cue video.</p>'}</div>
-    <div class="row"><button class="btn" id="vcAdd">＋ Aggiungi cue video</button><span style="flex:1"></span><span class="hint">${VIDEO_ST?.table?`Elenco per PatchDeck: ${VIDEO_ST.table.patches} patch`:''}</span><button class="btn ghost" id="vcTable" title="Rimanda a PatchDeck l'elenco delle patch salvate in questa timeline. Parte già da solo a ogni salvataggio">⇪ Elenco a PatchDeck</button></div>
+    <div class="vcue-list">${rows||'<p class="hint">Nessuna cue PatchDeck.</p>'}</div>
+    <div class="row"><button class="btn" id="vcAdd">＋ Aggiungi cue PatchDeck</button><span style="flex:1"></span><span class="hint">${VIDEO_ST?.table?`Elenco per PatchDeck: ${VIDEO_ST.table.patches} patch`:''}</span><button class="btn ghost" id="vcTable" title="Rimanda a PatchDeck l'elenco delle patch salvate in questa timeline. Parte già da solo a ogni salvataggio">⇪ Elenco a PatchDeck</button></div>
     <div class="cue-editor-actions"><button class="btn ghost" id="vcCancel">Annulla</button><button class="btn primary" id="vcSave">Salva</button></div>
   </div>`;
   const read=()=>[...s.querySelectorAll('.vcue-row')].map(r=>{
@@ -105,9 +105,9 @@ function openVideoCueEditor(w,cues,meta={}){
   s.querySelectorAll('.vc-del').forEach(b=>b.onclick=()=>{const cur=read();cur.splice(+b.closest('.vcue-row').dataset.v,1);openVideoCueEditor(w,cur,meta)});
   s.querySelector('#vcSave').onclick=()=>{
     const cur=read(),bad=cur.find(c=>!Number.isFinite(c.time)||c.time<0||c.time>=D);
-    if(bad){showError(`Cue video "${bad.label||'?'}": posizione tra 0:00 e prima di ${formatCueTime(D)}.`);return}
-    const noDeck=cur.find(c=>c.patch&&!c.deck);if(noDeck){showError(`Cue video "${noDeck.label}": scegli il deck per la patch.`);return}
+    if(bad){showError(`Cue PatchDeck "${bad.label||'?'}": posizione tra 0:00 e prima di ${formatCueTime(D)}.`);return}
+    const noDeck=cur.find(c=>c.patch&&!c.deck);if(noDeck){showError(`Cue PatchDeck "${noDeck.label}": scegli il deck per la patch.`);return}
     L.videoTimeline={...videoDoc(),cues:cur.sort((a,b)=>a.time-b.time).map(c=>({...c,deck:c.deck||'',show:c.show||null}))};
-    save();refreshShowTimelines();closeSheet();showInfo(`Timeline video salvata: ${cur.length} cue.`);
+    save();refreshShowTimelines();closeSheet();showInfo(`Timeline PatchDeck salvata: ${cur.length} cue.`);
   };
 }

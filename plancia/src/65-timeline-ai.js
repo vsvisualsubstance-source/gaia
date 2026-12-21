@@ -76,10 +76,10 @@ function auditTimeline(d){
   });
   if(mo.length&&mo[mo.length-1].scene!=='off')add('info','TESTE MOV.',mo[mo.length-1].time,'L\'ultimo movimento continua fino alla fine e, in loop, oltre: manca un Fermo.');
   // LASER e VIDEO
-  past('LASER',d.laserCues);past('VIDEO',d.videoCues);
+  past('LASER',d.laserCues);past('PATCHDECK',d.videoCues);
   sorted(d.laserCues).forEach(c=>{if(c.scene&&!has(d.laserScenes,c.scene))add('errore','LASER',c.time,'La scena laser di questa cue non esiste più.');
     if(!c.mode&&!c.scene)add('errore','LASER',c.time,'Cue laser senza sorgente né scena.')});
-  sorted(d.videoCues).forEach(c=>{if(!c.deck&&!c.show&&c.show!=='')add('info','VIDEO',c.time,'Cue video senza deck né uscita.')});
+  sorted(d.videoCues).forEach(c=>{if(!c.deck&&!c.show&&c.show!=='')add('info','PATCHDECK',c.time,'Cue PatchDeck senza deck né uscita.')});
   // patch: palette fissata sulla singola luce, vince su quella del rig e le scene non la cambiano
   // (2026-11-04: PAR1 e BAR1 con "Fire Inverted", "sempre azzurre" con qualunque scena)
   const fixed=(d.patchFixtures||[]).filter(f=>f.palette&&f.group!=='heads');
