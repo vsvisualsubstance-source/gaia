@@ -111,10 +111,16 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                                 Some("model") => {
                                     let _ = ui.upgrade_in_event_loop(move |ui| crate::set::on_model(&ui, &v["model"]));
                                 }
+                                Some("check") => {
+                                    let _ = ui.upgrade_in_event_loop(move |_| crate::show::on_check(&v));
+                                }
                                 Some("peaks") => {
                                     let _ = ui.upgrade_in_event_loop(move |_| crate::tl::on_peaks(&v));
                                 }
                                 Some("error") => {
+                                    if v["cmd"].as_str() == Some("show.check") {
+                                        let _ = ui.upgrade_in_event_loop(|_| crate::show::check_failed());
+                                    }
                                     let m = format!("Motore video: {}", v["error"].as_str().unwrap_or("?"));
                                     let _ = ui.upgrade_in_event_loop(move |ui| common::err(&ui, m));
                                 }

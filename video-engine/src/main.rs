@@ -36,6 +36,7 @@ mod audio_in;
 mod text;
 mod tessuto;
 mod spectra;
+mod check;
 mod clock;
 mod engine;
 mod player;
@@ -387,6 +388,16 @@ impl App {
             self.last_state = Instant::now() - Duration::from_secs(1);
             return;
         }
+        if cmd == "show.check" {
+            // Verifica show (check.rs): apre una volta i file di scaletta e timeline, risponde a chi l'ha chiesta
+            let items = self.engine.check_items();
+            let r = match crate::check::start(items, m.reply.clone()) {
+                Ok(()) => json!({ "type": "ok", "cmd": cmd }),
+                Err(e) => json!({ "type": "error", "cmd": cmd, "error": e }),
+            };
+            let _ = m.reply.send(r.to_string());
+            return;
+        }
         if cmd == "peaks" {
             // {cmd:"peaks", path}: forma d'onda di un file audio, risposta {type:"peaks"} a chi l'ha chiesta
             if let Some(p) = v["path"].as_str() {
@@ -664,6 +675,7 @@ impl App {
         while let Ok((ch, serial, r)) = self.load_rx.try_recv() {
             if let Some(s) = self.engine.loaded(ch, serial, r) { self.line(&s); }
         }
+        for s in std::mem::take(&mut self.engine.notes) { self.line(&s); }
         let now = self.started.elapsed().as_secs_f64();
         let dt = (now - self.t_prev).clamp(0.0, 0.25);
         self.t_prev = now;

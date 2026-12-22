@@ -26,6 +26,14 @@ export struct CueRow {
     audio: bool,
 }
 
+// Verifica show (motore, check.rs): una riga per file. level 0 ok, 1 avviso, 2 problema; k = cue (-1 timeline)
+export struct CheckRow {
+    k: int,
+    level: int,
+    what: string,
+    msg: string,
+}
+
 // un cue nella striscia (buildStrip della v8): posizione in px della striscia
 export struct StripBlk {
     k: int,
@@ -78,6 +86,8 @@ export global Sh {
     in property <bool> paused;
     in property <string> next-name: "—";
     in property <string> next-sub;
+    in property <bool> next-pre-bad;
+    in property <string> next-pre; // preload del motore: " · PRONTO", " · APRO…", " · MANCA", " · ERRORE"
     in property <string> tot-rem: "—";
     in property <string> tot-sub;
     in property <float> tot-prog;
@@ -153,6 +163,13 @@ export global Sh {
     callback io-set(int);
     callback all-apply(string, string, string, int);
     callback bulk-text(string, int);
+    // Verifica show: apre ogni file di scaletta e timeline nel motore e dice cosa non va
+    callback check();
+    in-out property <bool> check-open;
+    in property <bool> check-running;
+    in property <string> check-head;
+    in property <bool> check-bad;
+    in property <[CheckRow]> check-rows;
 }
 
 component Lbl inherits Text {
@@ -244,7 +261,7 @@ export component ShowBar inherits HorizontalLayout {
         VerticalLayout {
             padding: 8px;
             spacing: 3px;
-            Lbl { text: "STANDBY"; font-weight: 700; color: Theme.ok; }
+            Lbl { text: "STANDBY" + Sh.next-pre; font-weight: 700; color: Sh.next-pre-bad ? Theme.bad : Theme.ok; overflow: elide; }
             Text { text: Sh.next-name; color: Theme.fg; font-size: 15px; font-weight: 700; overflow: elide; }
             Lbl { text: Sh.next-sub; overflow: elide; }
             HorizontalLayout {
@@ -588,6 +605,33 @@ export component ShowPanel inherits VerticalLayout {
         CheckBox { text: "Segue il cue in onda"; checked: Sh.follow; toggled => { Sh.set-follow(self.checked); } }
         Rectangle { horizontal-stretch: 1; }
         Lbl { text: "trascina un cue per spostarlo"; font-size: 10px; }
+        Btn { text: Sh.check-running ? "Verifico…" : "Verifica show"; width: 104px; min-height: 24px; font-size: 11px; on: Sh.check-open; on-color: Theme.a; clicked => { Sh.check(); } }
+    }
+    if Sh.check-open: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            height: 28px;
+            Text { text: Sh.check-head; color: Sh.check-bad ? Theme.bad : Theme.fg; font-size: 12px; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            if !Sh.check-running: Btn { text: "Verifica di nuovo"; width: 116px; min-height: 26px; font-size: 11px; clicked => { Sh.check(); } }
+            Btn { text: "Chiudi"; width: 64px; min-height: 26px; font-size: 11px; clicked => { Sh.check-open = false; } }
+        }
+        if Sh.check-rows.length > 0: ListView {
+            height: min(Sh.check-rows.length * 24px + 4px, 196px);
+            for r in Sh.check-rows: Rectangle {
+                height: 24px;
+                background: ta.has-hover && r.k >= 0 ? Theme.line : transparent;
+                ta := TouchArea { clicked => { if (r.k >= 0) { Sh.select(r.k, false, false); } } }
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Text { text: r.level == 2 ? "×" : r.level == 1 ? "!" : "✓"; width: 14px; font-weight: 700; color: r.level == 2 ? Theme.bad : r.level == 1 ? Theme.warn : Theme.ok; vertical-alignment: center; }
+                    Text { text: r.what; width: 220px; color: Theme.fg; font-size: 11px; overflow: elide; vertical-alignment: center; }
+                    Text { text: r.msg; color: r.level == 2 ? Theme.bad : r.level == 1 ? Theme.warn : Theme.dim; font-size: 11px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                }
+            }
+        }
     }
     if !Sh.strip-view: CueList { }
     if Sh.strip-view: CueStrip { }
@@ -614,7 +658,7 @@ export component CueMons inherits HorizontalLayout {
         horizontal-stretch: 1;
         VerticalLayout {
             padding: 6px;
-            Lbl { text: "STANDBY"; color: Theme.ok; }
+            Lbl { text: "STANDBY" + Sh.next-pre; color: Sh.next-pre-bad ? Theme.bad : Theme.ok; overflow: elide; }
             Text { text: Sh.next-name; color: Theme.fg; font-size: 14px; font-weight: 700; overflow: elide; }
         }
     }

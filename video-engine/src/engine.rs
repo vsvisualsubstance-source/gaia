@@ -584,6 +584,30 @@ pub struct Load {
     pub live: bool, // path e' la sorgente dal vivo (cam:, ndi:, live:test)
 }
 
+/// id delle aperture del cue in standby (fuori dai canali e dalla timeline, TL_BASE + pool)
+pub const PRE_ID: usize = 1 << 20;
+
+/// cue in standby aperto prima del GO (preload): il file e' gia' preparato, decodificati i primi
+/// frame dal suo punto di partenza, e il GO lo passa al canale senza aspettare l'apertura.
+/// L'audio del file resta muto (guadagno 0) finche' non e' in un canale
+#[derive(Default)]
+struct Pre {
+    src: String,
+    looping: bool,
+    start: f64,
+    serial: u64,
+    loading: bool,
+    player: Option<Player>,
+    error: Option<String>,
+    to: Option<(usize, u64)>, // GO arrivato mentre si apriva: va al canale (canale, serial) appena pronto
+}
+
+impl Pre {
+    fn same(&self, src: &str, looping: bool, start: f64) -> bool {
+        !self.src.is_empty() && self.src == src && self.looping == looping && (self.start - start).abs() < 1e-6
+    }
+}
+
 
 #[derive(Default)]
 struct Live {
@@ -600,6 +624,9 @@ pub struct Engine {
     pub chans: Vec<Chan>,
     pub cues: Vec<Cue>,
     pub sb: usize, // cue in standby (il prossimo GO)
+    pre: Pre,       // il file del cue in standby, aperto prima (preload)
+    pre_serial: u64,
+    pub notes: Vec<String>, // righe per il log dal motore (le legge il main)
     live: Option<Live>,
     pub master: f64,
     master_fade: Option<Fade>,
@@ -661,7 +688,7 @@ fn hex_color(s: &str) -> Option<[f32; 3]> {
 
 impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
-        let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
+        let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, pre: Pre::default(), pre_serial: 0, notes: Vec::new(), live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
             tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
             tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0, vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
@@ -706,6 +733,26 @@ impl Engine {
 
     /// risultato di un'apertura (dal thread di caricamento)
     pub fn loaded(&mut self, ch: usize, serial: u64, r: anyhow::Result<Player>) -> Option<String> {
+        if ch == PRE_ID {
+            if serial != self.pre.serial { return None; } // standby cambiato nel frattempo
+            self.pre.loading = false;
+            if let Some((i, s)) = self.pre.to.take() {
+                // il GO e' arrivato mentre si apriva: il file va al canale come un'apertura normale
+                self.pre = Pre { serial, ..Default::default() };
+                return self.loaded(i, s, r);
+            }
+            return match r {
+                Ok(p) => {
+                    let s = format!("standby pronto: {} ({}, {}x{})", self.pre.src, p.decoder, p.width, p.height);
+                    self.pre.player = Some(p);
+                    Some(s)
+                }
+                Err(e) => {
+                    self.pre.error = Some(e.to_string());
+                    Some(format!("standby non si apre: {} ({e})", self.pre.src))
+                }
+            };
+        }
         let name = if ch >= TL_BASE { format!("TL{}", ch - TL_BASE + 1) } else { format!("CH{}", ch + 1) };
         let c = if ch >= TL_BASE { self.tl_pool.get_mut(ch - TL_BASE)? } else { self.chans.get_mut(ch)? };
         if c.serial != serial { return None; } // superata da un'altra sorgente
@@ -807,7 +854,22 @@ impl Engine {
         if self.vtl.armed { let _ = self.vtl_cmd("vtl.stop", &json!({ "internal": true })); }
         if q.src.starts_with("a:") { return self.audio_go(k, &q); }
         let i = self.pick_ch(&q);
-        if let Some(l) = self.load_src(i, &q.src, q.end == "loop" && !q.io(), q.inn) { loads.push(l); }
+        let looping = q.end == "loop" && !q.io();
+        if let Some(l) = self.load_src(i, &q.src, looping, q.inn) {
+            // preload: il file del cue e' gia' aperto (o si sta aprendo) come standby
+            if self.pre.to.is_none() && self.pre.same(&q.src, looping, q.inn) {
+                if let Some(p) = self.pre.player.take() {
+                    self.pre = Pre { serial: self.pre.serial, ..Default::default() };
+                    if let Some(s) = self.loaded(l.ch, l.serial, Ok(p)) { self.notes.push(format!("{s} [preload]")); }
+                } else if self.pre.loading {
+                    self.pre.to = Some((l.ch, l.serial));
+                } else {
+                    loads.push(l);
+                }
+            } else {
+                loads.push(l);
+            }
+        }
         // cue di testo (Regia v8): il testo e il suo stile
         if q.src == "text" {
             let mut t = if q.raw["tsty"].is_object() { q.raw["tsty"].clone() } else { json!({}) };
@@ -1063,6 +1125,7 @@ impl Engine {
         self.link_tick();
         self.vtl_tick(dt, clock, &mut loads);
         self.tl_tick(clock.0, &mut loads);
+        self.preload_tick(&mut loads);
         for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
         if self.tl_fx.hspin != 0.0 { self.tl_hph = (self.tl_hph + self.tl_fx.hspin * dt as f32).rem_euclid(360.0); }
         if let Some(f) = self.master_fade {
@@ -1132,6 +1195,64 @@ impl Engine {
             f.set_gain((c.level() * bus * m * v) as f32);
             if f.is_timed() { f.set_clock(c.time, c.cfg.speed, c.paused || c.loading); }
         }
+    }
+
+    /// preload: tiene aperto il file del cue in standby (video o immagine), cosi' il GO non aspetta
+    /// l'apertura. Cambiato lo standby (GO, salto, scaletta modificata) si chiude e si apre il nuovo
+    fn preload_tick(&mut self, loads: &mut Vec<Load>) {
+        if self.pre.to.is_some() { return; } // in consegna a un canale
+        let want = self.cues.get(self.sb).and_then(|q| {
+            let file = q.src.starts_with("m:") || (!q.src.starts_with("a:") && Path::new(&q.src).is_absolute());
+            file.then(|| (q.src.clone(), q.end == "loop" && !q.io(), q.inn))
+        });
+        match &want {
+            Some((s, l, t)) if self.pre.same(s, *l, *t) => return,
+            None if self.pre.src.is_empty() => return,
+            _ => {}
+        }
+        self.pre_serial += 1;
+        self.pre = Pre { serial: self.pre_serial, ..Default::default() };
+        let Some((src, looping, start)) = want else { return };
+        let path = resolve_in(&self.video_dir, &src);
+        self.pre.src = src;
+        self.pre.looping = looping;
+        self.pre.start = start;
+        match path {
+            Ok(p) => {
+                self.pre.loading = true;
+                loads.push(Load { ch: PRE_ID, serial: self.pre_serial, path: p.to_string_lossy().into_owned(), looping, start, live: false });
+            }
+            Err(e) => self.pre.error = Some(e),
+        }
+    }
+
+    /// Verifica show (check.rs): i file di scaletta, timeline dello show e timeline della Regia
+    pub fn check_items(&self) -> Vec<crate::check::Item> {
+        let item = |what: String, k: i64, name: &str, src: &str| -> Option<crate::check::Item> {
+            let audio = src.starts_with("a:");
+            let file = audio || src.starts_with("m:") || Path::new(src).is_absolute();
+            if !file { return None; }
+            let path = if audio { Ok(PathBuf::from(src.trim_start_matches("a:"))) } else { resolve_in(&self.video_dir, src) };
+            Some(crate::check::Item { what, k, name: name.to_string(), src: src.to_string(), path, audio })
+        };
+        let mut v: Vec<_> = self.cues.iter().enumerate().filter_map(|(k, q)| item(format!("Cue {}", k + 1), k as i64, &q.name, &q.src)).collect();
+        v.extend(self.tl.iter().filter_map(|c| item("Timeline dello show".into(), -1, &c.label, &c.src)));
+        for t in &self.vtl.tracks {
+            if let vtl::VTrack::Clip { items, .. } | vtl::VTrack::Audio { items, .. } = t {
+                v.extend(items.iter().filter_map(|it| item("Timeline".into(), -1, "", &it.src)));
+            }
+        }
+        // nelle timeline lo stesso file usato piu' volte si elenca una volta
+        let mut seen = std::collections::HashSet::new();
+        v.retain(|it| it.k >= 0 || seen.insert((it.what.clone(), it.src.clone())));
+        v
+    }
+
+    /// stato del preload per le interfacce
+    fn pre_state(&self) -> Value {
+        if self.pre.src.is_empty() { return Value::Null; }
+        let st = if let Some(e) = &self.pre.error { format!("errore: {e}") } else if self.pre.loading { "carico".into() } else if self.pre.player.is_some() { "pronto".into() } else { String::new() };
+        json!({ "src": self.pre.src, "status": st })
     }
 
     /// timeline del motore: apre i clip che servono adesso (dal secondo prima del loro inizio) nei
@@ -1488,7 +1609,7 @@ impl Engine {
             Some(json!({ "clip": k, "label": clip.label, "src": clip.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
                          "size": c.player.as_ref().map(|p| format!("{}x{}", p.width, p.height)) }))
         }).collect();
-        json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "live": live,
+        json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "pre": self.pre_state(), "live": live,
                 "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout, "vtl": self.vtl_state(), "au": self.au_state(),
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
@@ -1634,6 +1755,40 @@ mod tests {
         assert_eq!(e2.chans[1].cfg.crop, [0.12, 0.09, 0.45, 0.1]);
         e.handle(&json!({ "cmd": "ch.set", "ch": 1, "crop": "reset" })).unwrap();
         assert_eq!(e.chans[1].cfg.crop, [0.0; 4]);
+    }
+
+    #[test]
+    fn preload_dello_standby() {
+        let mut e = eng();
+        e.handle(&json!({ "cmd": "model.set", "model": { "cues": [
+            { "src": "m:uno.mp4", "ch": 1, "end": "loop" }, { "src": "plasma" }, { "src": "m:tre.mp4", "ch": 2, "in": 4 } ] } })).unwrap();
+        // il tick apre lo standby (cue 0) una volta sola
+        let l = e.tick(0.0, 0.0, (0.0, false));
+        let pre: Vec<_> = l.iter().filter(|l| l.ch == PRE_ID).collect();
+        assert_eq!(pre.len(), 1);
+        assert!(pre[0].path.ends_with("uno.mp4") && pre[0].looping);
+        let s1 = pre[0].serial;
+        assert!(e.tick(0.1, 0.1, (0.0, false)).iter().all(|l| l.ch != PRE_ID));
+        assert_eq!(e.state()["pre"]["status"], "carico");
+        // GO mentre si apre: nessuna seconda apertura, il file va al canale quando arriva
+        let loads = e.handle(&json!({ "cmd": "cue.go" })).unwrap();
+        assert!(loads.is_empty());
+        assert!(e.chans[1].loading);
+        let s = e.loaded(PRE_ID, s1, Err(anyhow::anyhow!("prova"))).unwrap();
+        assert!(s.starts_with("CH2 errore"), "{s}");
+        assert!(!e.chans[1].loading);
+        // standby su un generatore: niente preload; poi il cue 2 col suo punto d'inizio
+        assert!(e.tick(0.2, 0.1, (0.0, false)).iter().all(|l| l.ch != PRE_ID));
+        assert!(e.state()["pre"].is_null());
+        e.handle(&json!({ "cmd": "cue.goto", "i": 2 })).unwrap();
+        let l = e.tick(0.3, 0.1, (0.0, false));
+        let p = l.iter().find(|l| l.ch == PRE_ID).unwrap();
+        assert!(p.path.ends_with("tre.mp4") && p.start == 4.0 && !p.looping);
+        // un'apertura superata (standby cambiato) non tocca niente
+        assert!(e.loaded(PRE_ID, s1, Err(anyhow::anyhow!("vecchia"))).is_none());
+        e.handle(&json!({ "cmd": "cue.goto", "i": 1 })).unwrap();
+        e.tick(0.4, 0.1, (0.0, false));
+        assert!(e.state()["pre"].is_null());
     }
 
     #[test]

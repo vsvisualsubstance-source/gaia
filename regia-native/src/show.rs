@@ -9,7 +9,7 @@
 //! o portando il video a nero (`mode`), col loro volume (`vol`), entrata, uscita, fine e pausa come
 //! gli altri cue. "Sfuma audio" li sfuma tutti (`audio.stop`).
 
-use crate::{AppWindow, CueRow, Mix, Sh, StripBlk, abin, bins, clipaud, common, engine};
+use crate::{AppWindow, CheckRow, CueRow, Mix, Sh, StripBlk, abin, bins, clipaud, common, engine};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -43,6 +43,8 @@ struct St {
     strip_pos: Vec<(f64, f64, f64, f64)>,
     /// cue riordinati: vecchio -> nuovo, da mandare al motore con la scaletta
     remap: Option<Vec<usize>>,
+    /// dal motore: file del cue in standby aperto prima del GO (sorgente, stato)
+    pre: Option<(String, String)>,
 }
 
 thread_local! {
@@ -336,6 +338,65 @@ pub fn from_set(v: &Value) {
     push(true);
 }
 
+/// Verifica show: avanzamento e risultato dal motore ({type:"check"})
+pub fn on_check(v: &Value) {
+    let Some(ui) = cur_ui() else { return };
+    let g = ui.global::<Sh>();
+    if v["running"].as_bool() == Some(true) {
+        g.set_check_running(true);
+        g.set_check_head(format!("Verifico {}/{} · {}…", v["done"].as_u64().unwrap_or(0) + 1, v["total"].as_u64().unwrap_or(0), v["now"].as_str().unwrap_or("")).into());
+        return;
+    }
+    g.set_check_running(false);
+    let items = v["items"].as_array().cloned().unwrap_or_default();
+    let lv = |x: &Value| match x["level"].as_str() { Some("bad") => 2, Some("warn") => 1, _ => 0 };
+    let mut rows: Vec<CheckRow> = items
+        .iter()
+        .map(|x| {
+            let what = x["what"].as_str().unwrap_or("");
+            let name = x["name"].as_str().unwrap_or("");
+            let file = x["src"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("").to_string();
+            CheckRow {
+                k: x["k"].as_i64().unwrap_or(-1) as i32,
+                level: lv(x),
+                what: if name.is_empty() { format!("{what} · {file}") } else { format!("{what} · {name}") }.into(),
+                msg: if lv(x) == 0 { x["msg"].as_str().unwrap_or("").to_string() } else { format!("{} ({file})", x["msg"].as_str().unwrap_or("")) }.into(),
+            }
+        })
+        .collect();
+    // prima i problemi, poi gli avvisi, poi i file a posto (nell'ordine della scaletta)
+    rows.sort_by_key(|r| -r.level);
+    let bad = rows.iter().filter(|r| r.level == 2).count();
+    let warn = rows.iter().filter(|r| r.level == 1).count();
+    let secs = format!("{:.1}", v["secs"].as_f64().unwrap_or(0.0)).replace('.', ",");
+    let head = if rows.is_empty() {
+        "Nessun file da verificare: la scaletta e le timeline usano solo generatori".to_string()
+    } else if bad + warn == 0 {
+        format!("Tutto a posto: {} file aperti e pronti ({secs} s)", rows.len())
+    } else {
+        let mut p = Vec::new();
+        if bad > 0 { p.push(format!("{bad} da sistemare")); }
+        if warn > 0 { p.push(format!("{warn} con avvisi")); }
+        format!("Verifica: {} su {} file ({secs} s)", p.join(", "), rows.len())
+    };
+    g.set_check_bad(bad > 0);
+    g.set_check_head(head.into());
+    g.set_check_rows(ModelRc::new(VecModel::from(rows)));
+    if bad > 0 {
+        common::err(&ui, format!("Verifica show: {bad} file da sistemare"));
+    } else {
+        common::info(&ui, if warn > 0 { format!("Verifica show: nessun problema, {warn} avvisi") } else { "Verifica show: tutto a posto".to_string() });
+    }
+}
+
+/// il motore non ha potuto avviare la verifica (gia' in corso)
+pub fn check_failed() {
+    let Some(ui) = cur_ui() else { return };
+    let g = ui.global::<Sh>();
+    g.set_check_running(false);
+    g.set_check_head("Verifica non avviata: il motore ne sta gia' facendo una".into());
+}
+
 /// stato del motore: in onda e standby
 pub fn adopt(v: &Value) {
     let live = &v["live"];
@@ -351,6 +412,7 @@ pub fn adopt(v: &Value) {
         }
         s.au = v["au"]["aq"].as_array().into_iter().flatten().map(|x| (x["name"].as_str().unwrap_or("").to_string(), x["pos"].as_f64().unwrap_or(0.0), x["dur"].as_f64().unwrap_or(0.0), x["k"].as_u64().unwrap_or(u64::MAX) as usize)).collect();
         s.au_paused = v["au"]["paused"].as_bool().unwrap_or(false);
+        s.pre = v["pre"]["src"].as_str().map(|x| (x.to_string(), v["pre"]["status"].as_str().unwrap_or("").to_string()));
         was != s.live.map(|l| (l.0, l.1))
     });
     // cue in onda cambiato (anche da solo, "segue il prossimo"): i canali caricati dal cue non si annullano
@@ -631,11 +693,28 @@ fn push(editor: bool) {
         match cues.get(sb) {
             Some(q) => {
                 g.set_next_name(format!("{} · {}", sb + 1, if q["name"].as_str().unwrap_or("").is_empty() { src_label(q["src"].as_str().unwrap_or("")) } else { q["name"].as_str().unwrap().to_string() }).into());
-                g.set_next_sub(format!("{} · entra in {}s", src_label(q["src"].as_str().unwrap_or("")), num(&q["fi"])).into());
+                // preload del motore: il file dello standby e' gia' aperto?
+                let src = q["src"].as_str().unwrap_or("");
+                let st = s.pre.as_ref().filter(|p| p.0 == src).map(|p| p.1.as_str()).unwrap_or("");
+                let err = st.strip_prefix("errore: ");
+                g.set_next_pre(match (st, err) {
+                    ("pronto", _) => " · PRONTO",
+                    ("carico", _) => " · APRO…",
+                    (_, Some(e)) if e.contains("non trovato") => " · MANCA",
+                    (_, Some(_)) => " · ERRORE",
+                    _ => "",
+                }.into());
+                g.set_next_pre_bad(err.is_some());
+                g.set_next_sub(match err {
+                    Some(e) => format!("{} · {e}", src_label(src)),
+                    None => format!("{} · entra in {}s", src_label(src), num(&q["fi"])),
+                }.into());
             }
             None => {
                 g.set_next_name(if n == 0 { "—".into() } else { "fine della scaletta".into() });
                 g.set_next_sub(SharedString::new());
+                g.set_next_pre(SharedString::new());
+                g.set_next_pre_bad(false);
             }
         }
         // scaletta intera: rimanente dal cue in onda (o dallo standby)
@@ -1044,6 +1123,21 @@ fn wire(ui: &AppWindow) {
         changed(true);
     });
     // Ricarica file mancanti: i cue ritrovano i file dal nome
+    g.on_check(|| {
+        let Some(ui) = cur_ui() else { return };
+        let g = ui.global::<Sh>();
+        if g.get_check_running() {
+            return;
+        }
+        // la scaletta com'e' adesso, poi la verifica nel motore (check.rs del motore)
+        send_engine();
+        crate::engine::send(json!({ "cmd": "show.check" }));
+        g.set_check_open(true);
+        g.set_check_running(true);
+        g.set_check_bad(false);
+        g.set_check_head("Verifico i file della scaletta e delle timeline…".into());
+        g.set_check_rows(ModelRc::new(VecModel::from(Vec::<CheckRow>::new())));
+    });
     g.on_relink(|| {
         let Some(ui) = cur_ui() else { return };
         let all: Vec<&str> = bins::VIDEO_EXT.iter().chain(bins::IMAGE_EXT.iter()).chain(abin::AUDIO_EXT.iter()).copied().collect();
