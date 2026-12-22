@@ -19,6 +19,10 @@ function smColumns(groups,fixtures,scenes=[]){
     if(g.kind==='chase')cols.push({key:smKey(g),group:g.group,label:g.label||g.group,kind:'color'});
     else if(g.kind==='heads')cols.push({key:'heads',group:g.group,label:g.label||'Teste',kind:'heads'});
   }
+  // 22/12: gruppi delle fixture che la lista del progetto non ha (lista vecchia, gruppi nati in
+  // DMX Master come ledbar): colonna colore se una scena li colora
+  const known=new Set((groups||[]).map(g=>g.group)),colored=g=>(scenes||[]).some(s=>{const p=s?.preview?.[g];return p&&(p.palette||Array.isArray(p.colors))});
+  for(const g of used)if(g&&!known.has(g)&&!cols.some(c=>c.key===g)&&colored(g))cols.push({key:g,group:g,label:g,kind:'color'});
   if((scenes||[]).some(s=>(s.categories||[]).includes('strobe')))cols.push({key:'strobe',group:null,label:'Strobo',kind:'strobe'});
   return cols;
 }
@@ -83,15 +87,16 @@ function csBackPos(list,activePos,next){
 // gruppo scelto. Una cue che non colora quel gruppo allunga il passo prima. {steps, palettes}
 function piTimelineFrom(cues,scenes,col,{lastSeconds=10}={}){
   const byId=new Map(scenes.map(s=>[s.id,s])),list=(cues||[]).filter(c=>c&&c.scene&&Number.isFinite(+c.time)).sort((a,b)=>a.time-b.time);
-  const steps=[],palettes={};
+  const steps=[],palettes={};let t0=null;
   list.forEach((c,i)=>{
     const sc=byId.get(c.scene),rgb=sc&&smCell(sc,col)?.colors?.[0],dur=list[i+1]?Math.max(.1,+list[i+1].time-+c.time):Math.max(.1,+lastSeconds||10);
     if(!rgb){if(steps.length)steps[steps.length-1].duration=+(steps[steps.length-1].duration+dur).toFixed(2);return}
     const name=`${sc.label||sc.id} · ${col.label||col.key}`.slice(0,40);
     palettes[name]=rgb.slice(0,3).map(v=>Math.max(0,Math.min(255,Math.round(+v>1?+v:+v*255))));
+    if(t0==null)t0=+c.time;   // dove comincia nello show (SEGUE LO SHOW sul Pi, 22/12)
     steps.push({palette:name,duration:+dur.toFixed(2),fade:+Math.min(Math.max(0,+c.fade||0),dur).toFixed(2)});
   });
-  return{steps,palettes};
+  return{steps,palettes,t0:t0??0};
 }
 // --- interfaccia ---
 let SM_SHOW_ALL=false;
@@ -228,7 +233,7 @@ function openPiExport(){
   const paint=()=>{
     s.innerHTML=`<div class="sheet" role="dialog" aria-label="Esporta su Raspberry">
       <div class="top"><h3>Esporta su Raspberry</h3><button class="btn ghost" id="pxClose">Chiudi</button></div>
-      <p class="hint">La timeline diventa una sequenza semplice di colori. Sul Raspberry parte dal suo schermo e non segue lo show. Effetti, sequenze, teste e audio non passano. Inviare non accende le luci.</p>
+      <p class="hint">La timeline diventa una sequenza semplice di colori. Sul Raspberry si sceglie dal suo schermo: in AUTONOMO va col suo tempo, in SEGUE LO SHOW va con l’orologio di questo show (se lo perde continua da sola). Effetti, sequenze, teste e audio non passano. Inviare non accende le luci.</p>
       <div class="ac-f">Raspberry<div class="px-chips">${rooms.map(r=>`<button class="btn sm${r===room?' primary':' ghost'}" data-px-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
       <div class="ac-f">Colore preso dal gruppo<div class="px-chips">${cols.map(c=>`<button class="btn sm${c.key===col?' primary':' ghost'}" data-px-c="${esc(c.key)}">${esc(c.label)}</button>`).join('')}</div></div>
       <div class="two"><label>Nome sul Raspberry<input id="pxName" value="${esc(name)}" maxlength="40"></label><label>Durata ultimo passo (s)<input id="pxLast" type="number" min="0.5" step="0.5" value="${last}"></label></div>
@@ -249,7 +254,8 @@ function openPiExport(){
       if(G.dmx[room]?.timeline_presets?.[n]&&!await uiConfirm(`"${n}" esiste già su ${room}. Sovrascriverla?`,{ok:'Sovrascrivi'}))return;
       // prima i colori: il Raspberry rifiuta una timeline con colori che non conosce
       for(const[pn,rgb]of Object.entries(p.palettes))if(!gPub(topic,{action:'palette_save',name:pn,rgb})){showError('Non collegata a Gaia: apri ⋯ → Gaia.');return}
-      gPub(topic,{action:'timeline_save',name:n,steps:p.steps,loop});
+      // show + t0: il Pi in SEGUE LO SHOW la mette alla posizione dell'orologio di questo show
+      gPub(topic,{action:'timeline_save',name:n,steps:p.steps,loop,show:doc.name||'',t0:p.t0});
       q('#pxSend').disabled=true;
       for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,400));if(G.dmx[room]?.timeline_presets?.[n]?.steps?.length===p.steps.length){closeSheet();showInfo(`"${n}" è sul Raspberry ${room}: ${p.steps.length} passi. Si avvia dal suo schermo.`);return}}
       closeSheet();showError(`"${n}" inviata a ${room}, ma il Raspberry non l'ha confermata entro 8 s.`);

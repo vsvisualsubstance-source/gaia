@@ -102,6 +102,12 @@ PALETTES_FILE = _get("DMX_PALETTES_FILE", os.path.join(_BASE, "palettes.json"))
 TOUCH_PORT = int(_get("DMX_TOUCH_PORT", "8099"))
 
 TIMELINES_FILE = _get("DMX_TIMELINES_FILE", os.path.join(_BASE, "timelines.json"))
+# 22/12/2026: AUTONOMO / SEGUE LO SHOW, scelta dallo schermo del Pi (stato runtime come i preset)
+FOLLOW_FILE = _get("DMX_FOLLOW_FILE", os.path.join(_BASE, "show_follow.json"))
+# orologio dello show (Plancia / app Show, via il broker del Core): senza messaggi da tanti
+# secondi il Pi continua da solo da dove era
+CLOCK_TOPIC = _get("DMX_CLOCK_TOPIC", "gaia/show/clock/state")
+CLOCK_LOST_S = float(_get("DMX_CLOCK_LOST_S", "5"))
 
 # Audio-reattività (base: livello RMS -> brillantezza, niente bande/kick
 # come DMX V8 su TD -- quello resta il posto giusto per l'analisi vera).

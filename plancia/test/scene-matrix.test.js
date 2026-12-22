@@ -35,7 +35,10 @@ test('export su Raspberry: un colore per passo, le cue senza colore allungano il
   const r = piTimelineFrom([{ time: 30, scene: 'b', fade: 50 }, { time: 0, scene: 'a', fade: 1 }, { time: 10, scene: 'h', fade: 0 }], sc, col, { lastSeconds: 5 });
   assert.deepEqual(r.steps, [{ palette: 'Rosso · LED', duration: 30, fade: 1 }, { palette: 'Blu · LED', duration: 5, fade: 5 }]);
   assert.deepEqual(r.palettes, { 'Rosso · LED': [255, 0, 0], 'Blu · LED': [0, 0, 255] });
-  assert.deepEqual(piTimelineFrom([], sc, col), { steps: [], palettes: {} });
+  assert.deepEqual(piTimelineFrom([], sc, col), { steps: [], palettes: {}, t0: 0 });
+  assert.equal(r.t0, 0);
+  // SEGUE LO SHOW (22/12): t0 = la prima cue che da' un colore, non la prima cue
+  assert.equal(piTimelineFrom([{ time: 5, scene: 'h' }, { time: 12, scene: 'a' }], sc, col).t0, 12);
 });
 
 test('colonne: solo i gruppi a colori con luci nel progetto, strobo se serve', () => {
@@ -81,4 +84,21 @@ test('piano: aggiungo a una scena limitata, tolgo da una su tutto', () => {
   const p = smPlanEdit(tutto, 'ledbar', null, SG);
   assert.deepEqual(p.only, ['rig_a', 'rig_b', 'haze', 'blinder', 'consolle']);
   assert.deepEqual(p.set, { dmx_a_palette: 'Red' });
+});
+
+test('gruppi delle fixture fuori dalla lista del progetto: colonna colore se una scena li colora (22/12, progetto VS)', () => {
+  const { piTimelineFrom } = require('../src/63-scene-matrix.js');
+  // lista vecchia del progetto (front, back, mh, strobo), fixture su ledbar/consolle/haze, scene di DMX Master su ledbar
+  const old = [{ group: 'front', kind: 'chase', label: 'Front', bind: 'rig_a' }, { group: 'back', kind: 'chase', label: 'Back', bind: 'rig_b' },
+    { group: 'mh', kind: 'heads', label: 'Teste', bind: 'heads' }, { group: 'strobo', kind: 'level', label: 'STROBO' }];
+  const fx = [{ group: 'ledbar' }, { group: 'ledbar' }, { group: 'consolle' }, { group: 'haze' }, { group: 'ledbar', enabled: false }];
+  const sc = [{ id: 'kkkkk', categories: ['palette'], only: ['consolle', 'ledbar'], preview: { ledbar: { palette: 'Fire', colors: [[1, 0, 0]] } } },
+    { id: 'Scena Rosso&Verde', categories: ['palette'], only: ['ledbar'], preview: { ledbar: { palette: 'Deep Purple', colors: [[0.235, 0, 0.471]] } } }];
+  const cols = smColumns(old, fx, sc);
+  assert.deepEqual(cols.map(c => [c.key, c.kind]), [['ledbar', 'color']]);   // consolle e haze: nessuna scena li colora
+  const r = piTimelineFrom([{ time: 0, scene: 'kkkkk', fade: 2 }, { time: 40, scene: 'Scena Rosso&Verde', fade: 2 }], sc, cols[0], { lastSeconds: 10 });
+  assert.deepEqual(r.steps.map(s => [s.palette, s.duration]), [['kkkkk · ledbar', 40], ['Scena Rosso&Verde · ledbar', 10]]);
+  assert.deepEqual(r.palettes['kkkkk · ledbar'], [255, 0, 0]);
+  // un gruppo gia' nella lista resta com'era (niente doppioni)
+  assert.equal(smColumns(groups, fixtures, sc).filter(c => c.key === 'ledbar').length, 1);
 });

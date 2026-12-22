@@ -63,6 +63,14 @@ _current_room = config.ROOM
 _lock = threading.Lock()
 _palettes = {}            # nome -> [r,g,b] (o [r,g,b,w])
 _timelines = {}           # nome preset -> {"steps":[...], "loop": bool} -- condivisi fra tutte le fixture
+                          # (+ "show", "t0" se esportato dalla Plancia: vedi _follow_target)
+
+# 22/12/2026 -- AUTONOMO / SEGUE LO SHOW. Seguendo, una timeline esportata dalla Plancia (preset con
+# "show" = nome della timeline dello show e "t0" = dove comincia) va alla posizione dell'orologio
+# dello show: play, pausa, salti e loop li decide lo show. Se l'orologio non arriva da
+# config.CLOCK_LOST_S secondi, o e' di un altro show, il Pi continua da solo da dove era.
+_follow_show = False
+_clock = None             # ultimo messaggio dell'orologio + "recv" (time.time() all'arrivo)
 
 MANUAL_FADE_DEFAULT_S = 0.6
 TIMELINE_FADE_DEFAULT_S = 1.0
@@ -305,7 +313,90 @@ def _resolve_color(step_or_cmd):
     return None
 
 
-def _save_timeline(name, steps, loop):
+def _load_follow():
+    global _follow_show
+    try:
+        with open(config.FOLLOW_FILE, encoding="utf-8") as f:
+            _follow_show = bool(json.load(f).get("follow_show", False))
+    except (OSError, ValueError):
+        _follow_show = False
+    print(f"[DMX] Modo: {'SEGUE LO SHOW' if _follow_show else 'AUTONOMO'}")
+
+
+def _set_follow(on):
+    global _follow_show
+    _follow_show = bool(on)
+    try:
+        with open(config.FOLLOW_FILE, "w", encoding="utf-8") as f:
+            json.dump({"follow_show": _follow_show}, f)
+    except OSError as e:
+        print(f"[DMX] follow_show: scrittura {config.FOLLOW_FILE} fallita ({e})")
+    print(f"[DMX] Modo: {'SEGUE LO SHOW' if _follow_show else 'AUTONOMO'}")
+
+
+def _on_clock(payload):
+    global _clock
+    try:
+        c = json.loads(payload)
+        c["pos"] = float(c.get("pos", 0.0))
+    except (ValueError, TypeError, AttributeError):
+        return
+    c["recv"] = time.time()
+    _clock = c
+
+
+def _clock_fresh(now):
+    c = _clock
+    return c if c and now - c["recv"] <= config.CLOCK_LOST_S else None
+
+
+def _sync_state(fx, now):
+    """Perche' la fixture segue o no lo show: per lo schermo del Pi e per la Plancia."""
+    if not _follow_show:
+        return "autonomo"
+    if not fx.timeline_running:
+        return "ferma"
+    preset = _timelines.get(fx.current_timeline_name) if fx.current_timeline_name else None
+    if not preset or not preset.get("show"):
+        return "timeline senza show"
+    c = _clock_fresh(now)
+    if not c:
+        return "orologio assente"
+    if c.get("name") != preset["show"]:
+        return "altro show"
+    return "segue"
+
+
+def _follow_target(fx, now):
+    """(indice dello step, secondi dentro lo step) dalla posizione dello show, o None se la
+    fixture non segue lo show adesso (vedi _sync_state)."""
+    if _sync_state(fx, now) != "segue":
+        return None
+    c, preset = _clock, _timelines[fx.current_timeline_name]
+    pos = c["pos"]
+    if c.get("playing"):
+        try:
+            rate = float(c.get("rate", 1.0))
+        except (TypeError, ValueError):
+            rate = 1.0
+        pos += (now - c["recv"]) * rate
+    try:
+        t = pos - float(preset.get("t0", 0.0))
+    except (TypeError, ValueError):
+        t = pos
+    if t <= 0:
+        return 0, 0.0
+    acc = 0.0
+    last = len(fx.timeline_steps) - 1
+    for i, step in enumerate(fx.timeline_steps):
+        d = float(step.get("duration", 5.0))
+        if t < acc + d or i == last:
+            return i, t - acc      # dopo l'ultimo step si tiene l'ultimo colore fino al loop dello show
+        acc += d
+    return last, 0.0
+
+
+def _save_timeline(name, steps, loop, show=None, t0=None):
     """Scrive/aggiorna un preset su disco e lo rende subito disponibile
     (nessun restart, nessun reload_timelines separato richiesto) -- un
     solo comando dall'editor web, salva e basta, l'avvio resta un'azione
@@ -318,8 +409,16 @@ def _save_timeline(name, steps, loop):
     if bad:
         print(f"[DMX] timeline_save: step non risolvibili, salvataggio annullato: {bad}")
         return False
+    preset = {"steps": steps, "loop": bool(loop)}
+    # da Esporta su Raspberry della Plancia: a quale show appartiene e dove comincia (SEGUE LO SHOW)
+    if isinstance(show, str) and show:
+        preset["show"] = show
+        try:
+            preset["t0"] = max(0.0, float(t0 or 0.0))
+        except (TypeError, ValueError):
+            preset["t0"] = 0.0
     with _lock:
-        _timelines[name] = {"steps": steps, "loop": bool(loop)}
+        _timelines[name] = preset
     try:
         with open(config.TIMELINES_FILE, "w", encoding="utf-8") as f:
             json.dump(_timelines, f, indent=2, ensure_ascii=False)
@@ -424,6 +523,14 @@ def _timeline_tick(fx, now):
     """Chiamato dal loop di uscita ad ogni frame per ogni fixture. Avanza
     lo step corrente se la sua durata è scaduta."""
     if not fx.timeline_running or not fx.timeline_steps:
+        return
+    tgt = _follow_target(fx, now)
+    if tgt is not None:
+        idx, off = tgt
+        if idx != fx.timeline_index:
+            _timeline_advance_to(fx, idx)
+        # anche durante la pausa dello show: se l'orologio sparisce si riparte da qui, da soli
+        fx.timeline_step_started = now - off
         return
     step = fx.timeline_steps[fx.timeline_index]
     duration = float(step.get("duration", 5.0))
@@ -795,7 +902,16 @@ def _fixture_status(fx):
             "timeline_step_index": fx.timeline_index if fx.timeline_running else None,
             "current_timeline_preset": fx.current_timeline_name,
             "audio_reactive": fx.audio_reactive,
+            "sync": _sync_state(fx, time.time()),
         }
+
+
+def _clock_summary():
+    c = _clock
+    if not c:
+        return None
+    return {"name": c.get("name"), "pos": round(c["pos"], 2), "playing": bool(c.get("playing")),
+            "age_s": round(time.time() - c["recv"], 1)}
 
 
 def _publish_status():
@@ -811,6 +927,8 @@ def _publish_status():
         # la stessa fonte "verita'" di quando viene davvero eseguito,
         # nessuna cache lato pagina che rischia di disallinearsi.
         "timeline_presets": _timelines,
+        "follow_show": _follow_show,
+        "clock": _clock_summary(),
         "default_fixture": _default_fixture_id,
         "fixtures": {fid: _fixture_status(fx) for fid, fx in _fixtures.items()},
         "audio_level": round(_audio_level, 3),   # condiviso, vedi classe Fixture
@@ -832,6 +950,7 @@ def _topic_command():
 def _on_connect(client, userdata, flags, rc, properties=None):
     client.subscribe(f"gaia/devices/{config.DEVICE_ID}/config", qos=1)
     client.subscribe(_topic_command(), qos=1)
+    client.subscribe(config.CLOCK_TOPIC, qos=0)
     for t in _ota.topics():
         client.subscribe(t)
     _publish_status()
@@ -842,6 +961,9 @@ def _on_message(client, userdata, msg):
     global _current_room
     if msg.topic in _ota.topics():
         _ota.handle(msg.topic, msg.payload)
+        return
+    if msg.topic == config.CLOCK_TOPIC:
+        _on_clock(msg.payload)
         return
     if msg.topic.endswith("/command"):
         try:
@@ -856,7 +978,10 @@ def _on_message(client, userdata, msg):
         elif action == "reload_timelines":
             _load_timelines()
         elif action == "timeline_save":
-            _save_timeline(cmd.get("name", ""), cmd.get("steps"), cmd.get("loop", True))
+            _save_timeline(cmd.get("name", ""), cmd.get("steps"), cmd.get("loop", True),
+                           cmd.get("show"), cmd.get("t0"))
+        elif action == "follow_show":
+            _set_follow(cmd.get("on", not _follow_show))
         elif action == "timeline_delete":
             _delete_timeline(cmd.get("name", ""))
         elif action == "palette_save":
@@ -1044,6 +1169,7 @@ def main():
     _load_fixture_tune()
     _load_palettes()
     _load_timelines()
+    _load_follow()
     _load_audio_tune()
     _scan_audio_devices()
     _mqtt.connect_async(config.MQTT_HOST, config.MQTT_PORT, 60)
@@ -1054,10 +1180,14 @@ def main():
         threading.Thread(target=_start_local_webserver, daemon=True).start()
 
     last_status = 0.0
+    last_sync = None
     while _running:
         now = time.time()
-        if now - last_status >= config.STATUS_EVERY_S:
+        # anche subito quando cambia il modo di una luce (orologio perso, altro show...)
+        sync = {fid: _sync_state(fx, now) for fid, fx in _fixtures.items()}
+        if now - last_status >= config.STATUS_EVERY_S or sync != last_sync:
             last_status = now
+            last_sync = sync
             _publish_status()
         time.sleep(1)
 
