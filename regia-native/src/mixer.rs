@@ -50,7 +50,8 @@ pub const FX: [(&str, &str, f64, f64, f64, &str); NFX] = [
 
 /// generatore "tessuto" (22/12, video-engine/src/tessuto.rs): chiave del motore, etichetta, limiti,
 /// valore iniziale, unita'. Stessi nomi e limiti della pagina Tessuto v5
-pub const TES: [(&str, &str, f64, f64, f64, &str); 19] = [
+pub const NTES: usize = 32;
+pub const TES: [(&str, &str, f64, f64, f64, &str); NTES] = [
     ("speed", "Velocità", 0.0, 3.0, 1.0, ""),
     ("zoom", "Zoom", -1.0, 1.0, 0.35, ""),
     ("rot", "Rotazione", 0.0, 1.0, 0.3, ""),
@@ -70,22 +71,38 @@ pub const TES: [(&str, &str, f64, f64, f64, &str); 19] = [
     ("inten", "Intensità colore", 0.0, 1.0, 0.4, ""),
     ("tri", "Mix dei tre colori", 0.0, 1.0, 0.0, ""),
     ("res", "Qualità", 0.0, 1.0, 0.0, "res"),
+    ("parts", "Quantità particelle", 0.0, 1.0, 0.55, ""),
+    ("psize", "Dimensione particelle", 0.0, 1.0, 0.15, ""),
+    ("dep", "Deposito nei solchi", 0.0, 1.0, 0.25, ""),
+    ("pag", "Agitazione particelle", 0.0, 1.0, 0.35, ""),
+    ("tex", "Texture della materia", 0.0, 7.0, 1.0, "tex"),
+    ("txa", "Rilievo texture", 0.0, 1.0, 0.5, ""),
+    ("txd", "Chiaroscuro texture", 0.0, 1.0, 0.35, ""),
+    ("tsc", "Finezza texture", 0.4, 5.0, 1.6, ""),
+    ("tso", "Texture solo sulle zone lisce", 0.0, 1.0, 0.5, ""),
+    ("tfl", "Texture segue la materia", 0.0, 1.0, 1.0, ""),
+    ("abass", "Audio bassi: spinta", 0.0, 1.0, 0.0, ""),
+    ("amid", "Audio medi: rilievo", 0.0, 1.0, 0.0, ""),
+    ("ahigh", "Audio alti: grana e particelle", 0.0, 1.0, 0.0, ""),
 ];
+/// tipi di texture della materia (come la pagina, senza "Immagine tua")
+pub const TES_TEX: [&str; 8] = ["Nessuna", "Pietra", "Carta", "Tela", "Crepe", "Pori", "Fibre", "Metallo spazzolato"];
 /// preset della pagina (le chiavi che il motore non ha ancora, texture e particelle, restano fuori)
 pub const TES_PRE: [(&str, &[(&str, f64)]); 6] = [
     ("Base", &[]),
-    ("Cellule", &[("min", 2.2), ("max", 4.6), ("bal", 0.45), ("zoom", 0.2), ("flow", 0.2), ("relief", 0.6)]),
-    ("Pelle", &[("min", 0.0), ("max", 6.5), ("bal", 0.75), ("zoom", 0.12), ("speed", 0.5), ("relief", 0.38), ("flow", 0.5)]),
-    ("Lava", &[("min", 1.4), ("max", 6.0), ("bal", 0.6), ("zoom", 0.6), ("flow", 0.9), ("relief", 0.62), ("speed", 0.8), ("height", 1.0)]),
-    ("Polvere", &[("min", 0.0), ("max", 3.6), ("bal", 0.25), ("zoom", 0.5), ("relief", 0.55), ("flow", 0.4)]),
+    ("Cellule", &[("min", 2.2), ("max", 4.6), ("bal", 0.45), ("zoom", 0.2), ("flow", 0.2), ("relief", 0.6), ("tex", 2.0)]),
+    ("Pelle", &[("min", 0.0), ("max", 6.5), ("bal", 0.75), ("zoom", 0.12), ("speed", 0.5), ("relief", 0.38), ("flow", 0.5), ("tex", 5.0), ("tsc", 2.0)]),
+    ("Lava", &[("min", 1.4), ("max", 6.0), ("bal", 0.6), ("zoom", 0.6), ("flow", 0.9), ("relief", 0.62), ("speed", 0.8), ("height", 1.0), ("tex", 4.0), ("txd", 0.6)]),
+    ("Polvere", &[("min", 0.0), ("max", 3.6), ("bal", 0.25), ("zoom", 0.5), ("relief", 0.55), ("flow", 0.4), ("tex", 1.0), ("tsc", 3.0), ("parts", 1.0), ("psize", 0.2), ("pag", 0.7)]),
     ("Risucchio", &[("zoom", -0.6), ("rot", 0.8), ("flow", 0.3)]),
 ];
-pub fn tes_home() -> [f64; 19] {
+pub fn tes_home() -> [f64; NTES] {
     TES.map(|f| f.4)
 }
 pub fn tes_text(k: usize, v: f64) -> String {
     match TES.get(k).map(|f| f.5).unwrap_or("") {
         "res" => if v > 0.5 { "720 righe".into() } else { "540 righe (leggera)".into() },
+        "tex" => TES_TEX[(v.round().max(0.0) as usize).min(TES_TEX.len() - 1)].into(),
         "°" => format!("{v:.0}°"),
         _ => format!("{v:.2}"),
     }
@@ -241,7 +258,7 @@ pub struct Chan {
     pub fx: [f64; NFX], // nell'ordine di FX
     pub aud: [(usize, f64); 5], // per ogni effetto di ATGT: banda (indice in ABANDS) e quanto
     pub txt: Value,             // stile del testo (sorgente "text"), come lo dice il motore
-    pub tes: [f64; 19],         // parametri del Tessuto, nell'ordine di TES
+    pub tes: [f64; NTES],       // parametri del Tessuto, nell'ordine di TES
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
     pub dur: f64,
@@ -665,7 +682,7 @@ impl Mixer {
     pub fn set_tes(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
         let f = TES.get(k)?;
         let c = self.chans.get_mut(i)?;
-        let v = if f.5 == "res" { v.round().clamp(0.0, 1.0) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
+        let v = if matches!(f.5, "res" | "tex") { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
         c.tes[k] = v;
         if let Some(t) = self.touch_fx.get_mut(i) {
             *t = Some(Instant::now());
@@ -673,13 +690,17 @@ impl Mixer {
         Some(json!({ "cmd": "ch.set", "ch": i, "tes": { f.0: v } }))
     }
 
-    /// un preset del Tessuto: tutti i parametri ai valori iniziali, poi quelli del preset (la qualita' resta)
+    /// un preset del Tessuto: tutti i parametri ai valori iniziali, poi quelli del preset (qualita' e
+    /// audio restano come sono)
     pub fn tes_preset(&mut self, i: usize, p: usize) -> Option<Value> {
         let pre = TES_PRE.get(p)?;
         let c = self.chans.get_mut(i)?;
-        let res = c.tes[18];
         let mut v = tes_home();
-        v[18] = res;
+        for (j, f) in TES.iter().enumerate() {
+            if matches!(f.0, "res" | "abass" | "amid" | "ahigh") {
+                v[j] = c.tes[j];
+            }
+        }
         for (k, x) in pre.1 {
             if let Some(j) = TES.iter().position(|f| f.0 == *k) {
                 v[j] = *x;
@@ -937,6 +958,22 @@ mod tests {
         m.set_fader(0, 0.3).unwrap();
         m.adopt(&state());
         assert_eq!(m.chans[0].fader, 0.3);
+    }
+
+    #[test]
+    fn preset_del_tessuto() {
+        let mut m = Mixer::default();
+        m.adopt(&state());
+        let k = |key: &str| TES.iter().position(|f| f.0 == key).unwrap();
+        m.set_tes(0, k("abass"), 0.8).unwrap();
+        m.set_tes(0, k("res"), 1.0).unwrap();
+        m.set_tes(0, k("tex"), 3.4).unwrap();
+        assert_eq!(m.chans[0].tes[k("tex")], 3.0);
+        let cmd = m.tes_preset(0, 3).unwrap(); // Lava
+        assert_eq!((cmd["tes"]["tex"].as_f64(), cmd["tes"]["flow"].as_f64()), (Some(4.0), Some(0.9)));
+        // qualita' e audio restano, il resto torna ai valori iniziali piu' il preset
+        assert_eq!((m.chans[0].tes[k("abass")], m.chans[0].tes[k("res")], m.chans[0].tes[k("tri")]), (0.8, 1.0, 0.0));
+        assert_eq!(tes_text(k("tex"), 4.0), "Crepe");
     }
 
     #[test]
