@@ -191,7 +191,7 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
         let id = c["scene"].as_str().unwrap_or("");
         if id == "off" { "■ Fermo".into() } else { name_by_id(&l["headMotions"], id).unwrap_or_else(|| "?".into()) }
     }));
-    lanes.push(doc_lane("video", "VIDEO", "videoTimeline", &|c| lab(c, "Video".into())));
+    lanes.push(doc_lane("video", "PATCHDECK", "videoTimeline", &|c| lab(c, "PatchDeck".into())));
     lanes.push(doc_lane("vmotore", "VIDEO MOTORE", "engineVideoTimeline", &|c| lab(c, src_label(c["src"].as_str().unwrap_or("")))));
     // 12/12: montaggio della Regia del progetto (regiaSet nel layout dello show, regia.rs). Le clip
     // dei canali possono sovrapporsi: qui una fila sola, con il canale nell'etichetta. LIVE /
@@ -366,7 +366,7 @@ mod tests {
         let s = from_layout(&layout(), 0.0);
         assert_eq!((s.project.as_str(), s.duration, s.bpm), ("t1", 60.0, 120.0));
         let names: Vec<&str> = s.lanes.iter().map(|l| l.name).collect();
-        assert_eq!(names, ["LUCI", "SEQUENZE", "EFFETTI", "TESTE MOV.", "VIDEO", "VIDEO MOTORE", "AUDIO", "LASER"]);
+        assert_eq!(names, ["LUCI", "SEQUENZE", "EFFETTI", "TESTE MOV.", "PATCHDECK", "VIDEO MOTORE", "AUDIO", "LASER"]);
         // con il montaggio della Regia: la traccia REGIA dopo VIDEO MOTORE, col suo interruttore
         let mut l2 = layout();
         l2["regiaSet"] = json!({ "tl": { "tracks": [{ "type": "clip", "ch": 0, "items": [{ "t": 2, "d": 3, "src": "plasma" }] }] } });
