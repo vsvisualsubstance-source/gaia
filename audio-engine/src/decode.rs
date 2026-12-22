@@ -18,6 +18,8 @@ pub struct Decoded {
     pub tag_bpm: Option<f64>,
     pub title: Option<String>,
     pub artist: Option<String>,
+    /// tonalita' scritta nei tag (ID3 TKEY, es. "Am", "8A"), se c'e'
+    pub tag_key: Option<String>,
 }
 
 impl Decoded {
@@ -46,7 +48,7 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| e.to_string())?;
 
-    let (mut tag_bpm, mut title, mut artist) = (None, None, None);
+    let (mut tag_bpm, mut title, mut artist, mut tag_key) = (None, None, None, None);
     let mut meta = format.metadata();
     while let Some(rev) = meta.pop() {
         for tag in &rev.media.tags {
@@ -54,6 +56,7 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
                 Some(StandardTag::Bpm(b)) if *b > 0 => tag_bpm = Some(*b as f64),
                 Some(StandardTag::TrackTitle(t)) => title = Some(t.to_string()),
                 Some(StandardTag::Artist(a)) => artist = Some(a.to_string()),
+                Some(StandardTag::InitialKey(k)) if !k.trim().is_empty() => tag_key = Some(k.trim().chars().take(12).collect()),
                 _ => {}
             }
         }
@@ -101,5 +104,5 @@ pub fn decode(path: &Path) -> Result<Decoded, String> {
     if rate == 0 || channels == 0 {
         return Err("nessun campione decodificato".into());
     }
-    Ok(Decoded { rate, channels, samples, tag_bpm, title, artist })
+    Ok(Decoded { rate, channels, samples, tag_bpm, title, artist, tag_key })
 }

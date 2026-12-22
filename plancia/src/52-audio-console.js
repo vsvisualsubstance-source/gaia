@@ -9,7 +9,10 @@
 // Col motore collegato (stato audio_state dal bridge, ~15/s) la pagina manda
 // i comandi e mostra lo stato che riceve; la testina si interpola tra uno
 // stato e l'altro. Senza stato per 2,5 s si torna al motore simulato.
-const AU_WAVE_RATE=50;                 // punti/s della forma d'onda di dettaglio
+// forma d'onda di dettaglio: punti/s della traccia (analisi 3 = 150, prima 50), vedi auWave
+// vista: 'rgb' = un'onda colorata dalle frequenze (rosso basse, verde medie, blu alte),
+// '3b' = tre bande sovrapposte (basse blu, medie ambra, alte bianche). Scelta salvata nel browser
+const AU_WMODES={rgb:'RGB','3b':'3 BANDE'};
 const AU_RANGES=[.08,.16,.5];          // escursione del fader del tempo
 const AU_HOT=4;                        // hot cue mostrati per deck
 const AU_HOT_SAVED=8;                  // hot cue salvati con la traccia (audio-lib.js)
@@ -17,8 +20,8 @@ const auDeck=()=>({track:null,wave:null,overImg:null,pos:0,playing:false,tempo:0
   cue:0,hot:Array(AU_HOT_SAVED).fill(null),nudge:0,preview:false,loading:false,zoom:8,snap:true,scrub:false});
 const AU_ZOOMS=[1,2,4,8,16,32];           // secondi visibili nella forma d'onda del deck
 const auCh=()=>({gain:1,hi:0,mid:0,lo:0,filter:0,fader:1,cue:false,meter:0});
-const AU={tracks:[],playlists:[],libState:'',live:false,liveAt:0,out:null,meterM:0,phones:null,last:0,master:'A',
-  decks:{A:auDeck(),B:auDeck()},mix:{A:auCh(),B:auCh(),xfader:0,xf_curve:2,master:.9,cue_mix:.5,cue_level:.8,line:.8,line_on:true},
+const AU={waveMode:(()=>{try{return localStorage.getItem('au.wave')==='3b'?'3b':'rgb'}catch{return'rgb'}})(),tracks:[],playlists:[],libState:'',live:false,liveAt:0,out:null,meterM:0,phones:null,last:0,master:'A',
+  decks:{A:auDeck(),B:auDeck()},mix:{A:auCh(),B:auCh(),xfader:0,xf_curve:2,autogain:false,master:.9,cue_mix:.5,cue_level:.8,line:.8,line_on:true},
   lib:{q:'',folder:'',sort:'folder',dir:1,target:'A',view:'',lastPl:''}};
 
 /* ----- libreria (dal bridge) ----- */
@@ -27,6 +30,50 @@ async function auLoadLibrary(refresh){
   try{const r=await(await fetch('/api/audio/library'+(refresh?'?refresh=1':''))).json();
     AU.tracks=r.ok?r.tracks:[];AU.libState=AU.tracks.length?'':'Nessuna traccia analizzata: tocca "Analizza…".'}
   catch{AU.tracks=[];AU.libState='Libreria non raggiungibile dal bridge.'}
+}
+// Forma d'onda per il disegno: Float32Array di 4 valori a punto [basse, medie, alte, tutto], 0..1 pronti
+// da disegnare. Analisi 3 (audio-lib.js): 150 punti/s, 4 byte in radice (255*sqrt del picco); analisi
+// vecchie: 50 punti/s, 3 byte lineari (il "tutto" e' la somma delle bande). Scala della traccia: i picchi
+// forti (98° percentile) arrivano al bordo, poi curva ^0,7: un brano masterizzato forte non e' un muro
+// pieno e uno piano non resta piccolo
+const AU_WCURVE=.7;
+function auWave(t){
+  const raw=auB64(t.wave?.detail_b64||''),f=t.wave_fields===4?4:3,n=Math.floor(raw.length/f),lin=new Float32Array(n*4);
+  for(let i=0;i<n;i++){const o=i*f;
+    if(f===4){for(let j=0;j<4;j++){const x=raw[o+j]/255;lin[i*4+j]=x*x}}
+    else{const l=raw[o]/255,m=raw[o+1]/255,h=raw[o+2]/255;lin[i*4]=l;lin[i*4+1]=m;lin[i*4+2]=h;lin[i*4+3]=Math.min(1,l+m+h)}}
+  const pk=[];for(let i=0;i<n;i+=Math.max(1,Math.floor(n/4000)))pk.push(lin[i*4+3]);pk.sort((a,b)=>a-b);
+  const ref=Math.max(.05,pk[Math.floor(pk.length*.98)]||1),v=new Float32Array(n*4);
+  for(let i=0;i<n*4;i++)v[i]=Math.pow(Math.min(1,lin[i]/ref),AU_WCURVE);
+  return{rate:t.wave_rate||50,n,v,overview:t.wave?.overview||[]}
+}
+// valori della forma d'onda fra ta e tb secondi in out[0..3]: il massimo dei punti dentro (zoom largo,
+// non si perdono i colpi), o fra due punti la retta che li unisce (zoom stretto: niente scalini);
+// in out[4..6] la media delle bande, per il colore (il massimo di tutto fa bianco a zoom largo)
+function auWaveAt(w,ta,tb,out){
+  const fa=ta*w.rate,fb=tb*w.rate,ia=Math.ceil(fa),ib=Math.floor(fb);for(let j=0;j<7;j++)out[j]=0;
+  if(fb<0||fa>=w.n-1)return false;
+  if(ib>=ia){const a=Math.max(0,ia),b=Math.min(w.n-1,ib);
+    for(let i=a;i<=b;i++)for(let j=0;j<4;j++){const x=w.v[i*4+j];if(x>out[j])out[j]=x;if(j<3)out[4+j]+=x}
+    for(let j=4;j<7;j++)out[j]/=b-a+1;return true}
+  const c=(fa+fb)/2,i=Math.max(0,Math.floor(c)),u=Math.min(1,Math.max(0,c-i)),k=Math.min(w.n-1,i+1);
+  for(let j=0;j<4;j++)out[j]=w.v[i*4+j]*(1-u)+w.v[k*4+j]*u;
+  for(let j=0;j<3;j++)out[4+j]=out[j];return true
+}
+// colore RGB dalle bande (medie): energia di basse/medie/alte (il valore riportato in lineare), alte un po' spinte
+function auRgb(p,dim,c){
+  const e=x=>Math.pow(x,2/AU_WCURVE),L=e(p[4]),M=e(p[5]),Hh=e(p[6])*1.8,mx=Math.max(L,M,Hh,1e-6),k=(dim?.5:1)*255;
+  // un po' di bianco dove ci sono tutte e tre (piatti pieni): come nelle console
+  const w=Math.min(L,M,Hh)/mx*.5;c[0]=(L/mx*(1-w)+w)*k;c[1]=(M/mx*(1-w)+w)*k;c[2]=(Hh/mx*(1-w)+w)*k;return c
+}
+const AU_3B=[[[29,79,138],[47,127,220]],[[138,96,32],[255,178,62]],[[136,136,136],[255,255,255]]],AU_3B_H=[.95,.75,.55];
+// una colonna della forma d'onda in un ImageData: sopra e sotto il centro, bordo sfumato (mezzo pixel)
+function auWaveCol(px,W,H,x,p,mode,dim,yc,half){
+  if(p.length<7)return;
+  const put=(y0,y1,rgb)=>{const a=Math.max(0,y0),b=Math.min(H,y1);for(let y=Math.floor(a);y<Math.ceil(b);y++){const cov=Math.min(1,Math.min(b,y+1)-Math.max(a,y));if(cov<=0)continue;const i=(y*W+x)*4;
+    px[i]+= (rgb[0]-px[i])*cov;px[i+1]+=(rgb[1]-px[i+1])*cov;px[i+2]+=(rgb[2]-px[i+2])*cov;px[i+3]=255}};
+  if(mode==='3b'){for(let b=0;b<3;b++){const hh=Math.max(.5,p[b]*half*AU_3B_H[b]);put(yc-hh,yc+hh,AU_3B[b][dim?0:1])}return}
+  const hh=Math.max(.5,p[3]*half*.95);put(yc-hh,yc+hh,auRgb(p,dim,auWaveCol.c||(auWaveCol.c=[0,0,0])))
 }
 function auB64(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 async function auLoad(deck,id,via){
@@ -38,7 +85,7 @@ async function auLoad(deck,id,via){
 async function auFetchTrack(deck,id){
   const d=AU.decks[deck];d.loading=true;
   try{const r=await(await fetch('/api/audio/track?id='+encodeURIComponent(id))).json();if(!r.ok)throw new Error(r.error);
-    const t=r.track;Object.assign(d,{track:t,wave:{detail:auB64(t.wave.detail_b64),overview:t.wave.overview},overImg:null});
+    const t=r.track;Object.assign(d,{track:t,wave:auWave(t),overImg:null});
     if(!AU.live){Object.assign(d,{pos:0,cue:t.first_beat||0,hot:Array(AU_HOT_SAVED).fill(null),playing:false,preview:false,nudge:0});
       // punti salvati con la traccia: si riparte dal cue
       if(t.cues){d.cue=t.cues.cue??d.cue;d.hot=Array.from({length:AU_HOT_SAVED},(_,i)=>t.cues.hot?.[i]??null)}
@@ -51,7 +98,7 @@ function auApplyState(s){
   const now=performance.now();AU.liveAt=now;AU.live=true;AU.master=s.master==='B'?'B':'A';AU.out=s.outputs?.[0]||null;AU.cueOut=(s.outputs||[]).find(o=>o.role==='cue')||null;AU.lightsOut=(s.outputs||[]).find(o=>o.role==='lights')||null;AU.netOut=(s.outputs||[]).find(o=>o.role==='network')||null;AU.lightsIn=(s.inputs||[]).find(o=>o.role==='lights_in')||null;AU.phones=!!s.headphones;AU.meterM=+s.meters?.master||0;AU.meterL=+(s.meters?.master_l??s.meters?.master)||0;AU.meterR=+(s.meters?.master_r??s.meters?.master)||0;
   for(const k of['A','B']){const sd=s.decks?.[k],d=AU.decks[k];if(!sd)continue;
     for(const f of['playing','tempo','range','keylock','sync','cue','nudge','preview','scrub','snap'])if(sd[f]!=null)d[f]=sd[f];
-    d.phaseErr=sd.phase_err??null;
+    d.phaseErr=sd.phase_err??null;d.autoDb=sd.auto_db??null;
     // fase fine a mano (ms, + = anticipa); appena toccata vale quella della pagina (lo stato puo' essere di prima)
     if(!(d.trimAt&&now-d.trimAt<400))d.trimMs=sd.trim_ms??0;
     d.hot=Array.from({length:AU_HOT_SAVED},(_,i)=>sd.hot?.[i]??null);
@@ -60,7 +107,7 @@ function auApplyState(s){
     const id=sd.track||null;
     if(id!==(d.track?.id||null)&&!d.loading){if(!id)Object.assign(d,{track:null,wave:null,overImg:null});else auFetchTrack(k,id)}
     if(s.mix?.[k])Object.assign(AU.mix[k],s.mix[k])}
-  for(const f of['xfader','xf_curve','master','cue_mix','cue_level'])if(s.mix?.[f]!=null)AU.mix[f]=s.mix[f];
+  for(const f of['xfader','xf_curve','autogain','master','cue_mix','cue_level'])if(s.mix?.[f]!=null)AU.mix[f]=s.mix[f];
   // striscia VIDEO (1/12): audio delle sorgenti NDI dal motore video, in VBAN; c'e' solo se il motore ha l'ingresso
   const ln=s.mix?.line;AU.line=ln?{fader:+ln.fader,on:!!ln.on,meter:+ln.meter||0,input:(s.inputs||[]).find(o=>o.role==='video_in')||null}:null;
   if(ln){AU.mix.line=+ln.fader;AU.mix.line_on=!!ln.on}
@@ -135,7 +182,7 @@ function auStep(now){
     if(d.sync)auSyncTempo(k);
     if(d.playing&&d.track&&!d.scrub){d.pos+=dt*auRate(d);if(d.pos>=d.track.seconds){d.pos=d.track.seconds;d.playing=false}}
     // livello dal dettaglio della forma d'onda, per i meter
-    let lv=0;if(d.playing&&d.wave){const i=Math.floor(d.pos*AU_WAVE_RATE)*3,w=d.wave.detail;lv=Math.max(w[i]||0,w[i+1]||0,w[i+2]||0)/255}
+    let lv=0;if(d.playing&&d.wave){const p=new Array(7);auWaveAt(d.wave,d.pos,d.pos+.02,p);lv=p[3]}
     // meter del canale prima del fader (come sui mixer DJ e nel motore); in uscita conta anche fader e crossfader
     ch.meter=Math.max(lv*ch.gain,ch.meter*.86);ch.out=lv*ch.gain*auXGain(k)*ch.fader}
 }
@@ -197,16 +244,15 @@ const auFmtFine=s=>{s=Math.max(0,s||0);return`${Math.floor(s/60)}:${(s%60).toFix
 const auFmt=s=>{s=Math.max(0,s||0);return`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`};
 function auCanvas(cv){const r=cv.getBoundingClientRect(),dpr=devicePixelRatio||1,w=Math.round(r.width*dpr),h=Math.round(r.height*dpr);
   if(w&&h&&(cv.width!==w||cv.height!==h)){cv.width=w;cv.height=h}return cv.getContext('2d')}
-// forma d'onda di dettaglio attorno alla testina: basse blu, medie ambra, alte bianche (come Traktor)
+// forma d'onda di dettaglio attorno alla testina, nella vista scelta (AU.waveMode): RGB o 3 bande
 function auDrawWave(cv,d,col,dk){
   const g=auCanvas(cv),W=cv.width,H=cv.height;if(!W)return;g.clearRect(0,0,W,H);
   if(!d.track||!d.wave){g.fillStyle='#868e9b';g.font=`${12*(devicePixelRatio||1)}px sans-serif`;g.fillText(d.loading?'carico…':'nessuna traccia',8,H/2);return}
-  const span=d.zoom,pps=W/span,t0=d.pos-span/2,det=d.wave.detail,mid=H/2;
-  for(let x=0;x<W;x++){const i=Math.floor((t0+x/pps)*AU_WAVE_RATE);if(i<0||i*3>=det.length)continue;
-    const l=det[i*3]/255,m=det[i*3+1]/255,h=det[i*3+2]/255,played=x<W/2;
-    g.fillStyle=played?'#1d4f8a':'#2f7fdc';g.fillRect(x,mid-l*mid*.95,1,l*mid*1.9);
-    g.fillStyle=played?'#8a6020':'#ffb23e';g.fillRect(x,mid-m*mid*.7,1,m*mid*1.4);
-    g.fillStyle=played?'#888':'#fff';g.fillRect(x,mid-h*mid*.45,1,h*mid*.9)}
+  const span=d.zoom,pps=W/span,t0=d.pos-span/2,mid=H/2;
+  if(!d.wImg||d.wImg.width!==W||d.wImg.height!==H)d.wImg=g.createImageData(W,H);
+  const img=d.wImg,px=img.data,pt=new Array(7);px.fill(0);
+  for(let x=0;x<W;x++){if(!auWaveAt(d.wave,t0+x/pps,t0+(x+1)/pps,pt))continue;auWaveCol(px,W,H,x,pt,AU.waveMode,x<W/2,mid,mid)}
+  g.putImageData(img,0,0);
   const p=auPeriod(d);
   if(p){const fb=d.track.first_beat,ok=auGridOk(d);let k=Math.ceil((t0-fb)/p);
     for(let t=fb+k*p;t<t0+span;t+=p,k++){const x=(t-t0)*pps;g.fillStyle=!ok?'rgba(255,93,93,.35)':k%4===0?'rgba(255,255,255,.75)':'rgba(255,255,255,.22)';g.fillRect(x,0,k%4===0?2:1,H)}
@@ -260,9 +306,13 @@ function auPhraseGrid(d,W,minPx=9){
 function auDrawOver(cv,d,col){
   const g=auCanvas(cv),W=cv.width,H=cv.height;if(!W)return;g.clearRect(0,0,W,H);
   if(!d.track||!d.wave)return;
-  const gsig=[W,d.track.bpm,d.track.first_beat,auGridOk(d)].join();
+  const gsig=[W,d.track.bpm,d.track.first_beat,auGridOk(d),AU.waveMode].join();
   if(!d.overImg||d.overImg.width!==W||d.overImg._g!==gsig){const o=document.createElement('canvas');o.width=W;o.height=H;o._g=gsig;const og=o.getContext('2d'),ov=d.wave.overview;
-    og.fillStyle='#5b6372';for(let x=0;x<W;x++){const v=ov[Math.floor(x/W*ov.length)]/255;og.fillRect(x,H/2-v*H/2,1,v*H)}
+    // colorata come il dettaglio (dall'analisi 3 anche le basse/medie/alte); senza dettaglio grigia
+    if(d.wave.n){const im=og.createImageData(W,H),p=new Array(7),sec=d.track.seconds||d.wave.n/d.wave.rate;
+      for(let x=0;x<W;x++)if(auWaveAt(d.wave,x/W*sec,(x+1)/W*sec,p))auWaveCol(im.data,W,H,x,p,AU.waveMode,false,H/2,H/2);
+      og.putImageData(im,0,0)}
+    else{og.fillStyle='#5b6372';for(let x=0;x<W;x++){const v=ov[Math.floor(x/W*ov.length)]/255;og.fillRect(x,H/2-v*H/2,1,v*H)}}
     const ph=auPhraseGrid(d,W);
     for(const l of ph)og.fillStyle=l.strong?'rgba(255,255,255,.9)':'rgba(110,185,255,.55)',og.fillRect(Math.round(l.x)-(l.strong?1:0),0,l.strong?2:1,H);
     d.overImg=o}
@@ -274,18 +324,26 @@ function auDrawOver(cv,d,col){
   if(d.track.seconds-d.pos<30&&d.playing&&Math.floor(performance.now()/400)%2){g.strokeStyle='#ff5d5d';g.lineWidth=3;g.strokeRect(0,0,W,H)}
 }
 
+// tonalita' compatibili sulla ruota Camelot: stessa, ±1 con la stessa lettera, o relativa (stesso numero)
+function auKeyMatch(a,b){const m=/^(\d{1,2})([AB])$/,x=m.exec(a),y=m.exec(b);if(!x||!y)return false;
+  const d=((+x[1]-+y[1])%12+12)%12;return x[2]===y[2]?d===0||d===1||d===11:d===0}
+// ordine della ruota per ordinare la libreria: 1A 1B 2A ... 12B
+const auCamelotRank=c=>{const x=/^(\d{1,2})([AB])$/.exec(c||'');return x?+x[1]*2+(x[2]==='B'?1:0):99};
+
 /* ----- widget: deck ----- */
 function auDeckHtml(w){
   const k=w.deck||'A';
   return`<div class="au au-deck" data-deck="${k}">
   <div class="au-head"><b class="au-letter">${k}</b><div class="au-title"><span class="t"></span><span class="a"></span></div>
     <div class="au-dur" title="Tempo che manca alla fine (con il tempo del deck) e durata del brano"><b></b><i></i></div>
+    <div class="au-key" title="Tonalità (ruota Camelot e nome) e volume del brano. Verde: si mixa bene con l'altro deck (stessa tonalità, ±1 o relativa)"><b></b><i></i></div>
     <div class="au-bpm"><b></b><i></i></div></div>
   <canvas class="au-wave" data-au="wave" title="Trascina per spostare la traccia sotto la testina; rotella: scorri, Ctrl+rotella: zoom. Tacche azzurre in basso: i battiti dell'altro deck in onda"></canvas><canvas class="au-over" data-au="seek"></canvas>
   <canvas class="au-ph" title="Fase rispetto all'altro deck in onda: 4 battiti della battuta (rossi = battuta sfasata), lancetta = scarto in ms (verde entro 2, ambra entro 8, + = questo deck in anticipo), triangolo giallo = FINE"></canvas>
   <div class="au-time"><span class="el"></span><span class="st"></span>
     <button class="au-btn sm" data-au="jump" data-v="-1" title="Punto precedente: hot cue, cue o inizio traccia">⏮</button><button class="au-btn sm" data-au="jump" data-v="1" title="Punto successivo: cue o hot cue">⏭</button>
     <button class="au-btn sm" data-au="snap" title="Acceso: cue e hot cue sul battito. Spento: dove metti la testina">SNAP</button>
+    <button class="au-btn sm" data-au="wmode" title="Vista della forma d'onda: RGB (colori dalle frequenze: rosso basse, verde medie, blu alte) o 3 BANDE (basse blu, medie ambra, alte bianche)"></button>
     <button class="au-btn sm" data-au="zoom" data-v="-1" title="Zoom: piu' traccia">−</button><span class="zm"></span><button class="au-btn sm" data-au="zoom" data-v="1" title="Zoom: piu' preciso">+</button>
     <span class="rem"></span></div>
   <div class="au-ctl">
@@ -324,6 +382,11 @@ function auPaintDeck(el,w){
     set('.au-dur b',d.track?'-'+auFmt(left):'');set('.au-dur i',d.track?auFmt(d.track.seconds):'');
     box.querySelector('.au-dur')?.classList.toggle('end',!!d.track&&left<30)}
   set('.au-bpm b',d.track?.bpm?auBpm(d).toFixed(2):'—');
+  {const t=d.track,o=AU.decks[auOther(k)].track,kb=box.querySelector('.au-key');
+    set('.au-key b',t?.camelot?`${t.camelot} · ${t.key}`:'');
+    set('.au-key i',t?.lufs!=null?`${t.lufs.toFixed(1)} LUFS${d.autoDb!=null?` · AUTO ${d.autoDb>=0?'+':'−'}${Math.abs(d.autoDb).toFixed(1)} dB`:''}`:'');
+    kb?.classList.toggle('match',!!(t?.camelot&&o?.camelot&&auKeyMatch(t.camelot,o.camelot)));kb?.classList.toggle('weak',!!t&&(t.key_conf??1)<.25)}
+  set('[data-au=wmode]',AU_WMODES[AU.waveMode]);
   set('.au-bpm i',`${d.tempo*d.range>=0?'+':''}${(d.tempo*d.range*100).toFixed(1)}%`);
   set('.au-time .el',d.playing?auFmt(d.pos):auFmtFine(d.pos));set('.au-time .zm',d.zoom+' s');
   box.querySelector('[data-au=snap]')?.classList.toggle('on',d.snap);set('.au-time .rem','-'+auFmt((d.track?.seconds||0)-d.pos));
@@ -365,7 +428,8 @@ function auMixerHtml(){
     <div class="au-strip au-mid"><b class="au-letter">M</b>
       <div class="au-body"><div class="au-rots">${auRot('master','MASTER',0,1,.9)}${auRot('cue_mix','CUE · MIX',0,1,.5,null,'Cuffia: a sinistra solo i canali con 🎧, a destra solo il master')}${auRot('cue_level','CUE · VOL',0,1,.8,null,'Volume della cuffia')}</div>
       <div class="au-fadcol"><div class="au-fadrow au-mst" title="Uscita master: sinistro e destro"><canvas class="au-meter" data-ch="L"></canvas><canvas class="au-meter" data-ch="R"></canvas></div>
-      <div class="au-lr au-hp"><span>L</span><span>R</span></div></div></div></div>
+      <div class="au-lr au-hp"><span>L</span><span>R</span></div>
+      <button class="au-btn au-hp au-ag" data-au="autogain" title="AUTO GAIN: ogni brano portato allo stesso volume (−10 LUFS, dall'analisi), sopra la manopola GAIN. Serve l'analisi nuova dei brani">AUTO</button></div></div></div>
     ${auStripHtml('B')}
     <div class="au-strip au-line" hidden title="Audio delle sorgenti NDI dal motore video: segue l'immagine (fader del canale, crossfader A/B, master video)"><b class="au-letter">V</b>
       <div class="au-fadcol"><div class="au-fadrow"><canvas class="au-meter" data-ch="V"></canvas><input class="au-vfader" type="range" min="0" max="1" step="0.01" value="0.8" data-au-r="mix" data-key="line" title="VIDEO: volume dell'audio NDI"></div>
@@ -386,6 +450,7 @@ function auPaintMixer(el){
   if(lv){lv.hidden=!ln;box.querySelector('.au-strips').classList.toggle('has-line',!!ln);
     if(ln){const b=lv.querySelector('[data-au=lineon]'),inp=ln.input;b.classList.toggle('on',ln.on);b.classList.toggle('off',!ln.on);b.textContent=ln.on?'ON':'OFF';
       const t=`Audio delle sorgenti NDI dal motore video (segue l'immagine). ${inp?.ok?`Arriva: ${Math.round(inp.rate/1000)} kHz${inp.lost?`, ${inp.lost} pacchetti persi`:''}`:'Nessun audio NDI in onda adesso'}`;if(lv.title!==t)lv.title=t}}
+  box.querySelector('[data-au=autogain]')?.classList.toggle('on',!!AU.mix.autogain);
   // curva del crossfader: giro armonico -> pesante -> escluso
   const xc=box.querySelector('[data-au=xfcurve]');if(xc){const c=AU.mix.xf_curve??2,[t,h]=AU_XF[c]||AU_XF[2];
     if(xc.textContent!==t){xc.textContent=t;xc.title='Curva del crossfader: '+h+' (tocca per cambiare)'}xc.classList.toggle('on',c!==0);xc.classList.toggle('warn',c===1);
@@ -556,7 +621,7 @@ function auLibRows(){
   const f=AU.lib.folder;
   const pl0=G.audioPlayed?.played||{};
   let list=AU.tracks.filter(t=>(!f||t.folder===f)&&match(t)&&!(AU.lib.hidePlayed&&pl0[t.id]));
-  const key=AU.lib.sort,dir=AU.lib.dir,val=t=>key==='bpm'?t.bpm:key==='seconds'?t.seconds:key==='confidence'?t.confidence:String(t[key]||'').toLowerCase();
+  const key=AU.lib.sort,dir=AU.lib.dir,val=t=>key==='bpm'?t.bpm:key==='seconds'?t.seconds:key==='confidence'?t.confidence:key==='camelot'?auCamelotRank(t.camelot):key==='lufs'?(t.lufs??-99):String(t[key]||'').toLowerCase();
   list=[...list].sort((a,b)=>{const x=val(a),y=val(b);return(x<y?-1:x>y?1:0)*dir});
   return list;
 }
@@ -655,9 +720,11 @@ function auPaintLib(el){
   const n=pl?pl.tracks.length:0;
   const ctl=t=>pl?`<td class="au-plctl"><button class="au-btn" data-au="plup" data-i="${t.plIndex}"${t.plIndex?'':' disabled'} title="Su">▲</button><button class="au-btn" data-au="pldown" data-i="${t.plIndex}"${t.plIndex<n-1?'':' disabled'} title="Giù">▼</button><button class="au-btn" data-au="plrm" data-i="${t.plIndex}" title="Togli dalla playlist">✕</button></td>`
     :`<td class="au-plctl"><button class="au-btn" data-au="pladd" data-id="${t.id}" title="Aggiungi a una playlist">＋</button></td>`;
-  tab.innerHTML=`<table><thead><tr><th></th>${pl?'<th>#</th>':''}${th('title','Titolo')}${th('artist','Artista')}${th('bpm','BPM')}${th('seconds','Durata')}${th('confidence','Griglia')}${pl?'':th('folder','Cartella')}<th></th></tr></thead><tbody>
+  // tonalita' che si mixa con quella del deck in onda (o del master): verde
+  const onAir=AU.decks[AU.master]?.track?.camelot,keyCls=t=>t.camelot&&onAir&&auKeyMatch(t.camelot,onAir)?' au-kmatch':(t.key_conf??1)<.25?' dim':'';
+  tab.innerHTML=`<table><thead><tr><th></th>${pl?'<th>#</th>':''}${th('title','Titolo')}${th('artist','Artista')}${th('bpm','BPM')}${th('camelot','Tonalità')}${th('lufs','LUFS')}${th('seconds','Durata')}${th('confidence','Griglia')}${pl?'':th('folder','Cartella')}<th></th></tr></thead><tbody>
     ${rows.slice(0,400).map(t=>`<tr data-id="${esc(t.id)}"${loaded.includes(t.id)?' class="on"':played[t.id]?' class="au-played"':''}${t.missing||t.offline?' class="au-miss"':''}${t.offline?' title="Disco non collegato"':''}><td class="au-load">${t.missing||t.offline?'':`<button class="au-btn" data-au="load" data-deck="A" data-id="${t.id}">A</button><button class="au-btn" data-au="load" data-deck="B" data-id="${t.id}">B</button>`}</td>
-      ${pl?`<td class="num dim">${t.plIndex+1}</td>`:''}<td>${played[t.id]?`<span class="au-pl-tag" title="Già suonato in questa sessione">✓ ${new Date(played[t.id]).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</span> `:''}${esc(t.title)}</td><td class="dim">${esc(t.artist)}</td><td class="num">${t.bpm?t.bpm.toFixed(2):'—'}</td><td class="num">${t.missing?'—':auFmt(t.seconds)}</td>
+      ${pl?`<td class="num dim">${t.plIndex+1}</td>`:''}<td>${played[t.id]?`<span class="au-pl-tag" title="Già suonato in questa sessione">✓ ${new Date(played[t.id]).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</span> `:''}${esc(t.title)}</td><td class="dim">${esc(t.artist)}</td><td class="num">${t.bpm?t.bpm.toFixed(2):'—'}</td><td class="num${keyCls(t)}"${t.key?` title="${esc(t.key)}${t.tag_key?' · nei tag: '+esc(t.tag_key):''}${(t.key_conf??1)<.25?' · tonalità incerta':''}"`:''}>${t.camelot||'—'}</td><td class="num dim">${t.lufs!=null?t.lufs.toFixed(1):'—'}</td><td class="num">${t.missing?'—':auFmt(t.seconds)}</td>
       <td>${t.missing?'':t.locked?'<span class="au-gr ok">a mano</span>':t.variable?'<span class="au-gr bad" title="Il tempo cambia lungo il brano (suonato dal vivo): controlla la griglia">variabile</span>':t.confidence>=.4?`<span class="au-gr ok"${t.residual_ms!=null?` title="colpi di cassa a ${t.residual_ms} ms dalla griglia"`:''}>ok</span>`:'<span class="au-gr bad">incerta</span>'}${t.missing||t.offline?'':` <button class="au-btn au-rean" data-au="reana" data-id="${t.id}" title="Rianalisi avanzata: BPM letto male? Rifà l’analisi di questo brano con la gamma di tempo giusta">⟳</button>`}</td>${pl?'':`<td class="dim">${esc(t.folder)}${t.offline?' · non collegata':''}</td>`}${ctl(t)}</tr>`).join('')}
     </tbody></table>${pl&&!n?'<p class="hint">Playlist vuota: torna a "Tutta la libreria" e aggiungi i brani con ＋.</p>':''}${rows.length>400?`<p class="hint">Prime 400 di ${rows.length}: cerca o scegli una cartella.</p>`:''}`;
   auPaintCursor(box,false);
@@ -727,6 +794,8 @@ function auDown(e,el,w){
       if(list.length>=6)auGridEdit(k,'bpm',b)}else showInfo(`TAP: ${list.length} colp${list.length===1?'o':'i'}… continua`)}
   else if(a==='jump')auCmd({cmd:'deck.jump',deck:k,dir:+b.dataset.v});
   else if(a==='seek'){const d=AU.decks[k],r=b.getBoundingClientRect();if(d.track)auCmd({cmd:'deck.seek',deck:k,pos:(e.clientX-r.left)/r.width*d.track.seconds})}
+  else if(a==='wmode'){AU.waveMode=AU.waveMode==='rgb'?'3b':'rgb';try{localStorage.setItem('au.wave',AU.waveMode)}catch{}for(const d of Object.values(AU.decks))d.overImg=null}
+  else if(a==='autogain'){auCmd({cmd:'mix.set',values:{autogain:!AU.mix.autogain}})}
   else if(a==='xfcurve'){const c=AU.mix.xf_curve??2;auCmd({cmd:'mix.set',values:{xf_curve:c===2?1:c===1?0:2}})}
   else if(a==='lineon')auCmd({cmd:'mix.set',values:{line_on:!AU.mix.line_on}});
   else if(a==='chcue'){const ch=b.dataset.ch;auCmd({cmd:'mix.set',ch,values:{cue:!AU.mix[ch].cue}})}

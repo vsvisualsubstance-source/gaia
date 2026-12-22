@@ -13,7 +13,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const lib = require('./audio-lib');
 
-const EXE = process.env.GAIA_AUDIO_EXE || path.join(__dirname, '..', 'audio-engine', 'target', 'release', 'gaia-audio.exe');
+const EXE = process.env.GAIA_AUDIO_EXE || path.join(__dirname, '..', 'target', 'release', 'gaia-audio.exe');   // workspace Rust (3/12)
 const AUDIO = /\.(mp3|flac|wav)$/i;   // gli stessi del motore (library.rs EXTS)
 
 // id dell'analisi = FNV-1a del percorso (library.rs track_id): relativo alla cartella principale, se no assoluto

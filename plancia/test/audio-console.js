@@ -20,7 +20,8 @@ async function main() {
   }
   // copia della cache: la prova salva cue e hot cue, mai sulle tracce vere
   const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'plancia-audio-'));
-  for (const n of fs.readdirSync(CACHE)) if (n.endsWith('.json') && !n.endsWith('.cues.json')) fs.copyFileSync(path.join(CACHE, n), path.join(tmpCache, n));
+  // 22/12: anche le forme d'onda fini dell'analisi 3 (<id>.wave)
+  for (const n of fs.readdirSync(CACHE)) if ((n.endsWith('.json') && !n.endsWith('.cues.json')) || n.endsWith('.wave')) fs.copyFileSync(path.join(CACHE, n), path.join(tmpCache, n));
   process.env.AUDIO_CACHE = tmpCache;   // letto dal bridge della prova
   process.env.AUDIO_ENGINE_URL = 'ws://127.0.0.1:9';   // nessun motore: questa prova e' col simulato
   const p = await startPlancia({ hooks: true });
@@ -40,6 +41,26 @@ async function main() {
     if (pick) {
       await p.ev(`Promise.all([window.__planciaTest.auLoad('A','${pick[0]}'),window.__planciaTest.auLoad('B','${pick[1]}')]).then(()=>1)`);
       await sleep(500);
+      // analisi 3 (22/12): forma d'onda fine, tonalita' e LUFS sul deck, vista RGB / 3 BANDE
+      const w = await p.ev(`(()=>{const t=window.__planciaTest,A=t.AU.decks.A,tr=A.track;
+        return{rate:A.wave.rate,n:A.wave.n,v3:!!tr.camelot,key:document.querySelector('.au-deck[data-deck=A] .au-key b').textContent,
+          lufs:document.querySelector('.au-deck[data-deck=A] .au-key i').textContent,mode:t.AU.waveMode,th:[...document.querySelectorAll('.au-lib th')].map(e=>e.textContent).join('|')}})()`);
+      if (w.v3) {
+        check(w.rate === 150 && w.n > 1000, `forma d'onda fine: ${w.rate} punti/s, ${w.n} punti`);
+        check(/^\d{1,2}[AB] · [A-G]/.test(w.key) && /LUFS/.test(w.lufs), `tonalità e volume sul deck: "${w.key}", "${w.lufs}"`);
+      } else check(w.rate === 50, `analisi vecchia: ${w.rate} punti/s`);
+      const ws = arg('--shot-wave');
+      if (ws) { await p.shot(path.resolve(ws.replace(/\.png$/, '-' + w.mode + '.png'))); }
+      { const b = await p.ev(`(()=>{const r=document.querySelector('.au-deck[data-deck=A] [data-au=wmode]').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+        await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: b.x, y: b.y, button: 'left', buttons: 1, clickCount: 1 });
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', buttons: 0, clickCount: 1 }); }
+      await sleep(300);
+      const m2 = await p.ev(`window.__planciaTest.AU.waveMode`);
+      check(m2 !== w.mode, `vista della forma d'onda: ${w.mode} -> ${m2}`);
+      if (ws) { await p.shot(path.resolve(ws.replace(/\.png$/, '-' + m2 + '.png'))); console.log('screenshot: ' + ws); }
+      { const b = await p.ev(`(()=>{const r=document.querySelector('.au-deck[data-deck=A] [data-au=wmode]').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+        await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: b.x, y: b.y, button: 'left', buttons: 1, clickCount: 1 });
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', buttons: 0, clickCount: 1 }); }
       await p.ev(`(()=>{const t=window.__planciaTest;t.auCmd({cmd:'deck.seek',deck:'A',pos:60});t.auCmd({cmd:'deck.play',deck:'A'});
         t.auCmd({cmd:'deck.seek',deck:'B',pos:45.123});t.auCmd({cmd:'deck.sync',deck:'B'});t.auCmd({cmd:'deck.play',deck:'B'});
         t.auCmd({cmd:'mix.set',values:{xfader:-.3}});return 1})()`);

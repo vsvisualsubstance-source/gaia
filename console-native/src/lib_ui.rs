@@ -27,6 +27,8 @@ pub(crate) struct Lib {
     pub(crate) decks: [String; 2],
     /// BPM a tempo attuale del deck master (0 = nessuno)
     pub(crate) master_bpm: f64,
+    /// tonalita' (Camelot) della traccia del deck master ("" = nessuna)
+    pub(crate) master_key: String,
     pub(crate) model: Rc<VecModel<TrackRow>>,
     /// playlist del bridge (come le salva: {id, name, tracks, updated, folder?})
     pub(crate) playlists: Vec<Value>,
@@ -54,6 +56,7 @@ impl Default for Lib {
             played: HashSet::new(),
             decks: Default::default(),
             master_bpm: 0.0,
+            master_key: String::new(),
             model: Rc::new(VecModel::default()),
             playlists: Vec::new(),
             view: String::new(),
@@ -119,6 +122,10 @@ impl Lib {
             near: bpm_near(t.bpm, self.master_bpm),
             pl_index,
             missing: t.offline,
+            key: t.camelot.clone().into(),
+            key_match: !self.master_key.is_empty() && library::key_match(&t.camelot, &self.master_key),
+            key_weak: !t.camelot.is_empty() && t.key_conf < 0.25,
+            lufs: t.lufs.map(|v| format!("{v:.1}")).unwrap_or_default().into(),
         }
     }
 
@@ -144,6 +151,8 @@ impl Lib {
             match self.sort.as_str() {
                 "bpm" => (t.bpm, String::new()),
                 "seconds" => (t.seconds, String::new()),
+                "key" => (library::camelot_rank(&t.camelot), String::new()),
+                "lufs" => (t.lufs.unwrap_or(-99.0), String::new()),
                 "artist" => (0.0, format!("{}\u{1}{}", t.artist.to_lowercase(), t.title.to_lowercase())),
                 "title" => (0.0, t.title.to_lowercase()),
                 _ => (0.0, format!("{}\u{1}{}", t.folder.to_lowercase(), t.title.to_lowercase())),

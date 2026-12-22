@@ -33,6 +33,8 @@ pub struct TrackData {
     pub first_beat: f64,
     pub confidence: f64,
     pub locked: bool,
+    /// volume integrato EBU R128 dall'analisi 3 (AUTO GAIN)
+    pub lufs: Option<f64>,
 }
 
 impl TrackData {
@@ -121,6 +123,8 @@ pub struct MixVals {
     pub master: Option<f64>,
     pub cue_mix: Option<f64>,
     pub cue_level: Option<f64>,
+    /// AUTO GAIN: ogni traccia portata a AUTO_REF_LUFS (dall'analisi 3)
+    pub autogain: Option<bool>,
     /// striscia VIDEO (audio delle sorgenti NDI dal motore video): fader e acceso/spento
     pub line: Option<f64>,
     pub line_on: Option<bool>,
@@ -192,6 +196,8 @@ pub struct DeckState {
     pub phase_err: Option<f64>,
     /// fase fine impostata a mano (ms, + = anticipa)
     pub trim_ms: f64,
+    /// AUTO GAIN: dB aggiunti alla traccia (None = spento o traccia senza LUFS)
+    pub auto_db: Option<f64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -215,6 +221,7 @@ pub struct Snapshot {
     pub mix: [StripState; 2],
     pub xfader: f64,
     pub xf_curve: u8,
+    pub autogain: bool,
     pub master_level: f64,
     pub cue_mix: f64,
     pub cue_level: f64,
@@ -411,6 +418,7 @@ pub struct Engine {
     master: usize,
     xfader: f64,
     xf_curve: u8,
+    autogain: bool,
     master_level: f64,
     cue_mix: f64,
     cue_level: f64,
@@ -445,6 +453,10 @@ pub struct Engine {
 }
 
 const LETTER: [&str; 2] = ["A", "B"];
+/// AUTO GAIN (22/12/2026): volume di riferimento e limiti della correzione
+pub const AUTO_REF_LUFS: f64 = -10.0;
+const AUTO_MIN_DB: f64 = -8.0;
+const AUTO_MAX_DB: f64 = 6.0;
 /// aggancio di fase continuo: tempo di recupero e ritocco massimo di velocita'
 /// (0,4% = impercettibile); oltre SNAP secondi di scarto si riallinea subito
 const PLL_TAU: f64 = 0.5;
@@ -464,6 +476,7 @@ impl Engine {
             master: 0,
             xfader: 0.0,
             xf_curve: XF_SMOOTH,
+            autogain: false,
             master_level: 0.9,
             cue_mix: 0.5,
             cue_level: 0.8,
@@ -676,6 +689,7 @@ impl Engine {
         }
         if let Some(x) = f(v.xfader, -1.0, 1.0) { self.xfader = x }
         if let Some(x) = f(v.xf_curve, 0.0, 2.0) { self.xf_curve = x.round() as u8 }
+        if let Some(x) = v.autogain { self.autogain = x }
         if let Some(x) = f(v.master, 0.0, 1.0) { self.master_level = x }
         if let Some(x) = f(v.cue_mix, 0.0, 1.0) { self.cue_mix = x }
         if let Some(x) = f(v.cue_level, 0.0, 1.0) { self.cue_level = x }
@@ -907,7 +921,8 @@ impl Engine {
     }
 
     fn snapshot(&mut self) -> Snapshot {
-        let deck = |d: &Deck| DeckState {
+        let auto = [self.auto_db(0), self.auto_db(1)];
+        let deck = |d: &Deck, auto_db: Option<f64>| DeckState {
             track: d.track.as_ref().map(|t| t.id.clone()),
             pos: d.pos,
             playing: d.playing,
@@ -924,14 +939,16 @@ impl Engine {
             snap: d.snap,
             phase_err: d.phase_err,
             trim_ms: (d.trim * 1000.0 * 10.0).round() / 10.0,
+            auto_db,
         };
         let s = Snapshot {
             t: self.frames as f64 / self.fs,
             master: LETTER[self.master],
-            decks: [deck(&self.decks[0]), deck(&self.decks[1])],
+            decks: [deck(&self.decks[0], auto[0]), deck(&self.decks[1], auto[1])],
             mix: [self.strips[0].state(), self.strips[1].state()],
             xfader: self.xfader,
             xf_curve: self.xf_curve,
+            autogain: self.autogain,
             master_level: self.master_level,
             cue_mix: self.cue_mix,
             cue_level: self.cue_level,
@@ -955,6 +972,20 @@ impl Engine {
         s
     }
 
+    /// AUTO GAIN del deck in dB: la traccia portata a AUTO_REF_LUFS, entro AUTO_MIN_DB..AUTO_MAX_DB
+    fn auto_db(&self, k: usize) -> Option<f64> {
+        if !self.autogain {
+            return None;
+        }
+        let l = self.decks[k].track.as_ref()?.lufs?;
+        Some(((AUTO_REF_LUFS - l).clamp(AUTO_MIN_DB, AUTO_MAX_DB) * 10.0).round() / 10.0)
+    }
+
+    /// guadagno del canale: manopola GAIN per l'AUTO GAIN della traccia
+    fn strip_gain(&self, k: usize) -> f64 {
+        self.strips[k].gain * self.auto_db(k).map(|d| 10f64.powf(d / 20.0)).unwrap_or(1.0)
+    }
+
     /// crossfader: -1 = tutto A, +1 = tutto B, con la curva scelta (xf_curve)
     fn xgain(&self, k: usize) -> f64 {
         xf_gain(self.xf_curve, self.xfader, k)
@@ -972,7 +1003,7 @@ impl Engine {
                         if t.id != id {
                             continue;
                         }
-                        let nt = Arc::new(TrackData { id: t.id.clone(), rel: t.rel.clone(), samples: t.samples.clone(), rate: t.rate, seconds: t.seconds, bpm, first_beat, confidence, locked });
+                        let nt = Arc::new(TrackData { id: t.id.clone(), rel: t.rel.clone(), samples: t.samples.clone(), rate: t.rate, seconds: t.seconds, bpm, first_beat, confidence, locked, lufs: t.lufs });
                         if let Some(old) = self.decks[k].track.replace(nt) {
                             self.send(Out::Drop(old));
                         }
@@ -1017,12 +1048,12 @@ impl Engine {
         // guadagni di arrivo per il blocco; dentro il blocco si insegue (~10 ms)
         let target: [f32; 2] = std::array::from_fn(|k| {
             let s = &self.strips[k];
-            (s.gain * s.fader * s.fader * self.xgain(k)) as f32
+            (self.strip_gain(k) * s.fader * s.fader * self.xgain(k)) as f32
         });
-        let gains: [f32; 2] = std::array::from_fn(|k| self.strips[k].gain as f32);
+        let gains: [f32; 2] = std::array::from_fn(|k| self.strip_gain(k) as f32);
         let target_c: [f32; 2] = std::array::from_fn(|k| {
             let s = &self.strips[k];
-            if s.cue { s.gain as f32 } else { 0.0 }
+            if s.cue { self.strip_gain(k) as f32 } else { 0.0 }
         });
         // CUE · MIX a potenza costante: 0 = solo cue, 1 = solo master; poi volume cuffia
         let hm = (self.cue_mix * std::f64::consts::FRAC_PI_2) as f32;
@@ -1186,7 +1217,7 @@ mod tests {
             }
             t += p;
         }
-        Arc::new(TrackData { id: id.into(), rel: String::new(), samples: Arc::new(s), rate, seconds: secs, bpm, first_beat: fb, confidence: 0.9, locked: false })
+        Arc::new(TrackData { id: id.into(), rel: String::new(), samples: Arc::new(s), rate, seconds: secs, bpm, first_beat: fb, confidence: 0.9, locked: false, lufs: None })
     }
 
     fn run(e: &mut Engine, secs: f64) {
@@ -1465,7 +1496,7 @@ mod tests {
     #[test]
     fn cuffia_sui_canali_3_4() {
         let (mut e, tx, _o) = engine();
-        let tone = Arc::new(TrackData { id: "t".into(), rel: String::new(), samples: Arc::new(vec![0.5; 44100 * 2 * 4]), rate: 44100.0, seconds: 4.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false });
+        let tone = Arc::new(TrackData { id: "t".into(), rel: String::new(), samples: Arc::new(vec![0.5; 44100 * 2 * 4]), rate: 44100.0, seconds: 4.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false, lufs: None });
         tx.send(Msg::Loaded { deck: 1, track: tone, cue: 0.0, hot: [None; HOT], start: None, play: false, force: false }).unwrap();
         // B in onda con fader chiuso e 🎧 acceso, CUE · MIX tutto su cue
         tx.send(Msg::Cmd(Cmd::MixCh(1, MixVals { fader: Some(0.0), cue: Some(true), ..Default::default() }))).unwrap();
@@ -1581,9 +1612,26 @@ mod tests {
     }
 
     #[test]
+    fn auto_gain_dai_lufs() {
+        let (mut e, tx, _o) = engine();
+        let t = |l: Option<f64>| Arc::new(TrackData { id: "x".into(), rel: String::new(), samples: Arc::new(vec![0.1; 44100 * 2]), rate: 44100.0, seconds: 1.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false, lufs: l });
+        tx.send(Msg::Loaded { deck: 0, track: t(Some(-14.0)), cue: 0.0, hot: [None; HOT], start: None, play: false, force: false }).unwrap();
+        tx.send(Msg::Loaded { deck: 1, track: t(Some(-2.0)), cue: 0.0, hot: [None; HOT], start: None, play: false, force: false }).unwrap();
+        let mut buf = vec![0f32; 480 * 2];
+        e.render(&mut buf, 2);
+        // spento: niente correzione
+        assert_eq!((e.auto_db(0), e.strip_gain(0)), (None, 1.0));
+        e.command(Cmd::Mix(MixVals { autogain: Some(true), ..Default::default() }));
+        // -14 LUFS -> +4 dB; -2 LUFS -> -8 (limite)
+        assert_eq!((e.auto_db(0), e.auto_db(1)), (Some(4.0), Some(-8.0)));
+        assert!((e.strip_gain(0) - 10f64.powf(0.2)).abs() < 1e-9);
+        assert_eq!(e.snapshot().decks[0].auto_db, Some(4.0));
+    }
+
+    #[test]
     fn limitatore_e_crossfader() {
         let (mut e, tx, _o) = engine();
-        let loud = Arc::new(TrackData { id: "x".into(), rel: String::new(), samples: Arc::new(vec![0.9; 44100 * 2 * 4]), rate: 44100.0, seconds: 4.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false });
+        let loud = Arc::new(TrackData { id: "x".into(), rel: String::new(), samples: Arc::new(vec![0.9; 44100 * 2 * 4]), rate: 44100.0, seconds: 4.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false, lufs: None });
         tx.send(Msg::Loaded { deck: 0, track: loud.clone(), cue: 0.0, hot: [None; HOT], start: None, play: false, force: false }).unwrap();
         tx.send(Msg::Loaded { deck: 1, track: loud, cue: 0.0, hot: [None; HOT], start: None, play: false, force: false }).unwrap();
         tx.send(Msg::Cmd(Cmd::Mix(MixVals { master: Some(1.0), ..Default::default() }))).unwrap();
@@ -1641,7 +1689,7 @@ mod tests {
     #[test]
     fn uscita_luci_senza_volume_master() {
         let (mut e, tx, _o) = engine();
-        let tone = Arc::new(TrackData { id: "t".into(), rel: String::new(), samples: Arc::new(vec![0.4; 44100 * 2 * 4]), rate: 44100.0, seconds: 4.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false });
+        let tone = Arc::new(TrackData { id: "t".into(), rel: String::new(), samples: Arc::new(vec![0.4; 44100 * 2 * 4]), rate: 44100.0, seconds: 4.0, bpm: 0.0, first_beat: 0.0, confidence: 0.0, locked: false, lufs: None });
         tx.send(Msg::Loaded { deck: 0, track: tone, cue: 0.0, hot: [None; HOT], start: None, play: false, force: false }).unwrap();
         tx.send(Msg::Cmd(Cmd::Mix(MixVals { master: Some(0.0), xfader: Some(-1.0), ..Default::default() }))).unwrap();
         tx.send(Msg::Cmd(Cmd::Play(0, None))).unwrap();

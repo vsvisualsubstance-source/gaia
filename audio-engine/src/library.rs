@@ -6,7 +6,7 @@
 //! file o la versione dell'analisi. Una griglia corretta a mano ha
 //! `locked: true` e un'analisi nuova non la tocca (come Traktor).
 
-use crate::analysis::{self, BpmRange, Grid, Wave};
+use crate::analysis::{self, BpmRange, Grid, KeyInfo, Wave};
 use crate::decode;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
 /// da alzare quando cambia l'analisi: le tracce vengono rianalizzate
-pub const ANALYSIS_VERSION: u32 = 2;   // 2 (2026-11-06): griglia sui colpi di cassa, battito 1, cue automatico
+pub const ANALYSIS_VERSION: u32 = 3;   // 2 (2026-11-06): griglia sui colpi di cassa, battito 1, cue automatico
+// 3 (2026-12-22): forma d'onda fine nel file <id>.wave (150 punti/s, bande dell'EQ), tonalita', LUFS.
+// Da 2 a 3 la griglia non cambia: si rifanno solo forma d'onda, tonalita' e volume (upgrade)
 const EXTS: [&str; 3] = ["mp3", "flac", "wav"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,7 +40,51 @@ pub struct TrackInfo {
     pub tag_bpm: Option<f64>,
     pub rms_db: f64,
     pub peak_db: f64,
+    /// tonalita' (analisi 3)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyInfo>,
+    /// tonalita' dei tag del file, per confronto
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_key: Option<String>,
+    /// volume integrato EBU R128 (analisi 3)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lufs: Option<f64>,
     pub wave: Wave,
+}
+
+/// file della forma d'onda fine: "GWV1", punti al secondo (u32), punti (u32), poi 4 byte a punto
+pub fn wave_path(cache: &Path, rel: &str) -> PathBuf {
+    cache.join(format!("{}.wave", track_id(rel)))
+}
+
+pub fn save_wave(cache: &Path, rel: &str, data: &[u8]) -> Result<(), String> {
+    let p = wave_path(cache, rel);
+    let mut b = Vec::with_capacity(12 + data.len());
+    b.extend_from_slice(b"GWV1");
+    b.extend_from_slice(&analysis::HIRES_RATE.to_le_bytes());
+    b.extend_from_slice(&((data.len() / 4) as u32).to_le_bytes());
+    b.extend_from_slice(data);
+    let tmp = p.with_extension("wave.tmp");
+    std::fs::write(&tmp, b).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// forma d'onda fine, tonalita' e volume (analisi 3) su una traccia gia' decodificata
+fn extras(cache: &Path, t: &mut TrackInfo, d: &decode::Decoded, mono: &[f32]) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
+    let hi = analysis::hires_wave(mono, d.rate);
+    save_wave(cache, &t.path, &hi)?;
+    t.wave.detail_b64.clear();
+    t.wave.hires = analysis::HIRES_RATE;
+    let t1 = std::time::Instant::now();
+    t.key = analysis::key_of(mono, d.rate);
+    t.tag_key = d.tag_key.clone();
+    let t2 = std::time::Instant::now();
+    t.lufs = analysis::lufs_of(&d.samples, d.channels, d.rate);
+    if std::env::var_os("GAIA_AUDIO_TIMING").is_some() {
+        eprintln!("tempi {}: onda {:.2}s tonalita' {:.2}s lufs {:.2}s", t.path, (t1 - t0).as_secs_f64(), (t2 - t1).as_secs_f64(), t2.elapsed().as_secs_f64());
+    }
+    Ok(())
 }
 
 pub fn track_id(rel: &str) -> String {
@@ -110,8 +156,20 @@ pub fn analyze_file(root: &Path, cache: &Path, file: &Path, range: BpmRange, for
             return Ok((o.clone(), false));
         }
     }
+    let td = std::time::Instant::now();
     let d = decode::decode(file)?;
-    let a = analysis::analyze(&d.mono(), d.rate, range);
+    if std::env::var_os("GAIA_AUDIO_TIMING").is_some() {
+        eprintln!("decodifica {}: {:.2}s", rel, td.elapsed().as_secs_f64());
+    }
+    let mono = d.mono();
+    // analisi 2 dello stesso file: la griglia resta, si aggiungono forma d'onda fine, tonalita', volume
+    if let Some(mut o) = old.clone().filter(|o| !force && o.size == size && o.mtime == mtime && o.version == 2) {
+        extras(cache, &mut o, &d, &mono)?;
+        o.version = ANALYSIS_VERSION;
+        save(cache, &o)?;
+        return Ok((o, true));
+    }
+    let a = analysis::analyze(&mono, d.rate, range);
     let mut t = TrackInfo {
         path: rel,
         size,
@@ -127,8 +185,12 @@ pub fn analyze_file(root: &Path, cache: &Path, file: &Path, range: BpmRange, for
         tag_bpm: d.tag_bpm,
         rms_db: a.rms_db,
         peak_db: a.peak_db,
+        key: None,
+        tag_key: None,
+        lufs: None,
         wave: a.wave,
     };
+    extras(cache, &mut t, &d, &mono)?;
     // griglia corretta a mano: resta quella
     if let Some(o) = old.filter(|o| o.locked) {
         t.grid = o.grid;
@@ -232,6 +294,7 @@ pub fn index(root: &Path, cache: &Path) -> Vec<serde_json::Value> {
                 "id": track_id(&t.path), "path": t.path, "title": t.title, "artist": t.artist,
                 "seconds": t.seconds, "bpm": t.grid.bpm, "first_beat": t.grid.first_beat,
                 "confidence": t.grid.confidence, "locked": t.locked, "tag_bpm": t.tag_bpm, "rms_db": t.rms_db,
+                "key": t.key.as_ref().map(|k| &k.name), "camelot": t.key.as_ref().map(|k| &k.camelot), "tag_key": t.tag_key, "lufs": t.lufs,
             })
         })
         .collect()

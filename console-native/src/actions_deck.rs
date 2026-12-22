@@ -267,7 +267,7 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, seconds: &Arc<Mutex<[f64
         let send = send.clone();
         move |ch, key, v| {
             let val = match key.as_str() {
-                "cue" | "line_on" => json!(v > 0.5),
+                "cue" | "line_on" | "autogain" => json!(v > 0.5),
                 _ => json!((v as f64 * 1000.0).round() / 1000.0),
             };
             let mut m = json!({"cmd": "mix.set", "values": {key.as_str(): val}});
@@ -301,4 +301,39 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, seconds: &Arc<Mutex<[f64
     });
     ui.set_zoom_a(format!("{} s", ZOOMS[ZOOM_HOME]).into());
     ui.set_zoom_b(format!("{} s", ZOOMS[ZOOM_HOME]).into());
+
+    // vista della forma d'onda: RGB <-> 3 bande, per tutti e due i deck; resta alla prossima apertura
+    let three = settings_read()["wave"].as_str() == Some("3b");
+    library::WAVE_3B.store(three, std::sync::atomic::Ordering::Relaxed);
+    ui.set_wave_3b(three);
+    ui.on_wave_mode({
+        let weak = ui.as_weak();
+        move || {
+            let three = !library::WAVE_3B.load(std::sync::atomic::Ordering::Relaxed);
+            library::WAVE_3B.store(three, std::sync::atomic::Ordering::Relaxed);
+            let mut st = settings_read();
+            st["wave"] = json!(if three { "3b" } else { "rgb" });
+            settings_write(&st);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_wave_3b(three);
+                decks::redraw_waves(&ui);
+            }
+        }
+    });
+}
+
+/// impostazioni della console su questo PC: %LOCALAPPDATA%\GaiaConsole\console.json
+fn settings_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("GaiaConsole").join("console.json"))
+}
+
+fn settings_read() -> serde_json::Value {
+    settings_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+fn settings_write(v: &serde_json::Value) {
+    if let Some(p) = settings_path() {
+        let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
+        let _ = std::fs::write(&p, serde_json::to_string_pretty(v).unwrap_or_default());
+    }
 }

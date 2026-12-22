@@ -34,6 +34,8 @@ const ENV_RATE: f64 = 200.0;
 const FFT_SIZE: usize = 2048;
 /// punti al secondo della forma d'onda dettagliata (per banda)
 pub const WAVE_RATE: f64 = 50.0;
+/// punti al secondo della forma d'onda fine (analisi 3, 22/12/2026), nel file `<id>.wave`
+pub const HIRES_RATE: u32 = 150;
 const OVERVIEW_POINTS: usize = 1000;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -71,8 +73,16 @@ pub struct Wave {
     /// panoramica: picco 0..255 per punto
     pub overview: Vec<u8>,
     /// dettaglio, WAVE_RATE punti/s: basse, medie, alte 0..255 (base64 di
-    /// byte interleaved l,m,h)
+    /// byte interleaved l,m,h). Dall'analisi 3 vuoto: il dettaglio e' nel file `<id>.wave`
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail_b64: String,
+    /// punti al secondo del file `<id>.wave` (0 = non c'e', vale detail_b64)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hires: u32,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
 }
 
 pub struct Analysis {
@@ -80,6 +90,93 @@ pub struct Analysis {
     pub wave: Wave,
     pub rms_db: f64,
     pub peak_db: f64,
+}
+
+/// Forma d'onda fine (analisi 3): HIRES_RATE punti al secondo, 4 byte per punto
+/// [basse, medie, alte, tutto]. Le bande sono quelle dell'EQ del mixer (isolatore,
+/// crossover Linkwitz-Riley del 4° ordine a EQ_LOW_HZ ed EQ_HIGH_HZ): la cassa sta
+/// nelle basse, gli hi-hat nelle alte, senza i travasi dei filtri a un polo di prima.
+/// Ogni byte e' il picco del punto in scala radice quadrata (255 * sqrt(picco)), cosi'
+/// le parti piano e le alte (sempre piu' basse di livello) si vedono ancora.
+pub fn hires_wave(x: &[f32], rate: u32) -> Vec<u8> {
+    use crate::dsp::{EQ_HIGH_HZ, EQ_LOW_HZ};
+    let q = std::f64::consts::FRAC_1_SQRT_2;
+    let fs = rate as f64;
+    let mk = |k: Kind, f: f64| {
+        let mut b = [Biquad::unity(), Biquad::unity()];
+        for x in &mut b {
+            x.set(k, fs, f, q, 0.0);
+        }
+        b
+    };
+    let (mut lp1, mut hp1, mut lp2, mut hp2) = (mk(Kind::LowPass, EQ_LOW_HZ), mk(Kind::HighPass, EQ_LOW_HZ), mk(Kind::LowPass, EQ_HIGH_HZ), mk(Kind::HighPass, EQ_HIGH_HZ));
+    let two = |p: &mut [Biquad; 2], v: f32| {
+        let v = p[0].run(v);
+        p[1].run(v)
+    };
+    let n = (x.len() as u64 * HIRES_RATE as u64 / rate.max(1) as u64) as usize;
+    let mut out = Vec::with_capacity(n * 4);
+    let enc = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8;
+    let mut a = 0usize;
+    for i in 0..n {
+        let b = (((i + 1) as u64 * rate as u64) / HIRES_RATE as u64) as usize;
+        let (mut l, mut m, mut h, mut p) = (0f32, 0f32, 0f32, 0f32);
+        for &s in &x[a..b.min(x.len())] {
+            let lo = two(&mut lp1, s);
+            let rest = two(&mut hp1, s);
+            let mi = two(&mut lp2, rest);
+            let hi = two(&mut hp2, rest);
+            l = l.max(lo.abs());
+            m = m.max(mi.abs());
+            h = h.max(hi.abs());
+            p = p.max(s.abs());
+        }
+        a = b;
+        out.extend_from_slice(&[enc(l), enc(m), enc(h), enc(p)]);
+    }
+    out
+}
+
+/// tonalita' (stratum-dsp, cromagramma e profili): nome ("Am", "F#") e ruota Camelot ("8A")
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KeyInfo {
+    pub name: String,
+    pub camelot: String,
+    /// 0..1, quanto e' sicura
+    pub confidence: f64,
+}
+
+pub fn key_of(mono: &[f32], rate: u32) -> Option<KeyInfo> {
+    // a ~11 kHz (le note stanno sotto i 5 kHz): stratum tiene lo spettrogramma intero in memoria,
+    // a 44,1 kHz erano ~400 MB e 6 s a brano, cosi' un quarto
+    let k = (rate / 11025).max(1) as usize;
+    let small: Vec<f32> = if k > 1 {
+        let mut lp = [Biquad::unity(), Biquad::unity()];
+        for b in &mut lp {
+            b.set(Kind::LowPass, rate as f64, rate as f64 / k as f64 * 0.4, std::f64::consts::FRAC_1_SQRT_2, 0.0);
+        }
+        let [mut a, mut b] = lp;
+        mono.iter().enumerate().filter_map(|(i, &s)| { let v = b.run(a.run(s)); (i % k == 0).then_some(v) }).collect()
+    } else {
+        mono.to_vec()
+    };
+    // niente seconda STFT da 8192 solo per la tonalita': a 11 kHz quella da 2048 ha gia' la
+    // risoluzione (5,4 Hz) che la 8192 ha a 44,1 kHz. Memoria a brano da ~360 a ~120 MB
+    let cfg = stratum_dsp::AnalysisConfig { enable_key_stft_override: false, ..Default::default() };
+    let r = stratum_dsp::analyze_key(&small, rate / k as u32, cfg).ok()?;
+    // C maggiore con confidenza 0 = non trovata
+    if !(r.key_confidence > 0.0) {
+        return None;
+    }
+    Some(KeyInfo { name: r.key.name(), camelot: r.key.alphanumeric(), confidence: ((r.key_confidence as f64) * 100.0).round() / 100.0 })
+}
+
+/// volume integrato EBU R128 (LUFS) sui canali veri del file
+pub fn lufs_of(samples: &[f32], channels: usize, rate: u32) -> Option<f64> {
+    let mut e = ebur128::EbuR128::new(channels.max(1) as u32, rate, ebur128::Mode::I).ok()?;
+    e.add_frames_f32(samples).ok()?;
+    let v = e.loudness_global().ok()?;
+    v.is_finite().then(|| (v * 10.0).round() / 10.0)
 }
 
 pub fn analyze(mono: &[f32], rate: u32, range: BpmRange) -> Analysis {
@@ -530,7 +627,7 @@ fn waveform(x: &[f32], rate: u32) -> Wave {
             (peaks[a..b.max(a + 1).min(peaks.len())].iter().cloned().fold(0f32, f32::max).min(1.0) * 255.0).round() as u8
         })
         .collect();
-    Wave { overview, detail_b64: base64(&detail) }
+    Wave { overview, detail_b64: base64(&detail), hires: 0 }
 }
 
 fn levels(x: &[f32]) -> (f64, f64) {
@@ -765,6 +862,43 @@ mod tests {
         let a = analyze(&s.x, rate, BpmRange::default());
         assert!(a.grid.variable, "tempo che cambia non segnato (bpm {}, conf {})", a.grid.bpm, a.grid.confidence);
         assert!(a.grid.confidence < 0.6, "confidenza troppo alta per un tempo che cambia: {}", a.grid.confidence);
+    }
+
+    #[test]
+    fn tonalita_e_lufs() {
+        // la minore: accordi La-Do-Mi e Re-Fa-La con basso La, a 44,1 kHz
+        let rate = 44100u32;
+        let f = |n: f64| 440.0 * 2f64.powf(n / 12.0);
+        let x: Vec<f32> = (0..rate as usize * 40)
+            .map(|i| {
+                let t = i as f64 / rate as f64;
+                let ch: &[f64] = if (t / 2.0) as i64 % 4 == 3 { &[-7.0, -4.0, 0.0] } else { &[0.0, 3.0, 7.0] };
+                let mut v = 0.25 * (2.0 * std::f64::consts::PI * f(-24.0) * t).sin();
+                for &n in ch {
+                    v += 0.15 * (2.0 * std::f64::consts::PI * f(n) * t).sin();
+                }
+                v as f32
+            })
+            .collect();
+        let k = key_of(&x, rate).expect("tonalita'");
+        assert_eq!((k.name.as_str(), k.camelot.as_str()), ("Am", "8A"), "{k:?}");
+        let l = lufs_of(&x, 1, rate).unwrap();
+        assert!(l < -5.0 && l > -20.0, "{l}");
+        // forma d'onda fine: 150 punti al secondo, 4 byte
+        assert_eq!(hires_wave(&x, rate).len(), 40 * HIRES_RATE as usize * 4);
+    }
+
+    #[test]
+    fn bande_separate() {
+        // 60 Hz solo nelle basse, 8 kHz solo nelle alte (bande dell'EQ, LR4)
+        let rate = 44100u32;
+        let tone = |hz: f64| (0..rate as usize).map(|i| (0.5 * (2.0 * std::f64::consts::PI * hz * i as f64 / rate as f64).sin()) as f32).collect::<Vec<_>>();
+        let w = hires_wave(&tone(60.0), rate);
+        let p = &w[w.len() - 4..];
+        assert!(p[0] > 170 && p[1] < 60 && p[2] < 10, "{p:?}");
+        let w = hires_wave(&tone(8000.0), rate);
+        let p = &w[w.len() - 4..];
+        assert!(p[2] > 170 && p[1] < 80 && p[0] < 10, "{p:?}");
     }
 
     #[test]

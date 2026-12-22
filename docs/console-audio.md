@@ -287,8 +287,8 @@ sulle altre uscite e lo segnala nello stato.
   serve come `/media/core/D/musica`), letta direttamente dal disco.
 - Analisi in background, una volta per traccia (chiave: percorso +
   dimensione + data): BPM, griglia dei battiti (offset del primo battito),
-  forma d'onda a due risoluzioni (panoramica ~1000 punti, dettaglio ~150
-  punti/s con 3 bande per i colori), durata, guadagno per normalizzare.
+  forma d'onda a due risoluzioni (panoramica ~1000 punti, dettaglio 150
+  punti/s con 3 bande per i colori, dall'analisi 3), tonalita', LUFS, durata.
   Cache in `audio-engine/cache/`.
 - Preferiti: restano in Node-RED (`/gaia/music/favorites`).
 - **Punti della traccia** (come la collezione di Traktor): cue e 8 hot cue
@@ -326,6 +326,25 @@ sulle altre uscite e lo segnala nello stato.
 - per traccia: BPM, griglia (BPM costante + ancora sul primo battito),
   confidenza 0..1, forma d'onda (panoramica + 3 bande a 50 punti/s),
   livello RMS e di picco;
+- **analisi 3 (22/12/2026)**: forma d'onda fine in un file a parte
+  `<id>.wave` ("GWV1", punti/s, punti, poi 4 byte a punto: basse, medie,
+  alte, tutto; picco in scala radice 255*sqrt), 150 punti/s, con le bande
+  dell'EQ del mixer (crossover Linkwitz-Riley 4° ordine a 250 Hz e 3 kHz,
+  prima erano filtri a un polo e le bande si mescolavano). Il JSON perde
+  `detail_b64` (da ~100 KB a ~5 KB: la libreria si legge in un attimo) e
+  prende `wave.hires`, `key` {name "Am", camelot "8A", confidence} dalla
+  crate stratum-dsp (audio a 11 kHz, una sola STFT: ~0,4 s e ~120 MB a
+  brano), `tag_key` (TKEY dei tag, per confronto) e `lufs` (EBU R128
+  integrato, crate ebur128). Da analisi 2 a 3 la griglia non si rifa':
+  "Analizza" (solo nuovi) aggiunge onda, tonalita' e volume a tutti i brani;
+- **disegno** (Plancia e Console nativa, uguale): ogni traccia in scala sui
+  suoi picchi forti (98° percentile) con curva ^0,7, fra due punti la retta
+  (niente scalini a zoom stretto), a zoom largo il massimo dei punti; due
+  viste, RGB (un'onda colorata: basse rosse, medie verdi, alte blu, dalla
+  media delle bande) e 3 BANDE (basse blu, medie ambra, alte bianche);
+- **AUTO GAIN** (mixer, `mix.set {autogain}`, salvato in `<cache>/mixer.json`):
+  ogni traccia portata a −10 LUFS, correzione fra −8 e +6 dB sopra la manopola
+  GAIN; lo stato del deck ha `auto_db`;
 - su una traccia, su una o piu' cartelle, o su tutta la musica; in
   parallelo, ~0,2 s a traccia; si rianalizza solo cio' che e' cambiato;
 - intervallo dei BPM come Traktor (default 88-175, `--range`): un brano

@@ -91,6 +91,7 @@ fn mix_vals(v: &Value) -> MixVals {
         master: n("master"),
         cue_mix: n("cue_mix"),
         cue_level: n("cue_level"),
+        autogain: v.get("autogain").and_then(Value::as_bool),
         line: n("line"),
         line_on: v.get("line_on").and_then(Value::as_bool),
     }
@@ -191,6 +192,7 @@ fn load_track(root: &Path, cache: &Path, id: &str) -> Result<(TrackData, f64, [O
         first_beat: g("first_beat"),
         confidence: g("confidence"),
         locked: info.get("locked").and_then(Value::as_bool).unwrap_or(false),
+        lufs: info.get("lufs").and_then(Value::as_f64),
     };
     // cue di partenza: il primo battito 1 con la cassa (analisi 2), altrimenti il primo battito
     let mut cue = info.get("grid").and_then(|x| x.get("first_kick")).and_then(Value::as_f64).unwrap_or(track.first_beat);
@@ -287,6 +289,24 @@ impl Wants {
     pub fn to_json(&self) -> Value {
         json!({"device": self.device, "cue_device": self.cue_device, "tap_device": self.tap_device})
     }
+}
+
+/// impostazioni del mixer che restano fra i riavvii: <cache>/mixer.json = {"autogain": bool}
+fn mixer_file(cache: &Path) -> PathBuf {
+    cache.join("mixer.json")
+}
+
+fn load_autogain(cache: &Path) -> bool {
+    std::fs::read_to_string(mixer_file(cache)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.get("autogain").and_then(Value::as_bool)).unwrap_or(false)
+}
+
+fn save_autogain(cache: &Path, on: bool) -> Result<(), String> {
+    let p = mixer_file(cache);
+    let mut v = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    v["autogain"] = json!(on);
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
 fn devices_file(cache: &Path) -> PathBuf {
@@ -435,6 +455,12 @@ fn handle_text(ctx: &Arc<Ctx>, text: &str) {
     }
     match parse_cmd(&v) {
         Ok(Some(c)) => {
+            // AUTO GAIN resta anche dopo un riavvio del motore
+            if let Cmd::Mix(MixVals { autogain: Some(a), .. }) = &c {
+                if let Err(e) = save_autogain(&ctx.cache, *a) {
+                    eprintln!("mixer.json: {e}");
+                }
+            }
             let _ = ctx.tx.send(Msg::Cmd(c));
         }
         Ok(None) => {}
@@ -830,7 +856,7 @@ fn state_json(s: crate::engine::Snapshot, out: &OutputInfo, cue: &Option<OutputI
     json!({
         "type": "audio_state", "t": s.t, "master": s.master,
         "decks": {"A": da, "B": db},
-        "mix": {"A": ma, "B": mb, "xfader": s.xfader, "xf_curve": s.xf_curve, "master": s.master_level, "cue_mix": s.cue_mix, "cue_level": s.cue_level, "line": s.line},
+        "mix": {"A": ma, "B": mb, "xfader": s.xfader, "xf_curve": s.xf_curve, "autogain": s.autogain, "master": s.master_level, "cue_mix": s.cue_mix, "cue_level": s.cue_level, "line": s.line},
         "meters": {"master": s.master_meter, "master_l": s.master_l, "master_r": s.master_r, "limiter_db": s.limiter_db, "headphones": s.headphones_meter},
         "headphones": s.headphones,
         "outputs": std::iter::once(json!({"kind": if out.ok { "wasapi" } else { "none" }, "role": "master", "device": out.device, "rate": out.rate, "ok": out.ok, "error": out.error}))
@@ -895,6 +921,9 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
             }
         }
     };
+    if load_autogain(&o.cache) {
+        let _ = tx.send(Msg::Cmd(Cmd::Mix(MixVals { autogain: Some(true), ..Default::default() })));
+    }
     let mut wants = load_wants(&o.cache, Wants { device: o.device.clone(), cue_device: o.cue_device.clone(), tap_device: o.tap_device.clone() });
     let wants_shared = Arc::new(Mutex::new(wants.clone()));
     let (dev_tx, dev_rx) = mpsc::channel::<Value>();

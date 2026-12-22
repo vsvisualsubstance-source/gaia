@@ -17,6 +17,7 @@ let index = null;   // { at, list }
 // analisi gia' lette: nome file -> { mtimeMs, size, t: solo i campi che servono a summary() }
 const slimCache = new Map();
 const slim = t => ({ path: t.path, artist: t.artist, title: t.title, seconds: t.seconds, locked: t.locked, rms_db: t.rms_db, tag_bpm: t.tag_bpm,
+  key: t.key, tag_key: t.tag_key, lufs: t.lufs,
   grid: t.grid ? { bpm: t.grid.bpm, first_beat: t.grid.first_beat, confidence: t.grid.confidence, variable: t.grid.variable, residual_ms: t.grid.residual_ms } : undefined });
 
 // "Artista - Titolo myfreemp3.vip .mp3" / "12345678_Titolo_(Remix).mp3" -> artista, titolo
@@ -49,6 +50,8 @@ function summary(t, id) {
     locked: !!t.locked, rms_db: t.rms_db,
     // analisi 2: tempo che cambia (dal vivo) e scarto dei colpi dalla griglia
     variable: !!t.grid?.variable, residual_ms: t.grid?.residual_ms ?? null, tag_bpm: t.tag_bpm || null,
+    // analisi 3 (22/12/2026): tonalita' (nome e ruota Camelot) e volume integrato
+    key: t.key?.name || null, camelot: t.key?.camelot || null, key_conf: t.key?.confidence ?? null, tag_key: t.tag_key || null, lufs: t.lufs ?? null,
   };
 }
 
@@ -91,10 +94,26 @@ async function library(force) {
 
 const validId = id => { if (!/^[0-9a-f]{16}$/.test(id)) throw new Error('id non valido'); return id; };
 
+// Forma d'onda fine dell'analisi 3: <id>.wave = "GWV1", punti/s (u32), punti (u32), 4 byte a punto
+// [basse, medie, alte, tutto] in scala radice (255*sqrt). Alla pagina va come detail_b64 con
+// wave_rate 150, wave_fields 4, wave_sqrt; le analisi vecchie restano 50 punti/s, 3 byte, lineari.
+async function hiresWave(id) {
+  const b = await fs.promises.readFile(path.join(CACHE, id + '.wave'));
+  if (b.length < 12 || b.toString('latin1', 0, 4) !== 'GWV1') throw new Error('forma d\'onda non valida');
+  const rate = b.readUInt32LE(4), n = b.readUInt32LE(8);
+  return { rate, data: b.subarray(12, 12 + n * 4) };
+}
+
 async function track(id) {
   validId(id);
   const t = JSON.parse(await fs.promises.readFile(path.join(CACHE, id + '.json'), 'utf8'));
-  return { ...summary(t, id), wave: t.wave, wave_rate: 50, cues: await cues(id) };
+  if (t.wave?.hires) {
+    try {
+      const w = await hiresWave(id);
+      return { ...summary(t, id), wave: { overview: t.wave.overview, detail_b64: w.data.toString('base64') }, wave_rate: w.rate, wave_fields: 4, wave_sqrt: true, cues: await cues(id) };
+    } catch { /* file mancante: solo la panoramica */ }
+  }
+  return { ...summary(t, id), wave: { overview: t.wave?.overview || [], detail_b64: t.wave?.detail_b64 || '' }, wave_rate: 50, wave_fields: 3, cues: await cues(id) };
 }
 
 // File audio di una traccia (per l'audio del video del Render): percorso

@@ -10,6 +10,8 @@ socket2.workspace = true   # Art-Net timecode sulla 6454 condivisa con TD
 rayon = "1.12.0"
 rumqttc.workspace = true
 rustfft = "6.4.1"
+stratum-dsp = { version = "1.5", default-features = false }   # tonalita' (22/12/2026, analysis.rs key_of)
+ebur128 = "0.1.11"   # volume integrato EBU R128 (LUFS)
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json.workspace = true
 symphonia = { version = "0.6.1", features = ["mp3"] }

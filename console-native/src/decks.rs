@@ -154,6 +154,28 @@ pub(crate) fn frame(ui: &AppWindow) {
     });
 }
 
+/// vista della forma d'onda cambiata: panoramiche rifatte e dettaglio ridisegnato al prossimo frame
+pub(crate) fn redraw_waves(ui: &AppWindow) {
+    RENDER.with(|r| {
+        let mut r = r.borrow_mut();
+        for (k, rd) in r.iter_mut().enumerate() {
+            rd.rev += 1;
+            rd.drawn = None;
+            rd.overview = match &rd.data {
+                Some(l) => img(&library::overview_rgba(l, WAVE_W, WAVE_H, HEAD[k]), WAVE_W, WAVE_H),
+                None => Image::default(),
+            };
+        }
+    });
+    let (a, b) = RENDER.with(|r| (r.borrow()[0].overview.clone(), r.borrow()[1].overview.clone()));
+    let mut da = ui.get_deck_a();
+    da.wave = a;
+    ui.set_deck_a(da);
+    let mut db = ui.get_deck_b();
+    db.wave = b;
+    ui.set_deck_b(db);
+}
+
 /// aggiorna le liste fisse degli hot cue (solo le righe cambiate) e le restituisce
 pub(crate) fn hot_model(k: usize, hot: &[bool], frac: &[f32]) -> (ModelRc<bool>, ModelRc<f32>) {
     use slint::Model;
@@ -176,13 +198,16 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
     // libreria: deck caricati e BPM del master (si ricostruisce solo se cambiano)
     let ids = [v.decks[0].id.clone(), v.decks[1].id.clone()];
     let mb = v.decks.iter().find(|d| d.master && d.loaded).map(|d| (d.bpm_now * 10.0).round() / 10.0).unwrap_or(0.0);
+    let mk = v.decks.iter().find(|d| d.master && d.loaded).map(|d| d.camelot.clone()).unwrap_or_default();
     let changed = LIB.with(|l| {
         let mut l = l.borrow_mut();
-        let c = l.decks != ids || (l.master_bpm - mb).abs() > 0.05;
+        let c = l.decks != ids || (l.master_bpm - mb).abs() > 0.05 || l.master_key != mk;
         l.decks = ids;
         l.master_bpm = mb;
+        l.master_key = mk;
         c
     });
+    let keys = [v.decks[0].camelot.clone(), v.decks[1].camelot.clone()];
     if changed {
         lib_refresh(ui);
     }
@@ -239,6 +264,10 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
             hot_frac: hot_model(k, &d.hot, &d.hot_frac).1,
             wave,
             ending: d.ending,
+            key_text: d.key_text.into(),
+            key_match: !keys[1 - k].is_empty() && library::key_match(&keys[k], &keys[1 - k]),
+            key_weak: d.key_weak,
+            lufs_text: d.lufs_text.into(),
         };
         if k == 0 { ui.set_deck_a(dv) } else { ui.set_deck_b(dv) }
     }
@@ -248,6 +277,7 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
     }
     ui.set_xfader(v.xfader);
     ui.set_xf_curve(v.xf_curve);
+    ui.set_autogain(v.autogain);
     ui.set_master(v.master);
     ui.set_cue_mix(v.cue_mix);
     ui.set_cue_level(v.cue_level);

@@ -47,6 +47,11 @@ pub(crate) struct Deck {
     pub(crate) ending: bool,
     pub(crate) grid_ok: bool,
     pub(crate) track_bpm: String,
+    /// tonalita' ("8A · Am"), ruota Camelot sola (per l'altro deck), sicurezza bassa, volume e AUTO GAIN
+    pub(crate) key_text: String,
+    pub(crate) camelot: String,
+    pub(crate) key_weak: bool,
+    pub(crate) lufs_text: String,
     /// traccia cambiata: Some(None) = deck vuoto, Some(Some(..)) = forme d'onda e griglia nuove
     pub(crate) data: Option<Option<Arc<library::Loaded>>>,
     /// per il dettaglio che scorre: posizione e velocita' del motore, cue e hot cue in secondi
@@ -75,6 +80,7 @@ pub(crate) struct View {
     pub(crate) strips: [Strip; 2],
     pub(crate) xfader: f32,
     pub(crate) xf_curve: i32,
+    pub(crate) autogain: bool,
     pub(crate) master: f32,
     pub(crate) cue_mix: f32,
     pub(crate) cue_level: f32,
@@ -135,6 +141,14 @@ pub(crate) fn deck_view(s: &Value, master: bool, cache: &std::path::Path, loaded
         d.grid_ok = l.grid_ok;
         d.bpm = if l.track.bpm > 0.0 { format!("{:.1}", l.track.bpm * rate) } else { "—".into() };
         d.track_bpm = if l.track.bpm > 0.0 { format!("{:.2}", l.track.bpm) } else { String::new() };
+        d.camelot = l.track.camelot.clone();
+        d.key_text = if l.track.camelot.is_empty() { String::new() } else { format!("{} · {}", l.track.camelot, l.track.key) };
+        d.key_weak = !l.track.camelot.is_empty() && l.track.key_conf < 0.25;
+        d.lufs_text = match (l.track.lufs, s["auto_db"].as_f64()) {
+            (Some(v), Some(a)) => format!("{v:.1} LUFS · AUTO {}{:.1} dB", if a >= 0.0 { "+" } else { "−" }, a.abs()),
+            (Some(v), None) => format!("{v:.1} LUFS"),
+            _ => String::new(),
+        };
         d.time = mmss(pos);
         // tempo che manca, alla velocita' attuale (come la Plancia)
         d.remain = format!("-{}", mmss((secs - pos) / rate.max(0.1)));
@@ -175,6 +189,7 @@ pub(crate) fn view_of(s: &Value, cache: &std::path::Path, loaded: &mut [Option<C
         strips: [strip_view(&mix["A"]), strip_view(&mix["B"])],
         xfader: f(&mix["xfader"], 0.0),
         xf_curve: mix["xf_curve"].as_i64().unwrap_or(2) as i32,
+        autogain: mix["autogain"].as_bool().unwrap_or(false),
         master: f(&mix["master"], 0.9),
         cue_mix: f(&mix["cue_mix"], 0.5),
         cue_level: f(&mix["cue_level"], 0.8),
