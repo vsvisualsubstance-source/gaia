@@ -427,7 +427,11 @@ pub fn from_set(v: &Value, n: usize) {
         s.track = None;
         s.sx = 0.0;
     });
-    engine::send(json!({ "cmd": "vtl.stop" }));
+    // se la timeline segue l'orologio dello show resta cosi': vtl.stop spegnerebbe follow e lo show
+    // si fermerebbe sul banco (22/12, solo il plasma del canale 1)
+    if !ST.with(|s| s.borrow().follow) {
+        engine::send(json!({ "cmd": "vtl.stop" }));
+    }
     store();
     send_engine();
     push();
@@ -1874,6 +1878,11 @@ fn wire(ui: &AppWindow) {
     // modalita' progetto: segue l'orologio dello show; spento = banco manuale (LIVE)
     g.on_show_follow_toggle(|| {
         let on = ST.with(|s| s.borrow().follow);
+        // con uno show caricato decide lo show (interruttore LIVE / TIMELINE dell'app Show): al motore
+        // lo rimanda l'app Show, che altrimenti rimetterebbe il suo valore
+        if crate::set::show_follow(!on) {
+            return;
+        }
         engine::send(json!({ "cmd": "vtl.follow", "on": !on }));
     });
     // Link si accende col BPM della timeline; da li' in poi il tempo e' quello della sessione

@@ -90,12 +90,17 @@ impl EngineVideo {
                 loop {
                     // l'ultimo comando chiesto (si aspetta al massimo 200 ms)
                     match rx.recv_timeout(Duration::from_millis(200)) {
-                        Ok(m) => want = Some(m),
+                        // ogni richiesta si manda (anche uguale all'ultima: resend)
+                        Ok(m) => {
+                            want = Some(m);
+                            sent = None;
+                        }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
                     while let Ok(m) = rx.try_recv() {
                         want = Some(m);
+                        sent = None;
                     }
                     if ws.is_none() && Instant::now() >= next_try {
                         ws = gaia_link::link::ws_connect(&url);
@@ -171,11 +176,46 @@ impl EngineVideo {
         }
     }
 
+    /// rimanda l'ultimo comando anche se non e' cambiato (il motore l'ha perso o qualcuno l'ha
+    /// cambiato da fuori, es. vtl.stop della Regia)
+    pub fn resend(&self) {
+        if !self.last.is_empty() {
+            let _ = self.tx.send(self.last.clone());
+        }
+    }
+
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resend_rimanda_anche_lo_stesso_comando() {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = srv.local_addr().unwrap().port();
+        let got = std::thread::spawn(move || {
+            let (s, _) = srv.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut ws = tungstenite::accept(s).unwrap();
+            let mut v = Vec::new();
+            while v.len() < 2 {
+                match ws.read() {
+                    Ok(tungstenite::Message::Text(t)) => v.push(t.to_string()),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            v
+        });
+        let mut e = EngineVideo::start(format!("ws://127.0.0.1:{port}"));
+        e.send_raw(r#"{"cmd":"vtl.follow","on":true}"#.into());
+        std::thread::sleep(Duration::from_millis(600));
+        e.send_raw(r#"{"cmd":"vtl.follow","on":true}"#.into()); // uguale: non si rimanda
+        e.resend();
+        let v = got.join().unwrap();
+        assert_eq!(v, vec![r#"{"cmd":"vtl.follow","on":true}"#.to_string(); 2]);
+    }
 
     #[test]
     fn clip_come_nella_plancia() {

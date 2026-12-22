@@ -64,6 +64,8 @@ pub struct Engines {
     rf: engine_video::EngineVideo,
     rg_has: bool,
     rg_on: bool,
+    /// ultima volta che si e' rimesso vtl.follow (il motore aveva l'altro valore)
+    rf_fix: Option<Instant>,
     /// spenti: le tracce le esegue il bridge
     off: bool,
     lease_at: Option<Instant>,
@@ -81,6 +83,7 @@ impl Engines {
             rf: engine_video::EngineVideo::start(o.engine_url.clone()),
             rg_has: false,
             rg_on: false,
+            rf_fix: None,
             ev: engine_video::EngineVideo::start(o.engine_url),
             pd: patchdeck::PatchDeck::new(o.patchdeck),
             lz: laser::Laser::new(o.laser),
@@ -115,6 +118,15 @@ impl Engines {
         if on && (self.rev != rev || self.was_off) {
             self.ev.set(&doc("engineVideoTimeline"));
             self.regia(&doc("regiaSet"), doc("regiaTimeline")["active"] == true);
+        }
+        // 22/12: LIVE / TIMELINE lo decide lo show (regiaTimeline.active). Se il motore ha l'altro
+        // valore (la Regia che carica un set manda vtl.stop, che spegne follow) si rimette
+        if on && self.rg_has {
+            let f = self.rf.status.lock().unwrap().follow;
+            if f.is_some_and(|f| f != self.rg_on) && self.rf_fix.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                self.rf_fix = Some(Instant::now());
+                self.rf.resend();
+            }
         }
         if !on && self.rg_on {
             // l'app non esegue piu' lo show: la timeline della Regia torna al banco (LIVE)

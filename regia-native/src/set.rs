@@ -435,6 +435,20 @@ thread_local! {
 }
 
 /// ogni 5 s: quale montaggio e' quello giusto adesso (bridge /api/show/regia-current)
+/// SEGUI SHOW con uno show caricato: va all'interruttore LIVE / TIMELINE dello show (bridge).
+/// false = nessuno show, il comando va al motore come prima
+pub fn show_follow(on: bool) -> bool {
+    if SET.with(|s| s.borrow().show.is_none()) {
+        return false;
+    }
+    let host = PLANCIA.with(|p| p.borrow().clone());
+    std::thread::spawn(move || {
+        let body = serde_json::json!({ "key": "regiaTimeline", "on": on }).to_string();
+        let _ = crate::bridge::http_req(&host, "POST", "/api/show/run/active", Some(&body));
+    });
+    true
+}
+
 fn follow_tick(ui: &AppWindow) {
     if FOLLOW_BUSY.swap(true, Ordering::Relaxed) {
         return;
