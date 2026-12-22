@@ -941,3 +941,14 @@ tr.au-played td{opacity:.55}.au-pl-tag{font-size:11px;padding:1px 6px;border-rad
 .ch-tab{width:100%;border-collapse:collapse;font-size:13px}.ch-tab th,.ch-tab td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left}.ch-tab td.num{text-align:right;font-variant-numeric:tabular-nums}
 .ch-ok{color:var(--ok)}.ch-warn{color:#ffb23e}.ch-bad{color:var(--bad)}.ch-tab tr.ch-me td{background:#ffffff08}
 .sa-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;margin:4px 0}
+/* 22/12: testata delle tracce a colonne fisse (nome | LIVE·TIMELINE·M | CUE): i pulsanti uguali
+   stanno uno sotto l'altro e le corsie partono tutte dallo stesso punto. La colonna resta ferma a
+   sinistra anche se la timeline scorre di lato; la barra in alto va a capo invece di allargarla */
+.tl-tracks .tl-head{flex-wrap:wrap;row-gap:6px}
+.tl-trk .tl-vhead{display:grid;grid-template-columns:minmax(0,1fr) 84px 46px;align-items:center;column-gap:4px;width:206px;position:sticky;left:0;z-index:4;background:var(--panel)}
+.tl-trk .tl-vhead>*{grid-row:1;min-width:0}
+.tl-trk .tl-vhead .k{grid-column:1;width:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-trk .tl-vhead>button{grid-column:2/span 2;justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-trk .tl-vhead>.tl-live{grid-column:2;justify-self:stretch;padding:0 4px}
+.tl-trk .tl-vhead>.tl-mute{grid-column:2;justify-self:start}
+.tl-trk .tl-vhead>.tl-vcue[data-act*="cue"]{grid-column:3;justify-self:stretch;padding:0 4px}
