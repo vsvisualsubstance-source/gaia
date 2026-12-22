@@ -276,7 +276,7 @@ fn gen(q: vec2<f32>) -> vec3<f32> {
             c = v * (0.45 + hsl(hue, 0.7, 0.6) * 0.55);
         }
         case 10: { c = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(floor(t * 12.0) * 0.5) < 0.25); }
-        case 11, 12: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
+        case 11, 12, 13: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
         default: { c = vec3<f32>(0.0); }
     }
     return c;
@@ -341,7 +341,7 @@ fn src(q: vec2<f32>) -> vec3<f32> {
         dot(c, vec3<f32>(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s)),
         dot(c, vec3<f32>(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))), vec3<f32>(0.0), vec3<f32>(1.0));
     var alpha = select(0.0, 1.0, inside);
-    if (u.a.x > 11.5) { alpha *= textureSampleLevel(t0, smp, q, 0.0).a; } // testo: sfondo trasparente
+    if (abs(u.a.x - 12.0) < 0.5) { alpha *= textureSampleLevel(t0, smp, q, 0.0).a; } // testo: sfondo trasparente
     return vec4<f32>(c, alpha);
 }
 "#;
@@ -436,6 +436,99 @@ struct U { a: vec4<f32> };
         c += textureSampleLevel(t0, smp, i.uv + vec2<f32>(cos(a + 0.52), sin(a + 0.52)) * r * 1.9, 0.0) * 0.0533;
     }
     return c;
+}
+"#;
+
+const SH_DEPTH: &str = r#"
+// profondita' e stereoscopia (22/12), dopo il canale (e il blur). La profondita' e' finta: la
+// luminosita' sfocata appena (chiaro = vicino), cosi' funziona su ogni sorgente, NDI e camera comprese.
+// a: quanto, stile (0 Kinect, 1 linee, 2 punti), aspetto, tempo | b: texel xy, stereo, modo stereo
+struct U { a: vec4<f32>, b: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+fn dep0(q: vec2<f32>) -> f32 {
+    let o = u.b.xy * 1.5;
+    return (lum(textureSampleLevel(t0, smp, q, 0.0).rgb) * 2.0
+        + lum(textureSampleLevel(t0, smp, q + vec2<f32>(o.x, 0.0), 0.0).rgb) + lum(textureSampleLevel(t0, smp, q - vec2<f32>(o.x, 0.0), 0.0).rgb)
+        + lum(textureSampleLevel(t0, smp, q + vec2<f32>(0.0, o.y), 0.0).rgb) + lum(textureSampleLevel(t0, smp, q - vec2<f32>(0.0, o.y), 0.0).rgb)) / 6.0;
+}
+fn dep1(q: vec2<f32>) -> f32 {
+    let o = u.b.xy * 2.0;
+    return (lum(textureSampleLevel(t1, smp, q, 0.0).rgb) * 2.0
+        + lum(textureSampleLevel(t1, smp, q + vec2<f32>(o.x, 0.0), 0.0).rgb) + lum(textureSampleLevel(t1, smp, q - vec2<f32>(o.x, 0.0), 0.0).rgb)
+        + lum(textureSampleLevel(t1, smp, q + vec2<f32>(0.0, o.y), 0.0).rgb) + lum(textureSampleLevel(t1, smp, q - vec2<f32>(0.0, o.y), 0.0).rgb)) / 6.0;
+}
+// mappa della profondita' come la vede un Kinect: vicino rosso/giallo, lontano blu, a gradini,
+// buchi neri sui bordi (l'ombra dell'emettitore) e dove e' troppo lontano, puntinato IR
+fn kinect(q: vec2<f32>) -> vec3<f32> {
+    let d = dep0(q);
+    let tx = u.b.xy * 2.0;
+    let g = vec2<f32>(dep0(q + vec2<f32>(tx.x, 0.0)) - dep0(q - vec2<f32>(tx.x, 0.0)), dep0(q + vec2<f32>(0.0, tx.y)) - dep0(q - vec2<f32>(0.0, tx.y)));
+    // gradini su una scala allargata (il video vero sta quasi sempre fra 0.15 e 0.95)
+    let st = floor(smoothstep(0.12, 0.95, d) * 40.0) / 40.0;
+    var c = hsl((1.0 - st) * 270.0, 0.95, 0.3 + st * 0.28);
+    let px = floor(q / u.b.xy / 2.0);
+    let fr = floor(u.a.w * 30.0);
+    if (length(g) > 0.12 && hash(px + vec2<f32>(fr, 3.1)) < 0.85) { c = vec3<f32>(0.0); }
+    if (d < 0.05) { c = vec3<f32>(0.0); }
+    if (hash(px + vec2<f32>(fr * 0.37, fr)) < 0.025) { c *= 0.25; }
+    return c;
+}
+// linee di scansione spostate in alto dalla profondita' (rilievo alla Rutt/Etra)
+fn lines(q: vec2<f32>) -> vec3<f32> {
+    let N = 90.0;
+    let amp = 0.14;
+    let th = u.b.y * 1.3;
+    var c = vec3<f32>(0.0);
+    let k0 = floor(q.y * N - 1.0);
+    let k1 = floor((q.y + amp) * N + 1.0);
+    for (var k = k0; k <= k1; k += 1.0) {
+        let yb = (k + 0.5) / N;
+        if (yb < 0.0 || yb > 1.0) { continue; }
+        let s = textureSampleLevel(t0, smp, vec2<f32>(q.x, yb), 0.0).rgb;
+        let y = yb - dep0(vec2<f32>(q.x, yb)) * amp;
+        let a = 1.0 - smoothstep(th * 0.4, th, abs(q.y - y));
+        c = max(c, (s * 0.8 + vec3<f32>(0.2)) * a);
+    }
+    return c;
+}
+// punti a griglia, grandi quanto sono vicini, col colore della sorgente
+fn dots(q: vec2<f32>) -> vec3<f32> {
+    let n = 64.0;
+    let asp = u.a.z;
+    let P = q * vec2<f32>(asp, 1.0) * n;
+    let cell = floor(P);
+    let cq = (cell + vec2<f32>(0.5)) / n / vec2<f32>(asp, 1.0);
+    let d = dep0(cq);
+    let r = 0.08 + d * 0.48;
+    let e = length(P - cell - vec2<f32>(0.5));
+    let a = 1.0 - smoothstep(r - 0.06, r + 0.02, e);
+    return textureSampleLevel(t0, smp, cq, 0.0).rgb * a * (0.6 + d * 0.6);
+}
+@fragment fn fs_depth(i: VOut) -> @location(0) vec4<f32> {
+    let b = textureSampleLevel(t0, smp, i.uv, 0.0);
+    let s = i32(u.a.y + 0.5);
+    var e: vec3<f32>;
+    if (s == 1) { e = lines(i.uv); } else if (s == 2) { e = dots(i.uv); } else { e = kinect(i.uv); }
+    return vec4<f32>(mix(b.rgb, clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)), u.a.x), b.a);
+}
+// stereoscopia: t0 l'immagine da mostrare, t1 da dove si legge la profondita'. Lo spostamento
+// orizzontale va col (vicino - meta'): quello che e' chiaro esce dallo schermo
+@fragment fn fs_stereo(i: VOut) -> @location(0) vec4<f32> {
+    let sh = u.b.z * 0.03;
+    if (u.b.w > 0.5) {
+        // affiancato: occhio sinistro a sinistra, destro a destra, ognuno schiacciato a meta'
+        let left = i.uv.x < 0.5;
+        let q = vec2<f32>(select(i.uv.x - 0.5, i.uv.x, left) * 2.0, i.uv.y);
+        let eye = select(-1.0, 1.0, left);
+        let o = vec2<f32>(eye * sh * (dep1(q) - 0.5), 0.0);
+        return textureSampleLevel(t0, smp, q + o, 0.0);
+    }
+    let o = vec2<f32>(sh * (dep1(i.uv) - 0.5), 0.0);
+    let l = textureSampleLevel(t0, smp, i.uv + o, 0.0);
+    let r = textureSampleLevel(t0, smp, i.uv - o, 0.0);
+    // anaglifo a mezzo colore: rosso dall'occhio sinistro (luminosita'), verde e blu dal destro
+    let ll = lum(l.rgb);
+    return vec4<f32>(mix(l.r, ll, 0.5), r.g, r.b, max(l.a, r.a));
 }
 "#;
 
@@ -608,7 +701,9 @@ pub struct Comp {
     p_bl: wgpu::RenderPipeline,
     p_tr: wgpu::RenderPipeline,
     p_blur: wgpu::RenderPipeline,
-    scratch: Option<Tex>, // canale prima del blur
+    p_depth: wgpu::RenderPipeline,
+    p_stereo: wgpu::RenderPipeline,
+    scratch: Vec<Tex>, // canale prima di blur, profondita' e stereo (passaggi in fila)
     p_pts: wgpu::RenderPipeline,
     p_y: wgpu::RenderPipeline,
     p_uv: wgpu::RenderPipeline,
@@ -622,6 +717,7 @@ pub struct Comp {
     rec_ready: Vec<(Vec<u8>, f64)>,
     pub rec_drops: u64,
     parts: HashMap<usize, Parts>,
+    tes: crate::tessuto::Gpu,
     canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
     hnd_shader: wgpu::ShaderModule,
@@ -713,6 +809,9 @@ impl Comp {
         let p_bl = full(&module("blend", SH_BL), "fs_bl");
         let p_tr = full(&module("transizione", SH_TR), "fs_tr");
         let p_blur = full(&module("blur", SH_BLUR), "fs_blur");
+        let m_depth = module("profondita", SH_DEPTH);
+        let p_depth = full(&m_depth, "fs_depth");
+        let p_stereo = full(&m_depth, "fs_stereo");
         let out_shader = module("uscita", SH_OUT);
         let m_pts = module("particelle", SH_PTS);
         let m_nv = module("nv12", SH_NV12);
@@ -765,8 +864,9 @@ impl Comp {
         let dummy = (mk_tex(&device, 1, 1, wgpu::TextureFormat::R8Unorm, false), mk_tex(&device, 1, 1, wgpu::TextureFormat::Rg8Unorm, false));
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
+        let tes = crate::tessuto::Gpu::new(&device, FMT);
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, scratch: None, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         };
         c.add_surface(window, surface, id, mon);
@@ -1127,13 +1227,14 @@ impl Comp {
     pub fn render(&mut self, sc: &Scene, outs: &[OutCfg], pv_want: &[(String, u32)], rec: Option<&RecReq>) -> bool {
         self.collect_previews();
         self.upos = 0;
+        self.tes.begin();
         self.frame_no += 1;
         let (w, h) = sc.res;
         if self.res != (w, h) {
             self.res = (w, h);
             self.bus = (0..6).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
             self.chan.clear();
-            self.scratch = Some(mk_tex(&self.device, w, h, FMT, true));
+            self.scratch = (0..3).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
         }
         let ao = w as f32 / h.max(1) as f32;
         let rtx_on = self.rtx_prepass(sc, w, h, ao);
@@ -1142,6 +1243,7 @@ impl Comp {
         // canali
         for cd in &sc.chans {
             if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
+            if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, cd.t, cd.hue, (w, h)); }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
             let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
@@ -1163,6 +1265,7 @@ impl Comp {
                 (0, Some(_)) if rtx => (&self.rtx[cd.ch].as_ref().unwrap().rview, &self.dummy.1.view),
                 (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
                 (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
+                (crate::engine::GK_TESSUTO, _) => (self.tes.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
                 (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {
                     Some((t, ..)) => (&t.view, &self.dummy.1.view),
                     None => (&self.black.view, &self.dummy.1.view),
@@ -1170,15 +1273,40 @@ impl Comp {
                 _ => (&self.dummy.0.view, &self.dummy.1.view),
             };
             let bg = self.bind(a, b, u);
-            if fx.blur > 0.01 {
-                // canale nella texture d'appoggio, poi blur nella texture del canale
-                Self::pass(&mut enc, &self.scratch.as_ref().unwrap().view, &self.p_ch, Some(&bg));
-                let ub = self.ubuf(&[fx.blur / (h as f32 * ao), fx.blur / h as f32, 0.0, 0.0]);
-                let bgb = self.bind(&self.scratch.as_ref().unwrap().view, &self.dummy.1.view, ub);
-                Self::pass(&mut enc, &self.chan[cd.ch].as_ref().unwrap().view, &self.p_blur, Some(&bgb));
-            } else {
-                Self::pass(&mut enc, &self.chan[cd.ch].as_ref().unwrap().view, &self.p_ch, Some(&bg));
+            // passaggi in fila: canale -> blur -> profondita' -> stereo; ognuno scrive in una texture
+            // d'appoggio (0, 1, 2), l'ultimo in quella del canale
+            let (blur, depth, stereo) = (fx.blur > 0.01, fx.depth > 0.002, fx.stereo > 0.002);
+            let n = blur as usize + depth as usize + stereo as usize;
+            let out = |k: usize| if k == n { None } else { Some(k) };
+            // uniform prima (ubuf vuole &mut self), poi i passaggi leggono solo
+            let ub_blur = if blur { Some(self.ubuf(&[fx.blur / (h as f32 * ao), fx.blur / h as f32, 0.0, 0.0])) } else { None };
+            let ud = [fx.depth, fx.dsty, ao, cd.t, 1.0 / w as f32, 1.0 / h as f32, fx.stereo, fx.smode];
+            let ub_d = if depth || stereo { Some(self.ubuf(&ud)) } else { None };
+            let s = &*self;
+            let view = |t: Option<usize>| match t { Some(k) => &s.scratch[k].view, None => &s.chan[cd.ch].as_ref().unwrap().view };
+            let mut k = 0;
+            let mut cur = out(0);
+            Self::pass(&mut enc, view(cur), &s.p_ch, Some(&bg));
+            if let Some(ub) = ub_blur {
+                k += 1;
+                let bgb = s.bind(view(cur), &s.dummy.1.view, ub);
+                cur = out(k);
+                Self::pass(&mut enc, view(cur), &s.p_blur, Some(&bgb));
             }
+            let base = cur;
+            if depth {
+                k += 1;
+                let bgb = s.bind(view(cur), &s.dummy.1.view, ub_d.unwrap());
+                cur = out(k);
+                Self::pass(&mut enc, view(cur), &s.p_depth, Some(&bgb));
+            }
+            if stereo {
+                k += 1;
+                let bgb = s.bind(view(cur), view(base), ub_d.unwrap());
+                cur = out(k);
+                Self::pass(&mut enc, view(cur), &s.p_stereo, Some(&bgb));
+            }
+            debug_assert!(cur.is_none());
         }
 
         // bus A e B, poi programma

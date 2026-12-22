@@ -2019,7 +2019,7 @@ mod tests {
         assert!((snap_step(&tl) - 0.5).abs() < 1e-9);
         assert!((snap_t(&tl, 1.3) - 1.5).abs() < 1e-9);
         assert_eq!(eval("smooth", &[(0.0, 0.0), (14.0, 0.0), (20.0, 1.0)], 17.0).map(|v| (v * 100.0).round()), Some(50.0));
-        assert_eq!(build_lpar(4).len(), 2 + 4 * 15);
+        assert_eq!(build_lpar(4).len(), 2 + 4 * (3 + crate::mixer::NFX));
     }
 
     // 16/12: la bandierina di una cue di scena (luci) si trascina col mouse come le clip,

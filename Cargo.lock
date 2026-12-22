@@ -1791,6 +1791,7 @@ dependencies = [
  "if-addrs",
  "image-webp",
  "jpeg-encoder",
+ "naga",
  "pollster",
  "rumqttc",
  "rusty_link",

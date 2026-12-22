@@ -65,7 +65,7 @@ pub fn project_mode() -> bool {
     PROJECT_MODE.load(Ordering::Relaxed)
 }
 
-const GENS: [&str; 12] = ["plasma", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+const GENS: [&str; 13] = ["plasma", "tessuto", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 const IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
 
 fn settings_file() -> PathBuf {
@@ -626,6 +626,9 @@ fn apply(v: &Value, with_outs: bool) {
             if c["txt"].is_object() {
                 m["txt"] = c["txt"].clone();
             }
+            if c["tes"].is_object() {
+                m["tes"] = c["tes"].clone();
+            }
             m["vol"] = json!(c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0));
             m["amute"] = json!(c["amute"].as_bool().unwrap_or(false));
             m["up"] = json!(c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
@@ -731,6 +734,8 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                     let rc = &rm["ch"][i];
                     let (src, file) = v8_src(c["src"].as_str().unwrap_or(""));
                     let mut fx = json!({ "hspin": rc["hspin"].as_f64().unwrap_or(0.0) });
+                    // profondita' e stereo (22/12) non sono nella riga della v8: dallo stato del canale
+                    for key in ["depth", "dsty", "stereo", "smode"] { fx[key] = json!(c["fx"][key].as_f64().unwrap_or(0.0)); }
                     for (k, key) in fxk.iter().enumerate() {
                         fx[*key] = row.get(k + 1).cloned().filter(|x| x.is_number()).unwrap_or(json!(if *key == "zoom" { 1.0 } else if ["bri", "con", "sat"].contains(key) { 100.0 } else if *key == "dfreq" { 4.0 } else { 0.0 }));
                     }
@@ -741,7 +746,7 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "speed": c["speed"].as_f64().unwrap_or(1.0), "vol": c["vol"].as_f64().or(old["vol"].as_f64()).unwrap_or(1.0), "amute": c["amute"].as_bool().or(old["amute"].as_bool()).unwrap_or(false),
                         "up": c["up"].as_f64().or(old["up"].as_f64()).unwrap_or(0.0),
                         "crop": if c["crop"].is_object() { c["crop"].clone() } else { old["crop"].clone() },
-                        "fit": c["fit"].as_str().unwrap_or("cover"), "loop": c["loop"].as_bool().unwrap_or(true), "fx": fx,
+                        "fit": c["fit"].as_str().unwrap_or("cover"), "loop": c["loop"].as_bool().unwrap_or(true), "fx": fx, "tes": c["tes"].clone(),
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });

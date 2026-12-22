@@ -34,6 +34,7 @@ mod aplayer;
 mod audio;
 mod audio_in;
 mod text;
+mod tessuto;
 mod clock;
 mod engine;
 mod player;

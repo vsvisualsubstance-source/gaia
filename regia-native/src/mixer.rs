@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 11] = [
+pub const GENS: [(&str, &str); 12] = [
     ("plasma", "Plasma"),
+    ("tessuto", "Tessuto"),
     ("tunnel", "Tunnel"),
     ("bars", "Barre"),
     ("particles", "Particelle"),
@@ -26,7 +27,8 @@ pub const GENS: [(&str, &str); 11] = [
 
 /// effetti per canale (terza parte, 2/12): chiave del motore, etichetta, minimo, massimo, valore
 /// iniziale, unita' per il numero. Limiti dei cursori della Regia web (PARAMS); "pct" = 0..1 in %
-pub const FX: [(&str, &str, f64, f64, f64, &str); 12] = [
+pub const NFX: usize = 16;
+pub const FX: [(&str, &str, f64, f64, f64, &str); NFX] = [
     ("zoom", "Scala", 0.25, 4.0, 1.0, "x"),
     ("rot", "Rotazione", -180.0, 180.0, 0.0, "°"),
     ("fhue", "Colore", -180.0, 180.0, 0.0, "°"),
@@ -39,7 +41,55 @@ pub const FX: [(&str, &str, f64, f64, f64, &str); 12] = [
     ("noise", "Rumore", 0.0, 1.0, 0.0, "pct"),
     ("deform", "Deforma", 0.0, 1.0, 0.0, "pct"),
     ("dfreq", "Onde della deformazione", 1.0, 20.0, 4.0, ""),
+    // 22/12: profondita' finta (dalla luminosita') e stereoscopia, passaggi del motore dopo il canale
+    ("depth", "Profondità", 0.0, 1.0, 0.0, "pct"),
+    ("dsty", "Stile profondità", 0.0, 2.0, 0.0, "dsty"),
+    ("stereo", "Stereoscopia", 0.0, 1.0, 0.0, "pct"),
+    ("smode", "Modo stereo", 0.0, 1.0, 0.0, "smode"),
 ];
+
+/// generatore "tessuto" (22/12, video-engine/src/tessuto.rs): chiave del motore, etichetta, limiti,
+/// valore iniziale, unita'. Stessi nomi e limiti della pagina Tessuto v5
+pub const TES: [(&str, &str, f64, f64, f64, &str); 19] = [
+    ("speed", "Velocità", 0.0, 3.0, 1.0, ""),
+    ("zoom", "Zoom", -1.0, 1.0, 0.35, ""),
+    ("rot", "Rotazione", 0.0, 1.0, 0.3, ""),
+    ("drift", "Deriva del centro", 0.0, 1.0, 0.5, ""),
+    ("flow", "Flusso", 0.0, 1.0, 0.12, ""),
+    ("min", "Dettaglio minimo", 0.0, 5.0, 0.0, ""),
+    ("max", "Dettaglio massimo", 2.0, 7.0, 4.0, ""),
+    ("bal", "Celle piccole / masse grandi", 0.0, 1.0, 0.5, ""),
+    ("zone", "Separazione tra zone", 0.0, 1.0, 1.0, ""),
+    ("grain", "Grana", 0.0, 1.0, 0.5, ""),
+    ("relief", "Contrasto rilievo", 0.0, 1.0, 0.5, ""),
+    ("height", "Altezza rilievo", 0.0, 1.5, 0.45, ""),
+    ("mass", "Ombre grandi", 0.0, 1.0, 0.5, ""),
+    ("angle", "Direzione della luce", 0.0, 360.0, 180.0, "°"),
+    ("lum", "Luminosità", 0.0, 1.0, 0.55, ""),
+    ("vig", "Caduta della luce", 0.0, 1.0, 0.5, ""),
+    ("inten", "Intensità colore", 0.0, 1.0, 0.4, ""),
+    ("tri", "Mix dei tre colori", 0.0, 1.0, 0.0, ""),
+    ("res", "Qualità", 0.0, 1.0, 0.0, "res"),
+];
+/// preset della pagina (le chiavi che il motore non ha ancora, texture e particelle, restano fuori)
+pub const TES_PRE: [(&str, &[(&str, f64)]); 6] = [
+    ("Base", &[]),
+    ("Cellule", &[("min", 2.2), ("max", 4.6), ("bal", 0.45), ("zoom", 0.2), ("flow", 0.2), ("relief", 0.6)]),
+    ("Pelle", &[("min", 0.0), ("max", 6.5), ("bal", 0.75), ("zoom", 0.12), ("speed", 0.5), ("relief", 0.38), ("flow", 0.5)]),
+    ("Lava", &[("min", 1.4), ("max", 6.0), ("bal", 0.6), ("zoom", 0.6), ("flow", 0.9), ("relief", 0.62), ("speed", 0.8), ("height", 1.0)]),
+    ("Polvere", &[("min", 0.0), ("max", 3.6), ("bal", 0.25), ("zoom", 0.5), ("relief", 0.55), ("flow", 0.4)]),
+    ("Risucchio", &[("zoom", -0.6), ("rot", 0.8), ("flow", 0.3)]),
+];
+pub fn tes_home() -> [f64; 19] {
+    TES.map(|f| f.4)
+}
+pub fn tes_text(k: usize, v: f64) -> String {
+    match TES.get(k).map(|f| f.5).unwrap_or("") {
+        "res" => if v > 0.5 { "720 righe".into() } else { "540 righe (leggera)".into() },
+        "°" => format!("{v:.0}°"),
+        _ => format!("{v:.2}"),
+    }
+}
 
 /// reattivita' audio (2/12): effetti mossi dal suono (ATGT della Regia web) e bande (ABANDS)
 pub const ATGT: [(&str, &str); 5] = [("scale", "Scala"), ("noise", "Rumore"), ("deform", "Deforma"), ("color", "Colore"), ("spin", "Rotazione colore")];
@@ -85,12 +135,14 @@ pub fn fx_text(k: usize, v: f64) -> String {
         "pct" => format!("{:.0} %", v * 100.0),
         "%" => format!("{v:.0} %"),
         "px" => format!("{v:.1} px"),
+        "dsty" => ["Kinect", "Linee", "Punti"][(v.round() as usize).min(2)].into(),
+        "smode" => ["Anaglifo rosso/ciano", "Affiancato"][(v.round() as usize).min(1)].into(),
         "" => format!("{v:.1}"),
         u => format!("{v:.0}{u}"),
     }
 }
 
-fn fx_home() -> [f64; 12] {
+fn fx_home() -> [f64; NFX] {
     FX.map(|f| f.4)
 }
 
@@ -186,9 +238,10 @@ pub struct Chan {
     pub fader: f64,
     pub fader_to: Option<f64>,
     pub info: String, // misura e decoder, se e' un file o dal vivo
-    pub fx: [f64; 12], // nell'ordine di FX
+    pub fx: [f64; NFX], // nell'ordine di FX
     pub aud: [(usize, f64); 5], // per ogni effetto di ATGT: banda (indice in ABANDS) e quanto
     pub txt: Value,             // stile del testo (sorgente "text"), come lo dice il motore
+    pub tes: [f64; 19],         // parametri del Tessuto, nell'ordine di TES
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
     pub dur: f64,
@@ -207,7 +260,7 @@ pub struct Chan {
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -232,7 +285,7 @@ pub struct Mixer {
     pub tl_active: bool,
     pub tl_clips: usize,
     pub tl_now: String,
-    pub tl_fx: [f64; 12],
+    pub tl_fx: [f64; NFX],
     pub tl_fx_on: bool,
     /// reattivita' audio: sorgente, regolazioni, inviluppi [bassi, medi, alti, livello, colpo],
     /// se il suono arriva, da dove o perche' no; ingressi trovati dal motore
@@ -355,6 +408,11 @@ impl Mixer {
                     let x = &c["aud"][t.0];
                     let b = x["b"].as_str().and_then(|b| ABANDS.iter().position(|z| z.0 == b)).unwrap_or(0);
                     ch.aud[k] = (b, x["a"].as_f64().unwrap_or(AUD_HOME[k].1));
+                }
+            }
+            if !fresh(self.touch_fx[i]) && c["tes"].is_object() {
+                for (k, f) in TES.iter().enumerate() {
+                    ch.tes[k] = c["tes"][f.0].as_f64().unwrap_or(f.4);
                 }
             }
             if !fresh(self.touch_fx[i]) && c["fx"].is_object() {
@@ -595,12 +653,44 @@ impl Mixer {
     pub fn set_fx(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
         let f = FX.get(k)?;
         let c = self.chans.get_mut(i)?;
-        let v = (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0;
+        let v = if matches!(f.5, "dsty" | "smode") { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
         c.fx[k] = v;
         if let Some(t) = self.touch_fx.get_mut(i) {
             *t = Some(Instant::now());
         }
         Some(json!({ "cmd": "ch.set", "ch": i, "fx": { f.0: v } }))
+    }
+
+    /// un parametro del Tessuto (k = posizione in TES)
+    pub fn set_tes(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
+        let f = TES.get(k)?;
+        let c = self.chans.get_mut(i)?;
+        let v = if f.5 == "res" { v.round().clamp(0.0, 1.0) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
+        c.tes[k] = v;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "tes": { f.0: v } }))
+    }
+
+    /// un preset del Tessuto: tutti i parametri ai valori iniziali, poi quelli del preset (la qualita' resta)
+    pub fn tes_preset(&mut self, i: usize, p: usize) -> Option<Value> {
+        let pre = TES_PRE.get(p)?;
+        let c = self.chans.get_mut(i)?;
+        let res = c.tes[18];
+        let mut v = tes_home();
+        v[18] = res;
+        for (k, x) in pre.1 {
+            if let Some(j) = TES.iter().position(|f| f.0 == *k) {
+                v[j] = *x;
+            }
+        }
+        c.tes = v;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        let o: serde_json::Map<String, Value> = TES.iter().zip(v).map(|(f, x)| (f.0.to_string(), json!(x))).collect();
+        Some(json!({ "cmd": "ch.set", "ch": i, "tes": o }))
     }
 
     /// tutti gli effetti del canale ai valori iniziali
@@ -616,7 +706,7 @@ impl Mixer {
     /// un effetto sulle clip della timeline
     pub fn set_tl_fx(&mut self, k: usize, v: f64) -> Option<Value> {
         let f = FX.get(k)?;
-        let v = (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0;
+        let v = if matches!(f.5, "dsty" | "smode") { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
         self.tl_fx[k] = v;
         self.touch_tl = Some(Instant::now());
         Some(json!({ "cmd": "tl.fx", "fx": { f.0: v } }))

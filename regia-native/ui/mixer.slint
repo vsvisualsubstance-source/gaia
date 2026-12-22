@@ -150,6 +150,10 @@ export global Mix {
     // effetti (terza parte): canale aperto nel pannello Effetti, -1 = pannello del mix
     in-out property <int> fx-ch: -1;
     in property <[FxRow]> fx-rows;
+    // Tessuto (22/12): parametri del generatore del canale aperto negli effetti
+    in property <bool> tes-on;
+    in property <[FxRow]> tes-rows;
+    in property <[string]> tes-presets;
     callback open-fx(int);  // -2 = timeline
     in property <bool> tl-active;
     in property <int> tl-clips;
@@ -196,6 +200,8 @@ export global Mix {
     callback scene-clear-toggle();
     callback set-fx(int, int, float);
     callback fx-reset(int);
+    callback set-tes(int, int, float);
+    callback tes-preset(int, int);
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
     callback select-ch(int);
@@ -740,6 +746,24 @@ export component FxPanel inherits Rectangle {
             VerticalLayout {
                 spacing: 2px;
                 padding-right: 12px;
+                if Mix.fx-ch >= 0 && Mix.tes-on: Text { text: "Tessuto"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.tes-on: HorizontalLayout {
+                    spacing: 3px;
+                    for p[k] in Mix.tes-presets: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.tes-preset(Mix.fx-ch, k); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.tes-on: VerticalLayout {
+                    spacing: 2px;
+                    for r[k] in Mix.tes-rows: VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 16px;
+                            Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
+                        }
+                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-tes(Mix.fx-ch, k, v); } }
+                    }
+                }
+                if Mix.fx-ch >= 0 && Mix.tes-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
                 for r[k] in Mix.fx-rows: VerticalLayout {
                     spacing: 0px;
                     HorizontalLayout {

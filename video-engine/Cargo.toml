@@ -34,5 +34,7 @@ rusty_link = "0.4.9"
 cc = "1"
 
 [dev-dependencies]
+# prova: gli shader del Tessuto si validano senza GPU
+naga = { version = "30.0.2", features = ["wgsl-in"] }
 # prova: il montaggio della Regia come lo manda l'app Show (gaia-link/src/regia.rs)
 gaia-link = { path = "../gaia-link" }

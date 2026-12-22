@@ -18,8 +18,8 @@ use std::sync::atomic::Ordering;
 
 pub const ENDS: [(&str, &str); 4] = [("hold", "Ferma sull'ultimo"), ("loop", "Ripeti"), ("out", "Sfuma a nero"), ("next", "Segue il prossimo")];
 pub const BUSES: [(&str, &str); 4] = [("T", "THRU"), ("A", "Bus A"), ("B", "Bus B"), ("keep", "Invariato")];
-pub const GENS: [(&str, &str); 12] = [
-    ("plasma", "Plasma"), ("tunnel", "Tunnel"), ("bars", "Barre"), ("particles", "Particelle"), ("noise", "Rumore"), ("gradient", "Gradiente"),
+pub const GENS: [(&str, &str); 13] = [
+    ("plasma", "Plasma"), ("tessuto", "Tessuto"), ("tunnel", "Tunnel"), ("bars", "Barre"), ("particles", "Particelle"), ("noise", "Rumore"), ("gradient", "Gradiente"),
     ("grid", "Griglia"), ("testcard", "Test card"), ("solid", "Colore"), ("black", "Nero"), ("text", "Testo"), ("strobe", "Strobo"),
 ];
 

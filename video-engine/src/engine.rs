@@ -23,6 +23,8 @@ pub const MAXCH: usize = 16;
 pub const GENS: [&str; 11] = ["black", "solid", "testcard", "bars", "gradient", "plasma", "tunnel", "grid", "noise", "strobe", "particles"];
 /// codice per il compositore di una sorgente "canvas:<nome>": immagini disegnate dalla Regia (testo)
 pub const GK_CANVAS: u32 = 12;
+/// codice per il compositore del generatore "tessuto" (tessuto.rs): simulazione con stato sulla GPU
+pub const GK_TESSUTO: u32 = 13;
 
 /// Timeline del motore (traccia "Video motore" della Plancia, comando tl.set): clip che seguono
 /// l'orologio dello show, eseguiti dal motore da solo, anche senza pagine aperte. Hanno un piccolo
@@ -78,6 +80,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
     let kind = match src {
         "" => Kind::Empty,
         "test" => Kind::Gen(3),
+        "tessuto" => Kind::Gen(GK_TESSUTO),
         s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
         s if s.starts_with("canvas:") || s == "text" => Kind::Canvas,
         s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
@@ -198,7 +201,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()) })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -217,13 +220,16 @@ fn apply_fx(fx: &mut Fx, o: &serde_json::Map<String, Value>) {
             "sat" => fx.sat = x.clamp(0.0, 300.0), "bri" => fx.bri = x.clamp(0.0, 200.0), "con" => fx.con = x.clamp(0.0, 300.0),
             "inv" => fx.inv = x.clamp(0.0, 1.0), "blur" => fx.blur = x.clamp(0.0, 40.0), "noise" => fx.noise = x.clamp(0.0, 1.0),
             "deform" => fx.deform = x.clamp(0.0, 1.0), "dfreq" => fx.dfreq = x.clamp(1.0, 20.0),
+            "depth" => fx.depth = x.clamp(0.0, 1.0), "dsty" => fx.dsty = x.round().clamp(0.0, 2.0),
+            "stereo" => fx.stereo = x.clamp(0.0, 1.0), "smode" => fx.smode = x.round().clamp(0.0, 1.0),
             _ => {}
         }
     }
 }
 fn fx_json(f: &Fx) -> Value {
     json!({ "zoom": f.zoom, "rot": f.rot, "fhue": f.fhue, "hspin": f.hspin, "inv": f.inv, "blur": f.blur, "bri": f.bri, "con": f.con,
-            "sat": f.sat, "noise": f.noise, "deform": f.deform, "dfreq": f.dfreq })
+            "sat": f.sat, "noise": f.noise, "deform": f.deform, "dfreq": f.dfreq,
+            "depth": f.depth, "dsty": f.dsty, "stereo": f.stereo, "smode": f.smode })
 }
 fn code_of(list: &[&str], s: &str) -> u32 { list.iter().position(|x| *x == s).unwrap_or(0) as u32 }
 
@@ -244,10 +250,16 @@ pub struct Fx {
     /// rotazione della tinta in gradi al secondo, animata dal motore (Regia nativa); la Regia web
     /// la manda gia' dentro fhue e qui resta 0
     pub hspin: f32,
+    /// profondita' finta dalla luminosita' (22/12): quanto (0..1) e stile 0 Kinect, 1 linee, 2 punti
+    pub depth: f32,
+    pub dsty: f32,
+    /// stereoscopia dalla stessa profondita': quanto (0..1), modo 0 anaglifo rosso/ciano, 1 affiancato
+    pub stereo: f32,
+    pub smode: f32,
 }
 
 impl Default for Fx {
-    fn default() -> Self { Self { zoom: 1.0, rot: 0.0, fhue: 0.0, inv: 0.0, blur: 0.0, bri: 100.0, con: 100.0, sat: 100.0, noise: 0.0, deform: 0.0, dfreq: 4.0, hspin: 0.0 } }
+    fn default() -> Self { Self { zoom: 1.0, rot: 0.0, fhue: 0.0, inv: 0.0, blur: 0.0, bri: 100.0, con: 100.0, sat: 100.0, noise: 0.0, deform: 0.0, dfreq: 4.0, hspin: 0.0, depth: 0.0, dsty: 0.0, stereo: 0.0, smode: 0.0 } }
 }
 
 /// bande della reattivita' audio, nell'ordine della Regia web (ABANDS); 0 = spenta
@@ -312,7 +324,8 @@ pub struct SceneRun {
 fn lerp_fx(a: &Fx, b: &Fx, k: f32) -> Fx {
     let l = |x: f32, y: f32| x + (y - x) * k;
     Fx { zoom: l(a.zoom, b.zoom), rot: l(a.rot, b.rot), fhue: l(a.fhue, b.fhue), inv: l(a.inv, b.inv), blur: l(a.blur, b.blur), bri: l(a.bri, b.bri),
-         con: l(a.con, b.con), sat: l(a.sat, b.sat), noise: l(a.noise, b.noise), deform: l(a.deform, b.deform), dfreq: l(a.dfreq, b.dfreq), hspin: l(a.hspin, b.hspin) }
+         con: l(a.con, b.con), sat: l(a.sat, b.sat), noise: l(a.noise, b.noise), deform: l(a.deform, b.deform), dfreq: l(a.dfreq, b.dfreq), hspin: l(a.hspin, b.hspin),
+         depth: l(a.depth, b.depth), dsty: if k < 0.5 { a.dsty } else { b.dsty }, stereo: l(a.stereo, b.stereo), smode: if k < 0.5 { a.smode } else { b.smode } }
 }
 
 pub const SCENES: usize = 8;
@@ -376,6 +389,7 @@ pub struct ChanDraw {
     pub fx: Fx,
     pub up: f32, // upscaler: 0 spento, nitidezza 0..1
     pub still: bool, // immagine ferma: l'upscaler NVIDIA (fatto per il video compresso) non la tocca
+    pub tes: crate::tessuto::Params,
 }
 
 /// tutto quello che il compositore deve disegnare
@@ -436,12 +450,14 @@ pub struct ChanCfg {
     pub amute: bool,
     /// testo disegnato dal motore (sorgente "text", text.rs)
     pub txt: crate::text::Txt,
+    /// parametri del generatore "tessuto" (22/12)
+    pub tes: crate::tessuto::Params,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), crop: [0.0; 4], looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), vol: 1.0, amute: false, up: 0.0 }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
 
@@ -724,6 +740,7 @@ impl Engine {
         if v["aud"].as_str() == Some("reset") { c.cfg.aud = Aud::default(); }
         if v["aud"].is_object() { c.cfg.aud.apply(&v["aud"]); }
         if v["txt"].is_object() { c.cfg.txt.apply(&v["txt"]); }
+        if !v["tes"].is_null() { c.cfg.tes.apply(&v["tes"]); }
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -1354,7 +1371,9 @@ impl Engine {
                 let c = &mut self.chans[i];
                 if let Some(a) = g(0) { c.cfg.fader = clampf(a, 0.0, 1.0); c.fade = None; }
                 c.cfg.fx = Fx { zoom: gf(1, 1.0), rot: gf(2, 0.0), fhue: gf(3, 0.0), inv: gf(4, 0.0), blur: gf(5, 0.0), bri: gf(6, 100.0), con: gf(7, 100.0),
-                                sat: gf(8, 100.0), noise: gf(9, 0.0), deform: gf(10, 0.0), dfreq: gf(11, 4.0), hspin: 0.0 };
+                                sat: gf(8, 100.0), noise: gf(9, 0.0), deform: gf(10, 0.0), dfreq: gf(11, 4.0), hspin: 0.0,
+                                // la Regia web non li manda: restano quelli messi con ch.set
+                                depth: c.cfg.fx.depth, dsty: c.cfg.fx.dsty, stereo: c.cfg.fx.stereo, smode: c.cfg.fx.smode };
                 c.hph = 0.0;
                 c.cfg.aud = Aud::default();
                 if let Some(h) = g(15) { c.cfg.hue = h; c.cfg.color = hsl(h, 0.8, 0.5); }
@@ -1431,6 +1450,7 @@ impl Engine {
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
                 "txt": if c.cfg.src == "text" { c.cfg.txt.json() } else { Value::Null },
+                "tes": c.cfg.tes.json(),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -1475,7 +1495,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
-            "txt": c.cfg.txt.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
+            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
