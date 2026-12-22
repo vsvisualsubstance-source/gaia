@@ -22,6 +22,7 @@ thread_local! {
     /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
     static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static TES_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
+    static SPX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
 }
 
@@ -207,6 +208,22 @@ pub fn refresh(ui: &AppWindow) {
             g.set_fx_ch(-1);
         } else if fc >= 0 || fc == -2 {
             let vals = if fc == -2 { m.tl_fx } else { m.chans[fc as usize].fx };
+            let spx = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "spectra");
+            g.set_spx_on(spx.is_some());
+            if let Some(c) = spx {
+                SPX_MODEL.with(|tm| {
+                    for (k, f) in mixer::SPX.iter().enumerate() {
+                        let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.spx[k] as f32, text: mixer::spx_text(k, c.spx[k]).into() };
+                        if k < tm.row_count() {
+                            if tm.row_data(k).as_ref() != Some(&r) {
+                                tm.set_row_data(k, r);
+                            }
+                        } else {
+                            tm.push(r);
+                        }
+                    }
+                });
+            }
             let tes = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "tessuto");
             g.set_tes_on(tes.is_some());
             if let Some(c) = tes {
@@ -465,6 +482,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     });
     g.set_fx_rows(FX_MODEL.with(|fm| ModelRc::from(fm.clone())));
     g.set_tes_rows(TES_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_spx_rows(SPX_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_tes_presets(ModelRc::new(VecModel::from(mixer::TES_PRE.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
     g.set_aud_rows(AUD_MODEL.with(|am| ModelRc::from(am.clone())));
     g.set_aud_band_opts(ModelRc::new(VecModel::from(mixer::ABANDS.iter().map(|b| SharedString::from(b.1)).collect::<Vec<_>>())));
@@ -655,6 +673,10 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_set_fx({
         let w = w.clone();
         move |i, k, v| mix_act(&w, |m| if i == -2 { m.set_tl_fx(k.max(0) as usize, v as f64) } else { m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64) })
+    });
+    g.on_set_spx({
+        let w = w.clone();
+        move |i, k, v| mix_act(&w, |m| m.set_spx(i.max(0) as usize, k.max(0) as usize, v as f64))
     });
     g.on_set_tes({
         let w = w.clone();

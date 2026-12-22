@@ -17,6 +17,7 @@ pollster = "1.0.3"
 rumqttc.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 tungstenite.workspace = true
 wgpu = "30.0.2"
 winit = "0.30.13"

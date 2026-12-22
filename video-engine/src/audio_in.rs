@@ -25,9 +25,19 @@ const HOP: usize = 1024;
 /// bande dopo questo tempo senza suono: zero (sorgente ferma)
 const STALE: Duration = Duration::from_millis(500);
 
+/// spettro e forma d'onda dell'ultima analisi, per il generatore Spectra (spectra.rs, 22/12)
+pub struct Spec {
+    /// dB per riga di frequenza (N/2 righe, come getFloatFrequencyData)
+    pub db: Vec<f32>,
+    /// ultimi N campioni in ordine (getFloatTimeDomainData)
+    pub wave: Vec<f32>,
+    pub rate: f32,
+}
+
 #[derive(Default)]
 pub struct Raw {
     pub bands: [f32; 3],
+    pub spec: Option<Arc<Spec>>,
     pub at: Option<Instant>,
     /// errore della sorgente (ingresso che non si apre)
     pub err: String,
@@ -77,6 +87,12 @@ impl AudioIn {
         r.at.filter(|t| t.elapsed() < STALE).map(|_| r.bands)
     }
 
+    /// spettro di adesso; None se la sorgente tace o e' spenta
+    pub fn spec(&self) -> Option<Arc<Spec>> {
+        let r = self.raw.lock().unwrap();
+        r.at.filter(|t| t.elapsed() < STALE).and(r.spec.clone())
+    }
+
     pub fn status(&self) -> (bool, String, String) {
         let r = self.raw.lock().unwrap();
         (r.at.is_some_and(|t| t.elapsed() < STALE), r.err.clone(), r.from.clone())
@@ -91,6 +107,7 @@ pub struct Analyzer {
     since: usize,
     smooth: Vec<f32>,
     win: Vec<f32>,
+    last: Option<Arc<Spec>>,
 }
 
 impl Analyzer {
@@ -100,7 +117,7 @@ impl Analyzer {
             let x = i as f32 / N as f32 * std::f32::consts::TAU;
             0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos()
         }).collect();
-        Analyzer { rate, buf: vec![0.0; N], fill: 0, since: 0, smooth: vec![0.0; N / 2], win }
+        Analyzer { rate, buf: vec![0.0; N], fill: 0, since: 0, smooth: vec![0.0; N / 2], win, last: None }
     }
 
     /// campioni mono; ogni HOP campioni nuovi torna le bande [bassi, medi, alti] 0..1
@@ -127,6 +144,9 @@ impl Analyzer {
             let mag = (re[k] * re[k] + im[k] * im[k]).sqrt() / N as f32;
             self.smooth[k] = 0.35 * self.smooth[k] + 0.65 * mag;
         }
+        let wave: Vec<f32> = (0..N).map(|i| self.buf[(start + i) % N]).collect();
+        let db = self.smooth.iter().map(|m| 20.0 * m.max(1e-12).log10()).collect();
+        self.last = Some(Arc::new(Spec { db, wave, rate: self.rate }));
         let bin = self.rate / N as f32;
         let band = |f0: f32, f1: f32| {
             let a = ((f0 / bin).floor() as usize).max(1);
@@ -139,6 +159,13 @@ impl Analyzer {
             s / (z - a + 1) as f32
         };
         [band(30.0, 150.0), band(150.0, 2000.0), band(2000.0, 12000.0)]
+    }
+}
+
+impl Analyzer {
+    /// spettro dell'ultima analisi
+    pub fn spec(&self) -> Option<Arc<Spec>> {
+        self.last.clone()
     }
 }
 
@@ -226,6 +253,7 @@ fn vban_loop(port: u16, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
         if let Some(b) = an.as_mut().unwrap().push(&mono) {
             let mut r = raw.lock().unwrap();
             r.bands = b;
+            r.spec = an.as_ref().unwrap().spec();
             r.at = Some(Instant::now());
             r.from = format!("VBAN \"{name}\" da {}", from.ip());
         }
@@ -243,6 +271,7 @@ fn clip_loop(raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
         if let Some(b) = an.push(&s) {
             let mut r = raw.lock().unwrap();
             r.bands = b;
+            r.spec = an.spec();
             r.at = Some(Instant::now());
         }
     }
@@ -292,6 +321,7 @@ fn device_loop(name: &str, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64, c
         if let Some(b) = an.push(&mono) {
             let mut r = raw.lock().unwrap();
             r.bands = b;
+            r.spec = an.spec();
             r.at = Some(Instant::now());
             r.from = label.clone();
         }

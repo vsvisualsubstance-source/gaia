@@ -82,7 +82,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
         "test" => Kind::Gen(3),
         "tessuto" => Kind::Gen(GK_TESSUTO),
         s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
-        s if s.starts_with("canvas:") || s == "text" => Kind::Canvas,
+        s if s.starts_with("canvas:") || s == "text" || s == "spectra" => Kind::Canvas,
         s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
         s if s.starts_with("m:") || Path::new(s).is_absolute() => Kind::File,
         _ => Kind::Unsupported,
@@ -454,12 +454,14 @@ pub struct ChanCfg {
     pub txt: crate::text::Txt,
     /// parametri del generatore "tessuto" (22/12)
     pub tes: crate::tessuto::Params,
+    /// Spectra (sorgente "spectra", spectra.rs, 22/12): vista, palette, scala, guadagno
+    pub spx: crate::spectra::Spx,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), crop: [0.0; 4], looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), vol: 1.0, amute: false, up: 0.0 }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
 
@@ -743,6 +745,7 @@ impl Engine {
         if v["aud"].is_object() { c.cfg.aud.apply(&v["aud"]); }
         if v["txt"].is_object() { c.cfg.txt.apply(&v["txt"]); }
         if !v["tes"].is_null() { c.cfg.tes.apply(&v["tes"]); }
+        if v["spx"].is_object() { c.cfg.spx.apply(&v["spx"]); }
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -811,6 +814,10 @@ impl Engine {
             t["t"] = json!(q.raw["text"].as_str().unwrap_or(""));
             let c = &mut self.chans[i];
             c.cfg.txt.apply(&t);
+        }
+        // cue Spectra (v15): la sua vista
+        if q.src == "spectra" && q.raw["spx"].is_object() {
+            self.chans[i].cfg.spx.apply(&q.raw["spx"]);
         }
         if q.src == "solid" {
             if let Some(col) = q.raw["color"].as_str().and_then(hex_color) { self.chans[i].cfg.color = col; }
@@ -1417,6 +1424,7 @@ impl Engine {
             Kind::Empty => "vuoto".into(),
             Kind::Unsupported => "non supportato dal motore".into(),
             Kind::Canvas if !c.has_frame && c.cfg.src == "text" => "disegno il testo".into(),
+            Kind::Canvas if !c.has_frame && c.cfg.src == "spectra" => "disegno Spectra".into(),
             Kind::Canvas if !c.has_frame => "aspetto le immagini dalla Regia".into(),
             Kind::File if c.player.as_ref().is_some_and(|p| p.ended()) && !c.cfg.looping => "finito".into(),
             _ => if c.paused { "in pausa".into() } else { "pronto".into() },
@@ -1456,6 +1464,7 @@ impl Engine {
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
                 "txt": if c.cfg.src == "text" { c.cfg.txt.json() } else { Value::Null },
                 "tes": c.cfg.tes.json(),
+                "spx": c.cfg.spx.json(),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -1500,7 +1509,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
-            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
+            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));

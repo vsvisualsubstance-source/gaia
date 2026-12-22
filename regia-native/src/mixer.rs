@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 12] = [
+pub const GENS: [(&str, &str); 13] = [
+    ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
     ("tunnel", "Tunnel"),
@@ -96,6 +97,61 @@ pub const TES_PRE: [(&str, &[(&str, f64)]); 6] = [
     ("Polvere", &[("min", 0.0), ("max", 3.6), ("bal", 0.25), ("zoom", 0.5), ("relief", 0.55), ("flow", 0.4), ("tex", 1.0), ("tsc", 3.0), ("parts", 1.0), ("psize", 0.2), ("pag", 0.7)]),
     ("Risucchio", &[("zoom", -0.6), ("rot", 0.8), ("flow", 0.3)]),
 ];
+/// generatore "spectra" (22/12, video-engine/src/spectra.rs, Spectra della Regia v15): chiave,
+/// etichetta, limiti, valore iniziale, tipo. Vista, palette, scala e interruttori come numeri
+pub const NSPX: usize = 6;
+pub const SPX: [(&str, &str, f64, f64, f64, &str); NSPX] = [
+    ("view", "Vista", 0.0, 12.0, 0.0, "view"),
+    ("pal", "Palette", 0.0, 4.0, 0.0, "pal"),
+    ("log", "Frequenze", 0.0, 1.0, 1.0, "log"),
+    ("gain", "Guadagno", 0.3, 4.0, 1.2, "x"),
+    ("speed", "Velocità spettrogramma", 1.0, 8.0, 2.0, "int"),
+    ("labels", "Etichette e scale", 0.0, 1.0, 1.0, "onoff"),
+];
+pub const SPX_VIEWS: [(&str, &str); 13] = [
+    ("1", "1 · Spettrogramma"), ("2", "2 · Waterfall"), ("3", "3 · Spettro"), ("4", "4 · Oscilloscopio"), ("5", "5 · Bande nel tempo"),
+    ("6", "6 · Barre"), ("7", "7 · Radiale"), ("8", "8 · Fase (Lissajous)"), ("9", "9 · Strumenti"), ("10", "10 · Livello nel tempo"),
+    ("11", "11 · Matrice bande"), ("gA", "Griglia 4 viste"), ("gB", "Griglia 6 viste"),
+];
+pub const SPX_PAL: [&str; 5] = ["Ghiaccio", "Ambra", "Fosforo", "Magma", "Spettrale"];
+pub fn spx_home() -> [f64; NSPX] {
+    SPX.map(|f| f.4)
+}
+pub fn spx_text(k: usize, v: f64) -> String {
+    let i = v.round().max(0.0) as usize;
+    match SPX.get(k).map(|f| f.5).unwrap_or("") {
+        "view" => SPX_VIEWS[i.min(SPX_VIEWS.len() - 1)].1.into(),
+        "pal" => SPX_PAL[i.min(SPX_PAL.len() - 1)].into(),
+        "log" => if v > 0.5 { "Logaritmiche".into() } else { "Lineari".into() },
+        "onoff" => if v > 0.5 { "Sì".into() } else { "No".into() },
+        "int" => format!("{i}"),
+        _ => format!("{v:.2}×"),
+    }
+}
+/// valore per il motore (vista come chiave, interruttori come vero/falso)
+fn spx_value(k: usize, v: f64) -> Value {
+    let i = v.round().max(0.0) as usize;
+    match SPX[k].5 {
+        "view" => json!(SPX_VIEWS[i.min(SPX_VIEWS.len() - 1)].0),
+        "pal" | "int" => json!(i),
+        "log" | "onoff" => json!(v > 0.5),
+        _ => json!(v),
+    }
+}
+/// stato del motore -> numeri dei cursori
+fn spx_from(o: &Value) -> [f64; NSPX] {
+    let mut v = spx_home();
+    for (k, f) in SPX.iter().enumerate() {
+        let x = &o[f.0];
+        v[k] = match f.5 {
+            "view" => x.as_str().map(String::from).or(x.as_u64().map(|n| n.to_string())).and_then(|s| SPX_VIEWS.iter().position(|z| z.0 == s)).map(|p| p as f64).unwrap_or(f.4),
+            "log" | "onoff" => x.as_bool().map(|b| if b { 1.0 } else { 0.0 }).unwrap_or(f.4),
+            _ => x.as_f64().unwrap_or(f.4),
+        };
+    }
+    v
+}
+
 pub fn tes_home() -> [f64; NTES] {
     TES.map(|f| f.4)
 }
@@ -259,6 +315,7 @@ pub struct Chan {
     pub aud: [(usize, f64); 5], // per ogni effetto di ATGT: banda (indice in ABANDS) e quanto
     pub txt: Value,             // stile del testo (sorgente "text"), come lo dice il motore
     pub tes: [f64; NTES],       // parametri del Tessuto, nell'ordine di TES
+    pub spx: [f64; NSPX],       // parametri di Spectra, nell'ordine di SPX
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
     pub dur: f64,
@@ -277,7 +334,7 @@ pub struct Chan {
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -431,6 +488,9 @@ impl Mixer {
                 for (k, f) in TES.iter().enumerate() {
                     ch.tes[k] = c["tes"][f.0].as_f64().unwrap_or(f.4);
                 }
+            }
+            if !fresh(self.touch_fx[i]) && c["spx"].is_object() {
+                ch.spx = spx_from(&c["spx"]);
             }
             if !fresh(self.touch_fx[i]) && c["fx"].is_object() {
                 for (k, f) in FX.iter().enumerate() {
@@ -688,6 +748,18 @@ impl Mixer {
             *t = Some(Instant::now());
         }
         Some(json!({ "cmd": "ch.set", "ch": i, "tes": { f.0: v } }))
+    }
+
+    /// un parametro di Spectra (k = posizione in SPX)
+    pub fn set_spx(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
+        let f = SPX.get(k)?;
+        let c = self.chans.get_mut(i)?;
+        let v = if f.5 == "x" { (v.clamp(f.2, f.3) * 100.0).round() / 100.0 } else { v.round().clamp(f.2, f.3) };
+        c.spx[k] = v;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "spx": { f.0: spx_value(k, v) } }))
     }
 
     /// un preset del Tessuto: tutti i parametri ai valori iniziali, poi quelli del preset (qualita' e
@@ -958,6 +1030,18 @@ mod tests {
         m.set_fader(0, 0.3).unwrap();
         m.adopt(&state());
         assert_eq!(m.chans[0].fader, 0.3);
+    }
+
+    #[test]
+    fn spectra_parametri() {
+        let mut m = Mixer::default();
+        m.adopt(&json!({ "ch": [{ "src": "spectra", "spx": { "view": "gB", "pal": 3, "log": false, "gain": 2.0, "speed": 4, "labels": true } }] }));
+        assert_eq!(m.chans[0].spx, [12.0, 3.0, 0.0, 2.0, 4.0, 1.0]);
+        assert_eq!(spx_text(0, 12.0), "Griglia 6 viste");
+        let cmd = m.set_spx(0, 0, 7.4).unwrap();
+        assert_eq!(cmd["spx"]["view"], json!("8"));
+        assert_eq!(m.set_spx(0, 2, 1.0).unwrap()["spx"]["log"], json!(true));
+        assert_eq!(GENS[0].0, "spectra");
     }
 
     #[test]

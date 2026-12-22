@@ -106,7 +106,7 @@ impl Fonts {
         Fonts { map }
     }
     /// carattere e peso, o il peso che c'e', o Inter
-    fn get(&self, name: &str, w: u32) -> Option<&FontArc> {
+    pub(crate) fn get(&self, name: &str, w: u32) -> Option<&FontArc> {
         let other = if w >= 600 { 400 } else { 700 };
         self.map.get(&(name.to_string(), w)).or_else(|| self.map.get(&(name.to_string(), other))).or_else(|| self.map.get(&("Inter".to_string(), w)))
     }

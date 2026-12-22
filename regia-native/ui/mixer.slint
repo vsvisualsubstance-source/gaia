@@ -152,6 +152,9 @@ export global Mix {
     in property <[FxRow]> fx-rows;
     // Tessuto (22/12): parametri del generatore del canale aperto negli effetti
     in property <bool> tes-on;
+    // Spectra (22/12): canale con il generatore spectra, parametri come cursori
+    in property <bool> spx-on;
+    in property <[FxRow]> spx-rows;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
     callback open-fx(int);  // -2 = timeline
@@ -201,6 +204,7 @@ export global Mix {
     callback set-fx(int, int, float);
     callback fx-reset(int);
     callback set-tes(int, int, float);
+    callback set-spx(int, int, float);
     callback tes-preset(int, int);
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
@@ -746,6 +750,21 @@ export component FxPanel inherits Rectangle {
             VerticalLayout {
                 spacing: 2px;
                 padding-right: 12px;
+                if Mix.fx-ch >= 0 && Mix.spx-on: Text { text: "Spectra"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.spx-on: Text { text: "Analisi dell'audio scelto in Audio (Analizza): clip, cue audio, ingresso."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                if Mix.fx-ch >= 0 && Mix.spx-on: VerticalLayout {
+                    spacing: 2px;
+                    for r[k] in Mix.spx-rows: VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 16px;
+                            Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
+                        }
+                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; changed(v) => { Mix.set-spx(Mix.fx-ch, k, v); } }
+                    }
+                }
+                if Mix.fx-ch >= 0 && Mix.spx-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.tes-on: Text { text: "Tessuto"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.tes-on: HorizontalLayout {
                     spacing: 3px;

@@ -35,6 +35,7 @@ mod audio;
 mod audio_in;
 mod text;
 mod tessuto;
+mod spectra;
 mod clock;
 mod engine;
 mod player;
@@ -155,6 +156,9 @@ struct App {
     audio_in: audio_in::AudioIn,
     // testo disegnato qui (sorgente "text"): richieste al thread che disegna, ultima per canale
     text_tx: mpsc::SyncSender<(usize, text::Txt, f64, u32, u32)>,
+    /// Spectra (spectra.rs): canale, parametri, spettro, colpo, risoluzione
+    spx_tx: mpsc::SyncSender<(usize, spectra::Spx, Option<std::sync::Arc<audio_in::Spec>>, f32, u32, u32)>,
+    spx_last: HashMap<usize, Instant>,
     text_last: HashMap<usize, (String, Instant)>,     // reattivita' audio: suono dal motore audio o da un ingresso
     sources: devices::Shared,        // sorgenti NDI e webcam trovate           // WebP della Regia da decodificare
     canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
@@ -235,6 +239,20 @@ impl App {
             };
             if due && self.text_tx.try_send((i, c.cfg.txt.clone(), c.time, w, h)).is_ok() {
                 self.text_last.insert(i, (sig, Instant::now()));
+            }
+        }
+    }
+
+    /// Spectra: un frame ogni 33 ms per canale, con lo spettro di adesso (None = nessun audio)
+    fn spectra_jobs(&mut self) {
+        let (w, h) = self.engine.res;
+        let mut spec = None;
+        for (i, c) in self.engine.chans.iter().enumerate() {
+            if c.cfg.src != "spectra" { continue; }
+            if self.spx_last.get(&i).is_some_and(|at| at.elapsed() < Duration::from_millis(33)) { continue; }
+            let s = spec.get_or_insert_with(|| self.audio_in.spec()).clone();
+            if self.spx_tx.try_send((i, c.cfg.spx.clone(), s, self.engine.aenv[4], w, h)).is_ok() {
+                self.spx_last.insert(i, Instant::now());
             }
         }
     }
@@ -651,6 +669,7 @@ impl App {
         self.t_prev = now;
         let (pos, playing, _) = self.clock.now();
         self.text_jobs();
+        self.spectra_jobs();
         self.audio_in.set(&self.engine.audio_cfg.src);
         self.engine.audio_raw = self.audio_in.bands();
         let loads = self.engine.tick(now, dt, (pos, playing));
@@ -1051,6 +1070,19 @@ fn main() -> anyhow::Result<()> {
             }
         })?;
     }
+    // Spectra: disegno su CPU (tiny-skia) nel suo thread, 30 volte al secondo
+    let (spx_tx, spx_in) = mpsc::sync_channel::<(usize, spectra::Spx, Option<std::sync::Arc<audio_in::Spec>>, f32, u32, u32)>(2);
+    {
+        let out = canvas_out.clone();
+        std::thread::Builder::new().name("spectra".into()).spawn(move || {
+            let fonts = text::Fonts::load();
+            let mut st: HashMap<usize, spectra::State> = HashMap::new();
+            for (ch, o, spec, beat, w, h) in spx_in {
+                let (w, h, px) = spectra::render(st.entry(ch).or_default(), &fonts, &o, spec.as_ref(), beat, w, h);
+                if out.send((ch, w, h, px)).is_err() { break; }
+            }
+        })?;
+    }
     std::thread::Builder::new().name("immagini regia".into()).spawn(move || {
         for (ch, webp) in canvas_in {
             let Ok(mut d) = image_webp::WebPDecoder::new(std::io::Cursor::new(&webp[..])) else { continue };
@@ -1099,7 +1131,7 @@ fn main() -> anyhow::Result<()> {
     let mut app = App {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
-        text_tx, text_last: HashMap::new(),
+        text_tx, text_last: HashMap::new(), spx_tx, spx_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now, quit: false,

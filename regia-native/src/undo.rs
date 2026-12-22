@@ -255,9 +255,9 @@ fn step(ui: &AppWindow, dir: Then) {
 }
 
 /// campi di un canale della v8 che vanno al motore con ch.set (nome nel set, nome nel comando)
-const CH_KEYS: [(&str, &str); 11] = [
+const CH_KEYS: [(&str, &str); 12] = [
     ("ab", "bus"), ("fit", "fit"), ("blend", "blend"), ("loop", "loop"), ("fx", "fx"), ("aud", "aud"),
-    ("txt", "txt"), ("tes", "tes"), ("vol", "vol"), ("amute", "amute"), ("up", "up"),
+    ("txt", "txt"), ("tes", "tes"), ("spx", "spx"), ("vol", "vol"), ("amute", "amute"), ("up", "up"),
 ];
 
 /// comandi per un canale: solo quel che cambia da `cur` a `to` (None = niente da mandare)
