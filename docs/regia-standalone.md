@@ -670,3 +670,11 @@ stesso exe. Decisione del 12/12: **tre app, un nome ciascuna**.
 
 Allineamento al codice di main (punto d'unione Plancia / Show / Regia, una Regia sola, etichette),
 nessuna funzione nuova nella Standalone. Setup `RegiaStandalone-0.8.4.exe`.
+
+## 0.8.5 (22/12/2026)
+
+- **Ritaglio per canale** (sinistra, sopra, destra, sotto, fino al 45%) prima del riempimento:
+  quattro cursori in Canale selezionato e "Azzera ritaglio"; si salva nel set.
+- **Una Regia sola per motore** sulla stessa macchina: la seconda apertura porta davanti quella
+  gia' aperta (lock TCP su porta del motore + 20000).
+Setup `RegiaStandalone-0.8.5.exe`.
