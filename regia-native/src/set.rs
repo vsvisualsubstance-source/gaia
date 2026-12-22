@@ -203,6 +203,7 @@ fn write_player(ui: &AppWindow, m: &Value, path: PathBuf, title: String, files: 
 /// player bloccato, prima apertura: il suo set (senza i bin del regista: i file arrivano dalla
 /// cartella dello spettacolo)
 pub fn apply_player(ui: &AppWindow, v: &Value) {
+    crate::undo::reset();
     apply(v, true);
     crate::bins::clear();
     crate::abin::clear();
@@ -224,7 +225,12 @@ pub fn on_model(ui: &AppWindow, m: &Value) {
         write_player(ui, m, path, title, files, paths);
         return;
     }
-    let Some(target) = SET.with(|s| s.borrow_mut().pending.take()) else { return };
+    let Some(target) = SET.with(|s| s.borrow_mut().pending.take()) else {
+        if crate::undo::wants_model() {
+            crate::undo::on_model(ui, m);
+        }
+        return;
+    };
     let (base, proj) = SET.with(|s| {
         let s = s.borrow();
         (s.base.clone(), s.proj.clone())
@@ -389,6 +395,7 @@ pub fn open(ui: &AppWindow) {
 /// un set (aperto da file o dal progetto) va al motore e ai pannelli. Fuori dalla modalita'
 /// progetto anche uscite, risoluzione e audio del set
 fn load(v: &Value) {
+    crate::undo::reset();
     apply(v, !project_mode());
     crate::layout::from_set(&v["ui"]);
     crate::bins::from_set(&v["ch"]);
@@ -537,6 +544,7 @@ pub fn demo_set(ui: &AppWindow) {
 }
 
 fn fresh(ui: &AppWindow, demo: bool) {
+    crate::undo::reset();
     let ch = json!([
         mkch("plasma", 200.0, "A", 1.0, "source-over"),
         mkch("tunnel", 20.0, "B", 1.0, "source-over"),
@@ -589,7 +597,7 @@ fn mkch(src: &str, hue: f64, ab: &str, fader: f64, blend: &str) -> Value {
 }
 
 /// sorgente del motore per un canale della v8
-fn engine_src(c: &Value) -> String {
+pub(crate) fn engine_src(c: &Value) -> String {
     let src = c["src"].as_str().unwrap_or("");
     if let Some(f) = c["file"].as_str().filter(|f| !f.is_empty()) {
         return format!("m:{f}");
@@ -716,6 +724,12 @@ fn v8_src(src: &str) -> (String, Option<String>) {
         return ("black".into(), None);
     }
     (src.into(), None)
+}
+
+/// annulla/ripeti (undo.rs): il set adesso, dal modello del motore e dallo stato dei pannelli
+pub fn snapshot(m: &Value) -> Value {
+    let base = SET.with(|s| s.borrow().base.clone());
+    to_v8(m, &base, "")
 }
 
 /// modello del motore -> set della v8 (sopra quello aperto, che tiene scaletta, timeline e layout)

@@ -8,12 +8,11 @@
 //!   browser) e in layout.json nella cartella dei dati, per ritrovarlo alla prossima apertura.
 //! - Le finestre libere della v8 non ci sono: `mode` e `free` di un set si conservano e basta.
 
-use crate::{AppWindow, PanelRow, Ws, set};
+use crate::{AppWindow, PanelRow, Ws};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 
 /// id, titolo, zona di casa (PANELS della v8)
 pub const PANELS: [(&str, &str, &str); 11] = [
@@ -291,7 +290,7 @@ fn toast(s: String) {
 }
 
 fn dirty() {
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
     store();
 }
 

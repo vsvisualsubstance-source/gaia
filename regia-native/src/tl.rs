@@ -11,11 +11,10 @@
 //! a nero tutta l'uscita video, per i tratti di sola musica. Le clip video hanno "audio" (audio del
 //! video) e "ar" (audioreattiva), di base accesi.
 
-use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, clipaud, engine, mixer::FX, mixer_ui, set, show};
+use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, clipaud, engine, mixer::FX, mixer_ui, show};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
-use std::sync::atomic::Ordering;
 
 pub const TLH: f64 = 150.0; // colonna dei nomi
 pub const TLR: f64 = 26.0; // righello
@@ -382,7 +381,7 @@ fn store() {
 
 /// la timeline e' cambiata: motore, file, set da salvare, interfaccia
 fn changed() {
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
     store();
     send_engine();
     push();
@@ -417,6 +416,25 @@ pub fn init(ui: &AppWindow) {
 }
 
 /// set aperto (o nuovo, o di prova): la sua timeline. `n` = canali del set
+/// annulla/ripeti (undo.rs): timeline di prima senza fermare il play
+pub fn restore(v: &Value, n: usize) {
+    ST.with(|s| {
+        let mut s = s.borrow_mut();
+        s.tl = fix_tl(v, n.max(1));
+        s.lpar = build_lpar(n.max(1));
+        s.sel = Sel::None;
+        s.drag = None;
+    });
+    store();
+    send_engine();
+    push();
+}
+
+/// timeline in play (annulla/ripeti non fotografa intanto)
+pub fn is_playing() -> bool {
+    ST.with(|s| s.borrow().playing)
+}
+
 pub fn from_set(v: &Value, n: usize) {
     ST.with(|s| {
         let mut s = s.borrow_mut();
@@ -471,7 +489,12 @@ pub fn adopt(v: &Value) {
         if let Some(t) = vt["t"].as_f64() {
             s.t = t;
         }
+        let was = s.playing;
         s.playing = vt["playing"].as_bool().unwrap_or(false);
+        // play/stop: quel che la timeline ha messo nei canali non si annulla
+        if was != s.playing {
+            crate::undo::rebase_mark();
+        }
         s.armed = vt["armed"].as_bool().unwrap_or(false);
         s.link = vt["link"].clone();
         s.follow = vt["follow"].as_bool().unwrap_or(false);
@@ -1289,7 +1312,7 @@ fn drag(x: f64, y: f64) {
         push();
     } else if moved {
         // durante il trascinamento: il motore segue subito (vtl.set e' leggero)
-        set::DIRTY.store(true, Ordering::Relaxed);
+        crate::undo::mark();
         send_engine();
         push();
     }
@@ -1627,7 +1650,7 @@ fn ed(key: &str, val: &str) {
         }
     });
     if done {
-        set::DIRTY.store(true, Ordering::Relaxed);
+        crate::undo::mark();
         store();
         send_engine();
         // senza ridisegnare i campi mentre si scrive

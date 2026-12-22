@@ -10,12 +10,11 @@
 //! cartella dei dati, per ritrovarli alla prossima apertura.
 
 use crate::mixer::is_file;
-use crate::{AppWindow, BinRow, Mix, engine, mixer_ui, set};
+use crate::{AppWindow, BinRow, Mix, engine, mixer_ui};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 pub const VIDEO_EXT: [&str; 9] = ["mp4", "m4v", "mov", "qt", "webm", "mkv", "avi", "mxf", "mpg"];
@@ -58,7 +57,7 @@ fn store() {
 }
 
 fn changed() {
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
     store();
 }
 

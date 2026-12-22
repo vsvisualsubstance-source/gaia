@@ -16,7 +16,11 @@ pub fn send(v: Value) {
     if let Some(tx) = TX.get() {
         // il set ha modifiche da salvare (Regia Standalone): ogni comando che non sia una domanda
         if !matches!(v["cmd"].as_str(), Some("state" | "preview" | "model.get" | "quit" | "ping" | "vtl.play" | "vtl.stop" | "vtl.seek" | "vtl.follow")) {
-            crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+            crate::undo::mark();
+        }
+        // comandi dello spettacolo: quel che cambiano nei canali diventa il punto di partenza dell'annulla
+        if matches!(v["cmd"].as_str(), Some("cue.go" | "cue.goto" | "cue.end" | "cue.pause" | "cue.seek" | "audio.stop" | "panic" | "scene.go" | "blackout" | "vtl.play" | "vtl.stop" | "vtl.seek")) {
+            crate::undo::rebase_mark();
         }
         let _ = tx.send(v.to_string());
     }

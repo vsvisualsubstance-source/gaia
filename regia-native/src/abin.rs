@@ -9,7 +9,6 @@
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 
 pub const AUDIO_EXT: [&str; 9] = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "aif", "aiff"];
 
@@ -59,7 +58,7 @@ pub fn add(p: &str) -> bool {
         }
     });
     if new {
-        crate::set::DIRTY.store(true, Ordering::Relaxed);
+        crate::undo::mark();
         store();
     }
     new

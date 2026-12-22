@@ -580,7 +580,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
             });
             if let Some(d) = dev {
                 crate::engine::send(json!({ "cmd": "aout", "device": d }));
-                crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+                crate::undo::mark();
             }
             if let Some(ui) = w.upgrade() {
                 ui.invoke_focus_mixer();
@@ -590,12 +590,12 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_ao_set_vol(|v| {
         with(|m| m.touch_ao = Some(std::time::Instant::now()));
         crate::engine::send(json!({ "cmd": "aout", "vol": ((v as f64) * 100.0).round() / 100.0 }));
-        crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::undo::mark();
     });
     g.on_ao_mon_toggle(|| {
         let mon = with(|m| m.aout["mon"].as_bool()).unwrap_or(true);
         crate::engine::send(json!({ "cmd": "aout", "mon": !mon }));
-        crate::set::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::undo::mark();
     });
     g.on_ao_scan(|| {
         crate::engine::send(json!({ "cmd": "aout", "scan": true }));

@@ -25,6 +25,10 @@ export component AppWindow inherits Window {
     callback set-demo();
     callback set-open();
     callback set-save(bool);
+    // annulla / ripeti (src/undo.rs): true = ripeti
+    callback set-undo(bool);
+    in property <bool> can-undo;
+    in property <bool> can-redo;
     // player bloccato (src/player.rs): titolo, file pronti, cartella dello spettacolo, ripristino
     in property <bool> locked;
     in property <string> lock-title;
@@ -86,6 +90,8 @@ export component AppWindow inherits Window {
                 Btn { text: "Apri…"; width: 64px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-open(); } }
                 Btn { text: "Salva"; width: 64px; min-height: 28px; font-size: 12px; enabled: root.connected; on: root.set-dirty; on-color: Theme.warn; clicked => { root.set-save(false); } }
                 Btn { text: "Salva con nome…"; width: 130px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-save(true); } }
+                Btn { text: "Annulla"; width: 70px; min-height: 28px; font-size: 12px; enabled: root.connected && root.can-undo; clicked => { root.set-undo(false); ws.grab(); } }
+                Btn { text: "Ripeti"; width: 62px; min-height: 28px; font-size: 12px; enabled: root.connected && root.can-redo; clicked => { root.set-undo(true); ws.grab(); } }
                 Text { text: "Layout"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
                 ComboBox { width: 220px; height: 28px; model: Ws.lay-names; current-index: Ws.lay-index; selected => { Ws.load(self.current-index); ws.grab(); } }
                 Btn { text: "Pannelli…"; width: 96px; min-height: 28px; font-size: 12px; on: root.ws-menu; on-color: Theme.a; clicked => { root.ws-menu = !root.ws-menu; } }
@@ -121,6 +127,7 @@ export component AppWindow inherits Window {
             key(k) => { root.mix-key(k); }
             layout-key(n) => { root.layout-key(n); }
             save(b) => { root.set-save(b); }
+            undo(r) => { root.set-undo(r); }
           }
           if root.standalone && root.ws-menu: TouchArea {
             x: 0;

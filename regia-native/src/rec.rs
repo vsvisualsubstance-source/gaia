@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 
 const BRS: [f64; 5] = [8.0, 16.0, 30.0, 50.0, 80.0];
 const FPSS: [f64; 4] = [25.0, 30.0, 50.0, 60.0];
@@ -128,7 +127,7 @@ fn params(name: &str) -> Value {
 }
 
 fn changed_cfg() {
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
 }
 
 fn ready(ui: &AppWindow) -> bool {

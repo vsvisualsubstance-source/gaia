@@ -305,6 +305,7 @@ export component Workspace inherits Rectangle {
     callback key(string);
     callback layout-key(int);
     callback save(bool);
+    callback undo(bool);
     public function grab() { fs.focus(); }
     property <bool> one: Ws.zl.length == 0 || Ws.zr.length == 0;
     // divisore mentre lo si trascina (-1 = quello del layout)
@@ -324,6 +325,9 @@ export component Workspace inherits Rectangle {
                 return reject;
             }
             if (e.modifiers.control && (e.text == "s" || e.text == "S" || e.text == "\u{13}")) { root.save(e.modifiers.shift); return accept; }
+            // annulla / ripeti (v15): Ctrl+Z, Ctrl+Maiusc+Z, Ctrl+Y
+            if (e.modifiers.control && !Ws.locked && (e.text == "z" || e.text == "Z" || e.text == "\u{1a}")) { root.undo(e.modifiers.shift); return accept; }
+            if (e.modifiers.control && !Ws.locked && (e.text == "y" || e.text == "Y" || e.text == "\u{19}")) { root.undo(true); return accept; }
             if (e.modifiers.control) { return reject; }
             // Maiusc+1...9: tastiera italiana (! " £ $ % & / ( )) o cifre
             if (e.modifiers.shift && !Ws.locked) {

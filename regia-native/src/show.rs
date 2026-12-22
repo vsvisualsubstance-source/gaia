@@ -9,12 +9,11 @@
 //! o portando il video a nero (`mode`), col loro volume (`vol`), entrata, uscita, fine e pausa come
 //! gli altri cue. "Sfuma audio" li sfuma tutti (`audio.stop`).
 
-use crate::{AppWindow, CueRow, Mix, Sh, StripBlk, abin, bins, clipaud, common, engine, set};
+use crate::{AppWindow, CueRow, Mix, Sh, StripBlk, abin, bins, clipaud, common, engine};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
 
 pub const ENDS: [(&str, &str); 4] = [("hold", "Ferma sull'ultimo"), ("loop", "Ripeti"), ("out", "Sfuma a nero"), ("next", "Segue il prossimo")];
 pub const BUSES: [(&str, &str); 4] = [("T", "THRU"), ("A", "Bus A"), ("B", "Bus B"), ("keep", "Invariato")];
@@ -187,7 +186,7 @@ fn store() {
 
 /// la scaletta e' cambiata: motore, file, set da salvare, interfaccia
 fn changed(editor: bool) {
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
     store();
     send_engine();
     push(editor);
@@ -300,6 +299,25 @@ fn move_set(items: &[usize], to: usize) -> bool {
 }
 
 /// set aperto (o nuovo): la sua scaletta
+/// annulla/ripeti (undo.rs): scaletta di prima, standby, selezione e cue in onda restano
+pub fn restore(v: &Value) {
+    ST.with(|s| {
+        let mut s = s.borrow_mut();
+        let (sb, sel) = (s.show["sb"].clone(), s.show["sel"].clone());
+        s.show = fix_show(v);
+        let n = s.show["cues"].as_array().map(|a| a.len()).unwrap_or(0);
+        s.show["sb"] = json!(sb.as_u64().unwrap_or(0).min(n.saturating_sub(1) as u64));
+        s.show["sel"] = json!(sel.as_i64().filter(|k| *k < n as i64).unwrap_or(-1));
+        s.ms.retain(|k| *k < n);
+        s.pick = s.pick.filter(|k| *k < n);
+        s.last_k = s.last_k.filter(|k| *k < n);
+        s.anchor = None;
+    });
+    store();
+    send_engine();
+    push(true);
+}
+
 pub fn from_set(v: &Value) {
     ST.with(|s| {
         let mut s = s.borrow_mut();
@@ -320,8 +338,9 @@ pub fn from_set(v: &Value) {
 /// stato del motore: in onda e standby
 pub fn adopt(v: &Value) {
     let live = &v["live"];
-    ST.with(|s| {
+    let moved = ST.with(|s| {
         let mut s = s.borrow_mut();
+        let was = s.live.map(|l| (l.0, l.1));
         s.live = live["i"].as_u64().map(|k| (k as usize, live["ch"].as_u64().unwrap_or(0) as usize, live["el"].as_f64().unwrap_or(0.0), live["dur"].as_f64().unwrap_or(0.0), live["paused"].as_bool().unwrap_or(false)));
         if let Some(l) = s.live {
             s.last_k = Some(l.0);
@@ -331,7 +350,12 @@ pub fn adopt(v: &Value) {
         }
         s.au = v["au"]["aq"].as_array().into_iter().flatten().map(|x| (x["name"].as_str().unwrap_or("").to_string(), x["pos"].as_f64().unwrap_or(0.0), x["dur"].as_f64().unwrap_or(0.0), x["k"].as_u64().unwrap_or(u64::MAX) as usize)).collect();
         s.au_paused = v["au"]["paused"].as_bool().unwrap_or(false);
+        was != s.live.map(|l| (l.0, l.1))
     });
+    // cue in onda cambiato (anche da solo, "segue il prossimo"): i canali caricati dal cue non si annullano
+    if moved {
+        crate::undo::rebase_mark();
+    }
     push(false);
 }
 
@@ -419,7 +443,7 @@ pub fn set_exp_all(on: bool) {
 /// coda a nero dopo l'ultimo cue dell'export (s)
 pub fn set_tail(t: f64) {
     ST.with(|s| s.borrow_mut().show["expTail"] = json!(t));
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
     store();
 }
 
@@ -834,7 +858,7 @@ fn set_sb(k: usize) {
     let k = k.min(n);
     ST.with(|s| s.borrow_mut().show["sb"] = json!(k));
     engine::send(json!({ "cmd": "cue.goto", "i": k }));
-    set::DIRTY.store(true, Ordering::Relaxed);
+    crate::undo::mark();
     store();
     push(false);
 }
@@ -1163,19 +1187,19 @@ fn wire(ui: &AppWindow) {
     });
     g.on_set_view(|on| {
         ST.with(|s| s.borrow_mut().show["view"] = json!(if on { "strip" } else { "list" }));
-        set::DIRTY.store(true, Ordering::Relaxed);
+        crate::undo::mark();
         store();
         push(false);
     });
     g.on_set_follow(|on| {
         ST.with(|s| s.borrow_mut().show["follow"] = json!(on));
-        set::DIRTY.store(true, Ordering::Relaxed);
+        crate::undo::mark();
         store();
         push(false);
     });
     g.on_set_zoom(|z| {
         ST.with(|s| s.borrow_mut().show["zoom"] = json!((z as f64).clamp(2.0, 80.0).round()));
-        set::DIRTY.store(true, Ordering::Relaxed);
+        crate::undo::mark();
         store();
         push(false);
     });

@@ -32,6 +32,7 @@ mod rec;
 mod set;
 mod show;
 mod tl;
+mod undo;
 mod single;
 mod sources;
 mod standalone;
@@ -146,6 +147,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_set_demo({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::demo_set(&ui); } } });
         ui.on_set_open({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::open(&ui); } } });
         ui.on_set_save({ let w = ui.as_weak(); move |as_new| { if let Some(ui) = w.upgrade() { set::save(&ui, as_new); } } });
+        // annulla / ripeti (undo.rs, v15)
+        ui.on_set_undo({ let w = ui.as_weak(); move |re| { if let Some(ui) = w.upgrade() { if re { undo::redo(&ui) } else { undo::undo(&ui) } } } });
+        undo::reset();
+        let wu = ui.as_weak();
+        common::timer_start("undo", slint::TimerMode::Repeated, 200, move || {
+            if let Some(ui) = wu.upgrade() {
+                undo::tick(&ui);
+            }
+        });
         ui.window().on_close_requested({
             let w = ui.as_weak();
             move || {
