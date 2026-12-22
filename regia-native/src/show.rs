@@ -477,6 +477,11 @@ fn push(editor: bool) {
         // striscia (buildStrip della v8)
         let strip = s.show["view"].as_str() == Some("strip");
         g.set_strip_view(strip);
+        // v15: la scaletta segue il cue in onda (o l'ultimo lanciato, se no lo standby); show.follow=false la ferma
+        let follow = s.show["follow"].as_bool() != Some(false);
+        g.set_follow(follow);
+        let focus = if !follow || n == 0 { None } else { Some(s.last_k.filter(|k| *k < n).unwrap_or(sb.min(n - 1))) };
+        g.set_list_focus(focus.map(|k| k as i32).unwrap_or(-1));
         if strip {
             let z = s.show["zoom"].as_f64().unwrap_or(14.0).clamp(2.0, 80.0);
             g.set_zoom(z as f32);
@@ -559,8 +564,7 @@ fn push(editor: bool) {
                 None => -1.0,
             });
             // in vista: il cue in onda (o l'ultimo lanciato), se no lo standby
-            let t = s.last_k.filter(|k| *k < n).unwrap_or(sb.min(n.saturating_sub(1)));
-            g.set_strip_focus(pos.get(t).map(|p| p.0 as f32).unwrap_or(-1.0));
+            g.set_strip_focus(focus.and_then(|t| pos.get(t)).map(|p| p.0 as f32).unwrap_or(-1.0));
             s.strip_pos = pos;
         }
         // in onda
@@ -1159,6 +1163,12 @@ fn wire(ui: &AppWindow) {
     });
     g.on_set_view(|on| {
         ST.with(|s| s.borrow_mut().show["view"] = json!(if on { "strip" } else { "list" }));
+        set::DIRTY.store(true, Ordering::Relaxed);
+        store();
+        push(false);
+    });
+    g.on_set_follow(|on| {
+        ST.with(|s| s.borrow_mut().show["follow"] = json!(on));
         set::DIRTY.store(true, Ordering::Relaxed);
         store();
         push(false);

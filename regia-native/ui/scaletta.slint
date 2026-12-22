@@ -55,6 +55,9 @@ export global Sh {
     in property <float> strip-h: 150;
     in property <float> strip-ay: 106;
     in property <float> strip-focus: -1;
+    // v15: la lista segue il cue in onda (riga in vista, -1 = non segue)
+    in property <bool> follow: true;
+    in property <int> list-focus: -1;
     in property <float> ph-x: -1;
     // trascinamento dei cue: posizione dove cadono (prima del cue n; n = in fondo), segno nella striscia
     in-out property <int> drop-to: -1;
@@ -143,6 +146,7 @@ export global Sh {
     callback sel-all();
     callback sel-none();
     callback chain(bool);
+    callback set-follow(bool);
     callback ed-str(string, string);
     callback ed-num(string, string);
     callback ed-idx(string, int);
@@ -356,6 +360,14 @@ component CueStrip inherits Rectangle {
 // lista dei cue
 component CueList inherits VerticalLayout {
     spacing: 2px;
+    property <int> lf: Sh.list-focus;
+    function follow() {
+        if (self.lf >= 0) {
+            lv.content-y = -max(0px, min(self.lf * 30px - lv.visible-height * 0.25, lv.content-height - lv.visible-height));
+        }
+    }
+    changed lf => { self.follow(); }
+    init => { self.follow(); }
     HorizontalLayout {
         height: 20px;
         spacing: 6px;
@@ -371,7 +383,7 @@ component CueList inherits VerticalLayout {
         Lbl { text: "Note"; horizontal-stretch: 2; min-width: 40px; }
         Lbl { text: "Exp"; width: 30px; }
     }
-    ListView {
+    lv := ListView {
         height: 240px;
         for r in Sh.cues: Rectangle {
             // trascinamento: dopo 8 px il cue (o i selezionati) si sposta; clic su un cue gia' in una
@@ -573,6 +585,7 @@ export component ShowPanel inherits VerticalLayout {
         Btn { text: "Striscia"; width: 70px; min-height: 24px; font-size: 11px; on: Sh.strip-view; on-color: Theme.a; clicked => { Sh.set-view(true); } }
         if Sh.strip-view: Lbl { text: "Zoom"; }
         if Sh.strip-view: Slider { width: 120px; minimum: 2; maximum: 80; value: Sh.zoom; changed(v) => { Sh.set-zoom(v); } }
+        CheckBox { text: "Segue il cue in onda"; checked: Sh.follow; toggled => { Sh.set-follow(self.checked); } }
         Rectangle { horizontal-stretch: 1; }
         Lbl { text: "trascina un cue per spostarlo"; font-size: 10px; }
     }
