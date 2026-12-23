@@ -20,6 +20,7 @@ mod bridge;
 mod clipaud;
 mod common;
 mod crs_preset;
+mod lava;
 mod engine;
 mod layout;
 mod local;

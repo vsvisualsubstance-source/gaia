@@ -10,12 +10,13 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 15] = [
+pub const GENS: [(&str, &str); 16] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
     ("corde", "Corde cinetiche"),
     ("creste", "Creste"),
+    ("lava", "Tessuto Lava"),
     ("tunnel", "Tunnel"),
     ("bars", "Barre"),
     ("particles", "Particelle"),
@@ -516,6 +517,8 @@ pub struct Chan {
     pub crs: [f64; NCRS],       // Creste, nell'ordine di CRS
     pub crs_raw: Value,         // Creste come le manda il motore (anche i colori), per i preset
     pub cde: [f64; NCDE],       // parametri delle Corde, nell'ordine di CDE
+    pub lava: [f64; crate::lava::NLAVA], // Tessuto Lava, nell'ordine di lava::LAVA
+    pub lava_cols: [String; 10],         // palette A (0..5) e B (5..10) della Lava
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
     pub dur: f64,
@@ -534,7 +537,7 @@ pub struct Chan {
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, lava: crate::lava::home(), lava_cols: crate::lava::cols_from(&Value::Null), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -680,6 +683,10 @@ impl Mixer {
             }
             if !fresh(self.touch_fx[i]) && c["cde"].is_object() {
                 ch.cde = cde_from(&c["cde"]);
+            }
+            if !fresh(self.touch_fx[i]) && c["lava"].is_object() {
+                ch.lava = crate::lava::from(&c["lava"]);
+                ch.lava_cols = crate::lava::cols_from(&c["lava"]);
             }
             if !fresh(self.touch_fx[i]) && c["crs"].is_object() {
                 ch.crs = crs_from(&c["crs"]);
@@ -964,6 +971,97 @@ impl Mixer {
             *t = Some(Instant::now());
         }
         Some(json!({ "cmd": "ch.set", "ch": i, "crs": { f.0: v } }))
+    }
+
+    /// un parametro della Lava (k = posizione in lava::LAVA)
+    pub fn set_lava(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
+        let f = crate::lava::LAVA.get(k)?;
+        let c = self.chans.get_mut(i)?;
+        let v = crate::lava::clean(k, v);
+        c.lava[k] = v;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "lava": { f.0: v } }))
+    }
+
+    /// i parametri della Lava del canale, palette comprese (per salvare un preset)
+    pub fn lava_snapshot(&self, i: usize) -> Option<Value> {
+        let c = self.chans.get(i)?;
+        let mut o: serde_json::Map<String, Value> = crate::lava::LAVA.iter().zip(c.lava).map(|(f, x)| (f.0.to_string(), json!(x))).collect();
+        o.insert("col".into(), json!(c.lava_cols[..5]));
+        o.insert("colB".into(), json!(c.lava_cols[5..]));
+        Some(Value::Object(o))
+    }
+
+    /// un colore della Lava: key "a0".."a4" (palette A) o "b0".."b4" (palette B), "#rrggbb"
+    pub fn lava_color(&mut self, i: usize, key: &str, hex: &str) -> Option<Value> {
+        let hex = hex_norm(hex)?;
+        let (bank, n) = key.split_at(1);
+        let n: usize = n.parse().ok().filter(|n| *n < 5)?;
+        let b = match bank { "a" => 0, "b" => 1, _ => return None };
+        let c = self.chans.get_mut(i)?;
+        c.lava_cols[b * 5 + n] = hex;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        let pal = &c.lava_cols[b * 5..b * 5 + 5];
+        Some(json!({ "cmd": "ch.set", "ch": i, "lava": { if b == 0 { "col" } else { "colB" }: pal } }))
+    }
+
+    /// palette della Lava (bank 0 = A, 1 = B): 0 metti quella dell'elenco, 1 casuale, 2 mescola,
+    /// 3 successiva, 4 scambia A e B
+    pub fn lava_pal(&mut self, i: usize, bank: usize, a: usize, idx: usize) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        let b = bank.min(1);
+        let cur = c.lava_cols[b * 5..b * 5 + 5].to_vec();
+        let new: Vec<String> = match a {
+            0 => crate::lava::palettes().get(idx)?.1.to_vec(),
+            1 => crate::lava::pal_random().to_vec(),
+            2 => crate::lava::pal_shuffle(&cur),
+            3 => crate::lava::pal_next(&cur).to_vec(),
+            4 => {
+                let (x, y) = c.lava_cols.split_at_mut(5);
+                x.swap_with_slice(y);
+                if let Some(t) = self.touch_fx.get_mut(i) {
+                    *t = Some(Instant::now());
+                }
+                return Some(json!({ "cmd": "ch.set", "ch": i, "lava": { "swap": true } }));
+            }
+            _ => return None,
+        };
+        for (k, h) in new.iter().enumerate() {
+            c.lava_cols[b * 5 + k] = h.clone();
+        }
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "lava": { if b == 0 { "col" } else { "colB" }: new } }))
+    }
+
+    /// pulsanti della Lava (lava::ACT): riparti, casuale (materia e palette A), inverti i colori.
+    /// I cursori seguono lo stato che torna dal motore
+    pub fn lava_act(&mut self, i: usize, a: usize) -> Option<Value> {
+        self.chans.get(i)?;
+        let o = match a {
+            0 => json!({ "restart": true }),
+            1 => crate::lava::random_look(),
+            2 => json!({ "invert": true }),
+            _ => return None,
+        };
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = None;
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "lava": o }))
+    }
+
+    /// richiama un preset della Lava (lava::get: tutti i parametri tranne audio e simulazione)
+    pub fn lava_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
+        self.chans.get(i)?;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = None;
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "lava": p }))
     }
 
     /// i parametri Creste del canale per un preset (colori compresi, i cursori appena mossi sopra)

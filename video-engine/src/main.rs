@@ -38,6 +38,7 @@ mod tessuto;
 mod spectra;
 mod corde;
 mod creste;
+mod lava;
 mod check;
 mod clock;
 mod engine;

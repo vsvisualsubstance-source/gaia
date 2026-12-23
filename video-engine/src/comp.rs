@@ -276,7 +276,7 @@ fn gen(q: vec2<f32>) -> vec3<f32> {
             c = v * (0.45 + hsl(hue, 0.7, 0.6) * 0.55);
         }
         case 10: { c = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(floor(t * 12.0) * 0.5) < 0.25); }
-        case 11, 12, 13, 14, 15: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
+        case 11, 12, 13, 14, 15, 16: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
         default: { c = vec3<f32>(0.0); }
     }
     return c;
@@ -720,6 +720,7 @@ pub struct Comp {
     tes: crate::tessuto::Gpu,
     cde: crate::corde::Gpu,
     crs: crate::creste::Gpu,
+    lava: crate::lava::Gpu,
     cpx: crate::creste::Px,
     p_crs: wgpu::RenderPipeline,
     canvas: Vec<Option<(Tex, u32, u32)>>,
@@ -777,7 +778,11 @@ impl Comp {
             apply_limit_buckets: false,
         }))?;
         let adapter_name = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            // la Lava filtra le texture a 32 bit come la pagina (se no usa quelle a 16)
+            required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
+            ..Default::default()
+        }))?;
         let dev_ms = t_dev.elapsed().as_millis();
         let t_pipe = std::time::Instant::now();
 
@@ -871,11 +876,12 @@ impl Comp {
         let tes = crate::tessuto::Gpu::new(&device, FMT);
         let cde = crate::corde::Gpu::new(&device, FMT);
         let crs = crate::creste::Gpu::new(&device, FMT);
+        let lava = crate::lava::Gpu::new(&device);
         let cpx = crate::creste::Px::new(&device, FMT);
         let m_crs = module("creste", &format!("{}{}", crate::creste::LUT_WGSL, crate::creste::FX_WGSL));
         let p_crs = full(&m_crs, "fs_crs");
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         };
         c.add_surface(window, surface, id, mon);
@@ -1237,6 +1243,7 @@ impl Comp {
         self.collect_previews();
         self.upos = 0;
         self.tes.begin();
+        self.lava.begin();
         self.frame_no += 1;
         let (w, h) = sc.res;
         if self.res != (w, h) {
@@ -1254,6 +1261,7 @@ impl Comp {
             if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
             if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (w, h)); }
             if cd.gk == crate::engine::GK_CORDE { self.cde.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cde, cd.cear, cd.t, (w, h)); }
+            if cd.gk == crate::engine::GK_LAVA { self.lava.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lava, &cd.ear, cd.t, (w, h)); }
             if cd.gk == crate::engine::GK_CRESTE { self.crs.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.crs, cd.t, (w, h)); }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
@@ -1278,6 +1286,7 @@ impl Comp {
                 (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
                 (crate::engine::GK_TESSUTO, _) => (self.tes.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
                 (crate::engine::GK_CORDE, _) => (self.cde.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
+                (crate::engine::GK_LAVA, _) => (self.lava.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
                 (crate::engine::GK_CRESTE, _) => (self.crs.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
                 (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {
                     Some((t, ..)) => (&t.view, &self.dummy.1.view),
