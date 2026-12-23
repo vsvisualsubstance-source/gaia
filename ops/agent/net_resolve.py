@@ -8,14 +8,9 @@ per Pi→Core): questo modulo serve a chiunque debba raggiungere un host via
 TCP semplice (Node-RED su OPS, l'API di gaia_admin, ecc.), da qualunque
 piattaforma. Stdlib-only apposta — nessuna dipendenza da installare.
 
-Copiato identico in cinque punti (repo senza meccanismo di import
-cross-directory, ogni agent è un'unità di deploy indipendente):
-  pi/agent/net_resolve.py       (copia canonica)
-  ops/agent/net_resolve.py
-  minipc/script/net_resolve.py
-  minipc/tdstudio/net_resolve.py
-  pi/kiosk/net_resolve.py
-Sync manuale — se tocchi uno di questi file, aggiorna anche gli altri quattro.
+COPIA CANONICA: common/net_resolve.py. Le copie accanto ai servizi si
+aggiornano con `python scripts/sync_common.py` (`--check` per controllare).
+Non modificare le copie: si modifica questo file e si rilancia lo script.
 
 Uso:
     import net_resolve

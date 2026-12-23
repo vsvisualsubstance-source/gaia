@@ -8,14 +8,9 @@ per Pi→Core): questo modulo serve a chiunque debba raggiungere un host via
 TCP semplice (Node-RED su OPS, l'API di gaia_admin, ecc.), da qualunque
 piattaforma. Stdlib-only apposta — nessuna dipendenza da installare.
 
-Copiato identico in cinque punti (repo senza meccanismo di import
-cross-directory, ogni agent è un'unità di deploy indipendente):
-  pi/agent/net_resolve.py       (copia canonica)
-  ops/agent/net_resolve.py
-  minipc/script/net_resolve.py
-  minipc/tdstudio/net_resolve.py
-  pi/kiosk/net_resolve.py
-Sync manuale — se tocchi uno di questi file, aggiorna anche gli altri quattro.
+COPIA CANONICA: common/net_resolve.py. Le copie accanto ai servizi si
+aggiornano con `python scripts/sync_common.py` (`--check` per controllare).
+Non modificare le copie: si modifica questo file e si rilancia lo script.
 
 Uso:
     import net_resolve
@@ -86,8 +81,12 @@ def local_tailscale_ip(timeout: float = 1.5) -> str | None:
     exe = _tailscale_binary()
     if exe:
         try:
+            # CREATE_NO_WINDOW: tailscale.exe e' un programma console; lanciato da
+            # pythonw (agent senza console) apriva una finestra a ogni lettura,
+            # cioe' ogni 90 s (segnalato dal vivo 2026-10-27).
             out = subprocess.run(
                 [exe, "ip", "-4"], capture_output=True, text=True, timeout=timeout,
+                creationflags=subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0,
             )
             if out.returncode == 0:
                 candidate = out.stdout.strip().splitlines()[0].strip() if out.stdout.strip() else ""

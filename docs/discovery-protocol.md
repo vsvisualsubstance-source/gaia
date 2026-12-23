@@ -10,7 +10,7 @@ mantenere la compatibilità all'indietro.**
 |---|---|---|
 | Server (beacon) | `minipc/beacon/gaia_beacon.py` | miniPC, UDP 8899 |
 | Annuncio mDNS | `minipc/beacon/avahi-gaia.service` | `/etc/avahi/services/gaia.service` |
-| Client | `pi/agent/discovery.py` | chiamato da `agent.py` prima della connect MQTT |
+| Client | `common/discovery.py` (copiato accanto a ogni servizio da `scripts/sync_common.py`) | chiamato da `agent.py` prima della connect MQTT |
 
 ## Protocollo beacon (UDP)
 
@@ -47,7 +47,7 @@ Regole per i client:
 
 ## Cascata di discovery (lato client)
 
-Ordine implementato in `pi/agent/discovery.py::discover()` — da replicare
+Ordine implementato in `common/discovery.py::discover()` — da replicare
 sui futuri client ESP32:
 
 1. **Cache** — ultimo `mqtt_host` trovato (`pi/agent/gaia_core.json`,
