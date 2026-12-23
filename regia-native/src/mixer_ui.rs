@@ -24,6 +24,7 @@ thread_local! {
     static TES_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static SPX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CDE_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
+    static CRS_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
 }
 
@@ -217,6 +218,29 @@ pub fn refresh(ui: &AppWindow) {
                         } else {
                             tm.push(r);
                         }
+                    }
+                });
+            }
+            // Creste: su ogni canale (il generatore con tutte le sue righe)
+            {
+                let c = &m.chans[fc as usize];
+                let is_gen = c.src == "creste";
+                g.set_crs_gen(is_gen);
+                let keys = mixer::crs_keys(is_gen, c.crs[1]);
+                CRS_MODEL.with(|tm| {
+                    for (p, &k) in keys.iter().enumerate() {
+                        let f = &mixer::CRS[k];
+                        let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.crs[k] as f32, text: mixer::crs_text(k, c.crs[k]).into() };
+                        if p < tm.row_count() {
+                            if tm.row_data(p).as_ref() != Some(&r) {
+                                tm.set_row_data(p, r);
+                            }
+                        } else {
+                            tm.push(r);
+                        }
+                    }
+                    while tm.row_count() > keys.len() {
+                        tm.remove(tm.row_count() - 1);
                     }
                 });
             }
@@ -496,6 +520,8 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_tes_rows(TES_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_spx_rows(SPX_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_cde_rows(CDE_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_crs_rows(CRS_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_crs_acts(ModelRc::new(VecModel::from(mixer::CRS_ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
     g.set_cde_mixes(ModelRc::new(VecModel::from(mixer::CDE_MIX.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
     g.set_tes_presets(ModelRc::new(VecModel::from(mixer::TES_PRE.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
     g.set_aud_rows(AUD_MODEL.with(|am| ModelRc::from(am.clone())));
@@ -699,6 +725,22 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_set_cde({
         let w = w.clone();
         move |i, k, v| mix_act(&w, |m| m.set_cde(i.max(0) as usize, k.max(0) as usize, v as f64))
+    });
+    g.on_set_crs({
+        let w = w.clone();
+        // k = riga del pannello: la chiave dipende da sorgente e forma del canale
+        move |i, k, v| {
+            mix_act(&w, |m| {
+                let i = i.max(0) as usize;
+                let c = m.chans.get(i)?;
+                let key = *mixer::crs_keys(c.src == "creste", c.crs[1]).get(k.max(0) as usize)?;
+                m.set_crs(i, key, v as f64)
+            })
+        }
+    });
+    g.on_crs_act({
+        let w = w.clone();
+        move |i, a| mix_act(&w, |m| m.crs_act(i.max(0) as usize, a.max(0) as usize))
     });
     g.on_cde_mix({
         let w = w.clone();

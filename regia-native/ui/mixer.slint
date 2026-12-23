@@ -159,6 +159,9 @@ export global Mix {
     in property <bool> cde-on;
     in property <[FxRow]> cde-rows;
     in property <[string]> cde-mixes;
+    in property <bool> crs-gen;
+    in property <[FxRow]> crs-rows;
+    in property <[string]> crs-acts;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
     callback open-fx(int);
@@ -205,6 +208,8 @@ export global Mix {
     callback set-spx(int, int, float);
     callback set-cde(int, int, float);
     callback cde-mix(int, int);
+    callback set-crs(int, int, float);
+    callback crs-act(int, int);
     callback tes-preset(int, int);
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
@@ -678,6 +683,25 @@ export component FxPanel inherits Rectangle {
                     }
                 }
                 if Mix.fx-ch >= 0 && Mix.spx-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: Text { text: "Creste"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: Text { text: "Forme dal seed (le calcola il motore, un attimo per ogni seed); l'onda di colore le anima."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: HorizontalLayout {
+                    spacing: 3px;
+                    for p[k] in Mix.crs-acts: Btn { visible: k < 3 || Mix.crs-gen; text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.crs-act(Mix.fx-ch, k); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: VerticalLayout {
+                    spacing: 2px;
+                    for r[k] in Mix.crs-rows: VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 16px;
+                            Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
+                        }
+                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-crs(Mix.fx-ch, k, v); } }
+                    }
+                }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.cde-on: Text { text: "Corde cinetiche"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.cde-on: Text { text: "Combinazioni pronte (A caso: quattro movimenti a caso). L'audio è quello scelto in Audio."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
                 if Mix.fx-ch >= 0 && Mix.cde-on: HorizontalLayout {
@@ -723,6 +747,24 @@ export component FxPanel inherits Rectangle {
                         Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
                     }
                     HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-fx(Mix.fx-ch, k, v); } }
+                }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: Text { text: "Onda Creste"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: Text { text: "Onda di colore della pagina Creste su questa sorgente: la luminosità sceglie il colore, l'onda scorre."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: HorizontalLayout {
+                    spacing: 3px;
+                    for p[k] in Mix.crs-acts: Btn { visible: k < 3 || Mix.crs-gen; text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.crs-act(Mix.fx-ch, k); } }
+                }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: VerticalLayout {
+                    spacing: 2px;
+                    for r[k] in Mix.crs-rows: VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 16px;
+                            Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
+                        }
+                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-crs(Mix.fx-ch, k, v); } }
+                    }
                 }
                 if Mix.fx-ch >= 0: Text { text: "Reattività audio"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.aud-src-index == 0: Text { text: "Sorgente del suono spenta: sceglila nel pannello del mix."; color: Theme.warn; font-size: 10px; wrap: word-wrap; }

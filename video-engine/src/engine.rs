@@ -27,6 +27,8 @@ pub const GK_CANVAS: u32 = 12;
 pub const GK_TESSUTO: u32 = 13;
 /// codice per il compositore del generatore "corde" (corde.rs): segmenti dalla CPU, disegno sulla GPU
 pub const GK_CORDE: u32 = 14;
+/// codice del generatore "creste" (creste.rs): campo dal thread, onda sulla GPU
+pub const GK_CRESTE: u32 = 15;
 
 /// clip a tempo (ch.set con sync "clock" e durata): il file si apre un secondo prima del suo inizio,
 /// cosi' il primo frame e' pronto
@@ -68,6 +70,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
         "test" => Kind::Gen(3),
         "tessuto" => Kind::Gen(GK_TESSUTO),
         "corde" => Kind::Gen(GK_CORDE),
+        "creste" => Kind::Gen(GK_CRESTE),
         s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
         s if s.starts_with("canvas:") || s == "text" || s == "spectra" => Kind::Canvas,
         s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
@@ -188,7 +191,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default() })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -382,6 +385,8 @@ pub struct ChanDraw {
     /// Corde cinetiche: parametri e audio (on = il canale ascolta)
     pub cde: crate::corde::Cde,
     pub cear: crate::corde::Ear,
+    /// Creste: generatore e onda di colore su ogni sorgente
+    pub crs: crate::creste::Crs,
 }
 
 /// tutto quello che il compositore deve disegnare
@@ -448,12 +453,14 @@ pub struct ChanCfg {
     pub spx: crate::spectra::Spx,
     /// Corde cinetiche (sorgente "corde", corde.rs, 23/12): movimenti, palette, linee
     pub cde: crate::corde::Cde,
+    /// Creste (creste.rs, 23/12): onda di colore (fx) e generatore "creste"
+    pub crs: crate::creste::Crs,
 }
 
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), crop: [0.0; 4], looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), cde: Default::default(), vol: 1.0, amute: false, up: 0.0 }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), cde: Default::default(), crs: Default::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
 
@@ -776,6 +783,7 @@ impl Engine {
         if !v["tes"].is_null() { c.cfg.tes.apply(&v["tes"]); }
         if v["spx"].is_object() { c.cfg.spx.apply(&v["spx"]); }
         if v["cde"].is_object() { c.cfg.cde.apply(&v["cde"]); }
+        if v["crs"].is_object() { c.cfg.crs.apply(&v["crs"]); }
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -866,6 +874,9 @@ impl Engine {
         }
         if q.src == "corde" && q.raw["cde"].is_object() {
             self.chans[i].cfg.cde.apply(&q.raw["cde"]);
+        }
+        if q.raw["crs"].is_object() {
+            self.chans[i].cfg.crs.apply(&q.raw["crs"]);
         }
         if q.src == "solid" {
             if let Some(col) = q.raw["color"].as_str().and_then(hex_color) { self.chans[i].cfg.color = col; }
@@ -1501,6 +1512,7 @@ impl Engine {
                 "tes": c.cfg.tes.json(),
                 "spx": c.cfg.spx.json(),
                 "cde": c.cfg.cde.json(),
+                "crs": c.cfg.crs.json(),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -1538,7 +1550,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
-            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
+            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));

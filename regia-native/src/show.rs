@@ -17,9 +17,9 @@ use std::collections::BTreeSet;
 
 pub const ENDS: [(&str, &str); 4] = [("hold", "Ferma sull'ultimo"), ("loop", "Ripeti"), ("out", "Sfuma a nero"), ("next", "Segue il prossimo")];
 pub const BUSES: [(&str, &str); 4] = [("T", "THRU"), ("A", "Bus A"), ("B", "Bus B"), ("keep", "Invariato")];
-pub const GENS: [(&str, &str); 15] = [
+pub const GENS: [(&str, &str); 16] = [
     ("spectra", "Spectra (analisi audio)"),
-    ("plasma", "Plasma"), ("tessuto", "Tessuto"), ("corde", "Corde cinetiche"), ("tunnel", "Tunnel"), ("bars", "Barre"), ("particles", "Particelle"), ("noise", "Rumore"), ("gradient", "Gradiente"),
+    ("plasma", "Plasma"), ("tessuto", "Tessuto"), ("corde", "Corde cinetiche"), ("creste", "Creste"), ("tunnel", "Tunnel"), ("bars", "Barre"), ("particles", "Particelle"), ("noise", "Rumore"), ("gradient", "Gradiente"),
     ("grid", "Griglia"), ("testcard", "Test card"), ("solid", "Colore"), ("black", "Nero"), ("text", "Testo"), ("strobe", "Strobo"),
 ];
 
