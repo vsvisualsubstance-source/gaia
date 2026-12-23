@@ -18,6 +18,9 @@
 > con un merge a tre vie sulla base del 16/11. La Regia di Gaia Show resta quella nativa
 > (`gaia-regia`, `docs/regia-standalone.md`); questa è la stessa idea nel browser e il riferimento
 > dell'interfaccia.
+>
+> **Non si modifica `index.html`:** si costruisce da `plancia/regia/src/` con `node plancia/regia/build.js`
+> (vedi "File della pagina"; `npm test` controlla che sia aggiornata).
 
 Regia è il mixer video nel browser fatto da Nicola: canali, bus A/B, effetti, scene, scaletta con GO,
 timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
@@ -54,6 +57,32 @@ copia nel canale il loro canvas più grande; "Controlli" mostra la pagina stessa
 Si apre da `http://<macchina>:8080/regia/`, per esempio `http://192.168.1.240:8080/regia/` su OPS.
 
 Aperta così ha la cartella video, l'orologio dello show e NDI. Aperta come file (`file://`) funziona come la versione originale, senza queste tre cose.
+
+## File della pagina (23/12/2026)
+
+`plancia/regia/index.html` resta un file solo (lo servono il bridge e il sito, e il player esportato
+copia la pagina stessa), ma si costruisce da `plancia/regia/src/` con `node plancia/regia/build.js`:
+
+| File | Cosa |
+|---|---|
+| `src/regia.html` | la v15 di Nicola con i piccoli agganci di Gaia (55 punti, ~100 righe: una sorgente in più in un menu, un `if(S.eng.on)` in una funzione...) e 6 segnaposto `/*@gaia nome*/` |
+| `src/gaia.js` | i blocchi JS di Gaia, sezioni `//@@ nome`: `tessuto`, `pagegen`, `gen` (voci in più del `GEN`), `gaia` (cartella video, NDI, motore, orologio dello show) |
+| `src/gaia.css` | i blocchi CSS di Gaia: `css-modal`, `css-pagegen` |
+| `src/v15-nicola.html` | la v15 com'è arrivata (17/12): la base per unire la prossima |
+
+Il build è testo per testo: ogni segnaposto (una riga intera) diventa la sua sezione, nello stesso
+`<script>`; `--check` esce con 1 se `index.html` non è quella di `src/` (`test/regia-build.test.js`).
+
+**Nuova versione di Nicola** (es. `v16.html`):
+
+```
+cd plancia/regia/src
+git merge-file -p regia.html v15-nicola.html v16.html > regia.new.html   # conflitti solo sugli agganci
+# risolti i conflitti: regia.new.html -> regia.html, v16.html -> v15-nicola.html (nuova base)
+node ../build.js
+```
+
+Gli agganci si vedono con `git diff --no-index src/v15-nicola.html src/regia.html`.
 
 ## Sorgenti
 

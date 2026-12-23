@@ -1,0 +1,21 @@
+/* Regia web: blocchi CSS dello strato Gaia (regia/build.js li mette al posto di /*@gaia nome*\/) */
+/*@@ css-modal */
+#rgModal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:60;display:flex;align-items:center;justify-content:center;padding:16px}
+#rgModal[hidden]{display:none}
+.rgm{background:var(--panel);border:1px solid var(--line);border-radius:4px;width:min(560px,100%);max-height:min(80vh,720px);display:flex;flex-direction:column}
+.rgm.wide{width:min(900px,100%)}
+.rgmh{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.rgmh b{flex:1;font:600 15px var(--f-label);letter-spacing:.04em;text-transform:uppercase}
+.rgmb{overflow:auto;padding:8px 12px 12px}
+.rgbar{display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap}.rgbar input{flex:1;min-width:140px;background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:5px 8px}
+.lbr{display:flex;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
+.lbr .lbn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lbr small{display:block;color:var(--dim)}
+.lbf{color:var(--acc);font:600 12px var(--f-label);letter-spacing:.06em;text-transform:uppercase;margin-top:8px}
+#tlClk{color:var(--dim)}#tlClk.on{color:var(--ok)}#tlClk.warn{color:var(--acc)}
+
+/*@@ css-pagegen */
+#pgHost .pgw{position:fixed;left:-20000px;top:0;width:1280px;z-index:-1;pointer-events:none}
+#pgHost .pgw iframe{display:block;border:0;background:#000}
+#pgHost .pgw .pgbar{display:none}
+#pgHost .pgw.open{left:50%;top:50%;z-index:9999;pointer-events:auto;transform:translate(-50%,-50%) scale(var(--k,1));box-shadow:0 0 0 100vmax rgba(0,0,0,.7);border-radius:6px;overflow:hidden}
+#pgHost .pgw.open .pgbar{display:flex;align-items:center;gap:14px;padding:8px 12px;background:#14171c;color:#cfd6e0;font:600 15px system-ui}
+#pgHost .pgw.open .pgbar span{flex:1;font-weight:400;opacity:.7}

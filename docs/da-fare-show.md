@@ -137,9 +137,9 @@ sul msi della timeline da descrizione è poco importante per ora.
 - ~~`web/` e `ops/gaia-portable/web/` due copie a mano~~: fatto il 23/12, una cartella sola e
   `web/gaia-config.js` (web/README.md). Da fare: deploy su OPS (`bash scripts/deploy_ops_web.sh`) e
   sul Core (`/media/core/D/gaia-web`, fuori da git: prima confrontarlo con web/).
-- `plancia/regia/index.html` (2837 righe): v15 di Nicola e strato Gaia nello stesso file; separare lo
-  strato Gaia in un file a parte renderebbe banale la prossima versione di Nicola (il 22/12 è servito
-  un merge a tre vie).
+- ~~`plancia/regia/index.html`: v15 di Nicola e strato Gaia nello stesso file~~: fatto il 23/12,
+  sorgenti in `plancia/regia/src/` (v15 con gli agganci, `gaia.js`, `gaia.css`, la base
+  `v15-nicola.html`), `node plancia/regia/build.js` (docs/regia.md "File della pagina").
 - File Rust grandi: `video-engine/src/engine.rs` (2177 righe), `regia-native/src/tl.rs` (2086),
   `show.rs` (1531), `comp.rs` (1577).
 - `debug_ingresso.jpg` nella radice del repo, non usato da nessuno.
