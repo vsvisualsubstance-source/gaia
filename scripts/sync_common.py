@@ -19,6 +19,7 @@ COPIES = {
         "pi/agent", "pi/yolo", "pi/mediapipe", "pi/voice", "pi/herbarium",
         "ops/agent", "minipc/installation", "minipc/tdstudio",
     ],
+    "gaia_mesh.py": ["pi/dmx"],
     "net_resolve.py": [
         "pi/agent", "pi/kiosk", "ops/agent", "minipc", "minipc/script",
         "minipc/installation", "minipc/tdstudio",

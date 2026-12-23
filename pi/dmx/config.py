@@ -39,10 +39,10 @@ ROOM      = _get("CAMERA_NAME", "cucina")        # stanza iniziale (registry puÃ
 # e le pagine web/dmx-touch.html, web/dmx-editor.html servite da questo Pi
 # parlano SEMPRE con un mosquitto locale, cosi' funzionano anche senza
 # rete verso Core (pensato per uso "in giro" -- installazione touring,
-# nessun Gaia raggiungibile). Quando Core Ã¨ raggiungibile, un bridge
-# mosquitto->mosquitto configurato da install.sh inoltra l'intero
-# namespace gaia/# in entrambe le direzioni, trasparente per questo
-# codice: Admin/Telegram continuano a funzionare come sempre. Un
+# nessun Gaia raggiungibile). Quando c'e' un hub di Gaia sulla rete (Core,
+# o il touring in tournee), gaia-mesh (gaia_mesh.py, dal 23/12/2026 al
+# posto del bridge mosquitto fisso) inoltra gaia/# nei due versi,
+# trasparente per questo codice: Admin/Telegram funzionano come sempre. Un
 # MQTT_HOST esplicito in /etc/gaia/dmx.conf (installazioni da prima di
 # questa feature) resta valido e punta ancora dritto a Core, bypassando
 # il broker locale -- va aggiornato a mano a 127.0.0.1 se si vuole la

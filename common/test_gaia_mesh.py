@@ -31,7 +31,8 @@ def check(ok, msg):
 def start(name):
     prio, port, udp = NODES[name]
     peers = [f"127.0.0.1:{u}" for n, (_, _, u) in NODES.items() if n != name]
-    args = [sys.executable, os.path.join(HERE, "gaia_mesh.py"), "--node", name, "--prio", str(prio),
+    # GAIA_MESH_TEST_PY: un altro python per i gaia-mesh (es. con paho 1.6, come sul Pi)
+    args = [os.environ.get("GAIA_MESH_TEST_PY") or sys.executable, os.path.join(HERE, "gaia_mesh.py"), "--node", name, "--prio", str(prio),
             "--mqtt", f"127.0.0.1:{port}", "--udp-port", str(udp), "--udp-bind", "127.0.0.1", "--no-broadcast"]
     for p in peers:
         args += ["--peer", p]
@@ -108,7 +109,20 @@ def clear_retained():
             pub(port, t, b"", retain=True)
 
 
+def elect_test():
+    """0. chi e' l'hub (senza broker)"""
+    sys.path.insert(0, HERE)
+    import gaia_mesh as gm
+    P = lambda pr, ch=True: {"prio": pr, "can_hub": ch}
+    check(gm.elect("core", 100, {"touring": P(60)}) == "core", "elezione: core su touring")
+    check(gm.elect("touring", 60, {"pi": P(10, False), "core": P(100)}) == "core", "elezione: core anche con un pi")
+    check(gm.elect("touring", 60, {"pi": P(99, False)}) == "touring", "elezione: un pi non e' mai hub, anche con priorita' alta")
+    check(gm.elect("pi1", 10, {"pi2": P(10, False)}, False) == "pi1", "elezione: due pi da soli restano da soli")
+    check(gm.elect("pi1", 10, {"touring": P(60)}, False) == "touring", "elezione: il pi segue il touring")
+
+
 def main():
+    elect_test()
     clear_retained()
     for n in NODES:
         start(n)

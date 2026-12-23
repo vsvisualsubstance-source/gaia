@@ -81,8 +81,21 @@ si credono l'uno l'hub dell'altro. 16/16 il 23/12.
      indietro), si cambia nella fase 3.
    - Resta: device della LAN sul broker del touring quando il Core non c'è (TCP 11883 in ingresso
      verso Docker, da provare in tournée).
-3. **OPS e Pi:** OPS come il touring; nel Pi `install.sh` mette gaia-mesh al posto del bridge fisso.
-   `scripts/sync_common.py` copia `gaia_mesh.py` accanto agli agent.
+3. **Pi fatto (23/12), OPS da fare.**
+   - **Pi DMX (pi-fd75d8):** `gaia-mesh.service` con `--node pi-fd75d8 --prio 10 --no-hub`,
+     `/usr/bin/python3` di sistema (paho 1.6.1, che serve anche a gaia-dmx: `gaia_mesh.py` va con
+     paho 1.6 e 2.x, provato con tutti e due). Tolto il bridge `gaia-core-bridge` da
+     `/etc/mosquitto/conf.d/gaia-dmx-broker.conf` (copia in `~/gaia-backup/mesh-20261223`).
+     `--no-hub`: il broker del Pi ascolta solo su 127.0.0.1, quindi il Pi non è mai hub e non
+     risponde ai DISCOVER dei device; due Pi da soli restano ognuno per conto suo.
+     `pi/dmx/install.sh` mette gaia-mesh al posto del bridge (nome = DEVICE_ID dell'agent);
+     `pi/dmx/gaia_mesh.py` è la copia di `common/` (`scripts/sync_common.py`).
+   - Provato: touring → Pi e stato del Pi → touring, una volta sola; Core, touring e Pi si vedono
+     tutti e tre, hub Core.
+   - **OPS** (spento il 23/12): `ops/agent/services.json` ha già il servizio `mesh` (ops, 80).
+     Quando è acceso: pull del repo, riavvio dell'agent, `enable mesh`, togliere eventuali bridge
+     dalla config mosquitto di OPS, spegnere `beacon` (stessa porta). È a Genova: sulla sua rete
+     sarà l'hub per conto suo.
 4. **Tailscale:** peer scritti a mano (`--peer 100.x.x.x:8899`) per collegare più show; da decidere
    cosa passa (sotto).
 

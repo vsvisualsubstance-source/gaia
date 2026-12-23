@@ -76,8 +76,9 @@ echo "  ✓ unit installata per l'utente '$USER_NAME' (NON abilitata/avviata: ge
 # (dmx-touch.html/dmx-editor.html servite da questo Pi, porta 8099)
 # parlano SEMPRE con un mosquitto su questa stessa macchina, cosi'
 # funzionano anche "in giro" senza rete verso Core (pensato per uso
-# touring). Quando Core è raggiungibile, un bridge mosquitto->mosquitto
-# inoltra l'intero namespace gaia/# in entrambe le direzioni --
+# touring). Dal 23/12/2026 lo collega agli altri broker di Gaia gaia-mesh
+# (gaia_mesh.py, docs/mqtt-distribuito.md: segue l'hub che trova sulla rete,
+# Core o touring) al posto del bridge mosquitto fisso verso un indirizzo --
 # Admin/Telegram continuano a controllare il device come sempre, zero
 # cambi lato Core. Se Core non c'è, il bridge resta semplicemente non
 # connesso (ritenta in background), nessun impatto sul funzionamento
@@ -93,18 +94,7 @@ fi
 sudo systemctl enable mosquitto >/dev/null 2>&1 || true
 
 DMX_CONF=/etc/gaia/dmx.conf
-# Target del bridge: riusa un MQTT_HOST esplicito già presente (install
-# precedente a questa feature, puntava dritto a Core) prima di
-# sovrascriverlo -- altrimenti CORE_MQTT_HOST passato all'invocazione di
-# questo script (default 192.168.1.142, mai indovinato oltre il default
-# storico già in uso in tutto il progetto).
-BRIDGE_HOST="${CORE_MQTT_HOST:-192.168.1.142}"
-BRIDGE_PORT="${CORE_MQTT_PORT:-1883}"
 if [ -f "$DMX_CONF" ]; then
-    OLD_HOST=$(grep -E '^MQTT_HOST=' "$DMX_CONF" | tail -1 | cut -d= -f2)
-    if [ -n "$OLD_HOST" ] && [ "$OLD_HOST" != "127.0.0.1" ]; then
-        BRIDGE_HOST="$OLD_HOST"
-    fi
     sudo sed -i '/^MQTT_HOST=/d' "$DMX_CONF"
 fi
 echo "MQTT_HOST=127.0.0.1" | sudo tee -a "$DMX_CONF" > /dev/null
@@ -118,18 +108,43 @@ allow_anonymous true
 listener 9001 0.0.0.0
 protocol websockets
 allow_anonymous true
-
-connection gaia-core-bridge
-address $BRIDGE_HOST:$BRIDGE_PORT
-topic gaia/# both 0
-notifications false
-cleansession true
-start_type automatic
-restart_timeout 10 30
-try_private false
+# collegamento agli altri broker: gaia-mesh.service (niente bridge qui)
 EOF
 sudo systemctl restart mosquitto
-echo "  ✓ broker locale attivo (1883 locale + 9001 websocket), bridge verso $BRIDGE_HOST:$BRIDGE_PORT"
+echo "  ✓ broker locale attivo (1883 locale + 9001 websocket)"
+
+# gaia-mesh: mai hub (--no-hub, il broker ascolta solo in locale) e non risponde
+# ai DISCOVER dei device; segue l'hub che trova (Core, o il touring in tournee).
+# Nome nel mesh = DEVICE_ID dell'agent (pi-<ultimi 6 hex del MAC>, agent/config.py)
+MESH_NODE=$(grep -E '^DEVICE_ID=' /etc/gaia/device.conf 2>/dev/null | tail -1 | cut -d= -f2)
+if [ -z "$MESH_NODE" ]; then
+    for IF in eth0 wlan0; do
+        if [ -f /sys/class/net/$IF/address ]; then
+            MESH_NODE="pi-$(tr -d ':\n' < /sys/class/net/$IF/address | tail -c 6)"; break
+        fi
+    done
+fi
+MESH_NODE="${MESH_NODE:-$(hostname)}"
+sudo tee /etc/systemd/system/gaia-mesh.service > /dev/null << EOF
+[Unit]
+Description=GAIA Mesh (broker locale nel mesh di Gaia, docs/mqtt-distribuito.md)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+User=$USER_NAME
+WorkingDirectory=$SCRIPT_DIR
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 $SCRIPT_DIR/gaia_mesh.py --node $MESH_NODE --prio 10 --no-hub --mqtt 127.0.0.1:1883
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now gaia-mesh
+echo "  ✓ gaia-mesh attivo (segue l'hub di Gaia sulla rete)"
 
 echo ""
 echo "╔══════════════════════════════════╗"
