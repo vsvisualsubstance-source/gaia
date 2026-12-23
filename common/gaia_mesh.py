@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""
+gaia-mesh: i broker MQTT di Gaia (Core, OPS, touring, Pi) diventano uno solo quando sono sulla
+stessa rete (docs/mqtt-distribuito.md). Gira accanto a ogni broker, al posto dei bridge mosquitto
+scritti a mano.
+
+- Annuncio: ogni gaia-mesh manda ogni 2 s un datagramma "GAIA_MESH {json}" (broadcast sulla porta
+  del beacon, 8899, e ai peer scritti a mano); chi non si sente da 7 s e' uscito.
+- Hub: tra i nodi vivi vince la priorita' piu' alta (a parita', il nome). Gli altri inoltrano
+  gaia/# tra il loro broker e quello dell'hub: una stella, quindi niente giri e niente doppioni.
+- Contro i giri (anche mentre l'hub cambia): ogni messaggio inoltrato porta la proprieta' MQTT 5
+  "gaia-via" con i broker su cui e' gia' passato; non si porta mai su un broker che e' nell'elenco.
+- Retained: entrando, un nodo prende quelli dell'hub e non spinge i suoi (retainHandling=2 sul
+  broker locale): dopo una separazione vale lo stato dell'hub.
+- Beacon: risponde anche a GAIA_DISCOVER come gaia_beacon.py (proto 1 + campi del mesh), cosi' un
+  device trova il primo broker che c'e'.
+- Stato: gaia/mesh/<nodo>/state (retained) sul broker locale, quindi in tutto il mesh.
+
+    python gaia_mesh.py --node touring --prio 60 --mqtt 127.0.0.1:11883 --advertise-port 11883
+    python gaia_mesh.py --config mesh.json        (stesse chiavi, vedi Config)
+
+Le variabili GAIA_MESH_* fanno lo stesso (GAIA_MESH_NODE, _PRIO, _MQTT, _ADVERTISE_PORT, _UDP_PORT,
+_UDP_BIND, _PEERS "host:porta,...", _BROADCAST 0/1, _TOPICS, _EXCLUDE).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+
+import paho.mqtt.client as mqtt
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.properties import Properties
+from paho.mqtt.subscribeoptions import SubscribeOptions
+
+PROTO = 2
+MAGIC_DISCOVER = b"GAIA_DISCOVER"
+MAGIC_MESH = b"GAIA_MESH "
+VIA = "gaia-via"
+
+
+@dataclass
+class Config:
+    node: str = socket.gethostname().lower()
+    prio: int = 50                        # Core 100, OPS 80, touring 60, Pi 10
+    mqtt_host: str = "127.0.0.1"          # broker locale, visto da qui
+    mqtt_port: int = 1883
+    advertise_port: int = 0               # porta del broker per gli altri (0 = mqtt_port)
+    udp_port: int = 8899
+    udp_bind: str = "0.0.0.0"
+    broadcast: bool = True                # annunci in broadcast sulla LAN
+    peers: list = field(default_factory=list)   # [("host", porta udp)]: prove, Tailscale
+    topics: list = field(default_factory=lambda: ["gaia/#"])
+    exclude: list = field(default_factory=lambda: ["gaia/local/#"])
+    interval: float = 2.0
+    ttl: float = 7.0
+    admin_port: int = 0                   # solo il Core (gaia_admin :8765)
+    local_host: str = "127.0.0.1"         # risposta del beacon a chi e' su questa macchina
+
+
+def say(msg: str) -> None:
+    try:
+        print(time.strftime("%H:%M:%S"), msg, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def elect(me: str, prio: int, peers: dict) -> str:
+    """nodo hub tra me e i peer vivi: priorita' piu' alta, a parita' il nome piu' alto"""
+    best = (prio, me)
+    for n, p in peers.items():
+        best = max(best, (int(p["prio"]), n))
+    return best[1]
+
+
+def via_of(props) -> list:
+    for k, v in (getattr(props, "UserProperty", None) or []):
+        if k == VIA:
+            return [x for x in v.split(",") if x]
+    return []
+
+
+def forward_props(props, path: list) -> Properties:
+    """proprieta' per il messaggio inoltrato: le stesse, con gaia-via allungata"""
+    out = Properties(PacketTypes.PUBLISH)
+    if props is not None:
+        for name in ("ContentType", "PayloadFormatIndicator", "ResponseTopic", "CorrelationData", "MessageExpiryInterval"):
+            if hasattr(props, name):
+                setattr(out, name, getattr(props, name))
+        user = [(k, v) for k, v in (getattr(props, "UserProperty", None) or []) if k != VIA]
+    else:
+        user = []
+    out.UserProperty = user + [(VIA, ",".join(path))]
+    return out
+
+
+def _is_mine(ip: str) -> bool:
+    if ip.startswith("127."):
+        return True
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+
+
+def _ip_towards(peer_ip: str) -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((peer_ip, 1))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+class Side:
+    """un client MQTT 5 verso un broker (locale o hub), che si ricollega da solo"""
+
+    def __init__(self, name: str, host: str, port: int, on_message, subscribe: list):
+        self.name, self.host, self.port = name, host, port
+        self.subscribe = subscribe            # [(topic, SubscribeOptions)]
+        self.connected = False
+        self.c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=name, protocol=mqtt.MQTTv5)
+        self.c.on_connect = self._on_connect
+        self.c.on_disconnect = self._on_disconnect
+        self.c.on_message = on_message
+        self.c.reconnect_delay_set(1, 10)
+        self.c.connect_async(host, port, keepalive=20)
+        self.c.loop_start()
+
+    def _on_connect(self, c, _u, _f, rc, _p=None):
+        if rc.is_failure:
+            return
+        self.connected = True
+        for t, o in self.subscribe:
+            c.subscribe(t, options=o)
+        say(f"[{self.name}] collegato a {self.host}:{self.port}")
+
+    def _on_disconnect(self, *_a):
+        if self.connected:
+            say(f"[{self.name}] scollegato da {self.host}:{self.port}")
+        self.connected = False
+
+    def close(self):
+        try:
+            self.c.disconnect()
+        finally:
+            self.c.loop_stop()
+
+
+class Mesh:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.peers: dict = {}                 # nodo -> {prio, host, port, seen}
+        self.hub = cfg.node
+        self.lock = threading.RLock()
+        self.up: Side | None = None           # verso l'hub (solo se l'hub non sono io)
+        self.counts = {"up": 0, "down": 0, "loop": 0}
+        self.stop = threading.Event()
+        self.local = Side(f"gaia-mesh-{cfg.node}", cfg.mqtt_host, cfg.mqtt_port, self._from_local, [])
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        self.sock.bind((cfg.udp_bind, cfg.udp_port))
+        self.sock.settimeout(0.5)
+
+    # ---- inoltro ---------------------------------------------------------------------------
+    def _wanted(self, topic: str) -> bool:
+        if not any(mqtt.topic_matches_sub(s, topic) for s in self.cfg.topics):
+            return False
+        return not any(mqtt.topic_matches_sub(s, topic) for s in self.cfg.exclude)
+
+    def _relay(self, msg, to: Side | None, key: str, src: str, dst: str):
+        """msg e' sul broker src, va sul broker dst"""
+        if to is None or not to.connected or not self._wanted(msg.topic):
+            return
+        path = via_of(msg.properties)
+        if dst in path:
+            self.counts["loop"] += 1
+            return
+        if src not in path:
+            path = path + [src]
+        to.c.publish(msg.topic, msg.payload, qos=msg.qos, retain=msg.retain, properties=forward_props(msg.properties, path))
+        self.counts[key] += 1
+
+    def _from_local(self, _c, _u, msg):
+        self._relay(msg, self.up, "up", self.cfg.node, self.hub)
+
+    def _from_hub(self, _c, _u, msg):
+        self._relay(msg, self.local, "down", self.hub, self.cfg.node)
+
+    def _opts(self, retained: bool) -> SubscribeOptions:
+        # noLocal: un client non riceve quello che ha pubblicato lui (l'inoltro all'altro lato);
+        # retainAsPublished: il flag retain arriva com'era; retainHandling 2 = niente retained
+        # all'iscrizione (il locale non spinge i suoi vecchi all'hub)
+        return SubscribeOptions(qos=1, noLocal=True, retainAsPublished=True, retainHandling=0 if retained else 2)
+
+    def _set_hub(self, hub: str):
+        with self.lock:
+            if hub == self.hub and (hub == self.cfg.node or self.up is not None):
+                return
+            old, self.hub = self.hub, hub
+            if self.up is not None:
+                self.up.close()
+                self.up = None
+            for t in self.cfg.topics:
+                self.local.c.unsubscribe(t)
+            self.local.subscribe = []
+            if hub != self.cfg.node:
+                p = self.peers[hub]
+                self.local.subscribe = [(t, self._opts(False)) for t in self.cfg.topics]
+                if self.local.connected:
+                    for t, o in self.local.subscribe:
+                        self.local.c.subscribe(t, options=o)
+                self.up = Side(f"gaia-mesh-{self.cfg.node}-up", p["host"], p["port"], self._from_hub,
+                               [(t, self._opts(True)) for t in self.cfg.topics])
+            say(f"hub: {old} -> {hub}" + ("" if hub == self.cfg.node else f" ({self.peers[hub]['host']}:{self.peers[hub]['port']})"))
+        self._publish_state()
+
+    # ---- annunci e beacon --------------------------------------------------------------------
+    def _announce_payload(self) -> bytes:
+        c = self.cfg
+        return MAGIC_MESH + json.dumps({"proto": PROTO, "node": c.node, "prio": c.prio,
+                                        "mqtt_port": c.advertise_port or c.mqtt_port, "hub": self.hub}).encode()
+
+    def _targets(self):
+        t = list(self.cfg.peers)
+        if self.cfg.broadcast:
+            t.append(("255.255.255.255", self.cfg.udp_port))
+        return t
+
+    def _announce_loop(self):
+        while not self.stop.is_set():
+            data = self._announce_payload()
+            for t in self._targets():
+                try:
+                    self.sock.sendto(data, t)
+                except OSError:
+                    pass
+            self._expire()
+            self.stop.wait(self.cfg.interval)
+
+    def _expire(self):
+        now = time.monotonic()
+        with self.lock:
+            gone = [n for n, p in self.peers.items() if now - p["seen"] > self.cfg.ttl]
+            for n in gone:
+                say(f"peer uscito: {n}")
+                del self.peers[n]
+            self._set_hub(elect(self.cfg.node, self.cfg.prio, self.peers))
+
+    def _beacon_reply(self, addr) -> bytes:
+        c = self.cfg
+        host = c.local_host if _is_mine(addr[0]) else _ip_towards(addr[0])
+        r = {"service": "gaia-core", "proto": PROTO, "mqtt_host": host, "mqtt_port": c.advertise_port or c.mqtt_port,
+             "hostname": socket.gethostname(), "node": c.node, "prio": c.prio, "hub": self.hub}
+        if c.admin_port:
+            r["admin_port"] = c.admin_port
+        return json.dumps(r).encode()
+
+    def _udp_loop(self):
+        while not self.stop.is_set():
+            try:
+                data, addr = self.sock.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                if self.stop.is_set():
+                    return
+                continue
+            if data.startswith(MAGIC_DISCOVER):
+                try:
+                    self.sock.sendto(self._beacon_reply(addr), addr)
+                except OSError:
+                    pass
+            elif data.startswith(MAGIC_MESH):
+                try:
+                    m = json.loads(data[len(MAGIC_MESH):])
+                    n = str(m["node"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if n == self.cfg.node:
+                    continue
+                # dalla stessa macchina (prove, piu' broker su un PC) il broker si raggiunge in locale
+                host = "127.0.0.1" if _is_mine(addr[0]) else addr[0]
+                with self.lock:
+                    new = n not in self.peers
+                    self.peers[n] = {"prio": int(m.get("prio", 0)), "host": host, "port": int(m.get("mqtt_port", 1883)),
+                                     "seen": time.monotonic()}
+                    if new:
+                        say(f"peer: {n} prio {m.get('prio')} su {host}:{m.get('mqtt_port')}")
+                        self._set_hub(elect(self.cfg.node, self.cfg.prio, self.peers))
+
+    def _publish_state(self):
+        if not self.local.connected:
+            return
+        with self.lock:
+            st = {"node": self.cfg.node, "prio": self.cfg.prio, "hub": self.hub, "role": "hub" if self.hub == self.cfg.node else "leaf",
+                  "up": bool(self.up and self.up.connected), "peers": sorted(self.peers), "counts": dict(self.counts), "ts": int(time.time() * 1000)}
+        topic, data = f"gaia/mesh/{self.cfg.node}/state", json.dumps(st)
+        self.local.c.publish(topic, data, qos=0, retain=True)
+        # l'inoltro non vede quello che pubblica il client locale stesso (noLocal): all'hub va diretto
+        up = self.up
+        if up is not None and up.connected:
+            up.c.publish(topic, data, qos=0, retain=True, properties=forward_props(None, [self.cfg.node]))
+
+    def _state_loop(self):
+        while not self.stop.wait(5.0):
+            self._publish_state()
+
+    def run(self):
+        c = self.cfg
+        say(f"gaia-mesh {c.node} prio {c.prio}: broker {c.mqtt_host}:{c.mqtt_port}, udp {c.udp_bind}:{c.udp_port}, "
+            f"peer {c.peers or '-'}, broadcast {'si' if c.broadcast else 'no'}")
+        for f in (self._udp_loop, self._announce_loop, self._state_loop):
+            threading.Thread(target=f, daemon=True).start()
+        try:
+            while not self.stop.wait(1.0):
+                pass
+        except KeyboardInterrupt:
+            pass
+        self.close()
+
+    def close(self):
+        self.stop.set()
+        if self.up is not None:
+            self.up.close()
+        self.local.close()
+        self.sock.close()
+
+
+def _hostport(s: str, port: int) -> tuple:
+    h, _, p = s.rpartition(":")
+    return (h, int(p)) if h else (s, port)
+
+
+def load_config(argv=None) -> Config:
+    ap = argparse.ArgumentParser(description="gaia-mesh: i broker MQTT di Gaia in uno solo")
+    ap.add_argument("--config")
+    ap.add_argument("--node")
+    ap.add_argument("--prio", type=int)
+    ap.add_argument("--mqtt", help="host:porta del broker locale")
+    ap.add_argument("--advertise-port", type=int)
+    ap.add_argument("--udp-port", type=int)
+    ap.add_argument("--udp-bind")
+    ap.add_argument("--peer", action="append", default=None, help="host:porta udp di un altro gaia-mesh")
+    ap.add_argument("--no-broadcast", action="store_true")
+    ap.add_argument("--admin-port", type=int)
+    a = ap.parse_args(argv)
+    cfg = Config()
+    raw: dict = {}
+    if a.config:
+        with open(a.config, encoding="utf-8") as f:
+            raw = json.load(f)
+    env = os.environ
+    def pick(key, arg, envk, conv=str):
+        if arg is not None:
+            return arg
+        if envk in env:
+            return conv(env[envk])
+        return raw.get(key)
+    v = pick("node", a.node, "GAIA_MESH_NODE")
+    if v: cfg.node = v
+    v = pick("prio", a.prio, "GAIA_MESH_PRIO", int)
+    if v is not None: cfg.prio = int(v)
+    v = pick("mqtt", a.mqtt, "GAIA_MESH_MQTT")
+    if v: cfg.mqtt_host, cfg.mqtt_port = _hostport(v, 1883)
+    v = pick("advertise_port", a.advertise_port, "GAIA_MESH_ADVERTISE_PORT", int)
+    if v: cfg.advertise_port = int(v)
+    v = pick("udp_port", a.udp_port, "GAIA_MESH_UDP_PORT", int)
+    if v: cfg.udp_port = int(v)
+    v = pick("udp_bind", a.udp_bind, "GAIA_MESH_UDP_BIND")
+    if v: cfg.udp_bind = v
+    v = pick("admin_port", a.admin_port, "GAIA_MESH_ADMIN_PORT", int)
+    if v: cfg.admin_port = int(v)
+    peers = a.peer if a.peer is not None else (env["GAIA_MESH_PEERS"].split(",") if env.get("GAIA_MESH_PEERS") else raw.get("peers", []))
+    cfg.peers = [_hostport(p.strip(), cfg.udp_port) for p in peers if p.strip()]
+    if a.no_broadcast or env.get("GAIA_MESH_BROADCAST") == "0" or raw.get("broadcast") is False:
+        cfg.broadcast = False
+    for key, envk in (("topics", "GAIA_MESH_TOPICS"), ("exclude", "GAIA_MESH_EXCLUDE")):
+        v = env[envk].split(",") if envk in env else raw.get(key)
+        if v is not None:
+            setattr(cfg, key, [x.strip() for x in v if x.strip()])
+    return cfg
+
+
+if __name__ == "__main__":
+    Mesh(load_config(sys.argv[1:])).run()

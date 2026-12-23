@@ -42,6 +42,7 @@ stato attuale è in fondo, o nelle note in cima. Questo indice dice da dove part
 | Documento | Cosa |
 |---|---|
 | [discovery-protocol.md](discovery-protocol.md) | protocollo di discovery (contratto: non cambiare senza alzare `proto`) |
+| [mqtt-distribuito.md](mqtt-distribuito.md) | gaia-mesh: i broker di Core, touring, OPS e Pi in uno solo sulla stessa rete (fase 1 il 23/12) |
 | [provisioning-wifi.md](provisioning-wifi.md) | Pi senza rete: hotspot e captive portal |
 | [pi-moduli-futuri.md](pi-moduli-futuri.md) | contratto dei moduli del Pi, Herbarium, LiveStream |
 | [installation-touring.md](installation-touring.md) | ruolo macchina "installation" (Windows in trasferta) |

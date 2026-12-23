@@ -9,6 +9,7 @@ mantenere la compatibilità all'indietro.**
 | Ruolo | Implementazione | Dove |
 |---|---|---|
 | Server (beacon) | `minipc/beacon/gaia_beacon.py` | miniPC, UDP 8899 |
+| Server (beacon) + mesh | `common/gaia_mesh.py` (23/12, proto 2: stessi campi + `node`, `prio`, `hub`) | accanto a ogni broker, UDP 8899 (docs/mqtt-distribuito.md) |
 | Annuncio mDNS | `minipc/beacon/avahi-gaia.service` | `/etc/avahi/services/gaia.service` |
 | Client | `common/discovery.py` (copiato accanto a ogni servizio da `scripts/sync_common.py`) | chiamato da `agent.py` prima della connect MQTT |
 
