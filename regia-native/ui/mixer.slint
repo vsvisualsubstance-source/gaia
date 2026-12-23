@@ -52,6 +52,19 @@ export struct AudRow {
 }
 
 // un effetto nel pannello Effetti
+export struct CrsCol {
+    key: string,
+    label: string,
+    hex: string,
+    col: color,
+    h: float,
+    s: float,
+    v: float,
+}
+export struct CrsSw {
+    hex: string,
+    col: color,
+}
 export struct FxRow {
     label: string,
     lo: float,
@@ -165,6 +178,8 @@ export global Mix {
     in property <[string]> crs-presets;
     in-out property <int> crs-preset-index;
     in-out property <string> crs-preset-name;
+    in property <[CrsCol]> crs-cols;
+    in property <[CrsSw]> crs-pal;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
     callback open-fx(int);
@@ -214,6 +229,8 @@ export global Mix {
     callback set-crs(int, int, float);
     callback crs-act(int, int);
     callback crs-preset(int, int, int, string);
+    callback crs-color(int, string, string);
+    callback crs-hsv(int, string, float, float, float);
     callback tes-preset(int, int);
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
@@ -649,6 +666,37 @@ export component MixBody inherits VerticalLayout {
     }
 }
 
+// un colore delle Creste: campione, esadecimale, tavolozza rapida, tinta / saturazione / luminosita'
+component CrsColorBox inherits VerticalLayout {
+    in property <CrsCol> c;
+    callback hex(string);
+    callback hsv(float, float, float);
+    spacing: 2px;
+    HorizontalLayout {
+        height: 26px;
+        spacing: 4px;
+        Text { text: root.c.label; color: Theme.fg; font-size: 11px; font-weight: 700; vertical-alignment: center; width: 96px; }
+        Rectangle { width: 36px; border-radius: 4px; background: root.c.col; border-width: 1px; border-color: Theme.line2; }
+        LineEdit { horizontal-stretch: 1; text: root.c.hex; font-size: 11px; accepted(t) => { root.hex(t); } }
+    }
+    HorizontalLayout {
+        spacing: 2px;
+        for s in Mix.crs-pal: Rectangle {
+            horizontal-stretch: 1;
+            height: 18px;
+            border-radius: 3px;
+            background: s.col;
+            border-width: root.c.hex == s.hex ? 2px : 1px;
+            border-color: root.c.hex == s.hex ? Theme.warn : Theme.line2;
+            TouchArea { clicked => { root.hex(s.hex); } }
+        }
+    }
+    Text { text: "Tinta " + round(root.c.h) + "° · saturazione " + round(root.c.s * 100) + "% · luminosità " + round(root.c.v * 100) + "%"; color: Theme.dim; font-size: 10px; }
+    HFader { value: root.c.h; lo: 0; hi: 360; home: 0; centre-mark: false; changed(x) => { root.hsv(x, root.c.s, root.c.v); } }
+    HFader { value: root.c.s; lo: 0; hi: 1; home: 1; centre-mark: false; changed(x) => { root.hsv(root.c.h, x, root.c.v); } }
+    HFader { value: root.c.v; lo: 0; hi: 1; home: 1; centre-mark: false; changed(x) => { root.hsv(root.c.h, root.c.s, x); } }
+}
+
 // effetti del canale: al posto del pannello del mix, cosi' i monitor restano davanti
 export component FxPanel inherits Rectangle {
     width: 300px;
@@ -704,6 +752,10 @@ export component FxPanel inherits Rectangle {
                     LineEdit { horizontal-stretch: 1; text <=> Mix.crs-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
                     Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 1, 0, Mix.crs-preset-name); } }
                     Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 3, 0, ""); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: VerticalLayout {
+                    spacing: 6px;
+                    for c in Mix.crs-cols: CrsColorBox { c: c; hex(h) => { Mix.crs-color(Mix.fx-ch, c.key, h); } hsv(a, b, d) => { Mix.crs-hsv(Mix.fx-ch, c.key, a, b, d); } }
                 }
                 if Mix.fx-ch >= 0 && Mix.crs-gen: VerticalLayout {
                     spacing: 2px;
@@ -781,6 +833,10 @@ export component FxPanel inherits Rectangle {
                     LineEdit { horizontal-stretch: 1; text <=> Mix.crs-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
                     Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 1, 0, Mix.crs-preset-name); } }
                     Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 3, 0, ""); } }
+                }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: VerticalLayout {
+                    spacing: 6px;
+                    for c in Mix.crs-cols: CrsColorBox { c: c; hex(h) => { Mix.crs-color(Mix.fx-ch, c.key, h); } hsv(a, b, d) => { Mix.crs-hsv(Mix.fx-ch, c.key, a, b, d); } }
                 }
                 if Mix.fx-ch >= 0 && !Mix.crs-gen: VerticalLayout {
                     spacing: 2px;

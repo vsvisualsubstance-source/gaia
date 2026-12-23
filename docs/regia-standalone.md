@@ -699,7 +699,8 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   le combinazioni Proiezione, Live, Libero, A caso, Azzera) e **Creste** (forma, seed, tavola SU/P,
   rilievo, foschia, luce, sequenza, nuvole, onda di colore; pulsanti Creste, Duotone, Scambia colori,
   Nuovo seed), **particelle** e **preset** (pronti, salvati in `%LOCALAPPDATA%\RegiaStandalone\creste-preset.json`,
-  importati dal JSON esportato dalla pagina Creste); l'**Onda Creste** e le particelle ci sono anche fra gli effetti di ogni canale;
+  importati dal JSON esportato dalla pagina Creste), **colori** (Ombre e Luci col Duotone, tinta delle
+  particelle: campione, esadecimale, tavolozza rapida, tinta/saturazione/luminosità); l'**Onda Creste** e le particelle ci sono anche fra gli effetti di ogni canale;
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il

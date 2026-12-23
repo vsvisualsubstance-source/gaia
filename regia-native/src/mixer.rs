@@ -230,6 +230,47 @@ pub const CRS: [(&str, &str, f64, f64, f64, &str); NCRS] = [
     ("gate", "Particelle · Soglia", 0.0, 1.0, 0.12, "pct"),
     ("base", "Particelle · Immagine sotto", 0.0, 1.0, 0.42, "pct"),
 ];
+/// colori delle Creste scelti nella Regia: chiave, etichetta, valore iniziale
+pub const CRS_COLS: [(&str, &str, &str); 3] = [("dark", "Ombre", "#061f2a"), ("light", "Luci", "#ff795c"), ("tint", "Tinta particelle", "#ffd8b4")];
+/// tavolozza rapida (scuri per le ombre, chiari per le luci)
+pub const CRS_PAL: [&str; 12] = ["#000000", "#061f2a", "#101828", "#2b0f3a", "#0a2a1f", "#3a0b0b", "#ff795c", "#ffd166", "#7fdbff", "#f4f1de", "#ff4fd8", "#ffffff"];
+/// "#rrggbb" valido, in minuscolo
+pub fn hex_norm(s: &str) -> Option<String> {
+    let t = s.trim().trim_start_matches('#');
+    (t.len() == 6 && t.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{}", t.to_ascii_lowercase()))
+}
+pub fn hex_rgb(s: &str) -> [u8; 3] {
+    let t = hex_norm(s).unwrap_or_else(|| "#000000".into());
+    let p = |i: usize| u8::from_str_radix(&t[i..i + 2], 16).unwrap_or(0);
+    [p(1), p(3), p(5)]
+}
+/// tinta 0..360, saturazione e valore 0..1
+pub fn rgb_hsv(c: [u8; 3]) -> (f64, f64, f64) {
+    let [r, g, b] = c.map(|x| x as f64 / 255.0);
+    let mx = r.max(g).max(b);
+    let d = mx - r.min(g).min(b);
+    let h = if d == 0.0 { 0.0 } else if mx == r { 60.0 * ((g - b) / d).rem_euclid(6.0) } else if mx == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) };
+    (h, if mx == 0.0 { 0.0 } else { d / mx }, mx)
+}
+pub fn hsv_hex(h: f64, s: f64, v: f64) -> String {
+    let (h, s, v) = (h.rem_euclid(360.0), s.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let (r, g, b) = match (h / 60.0) as u32 { 0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x), 3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x) };
+    let m = v - c;
+    let f = |y: f64| ((y + m) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", f(r), f(g), f(b))
+}
+/// colori da mostrare per il canale: Ombre e Luci col Duotone, la tinta con le particelle a tinta
+pub fn crs_cols(c: &Chan) -> Vec<(&'static str, &'static str, String)> {
+    let duo = c.crs_raw["duo"].as_f64().unwrap_or(0.0) > 0.5;
+    let tint = c.crs[22] > 0.5 && c.crs[24] > 0.5;
+    CRS_COLS
+        .iter()
+        .filter(|(k, ..)| if *k == "tint" { tint } else { duo })
+        .map(|(k, l, d)| (*k, *l, c.crs_raw[*k].as_str().and_then(hex_norm).unwrap_or_else(|| d.to_string())))
+        .collect()
+}
 pub const CRS_PX: [&str; 3] = ["Spente", "Sulla superficie", "Solo particelle"];
 pub const CRS_PXSRC: [&str; 4] = ["Superficie", "Contorni", "Luci", "Ombre"];
 pub const CRS_SHAPES: [&str; 9] = ["Creste", "Marezzature", "Strappi", "Scansioni", "Sedimenti", "Filamenti", "Casuale", "SU/P · Décollage", "Nuvole"];
@@ -936,6 +977,21 @@ impl Mixer {
         Some(Value::Object(o))
     }
 
+    /// un colore delle Creste ("dark", "light", "tint") da "#rrggbb"
+    pub fn crs_color(&mut self, i: usize, key: &str, hex: &str) -> Option<Value> {
+        CRS_COLS.iter().find(|c| c.0 == key)?;
+        let hex = hex_norm(hex)?;
+        let c = self.chans.get_mut(i)?;
+        if !c.crs_raw.is_object() {
+            c.crs_raw = json!({});
+        }
+        c.crs_raw[key] = json!(hex);
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "crs": { key: hex } }))
+    }
+
     /// richiama un preset (tutti i parametri): sulle altre sorgenti accende anche l'onda
     pub fn crs_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
         let c = self.chans.get(i)?;
@@ -1267,6 +1323,17 @@ mod tests {
         // preset: sulle altre sorgenti accende l'onda, sul generatore no
         assert_eq!(m.crs_preset(1, &json!({ "shape": 2 })).unwrap()["crs"]["fx"], json!(1));
         assert!(m.crs_preset(0, &json!({ "shape": 2 })).unwrap()["crs"].get("fx").is_none());
+        // colori: Duotone acceso -> Ombre e Luci; hex e hsv avanti e indietro
+        assert!(crs_cols(&m.chans[0]).is_empty());
+        assert_eq!(m.crs_color(0, "dark", "#ABCDEF").unwrap()["crs"]["dark"], json!("#abcdef"));
+        assert!(m.crs_color(0, "dark", "#12345").is_none() && m.crs_color(0, "mix", "#000000").is_none());
+        m.chans[0].crs_raw["duo"] = json!(1.0);
+        let cols = crs_cols(&m.chans[0]);
+        assert_eq!((cols.len(), cols[0].2.as_str(), cols[1].2.as_str()), (2, "#abcdef", "#ff795c"));
+        for h in ["#ff795c", "#061f2a", "#ffffff", "#000000", "#7fdbff"] {
+            let (a, b, c) = rgb_hsv(hex_rgb(h));
+            assert_eq!(hsv_hex(a, b, c), h);
+        }
         let s = m.crs_snapshot(0).unwrap();
         assert!(s.get("fx").is_none() && s["shape"] == json!(8.0));
         assert!(GENS.iter().any(|g| g.0 == "creste"));

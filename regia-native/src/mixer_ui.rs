@@ -3,7 +3,7 @@
 //! comandi al motore) e' in mixer.rs; qui solo dallo stato all'interfaccia e ritorno.
 
 use crate::mixer::{self, Mixer};
-use crate::{AppWindow, AudRow, ChanRow, FxRow, Mix, TxtRow, common, engine, sources};
+use crate::{AppWindow, AudRow, ChanRow, CrsCol, CrsSw, FxRow, Mix, TxtRow, common, engine, sources};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -25,6 +25,7 @@ thread_local! {
     static SPX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CDE_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
+    static CRS_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
     static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
 }
 
@@ -241,6 +242,27 @@ pub fn refresh(ui: &AppWindow) {
                     }
                     while tm.row_count() > keys.len() {
                         tm.remove(tm.row_count() - 1);
+                    }
+                });
+                let cols: Vec<CrsCol> = mixer::crs_cols(c)
+                    .into_iter()
+                    .map(|(k, l, hex)| {
+                        let rgb = mixer::hex_rgb(&hex);
+                        let (h, s, v) = mixer::rgb_hsv(rgb);
+                        CrsCol { key: k.into(), label: l.into(), col: slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]), hex: hex.into(), h: h as f32, s: s as f32, v: v as f32 }
+                    })
+                    .collect();
+                CRS_COLS_MODEL.with(|cm| {
+                    if cm.iter().collect::<Vec<_>>() != cols {
+                        if cm.row_count() == cols.len() {
+                            for (p, r) in cols.into_iter().enumerate() {
+                                if cm.row_data(p).as_ref() != Some(&r) {
+                                    cm.set_row_data(p, r);
+                                }
+                            }
+                        } else {
+                            cm.set_vec(cols);
+                        }
                     }
                 });
             }
@@ -521,6 +543,10 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_spx_rows(SPX_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_cde_rows(CDE_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_rows(CRS_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_crs_cols(CRS_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_crs_pal(ModelRc::new(VecModel::from(
+        mixer::CRS_PAL.iter().map(|h| { let c = mixer::hex_rgb(h); CrsSw { hex: (*h).into(), col: slint::Color::from_rgb_u8(c[0], c[1], c[2]) } }).collect::<Vec<_>>(),
+    )));
     g.set_crs_presets(ModelRc::new(VecModel::from(crate::crs_preset::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
     g.set_crs_acts(ModelRc::new(VecModel::from(mixer::CRS_ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
     g.set_cde_mixes(ModelRc::new(VecModel::from(mixer::CDE_MIX.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
@@ -785,6 +811,14 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                 _ => {}
             }
         }
+    });
+    g.on_crs_color({
+        let w = w.clone();
+        move |i, key, hex| mix_act(&w, |m| m.crs_color(i.max(0) as usize, &key, &hex))
+    });
+    g.on_crs_hsv({
+        let w = w.clone();
+        move |i, key, h, s, v| mix_act(&w, |m| m.crs_color(i.max(0) as usize, &key, &mixer::hsv_hex(h as f64, s as f64, v as f64)))
     });
     g.on_crs_act({
         let w = w.clone();

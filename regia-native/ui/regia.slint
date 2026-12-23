@@ -4,13 +4,13 @@
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
-import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow } from "mixer.slint";
+import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw } from "mixer.slint";
 import { Out, OutRow } from "outs.slint";
 import { Ws, PanelRow, Workspace, WsMenu } from "workspace.slint";
 import { Sh, CueRow, StripBlk } from "scaletta.slint";
 import { Tl, TlRow, TlBox, TlKey, TlTick } from "timeline.slint";
 import { Rec } from "rec.slint";
-export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec }
+export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec }
 
 export component AppWindow inherits Window {
     title: root.locked ? root.lock-title + " · Regia" : root.project-mode ? "Gaia · Regia · " + root.set-name : "Regia Standalone · " + root.set-name;
