@@ -6,8 +6,9 @@
 <title>GAIA · Volto</title>
 <script src="../gaia-config.js"></script>
 <style>
+:root{color-scheme:dark}  /* come la Plancia: con schemi diversi l'iframe diventa opaco */
 html,body{margin:0;height:100%;background:#05060c;color:#c9d1d9;font-family:'Segoe UI',system-ui,sans-serif;overflow:hidden}
-body.embed{background:transparent}
+html.embed,body.embed{background:transparent}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer}
 #st{position:absolute;left:14px;top:12px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b7a99;pointer-events:none}
 #st i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f85149;margin-right:7px;vertical-align:1px}
@@ -34,16 +35,16 @@ import { creaVolto } from './volto-scena.js';
 
 // ?embed=1  dentro la Plancia (dati via postMessage, sfondo trasparente)
 // ?modo=auto|volto|sfera   ?n=12000 particelle   ?demo=1 anima simulata   ?ws=ws://host:1880/gaia
-// ?testo=0  niente sottotitolo
+// ?testo=0  niente sottotitolo   ?sfera=0  solo il viso (la sfera la disegna chi ospita la pagina)
 const q = new URLSearchParams(location.search);
 const embed = q.get('embed') === '1', demo = q.get('demo') === '1', testo = q.get('testo') !== '0';
-if (embed) document.body.classList.add('embed');
+if (embed) { document.documentElement.classList.add('embed'); document.body.classList.add('embed'); }
 const $ = s => document.querySelector(s), st = $('#st'), tx = $('#tx');
 const stato = (cls, txt) => { st.className = cls; st.querySelector('span').textContent = txt; };
 
 let v;
 try {
-  v = await creaVolto($('#cv'), { n: Math.max(500, Math.min(30000, +q.get('n') || 12000)), modo: q.get('modo') || 'auto' });
+  v = await creaVolto($('#cv'), { n: Math.max(500, Math.min(30000, +q.get('n') || 12000)), modo: q.get('modo') || 'auto', conSfera: q.get('sfera') !== '0' });
 } catch (e) {
   $('#er').style.display = 'flex'; $('#er').textContent = 'Il volto non parte: ' + e.message;
   throw e;
@@ -78,6 +79,9 @@ if (embed) {
     else if (e.data.gaiaVolto === 'parla') v.parla(String(e.data.testo || ''));
   });
   parent.postMessage({ gaiaVolto: 'pronto' }, location.origin);
+  // quanto viso c'e' (0..1): la Plancia ci abbassa la sua orbe
+  let kInv = -1;
+  setInterval(() => { const k = v.info().k; if (Math.abs(k - kInv) > 0.02 || (k !== kInv && (k === 0 || k === 1))) { kInv = k; parent.postMessage({ gaiaVolto: 'k', k }, location.origin); } }, 100);
 } else if (demo) {
   stato('demo', 'simulazione');
   const FRASI = ['Ciao, sono Gaia. Oggi la casa è tranquilla.', 'Ho sentito musica in salotto, mi piace.', 'Che cosa vuoi che faccia?', 'Stanotte sognerò colori viola, credo.'];

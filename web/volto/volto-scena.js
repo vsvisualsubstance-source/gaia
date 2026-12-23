@@ -120,7 +120,7 @@ function mul4(a, b) { // colonna-maggiore: a*b
   return o;
 }
 
-export async function creaVolto(canvas, { url = new URL('./gnm-head.bin', import.meta.url).href, n = 12000, seme = 7, carattere = 0.9, modo = 'auto', dimensione = 1 } = {}) {
+export async function creaVolto(canvas, { url = new URL('./gnm-head.bin', import.meta.url).href, n = 12000, seme = 7, carattere = 0.9, modo = 'auto', dimensione = 1, conSfera = true } = {}) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: true });
   if (!gl) throw new Error('WebGL2 non disponibile');
   const head = await loadGNMHead(url);
@@ -230,6 +230,13 @@ export async function creaVolto(canvas, { url = new URL('./gnm-head.bin', import
         col[o + c] = (m[c] * fs * (1 - b) + faccia * b) * vita;
       }
       col[o + 3] = al * (0.55 + 0.45 * (1 - b) * tw + 0.65 * b) * (1 - b + b * collo[i]);
+      // conSfera=false (dentro l'orbe del widget Gaia della Plancia): la sfera la disegna gia' la
+      // Plancia, qui le particelle nascono man mano che arrivano sul viso
+      if (!conSfera) {
+        // e niente punti neri sopra il bagliore dell'orbe: le particelle in ombra diventano trasparenti
+        const f = b * b, lum = clamp01(0.3 + Math.max(col[o], col[o + 1], col[o + 2]) * 1.6);
+        col[o] *= f; col[o + 1] *= f; col[o + 2] *= f; col[o + 3] *= f * lum;
+      }
     }
 
     const W = canvas.width, H = canvas.height;

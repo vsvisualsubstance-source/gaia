@@ -63,7 +63,7 @@ const gaiaWidget=(size,label,extra={})=>({size,label,showsValue:false,showsAddr:
   tick:(el,w,{repaint})=>{if(repaint)gPaint(el,w)},...extra});
 registerWidget('gaia',gaiaWidget([10,8],'Gaia',{
   mounted:(el,w)=>{sizeCanvas(el);el.classList.toggle('narrow',w.w<8)},
-  tick:(el,w,{repaint,now})=>{if(repaint)gPaint(el,w);gOrb(el,now)}}));
+  tick:(el,w,{repaint,now})=>{if(repaint)gPaint(el,w);gOrb(el,now);const c=el.querySelector('.ga-orbw canvas');if(c)voltoPlace('orbe',c,el.querySelector('.ga-mood'))}}));
 registerWidget('patchdeck',gaiaWidget([8,6],'PatchDeck'));
 registerWidget('tddevice',gaiaWidget([8,4],'Device TD'));
 registerWidget('gaiadmx',gaiaWidget([6,6],'DMX stanza'));
