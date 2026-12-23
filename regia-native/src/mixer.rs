@@ -196,7 +196,7 @@ pub const CDE: [(&str, &str, f64, f64, f64, &str); NCDE] = [
 ];
 /// Creste (23/12, video-engine/src/creste.rs, la pagina Creste Video): l'onda di colore va su ogni
 /// canale ("fx"), il generatore "creste" la ha sempre. Chiave, etichetta, limiti, iniziale, tipo
-pub const NCRS: usize = 22;
+pub const NCRS: usize = 31;
 pub const CRS: [(&str, &str, f64, f64, f64, &str); NCRS] = [
     ("fx", "Onda Creste sul canale", 0.0, 1.0, 0.0, "onoff"),
     ("shape", "Forma", 0.0, 8.0, 7.0, "shape"),
@@ -220,7 +220,18 @@ pub const CRS: [(&str, &str, f64, f64, f64, &str); NCRS] = [
     ("sun", "Nuvole · Angolo luce", 0.0, 360.0, 135.0, "deg360"),
     ("wind", "Nuvole · Vento", 0.0, 1.0, 0.46, "pct"),
     ("dir", "Nuvole · Direzione vento", 0.0, 360.0, 10.0, "deg360"),
+    ("px", "Particelle", 0.0, 2.0, 0.0, "pxmode"),
+    ("pxsrc", "Particelle · Distribuzione", 0.0, 3.0, 0.0, "pxsrc"),
+    ("pxcol", "Particelle · Colore", 0.0, 1.0, 0.0, "pxcol"),
+    ("count", "Particelle · Densità", 1.0, 100.0, 44.0, "int"),
+    ("psize", "Particelle · Raggio", 0.3, 6.0, 1.5, "pxr"),
+    ("pmove", "Particelle · Movimento", 0.0, 120.0, 14.0, "int"),
+    ("opac", "Particelle · Opacità", 0.0, 1.0, 0.85, "pct"),
+    ("gate", "Particelle · Soglia", 0.0, 1.0, 0.12, "pct"),
+    ("base", "Particelle · Immagine sotto", 0.0, 1.0, 0.42, "pct"),
 ];
+pub const CRS_PX: [&str; 3] = ["Spente", "Sulla superficie", "Solo particelle"];
+pub const CRS_PXSRC: [&str; 4] = ["Superficie", "Contorni", "Luci", "Ombre"];
 pub const CRS_SHAPES: [&str; 9] = ["Creste", "Marezzature", "Strappi", "Scansioni", "Sedimenti", "Filamenti", "Casuale", "SU/P · Décollage", "Nuvole"];
 pub const CRS_SEQ: [&str; 3] = ["Fisso", "Temporizzato", "Nuovo a ogni loop"];
 /// pulsanti della sezione: etichetta (l'ultimo solo col generatore)
@@ -229,15 +240,20 @@ pub fn crs_home() -> [f64; NCRS] {
     CRS.map(|f| f.4)
 }
 /// righe da mostrare: col generatore tutto tranne l'interruttore (i cursori delle nuvole solo con
-/// Nuvole), sulle altre sorgenti l'interruttore e i colori
-pub fn crs_keys(is_gen: bool, shape: f64) -> Vec<usize> {
+/// Nuvole), sulle altre sorgenti l'interruttore e i colori; le particelle dappertutto (i dettagli
+/// solo se accese)
+pub fn crs_keys(is_gen: bool, v: &[f64; NCRS]) -> Vec<usize> {
+    let shape = v[1].round() as i64;
+    let px = v[22] > 0.5;
     (0..NCRS)
         .filter(|&k| {
             let key = CRS[k].0;
+            if k == 22 { return true; }
+            if k > 22 { return px; }
             if !is_gen { return k == 0 || (10..16).contains(&k); }
             if k == 0 { return false; }
-            if k >= 16 { return shape.round() as i64 == 8; }
-            !(key == "plate" && shape.round() as i64 != 7)
+            if k >= 16 { return shape == 8; }
+            !(key == "plate" && shape != 7)
         })
         .collect()
 }
@@ -252,6 +268,10 @@ pub fn crs_text(k: usize, v: f64) -> String {
         "sec" => format!("{v:.1} s"),
         "deg" => format!("{:.0}°", v * 360.0),
         "deg360" => format!("{v:.0}°"),
+        "pxmode" => CRS_PX[i.min(2)].into(),
+        "pxsrc" => CRS_PXSRC[i.min(3)].into(),
+        "pxcol" => if i == 0 { "Dalla superficie".into() } else { "Tinta".into() },
+        "pxr" => format!("{v:.1} px"),
         _ => format!("{:.0}%", v * 100.0),
     }
 }
@@ -453,6 +473,7 @@ pub struct Chan {
     pub tes: [f64; NTES],       // parametri del Tessuto, nell'ordine di TES
     pub spx: [f64; NSPX],       // parametri di Spectra, nell'ordine di SPX
     pub crs: [f64; NCRS],       // Creste, nell'ordine di CRS
+    pub crs_raw: Value,         // Creste come le manda il motore (anche i colori), per i preset
     pub cde: [f64; NCDE],       // parametri delle Corde, nell'ordine di CDE
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
@@ -472,7 +493,7 @@ pub struct Chan {
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -621,6 +642,7 @@ impl Mixer {
             }
             if !fresh(self.touch_fx[i]) && c["crs"].is_object() {
                 ch.crs = crs_from(&c["crs"]);
+                ch.crs_raw = c["crs"].clone();
             }
             if !fresh(self.touch_fx[i]) && c["fx"].is_object() {
                 for (k, f) in FX.iter().enumerate() {
@@ -901,6 +923,30 @@ impl Mixer {
             *t = Some(Instant::now());
         }
         Some(json!({ "cmd": "ch.set", "ch": i, "crs": { f.0: v } }))
+    }
+
+    /// i parametri Creste del canale per un preset (colori compresi, i cursori appena mossi sopra)
+    pub fn crs_snapshot(&self, i: usize) -> Option<Value> {
+        let c = self.chans.get(i)?;
+        let mut o = c.crs_raw.as_object().cloned().unwrap_or_default();
+        for (k, f) in CRS.iter().enumerate() {
+            o.insert(f.0.into(), json!(c.crs[k]));
+        }
+        o.remove("fx");
+        Some(Value::Object(o))
+    }
+
+    /// richiama un preset (tutti i parametri): sulle altre sorgenti accende anche l'onda
+    pub fn crs_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
+        let c = self.chans.get(i)?;
+        let mut p = p.clone();
+        if c.src != "creste" {
+            p["fx"] = json!(1);
+        }
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = None;
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "crs": p }))
     }
 
     /// pulsanti delle Creste (CRS_ACT): modo Creste o Duotone (coi valori di partenza della pagina),
@@ -1206,12 +1252,23 @@ mod tests {
         assert_eq!(m.crs_act(0, 1).unwrap()["crs"]["mode"], json!("duo"));
         assert!(m.crs_act(0, 3).unwrap()["crs"]["seed"].as_u64().unwrap() < 10000);
         // righe: generatore con le nuvole, senza la tavola; altre sorgenti solo interruttore e colori
-        let g: Vec<&str> = crs_keys(true, 8.0).iter().map(|k| CRS[*k].0).collect();
-        assert!(g.contains(&"wind") && !g.contains(&"plate") && !g.contains(&"fx"));
-        let g: Vec<&str> = crs_keys(true, 7.0).iter().map(|k| CRS[*k].0).collect();
+        let mut v = crs_home();
+        v[1] = 8.0;
+        let g: Vec<&str> = crs_keys(true, &v).iter().map(|k| CRS[*k].0).collect();
+        assert!(g.contains(&"wind") && !g.contains(&"plate") && !g.contains(&"fx") && g.contains(&"px") && !g.contains(&"count"));
+        v[1] = 7.0;
+        let g: Vec<&str> = crs_keys(true, &v).iter().map(|k| CRS[*k].0).collect();
         assert!(g.contains(&"plate") && !g.contains(&"wind"));
-        let f: Vec<&str> = crs_keys(false, 7.0).iter().map(|k| CRS[*k].0).collect();
-        assert_eq!(f, ["fx", "mix", "con", "bri", "period", "amp", "phase"]);
+        let f: Vec<&str> = crs_keys(false, &v).iter().map(|k| CRS[*k].0).collect();
+        assert_eq!(f, ["fx", "mix", "con", "bri", "period", "amp", "phase", "px"]);
+        v[22] = 1.0;
+        assert_eq!(crs_keys(false, &v).len(), 16);
+        assert_eq!(crs_text(22, 2.0), "Solo particelle");
+        // preset: sulle altre sorgenti accende l'onda, sul generatore no
+        assert_eq!(m.crs_preset(1, &json!({ "shape": 2 })).unwrap()["crs"]["fx"], json!(1));
+        assert!(m.crs_preset(0, &json!({ "shape": 2 })).unwrap()["crs"].get("fx").is_none());
+        let s = m.crs_snapshot(0).unwrap();
+        assert!(s.get("fx").is_none() && s["shape"] == json!(8.0));
         assert!(GENS.iter().any(|g| g.0 == "creste"));
     }
 

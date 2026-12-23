@@ -720,6 +720,7 @@ pub struct Comp {
     tes: crate::tessuto::Gpu,
     cde: crate::corde::Gpu,
     crs: crate::creste::Gpu,
+    cpx: crate::creste::Px,
     p_crs: wgpu::RenderPipeline,
     canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
@@ -870,10 +871,11 @@ impl Comp {
         let tes = crate::tessuto::Gpu::new(&device, FMT);
         let cde = crate::corde::Gpu::new(&device, FMT);
         let crs = crate::creste::Gpu::new(&device, FMT);
+        let cpx = crate::creste::Px::new(&device, FMT);
         let m_crs = module("creste", &format!("{}{}", crate::creste::LUT_WGSL, crate::creste::FX_WGSL));
         let p_crs = full(&m_crs, "fs_crs");
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         };
         c.add_surface(window, surface, id, mon);
@@ -1241,7 +1243,7 @@ impl Comp {
             self.res = (w, h);
             self.bus = (0..6).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
             self.chan.clear();
-            self.scratch = (0..4).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
+            self.scratch = (0..5).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
         }
         let ao = w as f32 / h.max(1) as f32;
         let rtx_on = self.rtx_prepass(sc, w, h, ao);
@@ -1284,11 +1286,16 @@ impl Comp {
                 _ => (&self.dummy.0.view, &self.dummy.1.view),
             };
             let bg = self.bind(a, b, u);
-            // passaggi in fila: canale -> creste -> blur -> profondita' -> stereo; ognuno scrive in una
+            // passaggi in fila: canale -> creste -> particelle -> blur -> profondita' -> stereo; ognuno scrive in una
             // texture d'appoggio (0, 1, 2, 0), l'ultimo in quella del canale
             let crest = cd.crs.fx > 0.5 && cd.gk != crate::engine::GK_CRESTE;
+            let parts = cd.crs.px > 0.5;
+            if parts {
+                let seed = if cd.gk == crate::engine::GK_CRESTE { self.crs.seed_now(cd.ch).unwrap_or(cd.crs.seed) } else { cd.crs.seed };
+                self.cpx.prepare(&self.device, &self.queue, cd.ch, &cd.crs, seed, cd.t, (w, h));
+            }
             let (blur, depth, stereo) = (fx.blur > 0.01, fx.depth > 0.002, fx.stereo > 0.002);
-            let n = crest as usize + blur as usize + depth as usize + stereo as usize;
+            let n = crest as usize + parts as usize + blur as usize + depth as usize + stereo as usize;
             let out = |k: usize| if k == n { None } else { Some(k) };
             // uniform prima (ubuf vuole &mut self), poi i passaggi leggono solo
             let ub_blur = if blur { Some(self.ubuf(&[fx.blur / (h as f32 * ao), fx.blur / h as f32, 0.0, 0.0])) } else { None };
@@ -1305,6 +1312,12 @@ impl Comp {
                 let bgb = s.bind(view(cur), &s.dummy.1.view, ub);
                 cur = out(k);
                 Self::pass(&mut enc, view(cur), &s.p_crs, Some(&bgb));
+            }
+            if parts {
+                k += 1;
+                let from = cur;
+                cur = out(k);
+                s.cpx.draw(&s.device, &mut enc, cd.ch, view(from), view(cur));
             }
             if let Some(ub) = ub_blur {
                 k += 1;

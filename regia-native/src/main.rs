@@ -19,6 +19,7 @@ mod bins;
 mod bridge;
 mod clipaud;
 mod common;
+mod crs_preset;
 mod engine;
 mod layout;
 mod local;

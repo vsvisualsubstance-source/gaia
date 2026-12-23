@@ -50,6 +50,23 @@ pub struct Crs {
     /// 0 fisso, 1 temporizzato, 2 nuovo a ogni loop
     pub seq: f32,
     pub every: f32,
+    // particelle (PARTICLE GEN della pagina), su ogni sorgente
+    /// 0 spente, 1 sulla superficie, 2 solo particelle
+    pub px: f32,
+    /// distribuzione: 0 superficie, 1 contorni, 2 luci, 3 ombre
+    pub pxsrc: f32,
+    /// colore: 0 dalla superficie, 1 tinta
+    pub pxcol: f32,
+    pub tint: [f32; 3],
+    /// densita' 1..100 (x 1700 particelle)
+    pub count: f32,
+    /// raggio (px a 1080p)
+    pub psize: f32,
+    pub pmove: f32,
+    pub opac: f32,
+    pub gate: f32,
+    /// quanto resta dell'immagine sotto (sulla superficie)
+    pub base: f32,
 }
 
 impl Default for Crs {
@@ -59,6 +76,7 @@ impl Default for Crs {
             dark: hex("#061f2a").unwrap(), light: hex("#ff795c").unwrap(),
             shape: 7.0, seed: 71, plate: 0.0, relief: 1.0, fog: 1.0, power: 1.0,
             cover: 0.54, size: 1.0, detail: 0.72, sun: 135.0, wind: 0.46, dir: 10.0, lp: 12.0, seq: 0.0, every: 8.0,
+            px: 0.0, pxsrc: 0.0, pxcol: 0.0, tint: hex("#ffd8b4").unwrap(), count: 44.0, psize: 1.5, pmove: 14.0, opac: 0.85, gate: 0.12, base: 0.42,
         }
     }
 }
@@ -74,7 +92,7 @@ fn hex_of(c: [f32; 3]) -> String {
 }
 
 impl Crs {
-    fn fields(&mut self) -> [(&'static str, &mut f32, f32, f32); 22] {
+    fn fields(&mut self) -> [(&'static str, &mut f32, f32, f32); 31] {
         [
             ("fx", &mut self.fx, 0.0, 1.0), ("mix", &mut self.mix, 0.0, 1.0), ("con", &mut self.con, 0.0, 3.0),
             ("bri", &mut self.bri, -1.0, 1.0), ("period", &mut self.period, 1.0, 600.0), ("amp", &mut self.amp, 0.0, 1.0),
@@ -83,7 +101,10 @@ impl Crs {
             ("power", &mut self.power, 0.5, 1.3), ("cover", &mut self.cover, 0.0, 1.0), ("size", &mut self.size, 0.3, 2.5),
             ("detail", &mut self.detail, 0.0, 1.0), ("sun", &mut self.sun, 0.0, 360.0), ("wind", &mut self.wind, 0.0, 1.0),
             ("dir", &mut self.dir, 0.0, 360.0), ("loop", &mut self.lp, 0.1, 600.0), ("seq", &mut self.seq, 0.0, 2.0),
-            ("every", &mut self.every, 2.0, 600.0),
+            ("every", &mut self.every, 2.0, 600.0), ("px", &mut self.px, 0.0, 2.0), ("pxsrc", &mut self.pxsrc, 0.0, 3.0),
+            ("pxcol", &mut self.pxcol, 0.0, 1.0), ("count", &mut self.count, 1.0, 100.0), ("psize", &mut self.psize, 0.3, 6.0),
+            ("pmove", &mut self.pmove, 0.0, 120.0), ("opac", &mut self.opac, 0.0, 1.0), ("gate", &mut self.gate, 0.0, 1.0),
+            ("base", &mut self.base, 0.0, 1.0),
         ]
     }
 
@@ -105,8 +126,9 @@ impl Crs {
         }
         if let Some(c) = v["dark"].as_str().and_then(hex) { self.dark = c; }
         if let Some(c) = v["light"].as_str().and_then(hex) { self.light = c; }
+        if let Some(c) = v["tint"].as_str().and_then(hex) { self.tint = c; }
         if v["swap"].as_bool() == Some(true) { std::mem::swap(&mut self.dark, &mut self.light); }
-        for f in [&mut self.fx, &mut self.duo, &mut self.shape, &mut self.plate, &mut self.seq] { *f = f.round(); }
+        for f in [&mut self.fx, &mut self.duo, &mut self.shape, &mut self.plate, &mut self.seq, &mut self.px, &mut self.pxsrc, &mut self.pxcol, &mut self.count] { *f = f.round(); }
         self.period = (self.period * 10.0).round() / 10.0;
     }
 
@@ -119,6 +141,7 @@ impl Crs {
         o.insert("seed".into(), json!(self.seed));
         o.insert("dark".into(), json!(hex_of(self.dark)));
         o.insert("light".into(), json!(hex_of(self.light)));
+        o.insert("tint".into(), json!(hex_of(self.tint)));
         Value::Object(o)
     }
 
@@ -839,8 +862,228 @@ impl Gpu {
         }
     }
 
+    /// seed mostrato ora dal generatore del canale (con la sequenza cambia)
+    pub fn seed_now(&self, ch: usize) -> Option<u32> {
+        self.chans.get(&ch).filter(|c| c.step.0 >= 0).map(|c| c.step.1)
+    }
+
     pub fn out(&self, ch: usize) -> Option<&wgpu::TextureView> {
         self.chans.get(&ch).map(|c| &c.view)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// particelle (particles() della pagina): i numeri a caso sono quelli della pagina (stesso seed,
+// stessa sequenza), calcolati una volta per seed e densita'; il resto lo fa la GPU a ogni frame
+
+/// 5 numeri a caso per particella (x, y, fase, raggio, soglia), come le 5 chiamate a rand()
+pub fn px_rands(seed: u32, n: usize) -> Vec<[f32; 5]> {
+    let mut s = seed ^ 0x97e4055;
+    let mut r = || { s = next_seed(s); (s as f64 / 4294967296.0) as f32 };
+    (0..n).map(|_| [r(), r(), r(), r(), r()]).collect()
+}
+
+const PX_WGSL: &str = r#"
+// a: w, h, scala, d | b: angolo del ciclo, movimento, raggio, opacita' | c: soglia, base, distribuzione, colore
+// d: tinta, stile (1 superficie, 2 solo particelle)
+struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> u: U;
+struct VB { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs_base(@builtin(vertex_index) i: u32) -> VB {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: VB;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+@fragment fn fs_base(i: VB) -> @location(0) vec4<f32> {
+    if (u.d.w > 1.5) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    let d = vec2<i32>(textureDimensions(src));
+    let c = textureLoad(src, clamp(vec2<i32>(i.pos.xy), vec2<i32>(0), d - vec2<i32>(1)), 0);
+    return vec4<f32>(c.rgb * min(u.c.y, 1.0), c.a);
+}
+fn px(p: vec2<i32>) -> vec4<f32> {
+    let d = vec2<i32>(textureDimensions(src));
+    return textureLoad(src, clamp(p, vec2<i32>(0), d - vec2<i32>(1)), 0);
+}
+fn lm(p: vec2<i32>) -> f32 { return dot(px(p).rgb * 255.0, vec3<f32>(54.0, 183.0, 19.0)) / 65280.0; }
+struct VP { @builtin(position) pos: vec4<f32>, @location(0) ctr: vec2<f32>, @location(1) col: vec3<f32>, @location(2) al: vec2<f32> };
+@vertex fn vs_px(@builtin(vertex_index) vi: u32, @location(0) r4: vec4<f32>, @location(1) gate: f32) -> VP {
+    var o: VP;
+    let w = u.a.x;
+    let h = u.a.y;
+    let sc = u.a.z;
+    let dd = u.a.w;
+    var x = dd + r4.x * (w - 2.0 * dd - 1.0);
+    var y = dd + r4.y * (h - 2.0 * dd - 1.0);
+    let ph = r4.z * 6.2831853;
+    let r = r4.w;
+    let ip = vec2<i32>(i32(x), i32(y));
+    let di = i32(dd);
+    let c = px(ip);
+    let l = lm(ip);
+    let dx = lm(ip + vec2<i32>(di, 0)) - lm(ip - vec2<i32>(di, 0));
+    let dy = lm(ip + vec2<i32>(0, di)) - lm(ip - vec2<i32>(0, di));
+    let mag = sqrt(dx * dx + dy * dy);
+    let s = i32(u.c.z + 0.5);
+    var val = min(1.0, 0.13 + 0.47 * l + 0.95 * mag);
+    if (s == 1) { val = min(1.0, mag * 3.8); } else if (s == 2) { val = l; } else if (s == 3) { val = 1.0 - l; }
+    let a = clamp((val - u.c.x) * 4.0, 0.0, 1.0) * clamp((val - gate) * 6.0, 0.0, 1.0) * u.b.w * c.a;
+    if (a < 0.008) { o.pos = vec4<f32>(-9.0, -9.0, 0.0, 1.0); return o; }
+    let ang = u.b.x + ph + 2.7 * x / w + 4.4 * y / h;
+    let flow = u.b.y * sc * (0.18 + 0.82 * r);
+    let along = flow * sin(ang);
+    let across = 0.23 * flow * cos(ang * 2.0 + ph);
+    x += (-dy * along + dx * across + 0.025 * along) / (mag + 0.025);
+    y += (dx * along + dy * across + 0.025 * across) / (mag + 0.025);
+    let radius = max(0.56, u.b.z * sc * (0.27 + 1.18 * r * r));
+    let lim = radius + 0.55;
+    if (u.c.w > 0.5) { o.col = u.d.rgb; } else { o.col = min(vec3<f32>(1.0), c.rgb * 1.3 + vec3<f32>(55.0, 48.0, 44.0) / 255.0); }
+    let k = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u)) * 2.0 - 1.0;
+    let q = vec2<f32>(x, y) + k * (lim + 1.0) + 0.5;
+    o.pos = vec4<f32>(q.x / w * 2.0 - 1.0, 1.0 - q.y / h * 2.0, 0.0, 1.0);
+    o.ctr = vec2<f32>(x, y);
+    o.al = vec2<f32>(a, lim);
+    return o;
+}
+@fragment fn fs_px(i: VP) -> @location(0) vec4<f32> {
+    let f = i.al.x * min(1.0, i.al.y - length(i.pos.xy - 0.5 - i.ctr));
+    if (f <= 0.0) { discard; }
+    // somma come la pagina: out += f * colore * (1 - out)
+    return vec4<f32>(f * i.col, 0.0);
+}
+"#;
+
+struct PCh {
+    key: (u32, usize),
+    n: usize,
+    vbuf: wgpu::Buffer,
+    ubuf: wgpu::Buffer,
+}
+
+/// particelle di tutti i canali (comp.rs: prepare col &mut, draw quando le texture sono pronte)
+pub struct Px {
+    bgl: wgpu::BindGroupLayout,
+    base: wgpu::RenderPipeline,
+    part: wgpu::RenderPipeline,
+    chans: HashMap<usize, PCh>,
+}
+
+impl Px {
+    pub fn new(device: &wgpu::Device, fmt: wgpu::TextureFormat) -> Self {
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("creste particelle"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+            ],
+        });
+        let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("creste particelle"), source: wgpu::ShaderSource::Wgsl(PX_WGSL.into()) });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], ..Default::default() });
+        let base = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("creste base"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &m, entry_point: Some("vs_base"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: &m, entry_point: Some("fs_base"), compilation_options: Default::default(), targets: &[Some(fmt.into())] }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32];
+        let blend = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::OneMinusDst, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        };
+        let part = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("creste particelle"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &m,
+                entry_point: Some("vs_px"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 20, step_mode: wgpu::VertexStepMode::Instance, attributes: &attrs })],
+            },
+            fragment: Some(wgpu::FragmentState { module: &m, entry_point: Some("fs_px"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: fmt, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })] }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Px { bgl, base, part, chans: HashMap::new() }
+    }
+
+    /// numeri a caso (se cambiano seed o densita') e uniform del frame; `t` tempo del canale
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ch: usize, o: &Crs, seed: u32, t: f32, res: (u32, u32)) {
+        let n = (o.count.round().clamp(1.0, 100.0) * 1700.0) as usize;
+        let key = (seed, n);
+        if self.chans.get(&ch).is_none_or(|c| c.key != key) {
+            let r = px_rands(seed, n);
+            let vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("creste particelle"), size: (n * 20) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            queue.write_buffer(&vbuf, 0, bytemuck::cast_slice(&r));
+            let ubuf = match self.chans.remove(&ch) {
+                Some(c) => c.ubuf,
+                None => device.create_buffer(&wgpu::BufferDescriptor { label: Some("creste particelle"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            };
+            self.chans.insert(ch, PCh { key, n, vbuf, ubuf });
+        }
+        let (w, h) = (res.0.max(16) as f32, res.1.max(16) as f32);
+        let scale = (w / 1920.0).min(h / 1080.0);
+        let d = (4.0 * scale).round().max(1.0);
+        let cyc = {
+            let x = t as f64 / o.lp.max(0.1) as f64 + o.phase as f64;
+            ((x - x.floor()) * std::f64::consts::TAU) as f32
+        };
+        let u = [
+            w, h, scale, d,
+            cyc, o.pmove, o.psize, o.opac,
+            o.gate, o.base, o.pxsrc, o.pxcol,
+            o.tint[0], o.tint[1], o.tint[2], o.px,
+        ];
+        queue.write_buffer(&self.chans[&ch].ubuf, 0, bytemuck::cast_slice(&u));
+    }
+
+    /// da `src` a `dst`: l'immagine sotto (attenuata o nera) e sopra le particelle
+    pub fn draw(&self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, ch: usize, src: &wgpu::TextureView, dst: &wgpu::TextureView) {
+        let Some(c) = self.chans.get(&ch) else { return };
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
+                wgpu::BindGroupEntry { binding: 1, resource: c.ubuf.as_entire_binding() },
+            ],
+        });
+        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("creste particelle"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: dst,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        rp.set_bind_group(0, &bg, &[]);
+        rp.set_pipeline(&self.base);
+        rp.draw(0..3, 0..1);
+        rp.set_pipeline(&self.part);
+        rp.set_vertex_buffer(0, c.vbuf.slice(..));
+        rp.draw(0..4, 0..c.n as u32);
     }
 }
 
@@ -878,6 +1121,20 @@ mod tests {
             assert!(sd > 100.0, "forma {shape} piatta: {sd}");
             assert_eq!((f.w, f.h), if shape == 8 { (2560, 1440) } else { (1920, 1080) });
         }
+    }
+
+    #[test]
+    fn particelle_come_la_pagina() {
+        // prima particella della pagina col seed 71: state = 71 ^ 0x97e4055, poi l'LCG
+        let r = px_rands(71, 2);
+        let mut s: u32 = 71 ^ 0x97e4055;
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+        assert_eq!(r[0][0], (s as f64 / 4294967296.0) as f32);
+        assert!(r.iter().flatten().all(|x| (0.0..1.0).contains(x)));
+        let mut o = Crs::default();
+        o.apply(&json!({ "px": 2, "pxsrc": 1, "tint": "#ffffff", "count": 250, "pmove": 30 }));
+        assert_eq!((o.px, o.pxsrc, o.tint, o.count, o.pmove), (2.0, 1.0, [1.0, 1.0, 1.0], 100.0, 30.0));
+        assert_eq!(o.json()["tint"], json!("#ffffff"));
     }
 
     #[test]
@@ -932,7 +1189,7 @@ mod tests {
 
     #[test]
     fn shader_validi() {
-        for (name, src) in [("gen", gen_shader()), ("fx", format!("{}{LUT_WGSL}{FX_WGSL}", FX_HEAD))] {
+        for (name, src) in [("gen", gen_shader()), ("fx", format!("{}{LUT_WGSL}{FX_WGSL}", FX_HEAD)), ("particelle", PX_WGSL.to_string())] {
             let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         }

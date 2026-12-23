@@ -226,7 +226,7 @@ pub fn refresh(ui: &AppWindow) {
                 let c = &m.chans[fc as usize];
                 let is_gen = c.src == "creste";
                 g.set_crs_gen(is_gen);
-                let keys = mixer::crs_keys(is_gen, c.crs[1]);
+                let keys = mixer::crs_keys(is_gen, &c.crs);
                 CRS_MODEL.with(|tm| {
                     for (p, &k) in keys.iter().enumerate() {
                         let f = &mixer::CRS[k];
@@ -521,6 +521,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_spx_rows(SPX_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_cde_rows(CDE_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_rows(CRS_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_crs_presets(ModelRc::new(VecModel::from(crate::crs_preset::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
     g.set_crs_acts(ModelRc::new(VecModel::from(mixer::CRS_ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
     g.set_cde_mixes(ModelRc::new(VecModel::from(mixer::CDE_MIX.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
     g.set_tes_presets(ModelRc::new(VecModel::from(mixer::TES_PRE.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
@@ -733,9 +734,56 @@ pub fn wire(ui: &AppWindow, bridge: String) {
             mix_act(&w, |m| {
                 let i = i.max(0) as usize;
                 let c = m.chans.get(i)?;
-                let key = *mixer::crs_keys(c.src == "creste", c.crs[1]).get(k.max(0) as usize)?;
+                let key = *mixer::crs_keys(c.src == "creste", &c.crs).get(k.max(0) as usize)?;
                 m.set_crs(i, key, v as f64)
             })
+        }
+    });
+    // preset delle Creste: 0 richiama, 1 salva col nome, 2 elimina, 3 importa un file
+    g.on_crs_preset({
+        let w = w.clone();
+        move |i, a, idx, name| {
+            let i = i.max(0) as usize;
+            let names = crate::crs_preset::names();
+            let picked = names.get(idx.max(0) as usize).cloned();
+            let say = |m: String| if let Some(ui) = w.upgrade() { crate::common::info(&ui, m) };
+            let list = |w: &slint::Weak<AppWindow>| if let Some(ui) = w.upgrade() {
+                ui.global::<Mix>().set_crs_presets(ModelRc::new(VecModel::from(crate::crs_preset::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
+            };
+            match a {
+                0 => {
+                    let Some(p) = picked.as_deref().and_then(crate::crs_preset::get) else { return say("Scegli un preset".into()) };
+                    mix_act(&w, |m| m.crs_preset(i, &p));
+                    say(format!("Preset «{}» su CH{}", picked.unwrap_or_default(), i + 1));
+                }
+                1 => {
+                    let snap = MIX.with(|m| m.borrow().crs_snapshot(i));
+                    let Some(s) = snap else { return };
+                    match crate::crs_preset::save(&name, &s) {
+                        Ok(()) => { list(&w); say(format!("Preset «{}» salvato", name.trim())); }
+                        Err(e) => say(format!("Preset non salvato: {e}")),
+                    }
+                }
+                2 => {
+                    let Some(n) = picked else { return };
+                    match crate::crs_preset::delete(&n) {
+                        Ok(()) => { list(&w); say(format!("Preset «{n}» eliminato")); }
+                        Err(e) => say(format!("Preset non eliminato: {e}")),
+                    }
+                }
+                3 => {
+                    let w = w.clone();
+                    std::thread::spawn(move || {
+                        let Some(f) = rfd::FileDialog::new().set_title("Preset Creste (JSON della pagina o della Regia)").add_filter("JSON", &["json"]).pick_file() else { return };
+                        let r = std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| crate::crs_preset::import(&t));
+                        let _ = w.clone().upgrade_in_event_loop(move |ui| {
+                            ui.global::<Mix>().set_crs_presets(ModelRc::new(VecModel::from(crate::crs_preset::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
+                            crate::common::info(&ui, match r { Ok(n) => format!("Preset importati: {n}"), Err(e) => format!("Import non riuscito: {e}") });
+                        });
+                    });
+                }
+                _ => {}
+            }
         }
     });
     g.on_crs_act({

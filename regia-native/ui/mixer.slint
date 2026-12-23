@@ -162,6 +162,9 @@ export global Mix {
     in property <bool> crs-gen;
     in property <[FxRow]> crs-rows;
     in property <[string]> crs-acts;
+    in property <[string]> crs-presets;
+    in-out property <int> crs-preset-index;
+    in-out property <string> crs-preset-name;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
     callback open-fx(int);
@@ -210,6 +213,7 @@ export global Mix {
     callback cde-mix(int, int);
     callback set-crs(int, int, float);
     callback crs-act(int, int);
+    callback crs-preset(int, int, int, string);
     callback tes-preset(int, int);
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
@@ -689,6 +693,18 @@ export component FxPanel inherits Rectangle {
                     spacing: 3px;
                     for p[k] in Mix.crs-acts: Btn { visible: k < 3 || Mix.crs-gen; text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.crs-act(Mix.fx-ch, k); } }
                 }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: HorizontalLayout {
+                    spacing: 3px;
+                    ComboBox { horizontal-stretch: 1; model: Mix.crs-presets; current-index <=> Mix.crs-preset-index; }
+                    Btn { text: "Richiama"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 0, Mix.crs-preset-index, ""); } }
+                    Btn { text: "Elimina"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 2, Mix.crs-preset-index, ""); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.crs-gen: HorizontalLayout {
+                    spacing: 3px;
+                    LineEdit { horizontal-stretch: 1; text <=> Mix.crs-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
+                    Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 1, 0, Mix.crs-preset-name); } }
+                    Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 3, 0, ""); } }
+                }
                 if Mix.fx-ch >= 0 && Mix.crs-gen: VerticalLayout {
                     spacing: 2px;
                     for r[k] in Mix.crs-rows: VerticalLayout {
@@ -753,6 +769,18 @@ export component FxPanel inherits Rectangle {
                 if Mix.fx-ch >= 0 && !Mix.crs-gen: HorizontalLayout {
                     spacing: 3px;
                     for p[k] in Mix.crs-acts: Btn { visible: k < 3 || Mix.crs-gen; text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.crs-act(Mix.fx-ch, k); } }
+                }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: HorizontalLayout {
+                    spacing: 3px;
+                    ComboBox { horizontal-stretch: 1; model: Mix.crs-presets; current-index <=> Mix.crs-preset-index; }
+                    Btn { text: "Richiama"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 0, Mix.crs-preset-index, ""); } }
+                    Btn { text: "Elimina"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 2, Mix.crs-preset-index, ""); } }
+                }
+                if Mix.fx-ch >= 0 && !Mix.crs-gen: HorizontalLayout {
+                    spacing: 3px;
+                    LineEdit { horizontal-stretch: 1; text <=> Mix.crs-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
+                    Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 1, 0, Mix.crs-preset-name); } }
+                    Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.crs-preset(Mix.fx-ch, 3, 0, ""); } }
                 }
                 if Mix.fx-ch >= 0 && !Mix.crs-gen: VerticalLayout {
                     spacing: 2px;
