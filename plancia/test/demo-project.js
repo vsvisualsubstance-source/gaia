@@ -46,7 +46,7 @@ async function main() {
     const audit = JSON.parse(await p.ev(`(()=>{const T=window.__planciaTest,w=T.L.pages.flatMap(p=>p.widgets).find(x=>x.type==='timeline'&&x.addr==='/show'&&!x.readonly);
       T.G.devices['td-dmx-win'].params.dmx_models=${JSON.stringify(Object.entries({ 'D+RGB 4CH': 4, 'Dimmer 1CH': 1, 'Haze 2CH': 2, 'Wecam Moving Head 30W 11ch': 11 }).map(([model, footprint]) => ({ model, footprint })))};
       const a=T.auditTimeline(T.timelineAuditData(w));T.openTimelineAudit(w);const n=document.querySelectorAll('.tla-row').length;document.querySelector('#auClose').click();
-      T.openTimelineAI(w);const ai=!!document.querySelector('#taGen');document.querySelector('#taClose').click();return JSON.stringify({a,n,ai})})()`));
+      T.openTimelineAI(w);const ai=!!document.querySelector('#taOut');document.querySelector('#taClose').click();return JSON.stringify({a,n,ai})})()`));
     audit.a.forEach(x => console.log(`      [${x.level}] ${x.track} ${x.t}: ${x.msg}`));
     check(!audit.a.some(x => x.level === 'errore'), `controllo timeline sul Demo: ${audit.a.length} segnalazioni, nessun errore`);
     check(audit.n === audit.a.length && audit.ai, 'fogli Controllo e Timeline con Ollama si aprono');
@@ -55,18 +55,28 @@ async function main() {
     const applied = JSON.parse(await p.ev(`(async()=>{const T=window.__planciaTest,w=T.L.pages.flatMap(p=>p.widgets).find(x=>x.type==='timeline'&&x.addr==='/show'&&!x.readonly),z=ms=>new Promise(r=>setTimeout(r,ms));
       new MutationObserver(()=>{const b=document.querySelector('.ui-confirm [data-v="1"]');if(b)b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))}).observe(document.body,{childList:true,subtree:true});
       const J=x=>JSON.stringify(x),before=J({cues:w.cues,d:w.duration,bpm:w.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline});
-      const ch=T.L.chases[0].id,fx=T.L.lightFx[0].id,mo=T.L.headMotions[0].id,la=T.L.laserScenes[0].id,realFetch=window.fetch;let sent=null;
-      window.fetch=async(u,o)=>{sent={u,body:JSON.parse(o.body)};return{json:async()=>({ok:true,model:'finto',seconds:1,corrections:['chase: prova'],plan:{bpm:128,sections:[{name:'Intro',seconds:30,scene:'colore_blu',motion:mo},{name:'Drop',seconds:30,scene:'colore_rosso',heads:'teste_pubblico',chase:ch,effects:[fx],laser:la},{name:'Fine',seconds:30,scene:'colore_blu',effects:[]}]}})}};
-      T.openTimelineAI(w);document.querySelector('#taPrompt').value='prova';document.querySelector('#taDur').value='1:30';document.querySelector('#taGen').click();await z(300);window.fetch=realFetch;
-      const warned=document.querySelector('.ai-plan')?.textContent.includes('chase: prova'),rows=document.querySelectorAll('.ai-table tr').length;
+      const ch=T.L.chases[0].id,fx=T.L.lightFx[0].id,mo=T.L.headMotions[0].id,la=T.L.laserScenes[0].id,realFetch=window.fetch;
+      const sents=[];let sent=null;
+      window.fetch=async(u,o)=>{if(String(u).includes('/models'))return{json:async()=>({ok:true,models:['finto'],default:'finto'})};const b=JSON.parse(o.body);sents.push(b);if(b.step==='lights')sent={u,body:b};
+        const plan=b.step==='outline'?{bpm:128,notes:'prova',sections:[{name:'Intro',seconds:30,energy:20,mood:'calmo',colors:'blu'},{name:'Drop',seconds:30,energy:90,mood:'picco',colors:'rosso'},{name:'Fine',seconds:30,energy:20,mood:'',colors:'blu'}]}
+          :b.step==='lights'?{sections:[{scene:'colore_blu',motion:mo},{scene:'colore_rosso',heads:'teste_pubblico',chase:ch,effects:[fx]},{scene:'colore_blu',effects:[]}]}
+          :{sections:[{laser:''},{laser:la},{laser:''}]};
+        return{json:async()=>({ok:true,model:'finto',seconds:1,corrections:b.step==='lights'?['chase: prova']:[],plan})}};
+      T.openTimelineAI(w);document.querySelector('#taPrompt').value='prova';document.querySelector('#taDur').value='1:30';document.querySelector('#taOut').click();await z(300);
+      const outRows=document.querySelectorAll('.tl-out tr[data-i]').length,ins=document.querySelector('.tl-out tr[data-i="0"] [data-f=name]');ins.value='Inizio';
+      document.querySelectorAll('[data-dept]').forEach(c=>c.checked=true);document.querySelector('#taFill').click();await z(500);window.fetch=realFetch;
+      const steps=sents.map(b=>b.step).join(),renamed=sents.find(b=>b.step==='laser')?.outline.sections[0].name;
+      const warned=document.querySelector('.ai-plan:last-of-type')?.textContent.includes('chase: prova'),rows=document.querySelectorAll('.ai-table:not(.tl-out) tr').length;
       document.querySelector('#taApply').click();await z(400);
       const tl=T.L.pages.flatMap(p=>p.widgets).find(x=>x.type==='timeline'&&x.addr==='/show'&&!x.readonly),doc=T.timelineToTD(tl).doc;
       const after={cues:tl.cues,d:tl.duration,bpm:tl.bpm,chase:T.L.chaseTimeline.cues,fx:T.L.fxTimeline.cues,mo:T.L.headTimeline.cues,la:T.L.laserTimeline.cues,dirty:T.L.tlTdDirty,doc};
       T.openTimelineAI(tl);document.querySelector('#taUndo').click();await z(200);
       const back=J({cues:tl.cues,d:tl.duration,bpm:tl.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline});
-      return J({sent,warned,rows,after,undone:back===before,leftover:!!T.L.aiTlBackup})})()`));
+      return J({sent,warned,rows,after,undone:back===before,leftover:!!T.L.aiTlBackup,steps,outRows,renamed})})()`));
     const af = applied.after;
     check(applied.sent.u === '/api/timeline-ai' && applied.sent.body.lib.scenes.some(s => s.id === 'colore_blu') && !applied.sent.body.lib.scenes.some(s => s.id === 'teste_pubblico') && applied.sent.body.lib.heads.some(s => s.id === 'teste_pubblico'), 'Ollama riceve le librerie vere, scene e teste separate');
+    check(applied.steps === 'outline,lights,laser' && applied.outRows === 3, `due passi: scaletta (${applied.outRows} sezioni), poi i reparti (${applied.steps})`);
+    check(applied.renamed === 'Inizio', 'la scaletta corretta a mano va ai reparti');
     check(applied.warned && applied.rows === 4, 'anteprima con 3 sezioni e correzioni in vista');
     check(af.d === 90 && af.bpm === 128 && af.dirty, 'applicata: durata, bpm, da mandare a TD');
     check(af.cues.split('\n').length === 4 && af.chase.length === 2 && af.fx.length === 2 && af.mo.length === 2 && af.la.length === 2, `applicata: cue su ogni traccia (${JSON.stringify(af.cues)})`);
@@ -89,7 +99,7 @@ async function main() {
     check(names.length >= 15, `${names.length} pagine aperte`);
     const kinds = await p.ev(`(async()=>{[...document.querySelectorAll('#tabs > *')].find(x=>x.textContent==='Timeline').click();await new Promise(z=>setTimeout(z,300));return [...document.querySelectorAll('.tl-tracks .tl-trk .k')].map(k=>k.textContent)})()`);
     // VIDEO MOTORE compare solo col motore video collegato al bridge (dipende dalla macchina)
-    check(kinds.length === 8 + (kinds.includes('VIDEO MOTORE') ? 1 : 0) && kinds.includes('AUDIO'), `pagina Timeline, tutte le tracce: ${kinds.join(', ')}`);
+    check(kinds.length === 9 + (kinds.includes('VIDEO MOTORE') ? 1 : 0) && kinds.includes('AUDIO') && kinds.includes('GAIA'), `pagina Timeline, tutte le tracce: ${kinds.join(', ')}`);
     check(!p.problems.length, `nessun errore nella pagina ${p.problems.join(' ').slice(0, 300)}`);
   } finally { p.close(); }
   if (fail.length) { console.error(`demo-project: ${fail.length} errori`); process.exit(1); }

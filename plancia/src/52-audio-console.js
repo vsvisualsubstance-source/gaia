@@ -67,13 +67,33 @@ function auRgb(p,dim,c){
   const w=Math.min(L,M,Hh)/mx*.5;c[0]=(L/mx*(1-w)+w)*k;c[1]=(M/mx*(1-w)+w)*k;c[2]=(Hh/mx*(1-w)+w)*k;return c
 }
 const AU_3B=[[[29,79,138],[47,127,220]],[[138,96,32],[255,178,62]],[[136,136,136],[255,255,255]]],AU_3B_H=[.95,.75,.55];
-// una colonna della forma d'onda in un ImageData: sopra e sotto il centro, bordo sfumato (mezzo pixel)
+// una colonna della forma d'onda in un ImageData: sopra e sotto il centro, bordo sfumato (mezzo pixel).
+// Senza closure ne' array nuovi: ogni frame sono centinaia di migliaia di pixel, la spazzatura fa scatti
+function auSpan(px,W,H,x,y0,y1,r,g,b){
+  const a=y0<0?0:y0,e=y1>H?H:y1;if(e<=a)return;
+  for(let y=Math.floor(a),ye=Math.ceil(e);y<ye;y++){const cov=Math.min(1,Math.min(e,y+1)-Math.max(a,y)),i=(y*W+x)*4;
+    if(cov>=.999){px[i]=r;px[i+1]=g;px[i+2]=b}else if(cov>0){px[i]+=(r-px[i])*cov;px[i+1]+=(g-px[i+1])*cov;px[i+2]+=(b-px[i+2])*cov}
+    px[i+3]=255}
+}
+const AU_C=[0,0,0];
 function auWaveCol(px,W,H,x,p,mode,dim,yc,half){
-  if(p.length<7)return;
-  const put=(y0,y1,rgb)=>{const a=Math.max(0,y0),b=Math.min(H,y1);for(let y=Math.floor(a);y<Math.ceil(b);y++){const cov=Math.min(1,Math.min(b,y+1)-Math.max(a,y));if(cov<=0)continue;const i=(y*W+x)*4;
-    px[i]+= (rgb[0]-px[i])*cov;px[i+1]+=(rgb[1]-px[i+1])*cov;px[i+2]+=(rgb[2]-px[i+2])*cov;px[i+3]=255}};
-  if(mode==='3b'){for(let b=0;b<3;b++){const hh=Math.max(.5,p[b]*half*AU_3B_H[b]);put(yc-hh,yc+hh,AU_3B[b][dim?0:1])}return}
-  const hh=Math.max(.5,p[3]*half*.95);put(yc-hh,yc+hh,auRgb(p,dim,auWaveCol.c||(auWaveCol.c=[0,0,0])))
+  if(mode==='3b'){for(let b=0;b<3;b++){const hh=Math.max(.5,p[b]*half*AU_3B_H[b]),c=AU_3B[b][dim?0:1];auSpan(px,W,H,x,yc-hh,yc+hh,c[0],c[1],c[2])}return}
+  const hh=Math.max(.5,p[3]*half*.95),c=auRgb(p,dim,AU_C);auSpan(px,W,H,x,yc-hh,yc+hh,c[0],c[1],c[2])
+}
+// Panoramica della traccia intera: per colonna la MEDIA dei punti (il massimo su 2-3 s fa un muro pieno),
+// poi stirata fra le parti piu' piane (3° percentile) e le piu' forti: si vedono stacchi, break e drop
+function auOverCols(w,W,sec){
+  const cols=new Float32Array(W*7),p=new Array(7).fill(0);
+  for(let x=0;x<W;x++){const fa=x/W*sec*w.rate,fb=(x+1)/W*sec*w.rate,a=Math.max(0,Math.floor(fa)),b=Math.min(w.n,Math.max(a+1,Math.ceil(fb)));
+    if(a>=w.n)continue;for(let j=0;j<7;j++)p[j]=0;
+    for(let i=a;i<b;i++)for(let j=0;j<4;j++)p[j]+=w.v[i*4+j];
+    for(let j=0;j<4;j++)cols[x*7+j]=p[j]/(b-a);for(let j=0;j<3;j++)cols[x*7+4+j]=cols[x*7+j]}
+  const m=[];for(let x=0;x<W;x++)m.push(cols[x*7+3]);m.sort((a,b)=>a-b);
+  const lo=m[Math.floor(m.length*.03)]||0,hi=Math.max(lo+.05,m[m.length-1]||1);
+  for(let x=0;x<W;x++){const o=x*7,v=cols[o+3];if(v<=0)continue;
+    const t=Math.min(1,Math.max(0,(v-lo)/(hi-lo))),h=.1+.9*Math.pow(t,1.5),k=h/v;
+    for(let j=0;j<3;j++)cols[o+j]=Math.min(1,cols[o+j]*k);cols[o+3]=h}
+  return cols
 }
 function auB64(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 async function auLoad(deck,id,via){
@@ -250,7 +270,7 @@ function auDrawWave(cv,d,col,dk){
   if(!d.track||!d.wave){g.fillStyle='#868e9b';g.font=`${12*(devicePixelRatio||1)}px sans-serif`;g.fillText(d.loading?'carico…':'nessuna traccia',8,H/2);return}
   const span=d.zoom,pps=W/span,t0=d.pos-span/2,mid=H/2;
   if(!d.wImg||d.wImg.width!==W||d.wImg.height!==H)d.wImg=g.createImageData(W,H);
-  const img=d.wImg,px=img.data,pt=new Array(7);px.fill(0);
+  const img=d.wImg,px=img.data,pt=d.wPt||(d.wPt=new Array(7));px.fill(0);
   for(let x=0;x<W;x++){if(!auWaveAt(d.wave,t0+x/pps,t0+(x+1)/pps,pt))continue;auWaveCol(px,W,H,x,pt,AU.waveMode,x<W/2,mid,mid)}
   g.putImageData(img,0,0);
   const p=auPeriod(d);
@@ -309,8 +329,8 @@ function auDrawOver(cv,d,col){
   const gsig=[W,d.track.bpm,d.track.first_beat,auGridOk(d),AU.waveMode].join();
   if(!d.overImg||d.overImg.width!==W||d.overImg._g!==gsig){const o=document.createElement('canvas');o.width=W;o.height=H;o._g=gsig;const og=o.getContext('2d'),ov=d.wave.overview;
     // colorata come il dettaglio (dall'analisi 3 anche le basse/medie/alte); senza dettaglio grigia
-    if(d.wave.n){const im=og.createImageData(W,H),p=new Array(7),sec=d.track.seconds||d.wave.n/d.wave.rate;
-      for(let x=0;x<W;x++)if(auWaveAt(d.wave,x/W*sec,(x+1)/W*sec,p))auWaveCol(im.data,W,H,x,p,AU.waveMode,false,H/2,H/2);
+    if(d.wave.n){const im=og.createImageData(W,H),sec=d.track.seconds||d.wave.n/d.wave.rate,cols=auOverCols(d.wave,W,sec);
+      for(let x=0;x<W;x++){const p=cols.subarray(x*7,x*7+7);if(p[3]>0)auWaveCol(im.data,W,H,x,p,AU.waveMode,false,H/2,H/2)}
       og.putImageData(im,0,0)}
     else{og.fillStyle='#5b6372';for(let x=0;x<W;x++){const v=ov[Math.floor(x/W*ov.length)]/255;og.fillRect(x,H/2-v*H/2,1,v*H)}}
     const ph=auPhraseGrid(d,W);

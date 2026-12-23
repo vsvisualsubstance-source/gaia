@@ -954,3 +954,12 @@ tr.au-played td{opacity:.55}.au-pl-tag{font-size:11px;padding:1px 6px;border-rad
 .tl-trk .tl-vhead>.tl-live{grid-column:2;justify-self:stretch;padding:0 4px}
 .tl-trk .tl-vhead>.tl-mute{grid-column:2;justify-self:start}
 .tl-trk .tl-vhead>.tl-vcue[data-act*="cue"]{grid-column:3;justify-self:stretch;padding:0 4px}
+/* timeline da descrizione: barra dell'energia */
+.tl-en{display:inline-block;min-width:2.4em;padding:0 .3em;border-radius:3px;font-variant-numeric:tabular-nums;background:linear-gradient(90deg,rgba(255,178,62,.55) var(--e),rgba(255,255,255,.06) var(--e))}
+.tl-ai .tl-out input:not([type=range]){width:100%;min-width:5em}
+.tl-ai .tl-out input[type=range]{width:7em;vertical-align:middle}
+.tl-ai label.chk{display:inline-flex;gap:.3em;align-items:center;margin-right:.8em}
+.sheet.tl-ai{width:min(1100px,96vw);max-width:none}
+.tl-ai .tl-out td{white-space:nowrap}
+.tl-ai .tl-out input[type=range]{width:6em}
+.tl-ai textarea{min-height:4.5em;height:4.5em}

@@ -266,29 +266,39 @@ fn rgb_of(p: &[f32; 7], dim: bool) -> [u8; 3] {
 const B3: [[[u8; 3]; 2]; 3] = [[[29, 79, 138], [47, 127, 220]], [[138, 96, 32], [255, 178, 62]], [[136, 136, 136], [255, 255, 255]]];
 const B3_H: [f32; 3] = [0.95, 0.75, 0.55];
 
-/// una colonna della forma d'onda attorno a yc (mezza altezza half), bordo sfumato di mezzo pixel
-fn wave_col(px: &mut [u8], w: usize, h: usize, x: usize, p: &[f32; 7], three: bool, dim: bool, yc: f32, half: f32) {
-    let mut put = |y0: f32, y1: f32, rgb: [u8; 3]| {
-        let (a, b) = (y0.max(0.0), y1.min(h as f32));
-        let mut y = a.floor() as usize;
-        while (y as f32) < b && y < h {
-            let cov = (b.min(y as f32 + 1.0) - a.max(y as f32)).clamp(0.0, 1.0);
-            let i = (y * w + x) * 4;
+/// una colonna della forma d'onda attorno a yc (mezza altezza half): pieno in mezzo, i due pixel del
+/// bordo sfumati (mezzo pixel). Interi e copia diretta: ogni frame sono ~300 mila pixel per deck
+fn span_col(px: &mut [u8], w: usize, h: usize, x: usize, y0: f32, y1: f32, rgb: [u8; 3]) {
+    let (a, b) = (y0.max(0.0), y1.min(h as f32));
+    if b <= a {
+        return;
+    }
+    let (ia, ib) = (a.floor() as usize, (b.ceil() as usize).min(h));
+    let full = [rgb[0], rgb[1], rgb[2], 255];
+    for y in ia..ib {
+        let cov = (b.min(y as f32 + 1.0) - a.max(y as f32)).clamp(0.0, 1.0);
+        let i = (y * w + x) * 4;
+        if cov >= 0.999 {
+            px[i..i + 4].copy_from_slice(&full);
+        } else {
+            let k = (cov * 256.0) as u32;
             for j in 0..3 {
-                px[i + j] = (px[i + j] as f32 + (rgb[j] as f32 - px[i + j] as f32) * cov) as u8;
+                px[i + j] = ((px[i + j] as u32 * (256 - k) + rgb[j] as u32 * k) >> 8) as u8;
             }
             px[i + 3] = 255;
-            y += 1;
         }
-    };
+    }
+}
+
+fn wave_col(px: &mut [u8], w: usize, h: usize, x: usize, p: &[f32; 7], three: bool, dim: bool, yc: f32, half: f32) {
     if three {
         for b in 0..3 {
             let hh = (p[b] * half * B3_H[b]).max(0.5);
-            put(yc - hh, yc + hh, B3[b][if dim { 0 } else { 1 }]);
+            span_col(px, w, h, x, yc - hh, yc + hh, B3[b][if dim { 0 } else { 1 }]);
         }
     } else {
         let hh = (p[3] * half * 0.95).max(0.5);
-        put(yc - hh, yc + hh, rgb_of(p, dim));
+        span_col(px, w, h, x, yc - hh, yc + hh, rgb_of(p, dim));
     }
 }
 
@@ -510,15 +520,58 @@ pub fn overview_step(ppb: f64) -> u32 {
 
 /// traccia intera con la griglia: righe ogni `overview_step` battiti, piu' chiare ogni 4 passi;
 /// rosse se la griglia e' incerta (come nel dettaglio)
+/// Panoramica della traccia intera: per colonna la MEDIA dei punti (il massimo su 2-3 s fa un muro
+/// pieno), poi stirata fra le parti piu' piane (3° percentile) e le piu' forti: si vedono stacchi e drop
+fn over_cols(wv: &Wave, w: usize, secs: f64) -> Vec<[f32; 7]> {
+    let mut cols = vec![[0f32; 7]; w];
+    for (x, c) in cols.iter_mut().enumerate() {
+        let fa = x as f64 / w as f64 * secs * wv.rate;
+        let fb = (x + 1) as f64 / w as f64 * secs * wv.rate;
+        let a = fa.floor().max(0.0) as usize;
+        if a >= wv.n {
+            continue;
+        }
+        let b = (fb.ceil() as usize).max(a + 1).min(wv.n);
+        for i in a..b {
+            for j in 0..4 {
+                c[j] += wv.v[i * 4 + j];
+            }
+        }
+        for j in 0..4 {
+            c[j] /= (b - a) as f32;
+        }
+        for j in 0..3 {
+            c[4 + j] = c[j];
+        }
+    }
+    let mut m: Vec<f32> = cols.iter().map(|c| c[3]).collect();
+    m.sort_by(|a, b| a.total_cmp(b));
+    let lo = m.get(m.len() * 3 / 100).copied().unwrap_or(0.0);
+    let hi = m.last().copied().unwrap_or(1.0).max(lo + 0.05);
+    for c in cols.iter_mut() {
+        let v = c[3];
+        if v <= 0.0 {
+            continue;
+        }
+        let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        let hh = 0.1 + 0.9 * t.powf(1.5);
+        for j in 0..3 {
+            c[j] = (c[j] * hh / v).min(1.0);
+        }
+        c[3] = hh;
+    }
+    cols
+}
+
 pub fn overview_rgba(l: &Loaded, w: usize, h: usize, rgb: [u8; 3]) -> Vec<u8> {
     // colorata come il dettaglio (RGB o 3 bande); senza dettaglio la panoramica a un colore
     let mut px = if l.wave.n > 1 {
         let mut px = vec![0u8; w * h * 4];
         let secs = if l.track.seconds > 0.0 { l.track.seconds } else { l.wave.n as f64 / l.wave.rate };
         let three = WAVE_3B.load(std::sync::atomic::Ordering::Relaxed);
-        for x in 0..w {
-            if let Some(p) = l.wave.at(x as f64 / w as f64 * secs, (x + 1) as f64 / w as f64 * secs) {
-                wave_col(&mut px, w, h, x, &p, three, false, h as f32 / 2.0, h as f32 / 2.0);
+        for (x, p) in over_cols(&l.wave, w, secs).iter().enumerate() {
+            if p[3] > 0.0 {
+                wave_col(&mut px, w, h, x, p, three, false, h as f32 / 2.0, h as f32 / 2.0);
             }
         }
         px
@@ -647,5 +700,30 @@ mod tests {
         let at = |x: usize, y: usize| px[(y * 4 + x) * 4 + 3];
         assert_eq!((at(1, 0), at(1, 9)), (255, 255));
         assert_eq!((at(0, 0), at(0, 9)), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn tempo_dettaglio() {
+        let mut b = b"GWV1".to_vec();
+        b.extend_from_slice(&150u32.to_le_bytes());
+        b.extend_from_slice(&45000u32.to_le_bytes());
+        let mut s = 1u32;
+        for _ in 0..45000 * 4 { s = s.wrapping_mul(1664525).wrapping_add(1013904223); b.push((s >> 24) as u8); }
+        let l = Loaded { track: Track { bpm: 128.0, seconds: 300.0, ..Default::default() }, overview: vec![], wave: Wave::from_file(&b).unwrap(), first_beat: 0.0, grid_ok: true };
+        for three in [false, true] {
+            WAVE_3B.store(three, std::sync::atomic::Ordering::Relaxed);
+            let mut px = vec![0u8; 1800 * 160 * 4];
+            let t = std::time::Instant::now();
+            for i in 0..100 {
+                let c = DetailCtx { l: &l, pos: 60.0 + i as f64 * 0.01, span: 8.0, bpm: 128.0, cue: 0.0, hot: &[], head: [1, 2, 3], ticks: None };
+                detail_into(&c, 1800, 160, &mut px);
+            }
+            println!("3b={three}: {:.2} ms a frame", t.elapsed().as_secs_f64() * 10.0);
+        }
     }
 }

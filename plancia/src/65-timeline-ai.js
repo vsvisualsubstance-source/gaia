@@ -142,44 +142,107 @@ async function aiRequest(path,body){
   }
 }
 let lastTlPlan=null;
+// Cio' che il modello puo' scegliere, preso dal palco vero: scene che si vedono sulle luci in patch (coi loro
+// colori), effetti su gruppi che hanno luci, teste e movimenti solo se ci sono teste. Senza patch: tutto.
 function timelineLibrary(){
-  const sc=tdScenes(),P=x=>({id:x.id,name:x.name||x.label||x.id});
-  return{scenes:sc.filter(s=>sceneKind(s.categories)?.id!=='heads'&&sceneKind(s.categories)?.id!=='strobe').map(P),heads:sc.filter(s=>sceneKind(s.categories)?.id==='heads').map(P),
-    chases:chases().map(P),effects:lightFx().map(P),motions:hmScenes().map(P),laser:laserScenes().map(P)};
+  const sc=tdScenes(),P=x=>({id:x.id,name:x.name||x.label||x.id}),fx=(tdParams().dmx_fixtures||[]).filter(f=>f.enabled!==0);
+  const pg=[...new Set(fx.filter(f=>f.group!=='heads').map(f=>f.group).filter(Boolean))],heads=!fx.length||fx.some(f=>f.group==='heads');
+  const kind=s=>sceneKind(s.categories)?.id,stat={scenes:0,scenesAll:0,effects:0,effectsAll:0,heads};
+  const pal=v=>String(v||'').replace(/^pal_/,'').replace(/_/g,' ');
+  const scenes=sc.filter(s=>kind(s)!=='heads'&&kind(s)!=='strobe').map(s=>{const pv=s.preview&&typeof s.preview==='object'?s.preview:null;
+    const on=pv&&pg.length?pg.filter(g=>pv[g]&&(pv[g].palette||pv[g].colors)):null;
+    return{...P(s),desc:on?.length?on.map(g=>`${g} ${pal(pv[g].palette)||'colore'}`).join(', ').slice(0,80):'',off:!!(on&&!on.length&&Object.keys(pv).length)}});
+  const scenesIn=scenes.filter(s=>!s.off);stat.scenesAll=scenes.length;stat.scenes=scenesIn.length;
+  const effects=lightFx().map(f=>({...P(f),off:!!(pg.length&&f.target?.group&&f.target.group!=='heads'&&!pg.includes(f.target.group))||(f.target?.group==='heads'&&!heads),desc:f.target?.group||''}));
+  const effectsIn=effects.filter(e=>!e.off);stat.effectsAll=effects.length;stat.effects=effectsIn.length;
+  const clean=l=>l.map(({off,...x})=>x);
+  return{scenes:clean(scenesIn.length?scenesIn:scenes),heads:heads?sc.filter(s=>kind(s)==='heads').map(P):[],chases:chases().map(P),effects:clean(effectsIn),
+    motions:heads?hmScenes().map(P):[],laser:laserScenes().map(P),stat,patched:pg};
+}
+const TL_DEPTS=[{id:'lights',label:'Luci',hint:'scene, teste, chase, effetti, movimento'},{id:'laser',label:'Laser',hint:'scene laser'}];
+// piano unito: scaletta + i reparti fatti -> expandTimelinePlan
+function tlMergedPlan(p){
+  return{bpm:p.outline.bpm,sections:p.outline.sections.map((s,i)=>({...s,...(p.fill.lights?.[i]||{}),...(p.fill.laser?.[i]||{})}))};
 }
 function openTimelineAI(w){
-  const s=$('#scrim');s.hidden=false;const p=lastTlPlan,x=p?expandTimelinePlan(p.plan,{duration:p.duration}):null,lib=timelineLibrary();
+  const s=$('#scrim');s.hidden=false;const p=lastTlPlan,lib=timelineLibrary(),st=lib.stat;
   const nm=(l,id)=>l.find(y=>y.id===id)?.name||id||'—';
-  s.innerHTML=`<div class="sheet" role="dialog" aria-label="Timeline da descrizione">
-    <div class="top"><h3>✨ Timeline base da descrizione</h3><button class="btn ghost" id="taClose">Chiudi</button></div>
-    <p class="hint">Descrivi lo show a parole. Ollama (su OPS) lo divide in sezioni scegliendo solo tra scene, chase, effetti e movimenti che esistono; le cue le calcola la Plancia. Niente va a DMX Master finché non controlli e premi ⇪ TD.</p>
-    <label>Descrizione<textarea id="taPrompt" rows="3" placeholder="es. Show di 3 minuti: intro lenta blu, strofa calda, ritornello con movimento delle teste ed effetti, finale con strobo.">${esc(p?.prompt||'')}</textarea></label>
-    <label>Durata (M:SS)<input id="taDur" value="${esc(formatCueTime(p?.duration||timelineDuration(w)))}" inputmode="decimal"></label>
-    <div class="row"><button class="btn primary" id="taGen">✨ Genera con Ollama</button><span class="hint" id="taSt"></span></div>
-    ${x?`<div class="ai-plan"><h4>${x.sections?.length||0} sezioni · ${formatCueTime(x.duration)} <span class="hint">(${esc(p.model)}, ${p.seconds} s)</span></h4>
-      <table class="ai-table"><tr><th>Sezione</th><th>s</th><th>Luci</th><th>Teste</th><th>Chase</th><th>Effetti</th><th>Movim.</th></tr>${(x.sections||[]).map(z=>`<tr><td>${esc(z.name)}</td><td>${z.seconds}</td><td>${esc(nm(lib.scenes,z.scene))}</td><td>${esc(nm(lib.heads,z.heads))}</td><td>${esc(nm(lib.chases,z.chase))}</td><td>${esc((z.effects||[]).filter(Boolean).map(e=>nm(lib.effects,e)).join(' + ')||'—')}</td><td>${esc(nm(lib.motions,z.motion))}</td></tr>`).join('')}</table>
-      ${p.plan.notes?`<p class="hint">Ollama: ${esc(p.plan.notes)}</p>`:''}${[...(p.corrections||[]),...x.warnings].map(m=>`<p class="hint warn">${esc(m)}</p>`).join('')}
-      <div class="row"><button class="btn primary" id="taApply">Applica alla timeline</button></div></div>`:''}
+  const models=openTimelineAI.models||[],model=(()=>{try{return localStorage.getItem('tl.aiModel')||''}catch{return''}})();
+  const sel=p?.depts||{lights:true,laser:lib.laser.length>0};
+  const ol=p?.outline,fill=p?.fill||{},x=ol&&(fill.lights||fill.laser)?expandTimelinePlan(tlMergedPlan(p),{duration:p.duration}):null;
+  const en=v=>`<span class="tl-en" style="--e:${v}%">${v}</span>`;
+  const corr=k=>(p?.corrections?.[k]||[]).map(m=>`<p class="hint warn">${esc(m)}</p>`).join('');
+  const meta=k=>p?.meta?.[k]?`<span class="hint">(${esc(p.meta[k].model)}, ${p.meta[k].seconds} s)</span>`:'';
+  s.innerHTML=`<div class="sheet tl-ai" role="dialog" aria-label="Timeline da descrizione">
+    <div class="top"><h3>✨ Timeline da descrizione</h3><button class="btn ghost" id="taClose">Chiudi</button></div>
+    <p class="hint">Due passi con Ollama: <b>1</b> la scaletta (sezioni, durate, energia, colori), che puoi correggere; <b>2</b> un reparto alla volta sceglie tra ciò che c'è sul palco vero. Le cue le calcola la Plancia; niente va a DMX Master finché non controlli e premi ⇪ TD.</p>
+    <label>Descrizione<textarea id="taPrompt" rows="3" placeholder="es. Show di 4 minuti a 124 bpm: intro lenta blu, strofa calda ambra, break con solo bianco, drop con movimento delle teste, strobo e laser, finale rosso che si spegne.">${esc(p?.prompt||'')}</textarea></label>
+    <div class="row"><label>Durata (M:SS)<input id="taDur" value="${esc(formatCueTime(p?.duration||timelineDuration(w)))}" inputmode="decimal" style="width:7em"></label>
+      <label>Modello<select id="taModel"><option value="">automatico${openTimelineAI.def?` (${esc(openTimelineAI.def)})`:''}</option>${models.map(m=>`<option${m===model?' selected':''}>${esc(m)}</option>`).join('')}</select></label></div>
+    <div class="row"><button class="btn primary" id="taOut">1 · Scaletta</button><span class="hint" id="taSt"></span></div>
+    ${ol?`<div class="ai-plan"><h4>Scaletta: ${ol.sections.length} sezioni · ${formatCueTime(ol.sections.reduce((a,z)=>a+ +z.seconds,0))}${ol.bpm?` · ${ol.bpm} BPM`:''} ${meta('outline')}</h4>
+      <table class="ai-table tl-out"><tr><th>Sezione</th><th>s</th><th>Energia</th><th>Umore</th><th>Colori</th><th></th></tr>${ol.sections.map((z,i)=>`<tr data-i="${i}">
+        <td><input data-f="name" value="${esc(z.name)}"></td><td><input data-f="seconds" value="${z.seconds}" inputmode="decimal" style="width:4em"></td>
+        <td><input data-f="energy" type="range" min="0" max="100" value="${z.energy}"> ${en(z.energy)}</td><td><input data-f="mood" value="${esc(z.mood||'')}"></td><td><input data-f="colors" value="${esc(z.colors||'')}"></td>
+        <td><button class="btn ghost sm" data-del="${i}" title="Togli la sezione">✕</button></td></tr>`).join('')}</table>
+      ${ol.notes?`<p class="hint">Ollama: ${esc(ol.notes)}</p>`:''}${corr('outline')}
+      <p class="hint">Sul palco: ${st.scenes} scene${st.scenesAll>st.scenes?` di ${st.scenesAll} (le altre non si vedono sulle luci in patch)`:''}, ${st.effects} effetti${st.effectsAll>st.effects?` di ${st.effectsAll}`:''}${st.heads?'':', niente teste in patch'}, ${lib.laser.length} scene laser.</p>
+      <div class="row">${TL_DEPTS.map(d=>`<label class="chk" title="${esc(d.hint)}"><input type="checkbox" data-dept="${d.id}"${sel[d.id]?' checked':''}${d.id==='laser'&&!lib.laser.length?' disabled':''}> ${d.label}</label>`).join('')}
+        <button class="btn primary" id="taFill">2 · Riempi i reparti</button></div></div>`:''}
+    ${x?`<div class="ai-plan"><h4>Reparti ${meta('lights')} ${meta('laser')}</h4>
+      <table class="ai-table"><tr><th>Sezione</th><th>s</th><th>En.</th>${fill.lights?`<th>Luci <button class="btn ghost sm" data-regen="lights" title="Rigenera le luci">↻</button></th><th>Teste</th><th>Chase</th><th>Effetti</th><th>Movim.</th>`:''}${fill.laser?`<th>Laser <button class="btn ghost sm" data-regen="laser" title="Rigenera il laser">↻</button></th>`:''}</tr>
+      ${(x.sections||[]).map(z=>`<tr><td>${esc(z.name)}</td><td>${z.seconds}</td><td>${en(z.energy)}</td>${fill.lights?`<td>${esc(nm(lib.scenes,z.scene))}</td><td>${esc(nm(lib.heads,z.heads))}</td><td>${esc(nm(lib.chases,z.chase))}</td><td>${esc((z.effects||[]).filter(Boolean).map(e=>nm(lib.effects,e)).join(' + ')||'—')}</td><td>${esc(nm(lib.motions,z.motion))}</td>`:''}${fill.laser?`<td>${esc(nm(lib.laser,z.laser))}</td>`:''}</tr>`).join('')}</table>
+      ${corr('lights')}${corr('laser')}${x.warnings.map(m=>`<p class="hint warn">${esc(m)}</p>`).join('')}
+      <div class="row"><button class="btn primary" id="taApply">Applica alla timeline</button><span class="hint">Sostituisce solo le tracce dei reparti fatti${fill.lights&&fill.laser?'':fill.lights?' (luci, teste, sequenze, effetti, movimento)':' (laser)'}.</span></div></div>`:''}
     ${L.aiTlBackup?'<div class="row"><button class="btn ghost" id="taUndo">↶ Rimetti la timeline di prima</button></div>':''}
   </div>`;
-  const q=y=>s.querySelector(y);q('#taClose').onclick=closeSheet;
-  q('#taGen').onclick=async()=>{const prompt=q('#taPrompt').value.trim(),duration=parseCueTime(q('#taDur').value);
+  const q=y=>s.querySelector(y),qa=y=>[...s.querySelectorAll(y)];q('#taClose').onclick=closeSheet;
+  if(!openTimelineAI.models)fetch('/api/timeline-ai/models').then(r=>r.json()).then(d=>{if(d.ok){openTimelineAI.models=d.models;openTimelineAI.def=d.default;if(!s.hidden&&q('#taModel'))openTimelineAI(w)}}).catch(()=>{});
+  const stTxt=q('#taSt');let tick=null;
+  const busy=(on,label)=>{qa('.tl-ai .btn.primary, [data-regen]').forEach(b=>b.disabled=on);clearInterval(tick);stTxt.textContent='';
+    if(on){const t0=Date.now();tick=setInterval(()=>stTxt.textContent=`${label}… ${Math.round((Date.now()-t0)/1000)} s`,1000)}};
+  const curModel=()=>{const m=q('#taModel').value;try{localStorage.setItem('tl.aiModel',m)}catch{}return m};
+  const saveOutline=()=>{if(!lastTlPlan?.outline)return;qa('.tl-out tr[data-i]').forEach(tr=>{const z=lastTlPlan.outline.sections[+tr.dataset.i];
+    tr.querySelectorAll('[data-f]').forEach(inp=>{const f=inp.dataset.f;z[f]=f==='seconds'?Math.max(1,parseFloat(inp.value)||z.seconds):f==='energy'?+inp.value:inp.value.replace(/[>\n;]/g,' ').slice(0,60)})});
+    lastTlPlan.prompt=q('#taPrompt').value.trim()};
+  qa('.tl-out [data-f=energy]').forEach(r=>r.oninput=()=>{r.nextElementSibling.textContent=r.value;r.nextElementSibling.style.setProperty('--e',r.value+'%')});
+  qa('[data-del]').forEach(b=>b.onclick=()=>{saveOutline();const i=+b.dataset.del;lastTlPlan.outline.sections.splice(i,1);
+    for(const k of['lights','laser'])lastTlPlan.fill[k]?.splice(i,1);openTimelineAI(w)});
+  q('#taOut').onclick=async()=>{const prompt=q('#taPrompt').value.trim(),duration=parseCueTime(q('#taDur').value);
     if(!prompt){showError('Scrivi prima la descrizione dello show.');return}
     if(!(duration>=10)){showError('Durata: scrivi M:SS, almeno 10 s.');return}
-    if(!lib.scenes.length&&!lib.chases.length){showError('DMX Master non pubblica scene: collega Gaia.');return}
-    const b=q('#taGen'),st=q('#taSt');b.disabled=true;const t0=Date.now(),tick=setInterval(()=>st.textContent=`Ollama sta pensando… ${Math.round((Date.now()-t0)/1000)} s`,1000);
-    try{const d=await aiRequest('/api/timeline-ai',{prompt:`${prompt}\nDurata totale: ${Math.round(duration)} secondi.`,lib});lastTlPlan={prompt,duration,plan:d.plan,model:d.model,seconds:d.seconds,corrections:d.corrections||[]};clearInterval(tick);openTimelineAI(w)}
-    catch(e){clearInterval(tick);b.disabled=false;st.textContent='';showError('Timeline AI: '+e.message)}};
+    busy(true,'Ollama scrive la scaletta');
+    try{const d=await aiRequest('/api/timeline-ai',{step:'outline',prompt,duration,model:curModel()});
+      if(!d.plan.sections.length)throw new Error('il modello non ha dato sezioni, riprova');
+      lastTlPlan={prompt,duration,outline:d.plan,fill:{},depts:sel,meta:{outline:{model:d.model,seconds:d.seconds}},corrections:{outline:d.corrections||[]}};busy(false);openTimelineAI(w)}
+    catch(e){busy(false);showError('Timeline AI: '+e.message)}};
+  const runDept=async(list)=>{saveOutline();const p=lastTlPlan,duration=parseCueTime(q('#taDur').value);if(duration>=10)p.duration=duration;
+    if(list.includes('lights')&&!lib.scenes.length&&!lib.chases.length){showError('DMX Master non pubblica scene: collega Gaia.');return}
+    for(const k of list){busy(true,`Ollama sceglie: ${TL_DEPTS.find(d=>d.id===k).label.toLowerCase()}`);
+      try{const d=await aiRequest('/api/timeline-ai',{step:k,prompt:p.prompt,outline:p.outline,lib,model:curModel()});
+        p.fill[k]=d.plan.sections;p.meta[k]={model:d.model,seconds:d.seconds};p.corrections[k]=d.corrections||[]}
+      catch(e){busy(false);showError(`Timeline AI (${k}): ${e.message}`);openTimelineAI(w);return}}
+    busy(false);openTimelineAI(w)};
+  if(q('#taFill'))q('#taFill').onclick=()=>{const list=qa('[data-dept]').filter(c=>c.checked&&!c.disabled).map(c=>c.dataset.dept);
+    lastTlPlan.depts=Object.fromEntries(TL_DEPTS.map(d=>[d.id,list.includes(d.id)]));
+    if(!list.length){showError('Scegli almeno un reparto.');return}
+    for(const d of TL_DEPTS)if(!list.includes(d.id))delete lastTlPlan.fill[d.id];
+    runDept(list)};
+  qa('[data-regen]').forEach(b=>b.onclick=()=>runDept([b.dataset.regen]));
   if(q('#taApply'))q('#taApply').onclick=async()=>{
-    const has=timelineCues(w).length+chaseDoc().cues.length+fxDoc().cues.length+hmDoc().cues.length+laserDoc().cues.length;
-    if(has&&!await uiConfirm('Sostituire le cue di luci, teste, sequenze, effetti, movimento e laser con quelle del piano? Video resta com\'è.\nSi può rimettere com\'era.',{ok:'Sostituisci'}))return;
+    const L1=!!fill.lights,Z=!!fill.laser;
+    const has=(L1?timelineCues(w).length+chaseDoc().cues.length+fxDoc().cues.length+hmDoc().cues.length:0)+(Z?laserDoc().cues.length:0);
+    const what=[L1&&'luci, teste, sequenze, effetti e movimento',Z&&'laser'].filter(Boolean).join(' e ');
+    if(has&&!await uiConfirm(`Sostituire le cue di ${what} con quelle del piano? Il resto resta com'è.\nSi può rimettere com'era.`,{ok:'Sostituisci'}))return;
     L.aiTlBackup={cues:w.cues,duration:w.duration,bpm:w.bpm,chase:chaseDoc(),fx:fxDoc(),motion:hmDoc(),laser:laserDoc()};
-    w.cues=serializeCues(x.cues);w.duration=x.duration;if(x.bpm)w.bpm=x.bpm;syncShowWidgets(w);
-    L.chaseTimeline={cues:x.chaseCues};L.fxTimeline={cues:x.fxCues};L.headTimeline={...hmDoc(),cues:x.motionCues};L.laserTimeline={...laserDoc(),cues:x.laserCues};tlMarkTd();
-    save();refreshShowTimelines();closeSheet();showInfo(`Timeline base: ${x.sections?.length||0} sezioni. Controlla${showClock.authority?', poi ⇪ TD per mandarla a DMX Master':''}.`)};
+    w.duration=x.duration;if(x.bpm)w.bpm=x.bpm;
+    if(L1){w.cues=serializeCues(x.cues);L.chaseTimeline={cues:x.chaseCues};L.fxTimeline={cues:x.fxCues};L.headTimeline={...hmDoc(),cues:x.motionCues}}
+    if(Z)L.laserTimeline={...laserDoc(),cues:x.laserCues};
+    syncShowWidgets(w);tlMarkTd();save();refreshShowTimelines();closeSheet();
+    showInfo(`Timeline: ${x.sections?.length||0} sezioni (${what}). Controlla${showClock.authority?', poi ⇪ TD per mandarla a DMX Master':''}.`)};
   if(q('#taUndo'))q('#taUndo').onclick=()=>{const b=L.aiTlBackup;w.cues=b.cues;w.duration=b.duration;w.bpm=b.bpm;syncShowWidgets(w);L.chaseTimeline=b.chase;L.fxTimeline=b.fx;L.headTimeline=b.motion;L.laserTimeline=b.laser;delete L.aiTlBackup;tlMarkTd();save();refreshShowTimelines();closeSheet();showInfo('Timeline rimessa come prima.')};
 }
 async function tlMenu(w){
-  const act=await uiChoose('Timeline',[{label:'Tracce da vedere (aggiungi o togli)',value:'tracks'},{label:'✓ Controlla la timeline',value:'audit'},{label:'✨ Timeline base con Ollama',value:'ai'}]);
+  const act=await uiChoose('Timeline',[{label:'Tracce da vedere (aggiungi o togli)',value:'tracks'},{label:'✓ Controlla la timeline',value:'audit'},{label:'✨ Timeline da descrizione (Ollama)',value:'ai'}]);
   if(act==='tracks')tlChooseTracks(w);else if(act==='audit')openTimelineAudit(w);else if(act==='ai')openTimelineAI(w);
 }

@@ -103,3 +103,53 @@ test('audit finds what would go wrong', () => {
 test('audit stays quiet on a clean timeline', () => {
   assert.equal(auditTimeline({ ...BASE, footprint: () => 4, cues: [{ t: 0, name: 'A', sceneId: 'rosso', fade: 2 }, { t: 10, name: 'B', sceneId: 'blu', fade: 2 }] }).length, 0);
 });
+
+// ---- timeline in due passi (2026-12-23): scaletta e reparti
+{
+  const { checkOutline, checkDept } = require('../stage-ai');
+  const { expandTimelinePlan: expand } = require('../src/65-timeline-ai');
+  // scaletta reale di qwen2.5:3b su touring: break a energia 80, 180 s su 240 chiesti
+  const RAW = { bpm: 124, sections: [{ name: 'Intro', seconds: 40, energy: 20 }, { name: 'Strofa', seconds: 40, energy: 60 }, { name: 'Break', seconds: 40, energy: 80 },
+    { name: 'Drop', seconds: 30, energy: 70 }, { name: 'Finale', seconds: 30, energy: 70 }] };
+  const P = 'Show di 4 minuti a 124 bpm: intro lenta blu, break bianco, drop con movimento delle teste, strobo e laser, finale rosso che si spegne.';
+  test('scaletta: durate alla durata chiesta, energia dai nomi', () => {
+    const { plan, corrections } = checkOutline(P, RAW, 240);
+    assert.equal(plan.sections.reduce((a, s) => a + s.seconds, 0), 240);
+    const e = Object.fromEntries(plan.sections.map(s => [s.name, s.energy]));
+    assert.ok(e.Break <= 35 && e.Finale <= 35 && e.Drop >= 85, JSON.stringify(e));
+    assert.equal(plan.bpm, 124);
+    assert.ok(corrections.some(m => /durate/.test(m)) && corrections.some(m => /energia/.test(m)));
+  });
+  const LIB = { scenes: [{ id: 'blu' }, { id: 'rosso' }], heads: [{ id: 'centro' }], chases: [{ id: 'ch' }], effects: [{ id: 'fx_strobo', name: 'Strobo' }, { id: 'onda' }],
+    motions: [{ id: 'otto' }], laser: [{ id: 'tunnel' }] };
+  test('luci: id inventati via, calme senza effetti, movimento chiesto nei picchi', () => {
+    const outline = checkOutline(P, RAW, 240).plan.sections;
+    const got = { sections: outline.map(() => ({ scene: 'blu', heads: 'centro', chase: 'ch', effects: ['fx_strobo', 'nonesiste'], motion: '' })).slice(0, 4) };
+    const { plan, corrections } = checkDept('lights', P, outline, got, LIB);
+    assert.equal(plan.sections.length, outline.length);
+    const drop = plan.sections[3], intro = plan.sections[0];
+    assert.equal(drop.motion, 'otto'); assert.equal(drop.heads, '');
+    assert.deepEqual(intro.effects, []); assert.equal(intro.chase, '');
+    assert.ok(!plan.sections.some(s => (s.effects || []).includes('nonesiste')));
+    assert.ok(corrections.some(m => /movimento/.test(m)) && corrections.some(m => /4 sezioni su 5/.test(m)));
+  });
+  test('laser: spento nelle calme, chiesto e dimenticato va nei picchi', () => {
+    const outline = checkOutline(P, RAW, 240).plan.sections;
+    const { plan } = checkDept('laser', P, outline, { sections: outline.map(() => ({ laser: '' })) }, LIB);
+    assert.deepEqual(plan.sections.map(s => s.laser), ['', '', '', 'tunnel', '']);
+    const off = checkDept('laser', 'show senza laser', outline, { sections: outline.map(() => ({ laser: 'tunnel' })) }, LIB).plan;
+    assert.ok(off.sections.every(s => !s.laser));
+  });
+  test('scaletta + reparti -> cue', () => {
+    const outline = checkOutline(P, RAW, 240).plan;
+    const lights = checkDept('lights', P, outline.sections, { sections: outline.sections.map((s, i) => ({ scene: i % 2 ? 'rosso' : 'blu' })) }, LIB).plan.sections;
+    const x = expand({ bpm: 124, sections: outline.sections.map((s, i) => ({ ...s, ...lights[i] })) }, { duration: 240 });
+    assert.equal(x.duration, 240); assert.equal(x.cues.length, 5); assert.equal(x.motionCues[0].scene, 'otto');
+  });
+}
+test('scaletta: "Strobo" e "Laser" non sono sezioni, vanno in quella prima', () => {
+  const { checkOutline } = require('../stage-ai');
+  const { plan } = checkOutline('drop con strobo e laser', { sections: [{ name: 'Intro', seconds: 30, energy: 20 }, { name: 'Drop', seconds: 30, energy: 90 }, { name: 'Strobo', seconds: 15, energy: 80 }, { name: 'Laser', seconds: 15, energy: 95 }, { name: 'Fine', seconds: 30, energy: 30 }] }, 120);
+  assert.deepEqual(plan.sections.map(s => s.name), ['Intro', 'Drop', 'Fine']);
+  assert.equal(plan.sections[1].seconds, 60); assert.equal(plan.sections[1].energy, 95); assert.match(plan.sections[1].mood, /strobo, laser/);
+});

@@ -662,16 +662,24 @@ const server = http.createServer((req, res) => {
       if (!prompt) return reply(400, { ok: false, error: 'Descrizione del palco mancante.' });
       stageAI.generatePlan(prompt, (err, out) => err ? reply(502, { ok: false, error: err.message }) : reply(200, { ok: true, ...out }), undefined, { models });
     });
+  } else if (req.url.split('?')[0] === '/api/timeline-ai/models' && req.method === 'GET') {
+    // modelli di testo installati in Ollama (per scegliere: su touring il 3B, su msi uno piu' grande)
+    const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    stageAI.listModels((err, list) => err ? reply(502, { ok: false, error: err.message }) : stageAI.resolveModel('', (e2, def) => reply(200, { ok: true, models: list, default: e2 ? '' : def })));
   } else if (req.url.split('?')[0] === '/api/timeline-ai' && req.method === 'POST') {
     // Timeline base da descrizione: stesso giro di /api/stage-ai, con l'elenco di cio' che esiste
     let body = '';
-    req.on('data', c => { body += c; if (body.length > 32768) req.destroy(); });
+    req.on('data', c => { body += c; if (body.length > 131072) req.destroy(); });
     req.on('end', () => {
       const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
       let j = {}; try { j = JSON.parse(body); } catch { /* sotto */ }
       const prompt = String(j.prompt || '').trim();
       if (!prompt) return reply(400, { ok: false, error: 'Descrizione dello show mancante.' });
-      stageAI.generateTimeline(prompt, j.lib || {}, (err, out) => err ? reply(502, { ok: false, error: err.message }) : reply(200, { ok: true, ...out }));
+      // step: 'outline' (scaletta) | 'lights' | 'laser' (un reparto sulla scaletta) | niente (vecchio giro unico)
+      const model = typeof j.model === 'string' ? j.model : '', done = (err, out) => err ? reply(502, { ok: false, error: err.message }) : reply(200, { ok: true, ...out });
+      if (j.step === 'outline') return stageAI.generateOutline(prompt, +j.duration || 0, done, model);
+      if (j.step) return stageAI.generateDept(j.step, { prompt, outline: j.outline, lib: j.lib || {} }, done, model);
+      stageAI.generateTimeline(prompt, j.lib || {}, done, model || undefined);
     });
   } else if (req.url.split('?')[0] === '/api/fixture-lib' || req.url.split('?')[0] === '/api/fixture-lib/fixture') {
     // Libreria fixture (Open Fixture Library + DMXControl DDF): il bridge
