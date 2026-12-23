@@ -276,7 +276,7 @@ fn gen(q: vec2<f32>) -> vec3<f32> {
             c = v * (0.45 + hsl(hue, 0.7, 0.6) * 0.55);
         }
         case 10: { c = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(floor(t * 12.0) * 0.5) < 0.25); }
-        case 11, 12, 13: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
+        case 11, 12, 13, 14: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
         default: { c = vec3<f32>(0.0); }
     }
     return c;
@@ -718,6 +718,7 @@ pub struct Comp {
     pub rec_drops: u64,
     parts: HashMap<usize, Parts>,
     tes: crate::tessuto::Gpu,
+    cde: crate::corde::Gpu,
     canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
     hnd_shader: wgpu::ShaderModule,
@@ -865,8 +866,9 @@ impl Comp {
         let black = mk_tex(&device, 1, 1, FMT, false);
         queue.write_texture(black.tex.as_image_copy(), &[0, 0, 0, 255], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
         let tes = crate::tessuto::Gpu::new(&device, FMT);
+        let cde = crate::corde::Gpu::new(&device, FMT);
         let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         };
         c.add_surface(window, surface, id, mon);
@@ -1244,6 +1246,7 @@ impl Comp {
         for cd in &sc.chans {
             if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
             if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (w, h)); }
+            if cd.gk == crate::engine::GK_CORDE { self.cde.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cde, cd.cear, cd.t, (w, h)); }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
             let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
@@ -1266,6 +1269,7 @@ impl Comp {
                 (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
                 (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
                 (crate::engine::GK_TESSUTO, _) => (self.tes.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
+                (crate::engine::GK_CORDE, _) => (self.cde.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
                 (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {
                     Some((t, ..)) => (&t.view, &self.dummy.1.view),
                     None => (&self.black.view, &self.dummy.1.view),

@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 13] = [
+pub const GENS: [(&str, &str); 14] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
+    ("corde", "Corde cinetiche"),
     ("tunnel", "Tunnel"),
     ("bars", "Barre"),
     ("particles", "Particelle"),
@@ -148,6 +149,71 @@ fn spx_from(o: &Value) -> [f64; NSPX] {
             "log" | "onoff" => x.as_bool().map(|b| if b { 1.0 } else { 0.0 }).unwrap_or(f.4),
             _ => x.as_f64().unwrap_or(f.4),
         };
+    }
+    v
+}
+
+/// generatore "corde" (23/12, video-engine/src/corde.rs, la pagina Corde cinetiche): chiave, etichetta,
+/// limiti, valore iniziale, tipo. Stessi nomi e limiti della pagina; i movimenti partono da "Proiezione"
+pub const NCDE: usize = 35;
+pub const CDE: [(&str, &str, f64, f64, f64, &str); NCDE] = [
+    ("speed", "Velocità", 0.1, 4.0, 1.0, "x"),
+    ("zoom", "Zoom", 0.4, 2.2, 0.96, "x"),
+    ("lines", "Linee per ventaglio", 8.0, 90.0, 36.0, "int2"),
+    ("fans", "Ventagli", 2.0, 24.0, 6.0, "int"),
+    ("width", "Spessore", 0.3, 4.0, 1.0, "x"),
+    ("pal", "Colori", 0.0, 11.0, 0.0, "pal"),
+    ("white", "Linee bianche", 0.0, 1.0, 0.08, "pct"),
+    ("round", "Forma", 0.0, 1.0, 0.0, "round"),
+    ("lock", "Figura", 0.0, 1.0, 0.0, "lock"),
+    ("breath", "Nodi · Respiro", 0.0, 1.0, 0.0, "pct"),
+    ("wave", "Nodi · Onda", 0.0, 1.0, 0.5, "pct"),
+    ("orbit", "Nodi · Orbite", 0.0, 1.0, 0.0, "pct"),
+    ("fan", "Linee · Ventaglio", 0.0, 1.0, 0.0, "pct"),
+    ("drift", "Linee · Deriva moiré", 0.0, 1.0, 0.3, "pct"),
+    ("weave", "Linee · Tessitura", 0.0, 1.0, 0.0, "pct"),
+    ("pluck", "Linee · Corda pizzicata", 0.0, 1.0, 0.0, "pct"),
+    ("rot", "Figura · Rotazione ← →", -1.0, 1.0, 0.15, "pct"),
+    ("tunnel", "Figura · Tunnel", 0.0, 1.0, 0.0, "pct"),
+    ("twin", "Figura · Doppio strato", 0.0, 1.0, 0.0, "pct"),
+    ("deep", "Figura · 3D", 0.0, 1.0, 0.0, "pct"),
+    ("hue", "Figura · Scorrimento colore", 0.0, 1.0, 0.0, "pct"),
+    ("wander", "Forme · Corrente", 0.0, 1.0, 0.0, "pct"),
+    ("spring", "Forme · Molla", 0.0, 1.0, 0.0, "pct"),
+    ("burst", "Forme · Esplosione", 0.0, 1.0, 0.0, "pct"),
+    ("grav", "Forme · Gravità", 0.0, 1.0, 0.0, "pct"),
+    ("snap", "Forme · Scatti", 0.0, 1.0, 0.0, "pct"),
+    ("frame", "Forme · Cornice", 0.0, 1.0, 0.0, "pct"),
+    ("harp", "Forme · Arpa", 0.0, 1.0, 0.0, "pct"),
+    ("stretch", "Forme · Stiramento", 0.0, 1.0, 0.0, "pct"),
+    ("pulse", "Forme · Impulsi", 0.0, 1.0, 0.0, "pct"),
+    ("mirror", "Forme · Specchio", 0.0, 1.0, 0.0, "pct"),
+    ("akick", "Audio · Cassa → pizzica le corde", 0.0, 1.0, 0.7, "pct"),
+    ("abass", "Audio · Bassi → muovono i nodi", 0.0, 1.0, 0.6, "pct"),
+    ("amid", "Audio · Medi → rotazione", 0.0, 1.0, 0.5, "pct"),
+    ("ahigh", "Audio · Alti → colore e spessore", 0.0, 1.0, 0.4, "pct"),
+];
+pub const CDE_PAL: [&str; 12] = ["Arcobaleno", "Fuoco", "Ghiaccio", "Rosso", "Bianco", "Bianco e rosso", "Neon", "Oro", "Bosco", "Tramonto", "Oceano", "Ultravioletto"];
+/// combinazioni pronte della pagina: etichetta, chiave per il motore
+pub const CDE_MIX: [(&str, &str); 5] = [("Proiezione", "proiezione"), ("Live", "live"), ("Libero", "libero"), ("A caso", "caso"), ("Azzera", "zero")];
+pub fn cde_home() -> [f64; NCDE] {
+    CDE.map(|f| f.4)
+}
+pub fn cde_text(k: usize, v: f64) -> String {
+    let i = v.round().max(0.0) as usize;
+    match CDE.get(k).map(|f| f.5).unwrap_or("") {
+        "pal" => CDE_PAL[i.min(CDE_PAL.len() - 1)].into(),
+        "round" => if v > 0.5 { "Tonda".into() } else { "Piena".into() },
+        "lock" => if v > 0.5 { "Bloccata".into() } else { "Cambia".into() },
+        "int" | "int2" => format!("{i}"),
+        "pct" => format!("{:.0}%", v * 100.0),
+        _ => format!("{v:.2}×"),
+    }
+}
+fn cde_from(o: &Value) -> [f64; NCDE] {
+    let mut v = cde_home();
+    for (k, f) in CDE.iter().enumerate() {
+        v[k] = o[f.0].as_f64().unwrap_or(f.4);
     }
     v
 }
@@ -316,6 +382,7 @@ pub struct Chan {
     pub txt: Value,             // stile del testo (sorgente "text"), come lo dice il motore
     pub tes: [f64; NTES],       // parametri del Tessuto, nell'ordine di TES
     pub spx: [f64; NSPX],       // parametri di Spectra, nell'ordine di SPX
+    pub cde: [f64; NCDE],       // parametri delle Corde, nell'ordine di CDE
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
     pub dur: f64,
@@ -334,7 +401,7 @@ pub struct Chan {
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -477,6 +544,9 @@ impl Mixer {
             }
             if !fresh(self.touch_fx[i]) && c["spx"].is_object() {
                 ch.spx = spx_from(&c["spx"]);
+            }
+            if !fresh(self.touch_fx[i]) && c["cde"].is_object() {
+                ch.cde = cde_from(&c["cde"]);
             }
             if !fresh(self.touch_fx[i]) && c["fx"].is_object() {
                 for (k, f) in FX.iter().enumerate() {
@@ -727,6 +797,33 @@ impl Mixer {
         Some(json!({ "cmd": "ch.set", "ch": i, "spx": { f.0: spx_value(k, v) } }))
     }
 
+    /// un parametro delle Corde (k = posizione in CDE)
+    pub fn set_cde(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
+        let f = CDE.get(k)?;
+        let c = self.chans.get_mut(i)?;
+        let v = match f.5 {
+            "x" | "pct" => (v.clamp(f.2, f.3) * 100.0).round() / 100.0,
+            "int2" => ((v / 2.0).round() * 2.0).clamp(f.2, f.3),
+            _ => v.round().clamp(f.2, f.3),
+        };
+        c.cde[k] = v;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "cde": { f.0: v } }))
+    }
+
+    /// una combinazione pronta delle Corde: la sceglie il motore (anche "A caso"), i cursori seguono
+    /// lo stato che torna
+    pub fn cde_mix(&mut self, i: usize, p: usize) -> Option<Value> {
+        let m = CDE_MIX.get(p)?;
+        self.chans.get(i)?;
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = None;
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "cde": { "mix": m.1 } }))
+    }
+
     /// un preset del Tessuto: tutti i parametri ai valori iniziali, poi quelli del preset (qualita' e
     /// audio restano come sono)
     pub fn tes_preset(&mut self, i: usize, p: usize) -> Option<Value> {
@@ -966,6 +1063,21 @@ mod tests {
         assert_eq!(cmd["spx"]["view"], json!("8"));
         assert_eq!(m.set_spx(0, 2, 1.0).unwrap()["spx"]["log"], json!(true));
         assert_eq!(GENS[0].0, "spectra");
+    }
+
+    #[test]
+    fn corde_parametri() {
+        let mut m = Mixer::default();
+        m.adopt(&json!({ "ch": [{ "src": "corde", "cde": { "lines": 50, "pal": 6, "round": 1, "rot": -0.4 } }] }));
+        let k = |n: &str| CDE.iter().position(|f| f.0 == n).unwrap();
+        assert_eq!(m.chans[0].cde[k("lines")], 50.0);
+        assert_eq!(m.chans[0].cde[k("wave")], 0.5); // manca nello stato: valore iniziale
+        assert_eq!(cde_text(k("pal"), 6.0), "Neon");
+        assert_eq!(cde_text(k("round"), 1.0), "Tonda");
+        assert_eq!(m.set_cde(0, k("lines"), 41.0).unwrap()["cde"]["lines"], json!(42.0));
+        assert_eq!(m.set_cde(0, k("rot"), -3.0).unwrap()["cde"]["rot"], json!(-1.0));
+        assert_eq!(m.cde_mix(0, 3).unwrap()["cde"]["mix"], json!("caso"));
+        assert!(GENS.iter().any(|g| g.0 == "corde"));
     }
 
     #[test]

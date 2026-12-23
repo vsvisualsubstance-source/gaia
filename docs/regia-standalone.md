@@ -695,7 +695,8 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   partenza; con la timeline in play non si fotografa.
 - **Segui la scaletta** (`show.follow`, come la v15).
 - **Generatori Spectra e Tessuto** nel motore, con i loro cursori nel pannello effetti (Spectra per
-  primo fra i generatori); **profondità e stereo** fra gli effetti del canale. Dettagli in
+  primo fra i generatori); dal 23/12 anche **Corde cinetiche** (35 cursori con i nomi della pagina e
+  le combinazioni Proiezione, Live, Libero, A caso, Azzera); **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il
   file del prossimo GO.

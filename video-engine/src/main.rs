@@ -36,6 +36,7 @@ mod audio_in;
 mod text;
 mod tessuto;
 mod spectra;
+mod corde;
 mod check;
 mod clock;
 mod engine;

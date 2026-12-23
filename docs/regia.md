@@ -33,7 +33,7 @@ timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
 | Testo | canvas nel browser; con il motore, mandato come sorgente `canvas:` |
 | Spectra (analisi audio, 11 viste) | nel browser dall'audio della pagina; con il motore lo disegna il motore (`spectra.rs`, `ch.set {spx}`) |
 | **Tessuto** | pagina `gen/tessuto.html`; con il motore lo disegna il motore (`tessuto.rs`, pannello parametri, `ch.set {tes}`) |
-| **Corde cinetiche**, **Creste** | pagine `gen/corde.html`, `gen/creste.html`; con il motore la pagina viene mandata come sorgente `canvas:` |
+| **Corde cinetiche**, **Creste** | pagine `gen/corde.html`, `gen/creste.html`; con il motore la pagina viene mandata come sorgente `canvas:`. Nella Regia nativa Corde lo disegna il motore (`corde.rs`, dal 23/12); Creste non ancora |
 
 I **generatori-pagina** (`PAGEGEN` nel codice) sono le pagine HTML di Nicola copiate senza modifiche in
 `plancia/regia/gen/`. La Regia le carica in un iframe fuori schermo a 1280×720 e a ogni fotogramma
