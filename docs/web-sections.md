@@ -137,6 +137,34 @@ Prima di scrivere codice su questo blocco, leggere `docs/rpg-engine.md` + memory
 
 ---
 
+## 4. Volto di Gaia (`volto/`)
+
+**Stato:** prima versione il 2026-12-23. Specifica: `docs/AVATAR-VOLTO.md` di TD4Gaia (Mauro),
+modello GNM Head v4 di Google (Apache 2.0, `volto/LICENSE-GNM.txt`). Le particelle della sfera
+dell'anima diventano il viso di Gaia quando ascolta, pensa o parla, e tornano sfera quando tace
+(l'"emersione" decisa nella specifica). Stessa pagina per il web di Gaia e per la Plancia.
+
+| File | Cosa fa |
+| --- | --- |
+| `volto/gnm-head.js`, `gnm-head.bin` | motore e modello GNM (dal sito, `visualsubstance.xyz/gnm-volto/`) |
+| `volto/gaia-volto.js` | porting JS di `gaia_volto.py`: umori → FACS, labiale dal testo, ammiccare, saccadi, respiro, `Emersione` |
+| `volto/volto-scena.js` | scena WebGL2: punti sommati, la testa come maschera di profondità (nuca e bulbi spariscono), sfera di Fibonacci |
+| `volto/index.html` | la pagina: dati da Node-RED (`GAIA.nrWs('/gaia')`), `?embed=1` per la Plancia, `?demo=1` simulazione |
+
+- **Dati:** `soul` (mood_rgb, stress/calm/social/curiosity 0..1, energy e lifeIndex 0..100),
+  `voiceStatus.status`, `tts {text, ts}`. Nessun dato nuovo nel payload.
+- **Labiale:** Piper sul Core non dà le durate dei fonemi e l'audio suona sulle casse del Core,
+  quindi la bocca segue il testo a ~6,5 sillabe/s (sorgente 3 della specifica). Se in rete arriva
+  un inviluppo della voce, `stato({livello})` lo usa (sorgente 2).
+- **Parametri:** `?modo=auto|volto|sfera` (anche col tocco), `?n=12000` particelle, `?testo=0`
+  senza sottotitolo, `?ws=` per un altro Node-RED.
+- **Identità:** seme fisso 7, carattere 0,9. Il fit dalla webcam si chiede a Mauro prima.
+- **Plancia:** widget "Volto di Gaia" (`plancia/src/72c-gaia-volto.js`), un iframe su `/volto/?embed=1`
+  servito dal bridge da `web/volto`. Prende l'anima dal widget Gaia (anche in simulazione) e le
+  frasi da Node-RED, dalla tela di TD o da `gaia/voice/tts/+`.
+
+---
+
 ## Convenzione per aggiungere un blocco Web nuovo
 
 1. Il dato arriva sempre da `ws://{host}:1880/gaia` — non creare nuovi endpoint HTTP/WS a meno

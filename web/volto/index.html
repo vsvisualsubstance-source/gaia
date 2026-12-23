@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GAIA · Volto</title>
+<script src="../gaia-config.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#05060c;color:#c9d1d9;font-family:'Segoe UI',system-ui,sans-serif;overflow:hidden}
+body.embed{background:transparent}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer}
+#st{position:absolute;left:14px;top:12px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b7a99;pointer-events:none}
+#st i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f85149;margin-right:7px;vertical-align:1px}
+#st.ok i{background:#3fb950}#st.demo i{background:#e3b341}
+#tx{position:absolute;left:0;right:0;bottom:7%;text-align:center;font-size:clamp(14px,2.2vw,22px);color:#e6edf3;opacity:0;transition:opacity 1.2s;padding:0 8%;pointer-events:none;text-shadow:0 0 18px #000}
+#tx.on{opacity:.85}
+#cr{position:absolute;right:10px;bottom:8px;font-size:10px;color:#3d4766}
+#cr a{color:inherit}
+#mo{position:absolute;right:14px;top:12px;font-size:12px;color:#6b7a99;opacity:0;transition:opacity .6s;pointer-events:none}
+#mo.on{opacity:1}
+#er{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#f85149;font-size:14px;padding:20px;text-align:center}
+body.embed #st,body.embed #cr{display:none}
+</style>
+</head>
+<body>
+<canvas id="cv" title="Clic: auto → volto → sfera"></canvas>
+<div id="st"><i></i><span>avvio…</span></div>
+<div id="mo"></div>
+<div id="tx"></div>
+<div id="er"></div>
+<div id="cr">Volto: <a href="LICENSE-GNM.txt" target="_blank" rel="noopener">GNM Head v4 © Google, Apache 2.0</a></div>
+<script type="module">
+import { creaVolto } from './volto-scena.js';
+
+// ?embed=1  dentro la Plancia (dati via postMessage, sfondo trasparente)
+// ?modo=auto|volto|sfera   ?n=12000 particelle   ?demo=1 anima simulata   ?ws=ws://host:1880/gaia
+// ?testo=0  niente sottotitolo
+const q = new URLSearchParams(location.search);
+const embed = q.get('embed') === '1', demo = q.get('demo') === '1', testo = q.get('testo') !== '0';
+if (embed) document.body.classList.add('embed');
+const $ = s => document.querySelector(s), st = $('#st'), tx = $('#tx');
+const stato = (cls, txt) => { st.className = cls; st.querySelector('span').textContent = txt; };
+
+let v;
+try {
+  v = await creaVolto($('#cv'), { n: Math.max(500, Math.min(30000, +q.get('n') || 12000)), modo: q.get('modo') || 'auto' });
+} catch (e) {
+  $('#er').style.display = 'flex'; $('#er').textContent = 'Il volto non parte: ' + e.message;
+  throw e;
+}
+window.volto = v;  // per le prove dalla console
+
+let txT = 0, lastTts = null;
+function arriva(d) {
+  v.stato(d);
+  const tts = d.tts;
+  if (testo && tts && tts.text && tts.ts !== lastTts) {
+    const prima = lastTts === null; lastTts = tts.ts;
+    if (!prima) { tx.textContent = tts.text; tx.classList.add('on'); clearTimeout(txT); txT = setTimeout(() => tx.classList.remove('on'), 4000 + tts.text.length * 70); }
+  }
+}
+
+// clic: cambia modo
+const MODI = ['auto', 'volto', 'sfera'];
+$('#cv').addEventListener('click', () => {
+  const m = MODI[(MODI.indexOf(v.modo()) + 1) % MODI.length]; v.modo(m);
+  const mo = $('#mo'); mo.textContent = m === 'auto' ? 'auto: il volto emerge quando Gaia ascolta o parla' : m; mo.classList.add('on');
+  clearTimeout(mo._t); mo._t = setTimeout(() => mo.classList.remove('on'), 2200);
+  if (embed) parent.postMessage({ gaiaVolto: 'modo', modo: m }, location.origin);
+});
+
+if (embed) {
+  // la Plancia manda { gaiaVolto: 'stato', stato: { soul, voiceStatus, tts, thought } }
+  addEventListener('message', e => {
+    if (e.origin !== location.origin || !e.data || e.data.gaiaVolto == null) return;
+    if (e.data.gaiaVolto === 'stato') arriva(e.data.stato || {});
+    else if (e.data.gaiaVolto === 'modo') v.modo(e.data.modo);
+    else if (e.data.gaiaVolto === 'parla') v.parla(String(e.data.testo || ''));
+  });
+  parent.postMessage({ gaiaVolto: 'pronto' }, location.origin);
+} else if (demo) {
+  stato('demo', 'simulazione');
+  const FRASI = ['Ciao, sono Gaia. Oggi la casa è tranquilla.', 'Ho sentito musica in salotto, mi piace.', 'Che cosa vuoi che faccia?', 'Stanotte sognerò colori viola, credo.'];
+  const soul = { mood: 'curiosity', mood_rgb: { r: 190, g: 135, b: 255 }, stress: .15, calm: .5, social: .45, curiosity: .7, energy: 64, lifeIndex: 78 };
+  let f = 0;
+  arriva({ soul, voiceStatus: { status: 'idle' }, tts: { text: '', ts: 0 } });
+  setInterval(() => {
+    f++;
+    const voce = f % 3 === 1 ? 'listening' : f % 3 === 2 ? 'processing' : 'idle';
+    soul.social = .3 + .4 * Math.random(); soul.stress = .3 * Math.random();
+    const d = { soul, voiceStatus: { status: voce } };
+    if (voce === 'idle') d.tts = { text: FRASI[f / 3 % FRASI.length | 0], ts: Date.now() };
+    arriva(d);
+  }, 4000);
+} else {
+  // Node-RED del Core, WebSocket /gaia: stesso flusso di welcome.html
+  const url = q.get('ws') || (window.GAIA && GAIA.nrWs ? GAIA.nrWs('/gaia') : `ws://${location.hostname || 'localhost'}:1880/gaia`);
+  let ws, ultimo = 0;
+  const apri = () => {
+    stato('', 'collego…');
+    try { ws = new WebSocket(url); } catch { setTimeout(apri, 5000); return; }
+    ws.onopen = () => stato('ok', 'Gaia');
+    ws.onmessage = ev => {
+      let p; try { p = JSON.parse(ev.data); } catch { return; }
+      const d = p && (p.payload || p);
+      if (d && (d.soul || d.voiceStatus || d.tts)) { arriva(d); ultimo = Date.now(); }
+    };
+    ws.onclose = () => { stato('', 'Gaia non collegata'); setTimeout(apri, 5000); };
+  };
+  apri();
+  setInterval(() => { if (ws && ws.readyState === 1 && Date.now() - ultimo > 30000) stato('', 'collegata, nessun dato'); else if (ws && ws.readyState === 1) stato('ok', 'Gaia'); }, 5000);
+}
+</script>
+</body>
+</html>

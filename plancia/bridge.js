@@ -35,6 +35,7 @@ const videoLib = require('./video-lib');
 const REGIA_DIR = path.join(__dirname, 'regia');
 // Render 3D (render3d/): pagina e librerie nel repo, scansioni e video pesanti in data/render3d (fuori da git)
 const R3D_DIR = path.join(__dirname, 'render3d'), R3D_DATA = path.join(path.dirname(STATE_FILE), 'render3d');
+const VOLTO_DIR = path.join(__dirname, '..', 'web', 'volto');  // volto di Gaia, condiviso con le pagine web
 const lightFrames = require('./light-frames').create(path.join(path.dirname(STATE_FILE), 'light-frames'));
 const STATIC_ASSETS = {
   '/app.js': { file: 'app.js', contentType: 'text/javascript; charset=utf-8' },
@@ -845,6 +846,22 @@ const server = http.createServer((req, res) => {
       res.writeHead(ranged ? 206 : 200, ranged ? { ...head, 'content-range': `bytes ${start}-${end}/${st.size}` } : head);
       if (req.method === 'HEAD') { res.end(); return; }
       fs.createReadStream(pick, { start, end }).on('error', () => res.destroy()).pipe(res);
+    });
+  } else if (/^\/volto(\/|$)/.test(req.url.split('?')[0]) && (req.method === 'GET' || req.method === 'HEAD')) {
+    // Volto di Gaia (23/12/2026): la pagina di web/volto, la stessa delle pagine web di Gaia, per il
+    // widget "Volto di Gaia" (src/72c-gaia-volto.js). Solo i file della cartella, niente ".."
+    let rel = req.url.split('?')[0].slice('/volto'.length);
+    if (rel === '') { res.writeHead(301, { location: '/volto/' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '') }); res.end(); return; }
+    try { rel = decodeURIComponent(rel); } catch { rel = ''; }
+    if (rel === '/') rel = '/index.html';
+    const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', bin: 'application/octet-stream', txt: 'text/plain; charset=utf-8' };
+    const type = TYPES[(rel.split('.').pop() || '').toLowerCase()], file = path.resolve(VOLTO_DIR, '.' + rel);
+    if (!type || !file.startsWith(VOLTO_DIR + path.sep)) { res.writeHead(404); res.end(); return; }
+    fs.stat(file, (err, st) => {
+      if (err || !st.isFile()) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { 'content-type': type, 'content-length': st.size, 'cache-control': rel.endsWith('.bin') ? 'max-age=86400' : 'no-cache' });
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
     });
   } else if (req.url.split('?')[0] === '/api/mapping' && req.method === 'GET') {
     // mapping dei proiettori del progetto (pagina Mapping, src/63-mapping.js): lo legge il Render 3D
