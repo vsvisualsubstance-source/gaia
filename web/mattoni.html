@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA · Mattoni</title>
 <style>
@@ -382,7 +383,7 @@ function renderDetail() {
 // ── Dati: profili device (poll) + letture sensore live (WS) ────────────────
 async function refreshProfiles() {
   try {
-    const r = await fetch(`http://${location.hostname}:1880/gaia/devices/profiles`, { signal: AbortSignal.timeout(4000) });
+    const r = await fetch(`${GAIA.nr}/gaia/devices/profiles`, { signal: AbortSignal.timeout(4000) });
     const profiles = await r.json();
     _bricks = Object.values(profiles).filter(p => p.role === 'brick');
     renderGraph();
@@ -396,7 +397,7 @@ setInterval(refreshProfiles, 5000);
 
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${proto}//${location.hostname}:1880/gaia`);
+  const ws = new WebSocket(`${GAIA.nrWs('/gaia')}`);
   ws.onopen = () => document.getElementById('wsdot').className = 'ws-dot ok';
   ws.onerror = () => document.getElementById('wsdot').className = 'ws-dot err';
   ws.onclose = () => { document.getElementById('wsdot').className = 'ws-dot err'; setTimeout(connectWS, 3000); };

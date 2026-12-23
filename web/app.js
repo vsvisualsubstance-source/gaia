@@ -932,7 +932,7 @@ function updateHUD() {
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
 function connectWebSocket() {
-    const ws = new WebSocket(`${wsProtocol}//${location.hostname}:1880/gaia`);
+    const ws = new WebSocket(`${GAIA.nrWs('/gaia')}`);
 
     ws.onmessage = (event) => {
         try {

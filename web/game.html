@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA — Il Gioco</title>
 <style>
@@ -390,7 +391,7 @@ function feedDiary(d){
 
 // ── WS ─────────────────────────────────────────────────────────────────────
 function connect(){
-  const ws = new WebSocket(`ws://${location.hostname}:1880/gaia`);
+  const ws = new WebSocket(`${GAIA.nrWs('/gaia')}`);
   const dot = document.getElementById('wsdot');
   ws.onopen  = () => dot.className = 'ws-dot ok';
   ws.onclose = () => { dot.className = 'ws-dot err'; setTimeout(connect, 3000); };

@@ -4,9 +4,9 @@
 #
 # 16/12/2026: OPS gira lo stack "Gaia Portable" (ops/gaia-portable/docker-compose.yml):
 # il container gaia-portable-nodered serve come cartella statica (porta 1881)
-# C:\gaia-docker-cfg\gaia-portable-web, che e' la copia di ops/gaia-portable/web/ del repo
-# (le pagine di web/ adattate a OPS: Node-RED 1881, broker WebSocket 19001). Le modifiche
-# a web/ (Core) vanno riportate a mano in ops/gaia-portable/web/ prima di questo deploy.
+# C:\gaia-docker-cfg\gaia-portable-web. Dal 23/12/2026 e' la stessa cartella web/ del Core:
+# porte e IP li sceglie web/gaia-config.js dalla porta della pagina (1881 = OPS), niente piu'
+# copia adattata a mano in ops/gaia-portable/web/.
 # Il vecchio schema (web/ copiato in C:\gaia-docker-cfg\core-node-0\web per il container
 # gaia-nodered-test) e' fermo da ottobre.
 #
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$REPO/ops/gaia-portable/web"
+SRC="$REPO/web"
 DEST="C:/gaia-docker-cfg/gaia-portable-web"
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
 # Tailscale per primo (in trasferta e' l'unica via); l'IP LAN storico solo se e' davvero OPS
@@ -51,7 +51,7 @@ h = lambda p: hashlib.md5(open(p, 'rb').read().replace(b'\r\n', b'\n')).hexdiges
 for d, _, fs in os.walk(src):
     for f in fs:
         p = os.path.join(d, f); rel = os.path.relpath(p, src).replace('\\', '/')
-        if rel == 'README.md':
+        if rel == 'README.md' or rel.startswith('qr/') or '.bak' in rel:
             continue
         o = os.path.join(ops, rel)
         if not os.path.exists(o) or h(p) != h(o):

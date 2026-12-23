@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA DMX — Editor Timeline</title>
 <style>
@@ -420,8 +421,8 @@ function start() {
   // anche senza rete verso Core (uso "in giro"). Se invece la pagina
   // arriva da un altro host (es. OPS via Admin), niente broker locale
   // lì: resta il broker di Core come sempre.
-  const BROKER_HOST = location.port === '8099' ? location.hostname : '192.168.1.142';
-  client = mqtt.connect(`ws://${BROKER_HOST}:9001`, { connectTimeout: 4000 });
+  const BROKER_HOST = GAIA.brokers[0];
+  client = mqtt.connect(`ws://${BROKER_HOST}:${GAIA.mqttWs}`, { connectTimeout: 4000 });
   client.on('connect', () => {
     setConn(true);
     client.subscribe(`gaia/dmx/${ROOM}/status`);

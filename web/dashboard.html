@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA Dashboard</title>
 <style>
@@ -198,7 +199,7 @@ button.btn-sm.active{border-color:var(--accent);color:var(--accent)}
   </div>
 </div>
 
-<div class="footer">ws://<span id="wshost"></span>:1880/gaia · live</div>
+<div class="footer">ws://<span id="wshost"></span>/gaia · live</div>
 
 <script src="asemic.js"></script>
 <script>
@@ -556,7 +557,7 @@ function toggleDbg(){
 
 // ── Device registry ────────────────────────────────────────────────────────────
 function refreshDevices(){
-  fetch('http://'+location.hostname+':1880/gaia/devices')
+  fetch(GAIA.nr+'/gaia/devices')
     .then(r=>r.json()).then(d=>renderDevices(d.devices||[])).catch(()=>{});
 }
 
@@ -588,12 +589,12 @@ function renderDevices(devices){
 
 function assignRoom(deviceId,room){
   if(!deviceId||!room||room==='unknown') return;
-  fetch('http://'+location.hostname+':1880/gaia/device/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:deviceId,room})})
+  fetch(GAIA.nr+'/gaia/device/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:deviceId,room})})
     .then(r=>r.json()).then(d=>{if(d.ok) setTimeout(refreshDevices,800);}).catch(()=>{});
 }
 
 function reloadBrain(){
-  fetch('http://'+location.hostname+':1880/inject/5266e36842a24f3b',{method:'POST'})
+  fetch(GAIA.nr+'/inject/5266e36842a24f3b',{method:'POST'})
     .then(()=>{const b=document.querySelector('.dbg-header h3');b.style.color='#3fb950';setTimeout(()=>b.style.color='#58a6ff',1500)}).catch(()=>{});
 }
 
@@ -607,8 +608,8 @@ function exportDebug(){
 // ── WebSocket ──────────────────────────────────────────────────────────────────
 function connect(){
   const proto=location.protocol==='https:'?'wss:':'ws:';
-  const ws=new WebSocket(`${proto}//${location.hostname}:1880/gaia`);
-  document.getElementById('wshost').textContent=location.hostname;
+  const ws=new WebSocket(`${GAIA.nrWs('/gaia')}`);
+  document.getElementById('wshost').textContent=location.hostname+':'+GAIA.nrPort;
   ws.onopen=()=>document.getElementById('wsdot').className='ws-dot ok';
   ws.onmessage=e=>{
     try{
@@ -626,7 +627,7 @@ connect();
 refreshDevices();
 
 // ── Card Musica: player per stanza (preset radio + libreria su D) ────────────
-const MEDIA_API = `http://${location.hostname}:1880`;
+const MEDIA_API = `${GAIA.nr}`;
 const MUSIC_API = `http://${location.hostname}:8765`;
 let _mediaBuilt = false, _mediaRoom = null, _mediaFiles = [];
 

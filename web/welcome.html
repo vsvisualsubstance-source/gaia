@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>GAIA</title>
 <style>
@@ -275,7 +276,7 @@ html,body{width:100%;height:100%;overflow:hidden;user-select:none;-webkit-user-s
 const _params  = new URLSearchParams(location.search);
 const CAM_HOST = _params.get('cam')  || location.hostname;
 let   ROOM     = _params.get('room') || null;   // let: può arrivare in ritardo dal fallback sotto
-const API    = `http://192.168.1.142:8765`;   // admin resta sempre sul Core, mai location.hostname (kiosk OPS -> 404/connection refused, vedi docs/core-distribuito.md)
+const API    = `http://${GAIA.core.lan}:8765`;   // admin resta sempre sul Core, mai location.hostname (kiosk OPS -> 404/connection refused, vedi docs/core-distribuito.md)
 const MJPEG  = `http://${CAM_HOST}:8766/video`;
 
 function showRoom(room) {
@@ -293,7 +294,7 @@ if (ROOM) {
   // chiedi al Device Registry di Node-RED quale device ha questo stesso
   // IP (CAM_HOST, di norma = questo host) e usa la sua stanza reale — dato
   // già esistente (lo stesso che usa admin.html), nessuna chiamata esterna.
-  fetch(`http://${location.hostname}:1880/gaia/devices/profiles`)
+  fetch(`${GAIA.nr}/gaia/devices/profiles`)
     .then(r => r.json())
     .then(profiles => {
       const list = Object.values(profiles || {});
@@ -548,7 +549,7 @@ document.addEventListener('click', nudge);
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────
 function connectWS() {
-  const ws  = new WebSocket(`ws://${location.hostname}:1880/gaia`);
+  const ws  = new WebSocket(`${GAIA.nrWs('/gaia')}`);
   const dot = document.getElementById('ws-dot');
   ws.onopen  = () => dot.className = 'ok';
   ws.onerror = () => dot.className = 'err';

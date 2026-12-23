@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA PatchDeck</title>
 <style>
@@ -141,7 +142,7 @@ button.small{padding:4px 10px;font-size:.78rem}
 // Stesso pattern MQTT-over-WS di admin.html (pmSend/gaia/device/+/status) --
 // mosquitto resta su Core anche se Node-RED gira altrove, non segue
 // location.hostname (vedi commento in admin.html initPiManager()).
-const PD_BROKER = '192.168.1.142';
+const PD_BROKER = GAIA.lan;
 // Scoperto dal vivo, non piu' hardcoded (2026-08-28): il device_id di
 // PatchDeck e' cambiato piu' volte nella stessa serata durante la
 // migrazione al nuovo Agent universale (td-MacBook-Air-di-Mauro.local ->
@@ -347,7 +348,9 @@ function pdAdopt(id) {
 // corretto: reconnect automatico LASCIATO ATTIVO, un watchdog ESTERNO
 // (fuori da start()) prova l'altro lato solo dopo 10s consecutivi
 // scollegato (non un blip).
-const PD_BROKER_TAILSCALE = '100.94.220.65';
+const PD_BROKER_TAILSCALE = GAIA.ts;
+// 2026-10-26: broker e pagina sono sulla stessa macchina (OPS): prima l'host della pagina
+const BROKER_HOSTS = GAIA.brokers; let brokerIdx = 0;
 let pdSwitching = false;
 let pdOfflineSince = null;
 let pdCurrentIsFallback = false;
@@ -355,7 +358,7 @@ let pdCurrentIsFallback = false;
 function pdInit() {
   function start(host, isFallback) {
     pdCurrentIsFallback = isFallback;
-    const mqttUrl = `ws://${host}:9001`;
+    const mqttUrl = `ws://${host}:${GAIA.mqttWs}`;
     pdClient = mqtt.connect(mqttUrl, { connectTimeout: 4000 });
     pdClient.on('connect', () => {
       pdOfflineSince = null;
@@ -466,7 +469,7 @@ function pdInit() {
       setTimeout(() => {
         pdSwitching = false;
         pdOfflineSince = null;
-        start(wasFallback ? PD_BROKER : PD_BROKER_TAILSCALE, !wasFallback);
+        (brokerIdx = (brokerIdx + 1) % BROKER_HOSTS.length, start(BROKER_HOSTS[brokerIdx], brokerIdx > 0));
       }, 500);
     }
   }, 3000);
@@ -480,11 +483,11 @@ function pdInit() {
     }
   }, 10000);
   if (typeof mqtt !== 'undefined') {
-    start(PD_BROKER, false);
+    start(BROKER_HOSTS[0], false);
   } else {
     const s = document.createElement('script');
     s.src = 'vendor/mqtt.min.js';
-    s.onload = () => start(PD_BROKER, false);
+    s.onload = () => start(BROKER_HOSTS[0], false);
     document.head.appendChild(s);
   }
 }

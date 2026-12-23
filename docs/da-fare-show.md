@@ -134,8 +134,9 @@ sul msi della timeline da descrizione è poco importante per ora.
   "t1").
 - ~~`discovery.py` in 8 copie e `net_resolve.py` in 7, in 4 versioni ciascuno~~: fatto il 23/12, copia
   canonica in `common/`, `python scripts/sync_common.py` copia, `--check` controlla.
-- `web/` e `ops/gaia-portable/web/` sono due copie a mano che differiscono solo per indirizzi e porte:
-  un file di configurazione e una cartella sola.
+- ~~`web/` e `ops/gaia-portable/web/` due copie a mano~~: fatto il 23/12, una cartella sola e
+  `web/gaia-config.js` (web/README.md). Da fare: deploy su OPS (`bash scripts/deploy_ops_web.sh`) e
+  sul Core (`/media/core/D/gaia-web`, fuori da git: prima confrontarlo con web/).
 - `plancia/regia/index.html` (2837 righe): v15 di Nicola e strato Gaia nello stesso file; separare lo
   strato Gaia in un file a parte renderebbe banale la prossima versione di Nicola (il 22/12 è servito
   un merge a tre vie).

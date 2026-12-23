@@ -55,4 +55,4 @@ stato attuale è in fondo, o nelle note in cima. Questo indice dice da dove part
 
 Altri README vicino al codice: `plancia/README.md`, `plancia/REFACTOR.md` (storia del refactor di
 ottobre), `ops/laser/README.md`, `pi/mediapipe/README.md`, `minipc/*/README.md`, `node-red/README.md`,
-`esp/README.md`, `ops/gaia-portable/web/README.md`.
+`esp/README.md`, `web/README.md`.

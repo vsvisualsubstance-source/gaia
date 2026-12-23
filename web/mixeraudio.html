@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA MixerAudio</title>
 <style>
@@ -156,7 +157,7 @@ button.small{padding:4px 10px;font-size:.78rem}
 
 <script>
 // Stesso pattern MQTT-over-WS di admin.html/patchdeck.html.
-const MX_BROKER = '192.168.1.142';
+const MX_BROKER = GAIA.lan;
 // Device_id scoperto dal vivo (2026-08-30, era fisso -- "td-controllerv7-
 // macbook-air-di-mauro" -- e non seguiva un rename lato TD, segnalato dal
 // vivo: "se cambio DeviceID/name non lo vedo più via Web"). Identificato
@@ -466,7 +467,9 @@ function mxRenderAll() {
 // corretto: reconnect automatico LASCIATO ATTIVO, un watchdog ESTERNO
 // (fuori da start()) prova l'altro lato solo dopo 10s consecutivi
 // scollegato (non un blip).
-const MX_BROKER_TAILSCALE = '100.94.220.65';
+const MX_BROKER_TAILSCALE = GAIA.ts;
+// 2026-10-26: broker e pagina sono sulla stessa macchina (OPS): prima l'host della pagina
+const BROKER_HOSTS = GAIA.brokers; let brokerIdx = 0;
 let mxSwitching = false;
 let mxOfflineSince = null;
 let mxCurrentIsFallback = false;
@@ -474,7 +477,7 @@ let mxCurrentIsFallback = false;
 function mxInit() {
   function start(host, isFallback) {
     mxCurrentIsFallback = isFallback;
-    const mqttUrl = `ws://${host}:9001`;
+    const mqttUrl = `ws://${host}:${GAIA.mqttWs}`;
     mxClient = mqtt.connect(mqttUrl, { connectTimeout: 4000 });
     mxClient.on('connect', () => {
       mxOfflineSince = null;
@@ -557,7 +560,7 @@ function mxInit() {
       setTimeout(() => {
         mxSwitching = false;
         mxOfflineSince = null;
-        start(wasFallback ? MX_BROKER : MX_BROKER_TAILSCALE, !wasFallback);
+        (brokerIdx = (brokerIdx + 1) % BROKER_HOSTS.length, start(BROKER_HOSTS[brokerIdx], brokerIdx > 0));
       }, 500);
     }
   }, 3000);
@@ -571,11 +574,11 @@ function mxInit() {
     }
   }, 10000);
   if (typeof mqtt !== 'undefined') {
-    start(MX_BROKER, false);
+    start(BROKER_HOSTS[0], false);
   } else {
     const s = document.createElement('script');
     s.src = 'vendor/mqtt.min.js';
-    s.onload = () => start(MX_BROKER, false);
+    s.onload = () => start(BROKER_HOSTS[0], false);
     document.head.appendChild(s);
   }
 }

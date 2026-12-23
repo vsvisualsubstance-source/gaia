@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA · LiveStream</title>
 <style>
@@ -64,7 +65,7 @@ const $grid = document.getElementById('grid');
 async function load() {
   let profiles = {};
   try {
-    const r = await fetch(`http://${location.hostname}:1880/gaia/devices/profiles`);
+    const r = await fetch(`${GAIA.nr}/gaia/devices/profiles`);
     profiles = await r.json();
   } catch (e) {
     $grid.innerHTML = '<div class="empty">Endpoint profili non raggiungibile</div>';
@@ -116,7 +117,7 @@ load();
 setInterval(() => {
   // ricarica solo i metadati: se cambia il numero di stream dichiarati la
   // griglia si ricostruisce (i player già aperti restano dov'erano)
-  fetch(`http://${location.hostname}:1880/gaia/devices/profiles`)
+  fetch(`${GAIA.nr}/gaia/devices/profiles`)
     .then(r => r.json())
     .then(p => {
       const n = Object.values(p).filter(x => x.services?.livestream?.endpoints?.stream).length;

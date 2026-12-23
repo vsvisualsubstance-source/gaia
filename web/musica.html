@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA — Musica</title>
 <style>
@@ -318,7 +319,7 @@ function sendToSelected(payload){
 function connectMqtt(){
   const dot = document.getElementById('wsdot');
   // mosquitto resta su Core anche se Node-RED gira altrove (2026-08-08)
-  const url = `ws://192.168.1.142:9001`;
+  const url = `ws://${GAIA.brokers[0]}:${GAIA.mqttWs}`;
   function start(){
     _client = mqtt.connect(url);
     _client.on('connect', ()=>{

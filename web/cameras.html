@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA · Camere</title>
 <style>
@@ -81,7 +82,7 @@ function camImgError(img) {
 async function load() {
   let profiles = {};
   try {
-    const r = await fetch(`http://${location.hostname}:1880/gaia/devices/profiles`);
+    const r = await fetch(`${GAIA.nr}/gaia/devices/profiles`);
     profiles = await r.json();
   } catch (e) {
     $grid.innerHTML = '<div class="empty">Endpoint profili non raggiungibile</div>';

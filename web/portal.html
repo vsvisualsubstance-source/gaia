@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GAIA · Portale</title>
   <style>
@@ -473,7 +474,7 @@
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.hostname}:1880/gaia`);
+    const ws = new WebSocket(`${GAIA.nrWs('/gaia')}`);
 
     ws.onopen = () => {
       $('dot').classList.add('on');

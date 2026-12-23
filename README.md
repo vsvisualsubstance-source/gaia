@@ -64,7 +64,7 @@ core-node-0/
 ├── ui-kit/                componenti Slint comuni
 ├── host/, installer/      avviatore e Setup.exe di Gaia Show
 ├── video-gateway/         gateway NDI → WebRTC per le anteprime nel browser
-├── web/                   pagine web di Gaia per Core (ops/gaia-portable/web = copia per OPS)
+├── web/                   pagine web di Gaia, le stesse per Core e OPS (gaia-config.js sceglie porte e IP)
 ├── scripts/               deploy verso OPS (Node-RED, web, OTA dei Pi)
 ├── docs/                  ← contratti e protocolli — architettura.md è la mappa
 │                            di sistema completa, discovery-protocol.md il dettaglio
@@ -314,7 +314,7 @@ Si lancia da qualunque macchina col repo che raggiunga OPS via SSH.
 # Deploy repo -> Node-RED di OPS (unico modo corretto); --dry-run = solo confronto
 bash scripts/deploy_ops_nodered.sh
 
-# Deploy ops/gaia-portable/web -> pagine servite da OPS su :1881 (solo i file cambiati)
+# Deploy web/ -> pagine servite da OPS su :1881 (solo i file cambiati)
 bash scripts/deploy_ops_web.sh
 
 # Deploy pi/{yolo,mediapipe,voice,camera,agent} -> OTA servito da OPS

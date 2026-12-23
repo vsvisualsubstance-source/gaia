@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA TCC M</title>
 <style>
@@ -184,7 +185,7 @@ input[type=number]{background:var(--bg);border:1px solid var(--border);border-ra
 </div>
 
 <script>
-const TC_BROKER = '192.168.1.142';
+const TC_BROKER = GAIA.lan;
 // Stesso principio di madmapper.html/mixeraudio.html: nessun device_id
 // fisso, adozione del primo status con family "tccm" visto in sessione.
 let TC_DEVICE_ID = null;
@@ -275,7 +276,9 @@ function tcRenderStatus() {
 // di 10s consecutivi (non un blip, un'assenza vera) e SOLO in quel caso
 // prova l'altro lato -- funziona sia al primo tentativo fallito sia se
 // la rete cambia a metà sessione (es. utente disconnette Tailscale).
-const TC_BROKER_TAILSCALE = '100.94.220.65';
+const TC_BROKER_TAILSCALE = GAIA.ts;
+// prima l'host della pagina, poi LAN e Tailscale (gaia-config.js)
+const BROKER_HOSTS = GAIA.brokers; let brokerIdx = 0;
 let tcSwitching = false;
 let tcOfflineSince = null;
 let tcCurrentIsFallback = false;
@@ -283,7 +286,7 @@ let tcCurrentIsFallback = false;
 function tcInit() {
   function start(host, isFallback) {
     tcCurrentIsFallback = isFallback;
-    const mqttUrl = `ws://${host}:9001`;
+    const mqttUrl = `ws://${host}:${GAIA.mqttWs}`;
     tcClient = mqtt.connect(mqttUrl, { connectTimeout: 4000 });
     tcClient.on('connect', () => {
       tcOfflineSince = null;
@@ -320,7 +323,7 @@ function tcInit() {
       setTimeout(() => {
         tcSwitching = false;
         tcOfflineSince = null;
-        start(wasFallback ? TC_BROKER : TC_BROKER_TAILSCALE, !wasFallback);
+        (brokerIdx = (brokerIdx + 1) % BROKER_HOSTS.length, start(BROKER_HOSTS[brokerIdx], brokerIdx > 0));
       }, 500);
     }
   }, 3000);
@@ -334,11 +337,11 @@ function tcInit() {
     }
   }, 10000);
   if (typeof mqtt !== 'undefined') {
-    start(TC_BROKER, false);
+    start(BROKER_HOSTS[0], false);
   } else {
     const s = document.createElement('script');
     s.src = 'vendor/mqtt.min.js';
-    s.onload = () => start(TC_BROKER, false);
+    s.onload = () => start(BROKER_HOSTS[0], false);
     document.head.appendChild(s);
   }
 }
@@ -350,7 +353,7 @@ tcInit();
 // vedi memoria project-solaro-dsp) -- niente UI per aggiungerne altre,
 // lo scope è già conosciuto, non serve un editor generico.
 const TC_ROOMS = ['soggiorno', 'salotto', 'cucina', 'ingresso'];
-const TC_API = `http://${location.hostname}:1880`;
+const TC_API = `${GAIA.nr}`;
 
 function tcRoomRowHtml(room) {
   return `<div class="calib-row">

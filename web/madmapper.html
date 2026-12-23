@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
+<script src="gaia-config.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GAIA MadMapper</title>
 <style>
@@ -116,7 +117,7 @@ button.small{padding:4px 10px;font-size:.78rem}
 </div>
 
 <script>
-const MM_BROKER = '192.168.1.142';
+const MM_BROKER = GAIA.brokers[0];
 // Stesso principio di mixeraudio.html: nessun device_id fisso, adozione
 // del primo status con family "madmapper" visto in questa sessione.
 // Core non pubblica mai `family`, zero rischio di agganciare il device
@@ -163,7 +164,7 @@ function mmAddLogRow(address, value) {
 }
 
 function mmInit() {
-  const mqttUrl = `ws://${MM_BROKER}:9001`;
+  const mqttUrl = `ws://${MM_BROKER}:${GAIA.mqttWs}`;
   function start() {
     mmClient = mqtt.connect(mqttUrl);
     mmClient.on('connect', () => {
