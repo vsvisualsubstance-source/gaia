@@ -62,10 +62,25 @@ si credono l'uno l'hub dell'altro. 16/16 il 23/12.
 ## Fasi
 
 1. **Fatto (23/12):** `gaia_mesh.py`, prova con tre broker, questo documento.
-2. **touring e Core:** gaia-mesh come servizio dell'agent su touring (al posto del bridge a mano e
-   del beacon) e sul Core (al posto di `gaia_beacon.py`, accanto al mosquitto in Docker). Serve la
-   regola del firewall di Windows per la 11883 e la UDP 8899 sul touring, da mettere a mano.
-   Togliere il bridge del touring dalla config mosquitto.
+2. **Fatto (23/12): touring e Core.**
+   - **Core:** `gaia-mesh.service` (systemd, utente core) con
+     `~/core-node-0/venv/bin/python ~/gaia-mesh/gaia_mesh.py --node core --prio 100 --mqtt 127.0.0.1:1883 --admin-port 8765`.
+     Il file sta fuori dal repo del Core (`~/gaia-mesh/`, copiato con scp: niente pull). Al suo
+     posto `gaia-beacon.service` è spento e disabilitato (si torna indietro con
+     `systemctl disable --now gaia-mesh && systemctl enable --now gaia-beacon`).
+   - **touring:** servizio `mesh` dell'agent (`ops/agent/services.json`, opzioni nelle variabili
+     `GAIA_MESH_*` perché l'agent vuole lo script come ultimo argomento; nodo e priorità del touring
+     in `services.local.json`). Tolto il ponte `core-gaia` dalla config mosquitto
+     (`C:\gaia-docker-cfg\gaia-portable\mosquitto\config`, copia in
+     `mosquitto.conf.before-mesh-20261223`). Python311 aveva già la regola del firewall.
+   - Provato: il touring trova il Core in un secondo, messaggi nei due versi una volta sola
+     (orologio dello show e stato del Pi DMX su tutti e due), nessun giro. Gli annunci partono da
+     ogni interfaccia (su Windows il broadcast esce da una sola). Un riavvio del touring fa scartare
+     i suoi retained che il Core gli rimanda (contati come `loop`, è giusto).
+   - Il Pi DMX ha ancora il suo bridge mosquitto verso il Core: funziona insieme (non rimanda
+     indietro), si cambia nella fase 3.
+   - Resta: device della LAN sul broker del touring quando il Core non c'è (TCP 11883 in ingresso
+     verso Docker, da provare in tournée).
 3. **OPS e Pi:** OPS come il touring; nel Pi `install.sh` mette gaia-mesh al posto del bridge fisso.
    `scripts/sync_common.py` copia `gaia_mesh.py` accanto agli agent.
 4. **Tailscale:** peer scritti a mano (`--peer 100.x.x.x:8899`) per collegare più show; da decidere

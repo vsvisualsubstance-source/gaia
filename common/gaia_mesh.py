@@ -110,6 +110,20 @@ def _is_mine(ip: str) -> bool:
         return False
 
 
+def _lan_ips() -> list:
+    """indirizzi IPv4 di questa macchina su cui mandare il broadcast (niente loopback ne' Tailscale)"""
+    ips = set()
+    try:
+        for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(ai[4][0])
+    except OSError:
+        pass
+    def tailscale(ip):
+        a, b = (int(x) for x in ip.split(".")[:2])
+        return a == 100 and 64 <= b <= 127
+    return sorted(ip for ip in ips if not ip.startswith("127.") and not tailscale(ip))
+
+
 def _ip_towards(peer_ip: str) -> str:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -229,20 +243,40 @@ class Mesh:
         return MAGIC_MESH + json.dumps({"proto": PROTO, "node": c.node, "prio": c.prio,
                                         "mqtt_port": c.advertise_port or c.mqtt_port, "hub": self.hub}).encode()
 
-    def _targets(self):
-        t = list(self.cfg.peers)
-        if self.cfg.broadcast:
-            t.append(("255.255.255.255", self.cfg.udp_port))
-        return t
+    def _bcast_socks(self) -> list:
+        """un socket per interfaccia: su Windows 255.255.255.255 esce da una sola (il touring ne ha 6),
+        legato all'indirizzo di ognuna esce da tutte. Si rifanno ogni 30 s (reti che cambiano)."""
+        now = time.monotonic()
+        if now - getattr(self, "_bc_at", -1e9) < 30:
+            return self._bc
+        for s in getattr(self, "_bc", []):
+            s.close()
+        self._bc, self._bc_at = [], now
+        for ip in _lan_ips():
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                s.bind((ip, 0))
+                self._bc.append(s)
+            except OSError:
+                pass
+        return self._bc
 
     def _announce_loop(self):
         while not self.stop.is_set():
             data = self._announce_payload()
-            for t in self._targets():
+            for t in self.cfg.peers:
                 try:
                     self.sock.sendto(data, t)
                 except OSError:
                     pass
+            if self.cfg.broadcast:
+                socks = self._bcast_socks() or [self.sock]
+                for s in socks:
+                    try:
+                        s.sendto(data, ("255.255.255.255", self.cfg.udp_port))
+                    except OSError:
+                        pass
             self._expire()
             self.stop.wait(self.cfg.interval)
 

@@ -178,6 +178,13 @@
         "BEACON_LOCAL_HOST": "127.0.0.1"
       },
       "_nota": "2026-11-20: beacon di discovery (UDP 8899, docs/discovery-protocol.md): i TD (gaia_client, Beacondiscovery) e i Pi trovano da soli il broker (.240:11883). UNO SOLO per rete: acceso sulla macchina dello show (touring), spento su OPS quando e' sullo stesso switch, se no i client saltano fra le due. Ai client della stessa macchina risponde BEACON_LOCAL_HOST = 127.0.0.1: col broker in Docker (WSL mirrored) dalla macchina stessa .240 non funziona. Firewall: UDP in ingresso per Python311 (gia' consentito su OPS)."
+    },
+    "mesh": {
+      "cmd": ["C:\\gaia\\venv\\Scripts\\python.exe", "gaia_mesh.py"],
+      "signature": "gaia_mesh.py",
+      "cwd": "C:\\gaia\\common",
+      "env_extra": {"PYTHONUNBUFFERED": "1", "GAIA_MESH_NODE": "ops", "GAIA_MESH_PRIO": "80", "GAIA_MESH_MQTT": "127.0.0.1:11883", "GAIA_MESH_ADVERTISE_PORT": "11883"},
+      "_nota": "2026-12-23: gaia-mesh (docs/mqtt-distribuito.md): i broker di Gaia sulla stessa rete diventano uno solo (hub = priorita' piu' alta: Core 100, OPS 80, touring 60, Pi 10) e risponde ai DISCOVER come il beacon. O beacon o mesh, non tutti e due (stessa UDP 8899). Sostituisce i bridge mosquitto scritti a mano. Firewall: UDP 8899 e TCP 11883 in ingresso per Python311."
     }
   },
   "camera_consumers": [
