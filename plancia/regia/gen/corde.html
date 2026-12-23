@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><title>Corde cinetiche</title>
+<meta name="claude:search" content="Animazione string art a tutto schermo, o dentro un cerchio: corde arcobaleno su fondo nero che si trasformano tra stelle, triangoli e nodi. Pannello a schede con 23 movimenti da mescolare, rotanti e non (molla, gravità, impulsi, cornice, arpa, specchio), 13 palette, linee bianche e reattività audio da microfono o file. Esporta foto PNG e video MP4. Kinetic string art, moiré, visual generativo.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:#eee;font:16px/1.4 "Helvetica Neue",Arial,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;object-fit:contain;background:#000;touch-action:none}
+body.hide{cursor:none}
+#sv{position:fixed;inset:0;z-index:9;display:grid;place-items:center;gap:10px;padding:16px;background:#000e;text-align:center;align-content:center}#sv[hidden]{display:none}#sv img,#sv video{max-width:100%;max-height:70vh;border-radius:6px;-webkit-touch-callout:default;user-select:auto}#sv p{margin:0;max-width:34em;color:#ddd}#sv button{flex:none;min-width:140px}
+#p{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);width:min(560px,calc(100% - 24px));padding:12px 14px;background:#111d;border-radius:12px;transition:opacity .3s}
+body.hide #p{opacity:0;pointer-events:none;visibility:hidden}
+.b{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+button,select{flex:1 1 100px;min-height:44px;font:inherit;font-size:16px;color:#eee;background:#2a2a2a;border:0;border-radius:8px;padding:0 8px}
+.g[hidden]{display:none}[aria-pressed=true],[aria-selected=true]{background:#a0a;color:#fff}
+[role=tablist]{flex-wrap:nowrap;overflow-x:auto;gap:4px}[role=tablist] button{flex:1 0 auto;padding:0 6px}
+.b.s button{flex-basis:44px;font-size:13px;padding:0 2px}
+#p{max-height:calc(100% - 24px);overflow-y:auto}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px}
+label{font-size:14px;color:#bbb}
+.w{grid-column:1/-1;margin:0 0 6px}.w p{margin:4px 0;font-size:14px;color:#ccc}.m{display:flex;gap:6px}.m i{flex:1;height:8px;border-radius:4px;background:linear-gradient(#f0f,#f0f) left/0 100% no-repeat #333}
+[hidden]{display:none!important}
+input[type=color]{height:44px;border:0;border-radius:8px;background:#2a2a2a;padding:4px}
+label select{display:block;width:100%}
+input{display:block;width:100%;height:30px;margin:0;accent-color:#f0f}
+:focus-visible{outline:2px solid #0ff;outline-offset:2px}
+</style></head><body>
+<canvas id="c" aria-label="Animazione di corde colorate a tutto schermo"></canvas>
+<div id="sv" hidden role="dialog" aria-label="Salva il file"><div id="svm"></div><p id="svt"></p><button id="svx">Chiudi</button></div>
+<div id="p">
+<div class="b"><button id="play">Pausa</button><button id="next">Prossima</button><button id="lock" aria-pressed="false">Blocca</button><button id="shape">Tonda</button><button id="full">Fullscreen</button></div>
+<div class="b s" aria-label="Combinazioni pronte"><button data-mix="proiezione">Proiezione</button><button data-mix="live">Live</button><button data-mix="libero">Libero</button><button data-mix="caso">A caso</button><button data-mix="zero">Azzera</button></div>
+<div class="b s" role="tablist"><button role="tab" data-tab="base">Base</button><button role="tab" data-tab="nodi">Nodi</button><button role="tab" data-tab="linee">Linee</button><button role="tab" data-tab="figura">Figura</button><button role="tab" data-tab="forme">Forme</button><button role="tab" data-tab="audio">Audio</button><button role="tab" data-tab="export">Export</button></div>
+<div class="g" id="base">
+<label>Velocità<input id="speed" type="range" min="0.1" max="4" step="0.05" value="1"></label>
+<label>Zoom<input id="zoom" type="range" min="0.4" max="2.2" step="0.01" value="0.96"></label>
+<label>Linee per ventaglio<input id="lines" type="range" min="8" max="90" step="2" value="36"></label>
+<label>Ventagli<input id="fans" type="range" min="2" max="24" step="1" value="6"></label>
+<label>Spessore<input id="width" type="range" min="0.3" max="4" step="0.1" value="1"></label>
+<label>Colori<select id="pal"><option value="0">Arcobaleno</option><option value="1">Fuoco</option><option value="2">Ghiaccio</option><option value="3">Rosso</option><option value="4">Bianco</option><option value="5">Bianco e rosso</option><option value="6">Neon</option><option value="7">Oro</option><option value="8">Bosco</option><option value="9">Tramonto</option><option value="10">Oceano</option><option value="11">Ultravioletto</option><option value="12">I miei due colori</option></select></label>
+<label>Linee bianche<input id="white" type="range" min="0" max="1" step="0.01" value="0.08"></label>
+<label>Colore 1<input id="c1" type="color" value="#ff0055"></label>
+<label>Colore 2<input id="c2" type="color" value="#00e0ff"></label>
+</div>
+<div class="g" id="nodi" hidden>
+<label>Respiro<input id="breath" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Onda<input id="wave" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+<label>Orbite<input id="orbit" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Segui dito o mouse<input id="pull" type="range" min="0" max="1" step="0.01" value="0"></label>
+</div>
+<div class="g" id="linee" hidden>
+<label>Ventaglio<input id="fan" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Deriva moiré<input id="drift" type="range" min="0" max="1" step="0.01" value="0.3"></label>
+<label>Tessitura<input id="weave" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Corda pizzicata<input id="pluck" type="range" min="0" max="1" step="0.01" value="0"></label>
+</div>
+<div class="g" id="figura" hidden>
+<label>Rotazione ← →<input id="rot" type="range" min="-1" max="1" step="0.05" value="0.15"></label>
+<label>Tunnel<input id="tunnel" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Doppio strato<input id="twin" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>3D<input id="deep" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Scorrimento colore<input id="hue" type="range" min="0" max="1" step="0.01" value="0"></label>
+</div>
+<div class="g" id="forme" hidden>
+<label>Corrente<input id="wander" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Molla<input id="spring" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Esplosione<input id="burst" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Gravità<input id="grav" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Scatti<input id="snap" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Cornice<input id="frame" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Arpa<input id="harp" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Stiramento<input id="stretch" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Impulsi<input id="pulse" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>Specchio<input id="mirror" type="range" min="0" max="1" step="0.01" value="0"></label>
+</div>
+<div class="g" id="export" hidden>
+<label>Formato<select id="res"><option value="screen">Come lo schermo</option><option value="1920x1080">16:9 · 1920×1080</option><option value="1080x1920">9:16 · 1080×1920</option><option value="1080x1350">4:5 · 1080×1350</option><option value="1080x1080">1:1 · 1080×1080</option><option value="3840x2160">4K · 3840×2160</option></select></label>
+<label>Durata video<select id="dur"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="15">15 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="0">fino a Ferma</option></select></label>
+<label>FPS<select id="fps"><option value="30">30</option><option value="60" selected>60</option></select></label>
+<label>Qualità<select id="q"><option value="1">Normale</option><option value="2" selected>Alta</option><option value="3">Massima</option></select></label>
+<div class="w"><div class="b"><button id="png">Foto PNG</button><button id="rec">Registra dal vivo</button><button id="ren">Render perfetto</button></div>
+<p id="xs" role="status">Dal vivo: registra quello che vedi, anche con l'audio. Render perfetto: fluido a ogni fotogramma anche in 4K, ma senza audio.</p></div>
+</div>
+<div class="g" id="audio" hidden>
+<div class="w"><div class="b s"><button data-src="mic">Microfono</button><button data-src="file">File</button><button data-src="test">Prova</button><button data-src="off">Spegni</button></div>
+<div class="m" aria-hidden="true"><i id="m0"></i><i id="m1"></i><i id="m2"></i><i id="m3"></i></div><p id="st" role="status">Audio spento. Barre: cassa, bassi, medi, alti.</p><input id="af" type="file" accept="audio/*,video/*" hidden></div>
+<label>Cassa → pizzica le corde<input id="akick" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+<label>Bassi → muovono i nodi<input id="abass" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+<label>Medi → rotazione<input id="amid" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+<label>Alti → colore e spessore<input id="ahigh" type="range" min="0" max="1" step="0.01" value="0.4"></label>
+<label>Sensibilità<input id="sens" type="range" min="0.2" max="2" step="0.05" value="1"></label>
+</div></div>
+<script>
+{
+/* OGNI LINEA È UNA CORDA DEL CERCHIO che passa per il nodo del suo ventaglio.
+     partenza (ventaglio s, posizione u da -1 a 1): angolo = p1 + s*A + u*A/2, sul bordo
+     nodo del ventaglio s: angolo = p2 + s*D, a distanza r dal centro (0 centro, 1 bordo)
+   La linea parte dal bordo, attraversa il nodo e prosegue fino al bordo opposto.
+   r piccolo -> stella; r=1 -> triangolo. bump = quanto r si gonfia a metà morph. Angoli in gradi. */
+const FIG=[
+ {A:180,D:180, r:.05,p1:0,  p2:90, bump:.93},
+ {A:120,D:240, r:.05,p1:180,p2:0,  bump:.0},
+ {A:60, D:240, r:1,  p1:180,p2:0,  bump:-.12},
+ {A:180,D:60,  r:.05,p1:0,  p2:90, bump:.9},
+ {A:72, D:144, r:.04,p1:0,  p2:180,bump:.0},
+ {A:60, D:-120,r:1,  p1:0,  p2:180,bump:-.12}];
+const HOLD=3,MORPH=21;            // secondi, come nel video
+const PAL=[["#f00","#ff6a00","#ffe600","#2f0","#00ffa8","#00f","#a0f","#f0f"],
+ ["#500","#900","#d10","#f40","#f70","#fa0","#fc3","#f06"],
+ ["#013","#026","#04a","#07d","#0ae","#0dd","#4ec","#84f"],
+ ["#300","#500","#700","#900","#b00","#d00","#f00","#f24"],
+ ["#444","#666","#888","#aaa","#bbb","#ccc","#ddd","#fff"],
+ ["#fff","#fcc","#f88","#f44","#f00","#d00","#a00","#700"],
+ ["#0ff","#0cf","#09f","#54f","#94f","#d3f","#f0c","#f07"],
+ ["#310","#520","#840","#b60","#d80","#fa1","#fc4","#fe9"],
+ ["#021","#042","#063","#184","#3a3","#6c2","#ad2","#ef5"],
+ ["#204","#516","#926","#d34","#f63","#f93","#fc5","#fe9"],
+ ["#013","#025","#048","#07a","#0ac","#1dc","#6fc","#cfe"],
+ ["#103","#206","#40a","#60d","#80f","#a3f","#c6f","#eaf"]];
+const $=i=>document.getElementById(i),cv=$("c"),x=cv.getContext("2d",{alpha:false});
+const MOVES=["breath","wave","orbit","pull","fan","drift","weave","pluck","rot","tunnel","twin","deep","hue","wander","spring","burst","grav","snap","frame","harp","stretch","pulse","mirror"];
+const IDS=["res","dur","fps","q","speed","lines","width","zoom","fans","pal","white","akick","abass","amid","ahigh","sens",...MOVES];
+const MIX={proiezione:{wave:.5,drift:.3,rot:.15},live:{breath:.6,pluck:.7,hue:.4,twin:.3},libero:{spring:.85,pulse:.6,frame:.7,wander:.3,drift:.2},zero:{}};
+const R=Math.PI/180,TAU=Math.PI*2,mix=(a,b,k)=>a+(b-a)*k;
+const V={};                          // valori degli slider
+let round=false,lock=false,tab="base",run=!matchMedia("(prefers-reduced-motion:reduce)").matches,last=0,timer;
+let t=0,w=0;                         // t = tempo del morph, w = tempo dei movimenti
+const ph={rot:0,drift:0,hue:0,tunnel:0}; // fasi accumulate: cambiare slider non fa saltare l'immagine
+const G={y:[],v:[],t:[]};          // GRAVITÀ: stato di ogni nodo
+for(let s=0;s<32;s++){G.y[s]=-.6+((s*.37)%1)*.5;G.v[s]=0;G.t[s]=1+s*.45}
+let HELD=[],snapT=0;                 // SCATTI: posizioni congelate
+const ptr={x:0,y:0,tx:0,ty:0,on:0,seen:false};
+try{const o=JSON.parse(localStorage.getItem("corde1")||"{}");IDS.forEach(i=>{if(o[i]!=null)$(i).value=o[i]});round=!!o.round;for(const i of["c1","c2"])if(/^#[0-9a-f]{6}$/i.test(o[i]))$(i).value=o[i];if(!$("res").querySelector(`[value="${CSS.escape(String($("res").value))}"]`))$("res").value="screen"}catch{}
+const hex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const read=()=>{IDS.forEach(i=>V[i]=i==="res"?$(i).value:+$(i).value);V.c1=$("c1").value;V.c2=$("c2").value;
+ const a=hex(V.c1),b=hex(V.c2);PAL[12]=Array.from({length:8},(_,i)=>`rgb(${a.map((c,k)=>Math.round(mix(c,b[k],i/7)))})`)};
+const save=()=>{try{localStorage.setItem("corde1",JSON.stringify({round,...V}))}catch{}};
+function size(){                                            // il formato di export decide la tela; lo schermo la mostra intera
+ const m=/^(\d+)x(\d+)$/.exec($("res").value),d=Math.min(devicePixelRatio||1,3);
+ cv.width=m?+m[1]:Math.round(innerWidth*d/2)*2;cv.height=m?+m[2]:Math.round(innerHeight*d/2)*2;draw()}
+
+/* AUDIO: tre bande con guadagno automatico + riconoscimento della cassa */
+const snd={src:"off",ctx:null,an:null,buf:null,node:null,stream:null,el:null,pk:[1e-4,1e-4,1e-4],val:[0,0,0],avg:0,wait:0,kick:0,clock:0};
+const BANDS=[[30,140],[200,2000],[4000,12000]];
+function listen(d){
+ snd.kick*=Math.exp(-4.5*d);snd.wait-=d;
+ if(snd.src==="off"){snd.val=snd.val.map(v=>v*Math.exp(-6*d));return}
+ let raw;
+ if(snd.src==="test"){                                       // ritmo finto a 120 battute, senza suono
+  snd.clock+=d;const b=snd.clock%.5;raw=[Math.exp(-9*b),.35+.35*Math.sin(snd.clock*1.3),Math.exp(-14*(snd.clock%.25))*.8];
+ }else{
+  snd.an.getFloatFrequencyData(snd.buf);const hz=snd.ctx.sampleRate/snd.an.fftSize;
+  raw=BANDS.map(([a,b],i)=>{let e=0,n=0;for(let k=Math.ceil(a/hz);k<=b/hz&&k<snd.buf.length;k++){e+=10**(snd.buf[k]/10);n++}
+   e=Math.sqrt(e/Math.max(1,n));snd.pk[i]=Math.max(e,snd.pk[i]*Math.exp(-d/6),2e-4);return Math.max(0,(e/snd.pk[i]-.2)/.8)})}
+ raw.forEach((v,i)=>{v=Math.min(1,v*V.sens);snd.val[i]+=(v-snd.val[i])*(1-Math.exp(-d*(v>snd.val[i]?40:7)))});
+ if(raw[0]-snd.avg>.3/V.sens&&snd.wait<=0){snd.kick=1;snd.wait=.18;snd.hit=true} // cassa = salto improvviso dei bassi
+ snd.avg+=(raw[0]-snd.avg)*(1-Math.exp(-d*8));
+}
+function step(d,real){
+ listen(real);const hit=snd.hit,auto=snd.src==="off";snd.hit=false;
+ for(let n=Math.ceil(d/.02),i=0;i<n;i++){const h=d/n;        // GRAVITÀ: cadono, rimbalzano, ripartono
+  for(let s=0;s<32;s++){G.v[s]+=4*h;G.y[s]+=G.v[s]*h;
+   if(G.y[s]>.93){G.y[s]=.93;G.v[s]*=-.72;if(Math.abs(G.v[s])<.3)G.v[s]=0}
+   G.t[s]-=h;if(auto&&G.t[s]<=0){G.v[s]=-(2.3+Math.random()*1.1);G.t[s]=2.5+Math.random()*2.5}}}
+ if(hit)for(let s=0;s<32;s++)if(G.y[s]>.4)G.v[s]=-(2.3+Math.random()*1.1); // con l'audio li lancia la cassa
+ snapT-=d;
+ if(V.snap&&(hit||(auto&&snapT<=0)||!HELD.length)){snapT=.6;  // SCATTI: nuova posizione fissa a ogni colpo
+  const v=pose();HELD=Array.from({length:V.fans},(_,s)=>node(v,s,V.fans).map(q=>Math.round(q*3)/3))}
+ ph.rot+=real*snd.val[1]*V.amid*1.4*(V.rot<0?-1:1);ph.hue+=real*snd.val[2]*V.ahigh*6;
+ w+=d;if(!lock)t+=d;
+ ph.rot+=d*V.rot*.6;ph.drift+=d*V.drift*5;ph.hue+=d*V.hue*6;ph.tunnel+=d*V.tunnel*.35;
+ const e=1-Math.exp(-d*5);ptr.x+=(ptr.tx-ptr.x)*e;ptr.y+=(ptr.ty-ptr.y)*e;ptr.on+=((ptr.seen?1:0)-ptr.on)*e;
+}
+function pose(){
+ const L=HOLD+MORPH,i=Math.floor(t/L)%FIG.length,q=Math.max(0,(t%L-HOLD)/MORPH),k0=mix(q,q*q*(3-2*q),.75),f=FIG[i],g=FIG[(i+1)%FIG.length];
+ const z=Math.min(1,q*3),ks=z>=1?1:1-Math.exp(-5*z)*Math.cos(13*z); // MOLLA: scatta e rimbalza
+ const k=mix(k0,ks,V.spring),v={A:mix(f.A,g.A,k)};
+ // p1, p2 e D fanno il giro più corto, così la figura non salta mai
+ for(const m of["p1","p2","D"])v[m]=f[m]+(((g[m]-f[m])%360+540)%360-180)*k;
+ v.r=Math.min(1,Math.max(0,mix(f.r,g.r,k)+f.bump*Math.sin(Math.PI*k)**2));
+ return v;
+}
+// posizione del nodo s nel cerchio di raggio 1
+function node(v,s,S){
+ let q=v.r;
+ q=mix(q,.5+.48*Math.sin(w*.9),V.breath);                 // RESPIRO: tutti insieme
+ q=mix(q,.5+.48*Math.sin(w*1.1-s*TAU/S),V.wave);          // ONDA: uno dopo l'altro
+ q=mix(q,1-q,snd.val[0]*V.abass*.5);                       // BASSI: dal bordo rientrano, dal centro escono
+ const h=(v.p2+s*v.D)*R;let fx=q*Math.sin(h),fy=-q*Math.cos(h);
+ const o=w*(.5+.09*s)+s*1.7;
+ fx+=V.orbit*.45*Math.sin(o);fy+=V.orbit*.4*Math.sin(2*o); // ORBITE: ogni nodo il suo otto
+ if(V.burst){const p=(w*.22+s*.09)%1,out=p<.3?Math.sin(p/.3*Math.PI/2):Math.cos((p-.3)/.7*Math.PI/2)**2,n=Math.hypot(fx,fy)||1;
+  fx+=fx/n*V.burst*2.2*out;fy+=fy/n*V.burst*2.2*out}       // ESPLOSIONE: fuori dritti, poi ricadono
+ fx+=V.wander*.5*(.6*Math.sin(w*.31+s*2.1)+.4*Math.sin(w*.53+s*3.7)); // CORRENTE: vagano senza girare
+ fy+=V.wander*.5*(.6*Math.sin(w*.27+s*1.3)+.4*Math.sin(w*.61+s*4.9));
+ fx+=V.harp*.35*Math.sin(w*.5+s*1.3);                      // ARPA: scorrono in orizzontale
+ fy=mix(fy,G.y[s],V.grav);                                 // GRAVITÀ
+ return[fx,fy];
+}
+const poly=(e,k)=>{const a=TAU/k,m=((e%a)+a)%a;return 1.15*Math.cos(Math.PI/k)/Math.cos(m-Math.PI/k)};
+// CORNICE: il bordo passa da cerchio a quadrato e triangolo che ondeggiano
+const rho=e=>mix(1,mix(poly(e+Math.PI/4,4),poly(e,3),.5+.5*Math.sin(w*.12))+.07*Math.sin(5*e+w*.8),V.frame);
+function hit(ax,ay,dx,dy){                                   // dove la retta esce dal bordo (versione Tonda)
+ const l=dx*dx+dy*dy,b=ax*dx+ay*dy,c=ax*ax+ay*ay-1,D=b*b-l*c;
+ if(!V.frame)return D>0?(-b+Math.sqrt(D))/l:1;
+ const f=t=>{const X=ax+dx*t,Y=ay+dy*t;return Math.hypot(X,Y)-rho(Math.atan2(X,-Y))},T=2.6/Math.sqrt(l);
+ let a=0,inside=false;
+ for(let i=1;i<=20;i++){const tt=T*i/20,q=f(tt);if(q<0)inside=true;else if(inside){let lo=a,hi=tt;for(let k=0;k<10;k++){const m=(lo+hi)/2;f(m)<0?lo=m:hi=m}return hi}a=tt}
+ return 1}
+function layer(v,turn,scale,alpha,cx,cy){
+ if(alpha<.01)return;
+ const W=cv.width,H=cv.height,r=Math.min(W,H)/2*V.zoom,rx=round?r:W/2*V.zoom,ry=round?r:H/2*V.zoom;
+ const n=V.lines,S=V.fans,pal=PAL[V.pal]||PAL[0],N=pal.length,paths=[...pal,0].map(()=>new Path2D),pad=4;
+ const ct=Math.cos(turn),st=Math.sin(turn),pull=V.pull*ptr.on*.9;
+ const px=(ptr.x*W-W/2)/rx,py=(ptr.y*H-H/2)/ry,qx=px*ct+py*st,qy=-px*st+py*ct; // dito, nel sistema ruotato
+ const pitch=V.deep*.7*Math.sin(w*.3),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ const sxs=1+.45*V.stretch*Math.sin(w*.6),sys=1/sxs,hs=.25*Math.sin(w*.35); // STIRAMENTO, ARPA
+ const pp=[...pal,0].map(()=>new Path2D),pul=V.pulse*(snd.src!=='off'?.3+.7*snd.kick:1);
+ const vis=1-V.weave*(.97*(.5-.5*Math.cos(w*.45)));        // TESSITURA: quota di filo già teso
+ for(let s=0;s<S;s++){
+  let[fx,fy]=node(v,s,S);if(V.snap&&HELD[s]){fx=mix(fx,HELD[s][0],V.snap);fy=mix(fy,HELD[s][1],V.snap)}fx=mix(fx,qx,pull);fy=mix(fy,qy,pull);
+  const open=mix(1,.06+.94*(.5+.5*Math.cos(w*.8+s*.5)),V.fan); // VENTAGLIO: apre e chiude il fascio
+  const yaw=V.deep*(s*Math.PI/S+w*.35),cy3=Math.cos(yaw),sy3=Math.sin(yaw);
+  const pt=(X,Y)=>{                                          // cerchio -> (3D) -> rotazione -> schermo
+   if(V.deep){let z=X*sy3;X*=cy3;const Y2=Y*cp-z*sp;z=Y*sp+z*cp;const f=2.6/(2.6+z);X*=f;Y=Y2*f}
+   const a=(X*ct-Y*st)*sxs,b=(X*st+Y*ct)*sys;return[W/2+rx*(cx+(a-cx)*scale),H/2+ry*(cy+(b-cy)*scale)]};
+  const beat=(w+s*.37)%2.4,auto=snd.src!=="off"&&V.akick>0; // con l'audio acceso il colpo lo dà la cassa
+  const amp=Math.min(W,H)*(auto?V.akick*.2*snd.kick:V.pluck*.16*Math.exp(-1.9*beat)*Math.min(1,beat*12));
+  for(let j=0;j<n;j++){
+   const u=(j+(ph.drift+.5)%1)/n*2-1;                        // DERIVA: le linee scorrono nel fascio
+   const e=(v.p1+s*v.A+u*open*v.A/2)*R;let ax=Math.sin(e),ay=-Math.cos(e);
+   if(V.frame){const k=rho(e);ax*=k;ay*=k}
+   const hy=-Math.tanh(Math.cos(e)*5);                       // ARPA: partenza sul bordo alto o basso
+   if(V.harp){ax=mix(ax,Math.sin(e)*1.15+hs,V.harp);ay=mix(ay,hy,V.harp)}
+   const dx=fx-ax,dy=fy-ay;if(dx*dx+dy*dy<1e-9)continue;
+   let m=1;                                                  // a tutto schermo la retta poi si allunga da sola
+   if(round){m=hit(ax,ay,dx,dy);if(V.harp&&Math.abs(dy)>1e-4){const th=(-Math.sign(hy||1)-ay)/dy;if(th>0)m=mix(m,th,V.harp)}}
+   let[x1,y1]=pt(ax,ay),[x2,y2]=pt(ax+dx*m,ay+dy*m);
+   let vx=x2-x1,vy=y2-y1;const len=Math.hypot(vx,vy);if(len<1e-3)continue;
+   if(!round){                                               // prolunga fino ai bordi dello schermo
+    let a=-1e9,b=1e9;
+    for(const[p,d,M]of[[x1,vx,W],[y1,vy,H]]){
+     if(Math.abs(d)<1e-6){if(p<-pad||p>M+pad)b=-1e10;continue}
+     const g=(-pad-p)/d,h=(M+pad-p)/d;a=Math.max(a,Math.min(g,h));b=Math.min(b,Math.max(g,h))}
+    if(a>=b)continue;
+    x2=x1+vx*b;y2=y1+vy*b;x1+=vx*a;y1+=vy*a;
+   }
+   const part=Math.min(1,Math.max(0,vis*(n+1)-j));if(!part)continue;
+   let c=Math.abs(u)*N+ph.hue;                               // SCORRIMENTO COLORE
+   if(V.pal){c%=2*N;if(c>=N)c=2*N-c}
+   const id=(((j-Math.floor(ph.drift+.5))%997+997)%997)*.618034+s*.37; // il bianco resta sulla stessa linea
+   const P=paths[id%1<V.white?N:Math.min(N-1,Math.floor(c%(V.pal?2*N:N)))];
+   P.moveTo(x1,y1);
+   const bend=amp>.3?amp*Math.sin(w*26+j*.35)*2:0,L2=Math.hypot(x2-x1,y2-y1)||1;
+   const mx=(x1+x2)/2-(y2-y1)/L2*bend,my=(y1+y2)/2+(x2-x1)/L2*bend;
+   if(pul){const h2=(id*7.13)%1;                             // IMPULSI: tratti di luce che corrono sul filo
+    if(h2<pul){const a=(w*.45*(.6+h2*.8)+h2*5)%1,b=a+.05+.04*h2;
+     if(b<=part){const Q=t=>[(1-t)**2*x1+2*t*(1-t)*mx+t*t*x2,(1-t)**2*y1+2*t*(1-t)*my+t*t*y2],q=pp[paths.indexOf(P)];
+      q.moveTo(...Q(a));q.lineTo(...Q((a+b)/2));q.lineTo(...Q(b))}}}
+   if(bend){                                                 // CORDA PIZZICATA
+    const ox=mix(x1,mx,part),oy=mix(y1,my,part);
+    P.quadraticCurveTo(ox,oy,mix(ox,mix(mx,x2,part),part),mix(oy,mix(my,y2,part),part));
+   }else P.lineTo(mix(x1,x2,part),mix(y1,y2,part));
+  }}
+ const lw=Math.max(.6,r*.0065*V.width*(1+snd.val[2]*V.ahigh*.9)),W2=W/2;
+ const ink=f=>{x.lineWidth=lw;x.globalAlpha=alpha*f*(1-.55*V.pulse);
+  for(let c=0;c<=N;c++){x.strokeStyle=pal[c]||"#fff";x.stroke(paths[c])} // rosso sotto, magenta e bianco sopra
+  if(V.pulse){x.lineWidth=lw*2.6;x.globalAlpha=alpha*f;for(let c=0;c<=N;c++){x.strokeStyle=pal[c]||"#fff";x.stroke(pp[c])}}};
+ const half=(a,flip)=>{x.save();if(flip){x.translate(W,0);x.scale(-1,1)}x.beginPath();x.rect(W2,0,W2,H);x.clip();ink(a);x.restore()};
+ if(!V.mirror)ink(1);                                       // SPECCHIO: la metà sinistra riflette la destra
+ else{half(1,false);if(V.mirror<1){x.save();x.beginPath();x.rect(0,0,W2,H);x.clip();ink(1-V.mirror);x.restore()}half(V.mirror,true)}
+ x.globalAlpha=1;
+}
+function figure(v,turn,alpha){
+ const k=Math.min(1,V.tunnel*8);
+ if(k<1)layer(v,turn,1,alpha*(1-k),0,0);
+ if(k>0){                                                    // TUNNEL: tre copie, una dentro l'altra
+  const[a,b]=node(v,0,V.fans),cx=(a*Math.cos(turn)-b*Math.sin(turn))*.5,cy=(a*Math.sin(turn)+b*Math.cos(turn))*.5,p=ph.tunnel%1;
+  for(let i=2;i>=0;i--)layer(v,turn,4**(i+p-1.5),alpha*k*Math.sin(Math.PI*(i+p)/3)**1.3,cx,cy);
+ }}
+function draw(){
+ x.fillStyle="#000";x.fillRect(0,0,cv.width,cv.height);
+ const v=pose();
+ if(V.twin)figure(v,-ph.rot-w*.12+Math.PI/S2(),V.twin);      // DOPPIO STRATO: gira al contrario
+ figure(v,ph.rot,1);
+}
+const S2=()=>Math.max(2,V.fans);
+function loop(now){const d=Math.min(.1,(now-last)/1000);last=now;if(run){step(d*V.speed,d);draw()}if(tab==="audio")[snd.kick,...snd.val].forEach((v,i)=>$("m"+i).style.backgroundSize=v*100+"% 100%");requestAnimationFrame(loop)}
+
+const labels=()=>{$("play").textContent=run?"Pausa":"Avvia";$("shape").textContent=round?"Piena":"Tonda";$("lock").setAttribute("aria-pressed",lock);
+ document.querySelectorAll("[data-tab]").forEach(b=>{const on=b.dataset.tab===tab;b.setAttribute("aria-selected",on);$(b.dataset.tab).hidden=!on})};
+function wake(){document.body.classList.remove("hide");clearTimeout(timer);timer=setTimeout(()=>document.body.classList.add("hide"),7000)}
+const play=()=>{run=!run;labels()},next=()=>{t=(Math.floor(t/(HOLD+MORPH))+1)*(HOLD+MORPH);draw()};
+const full=()=>{const e=document.documentElement;if(document.fullscreenElement)document.exitFullscreen();else e.requestFullscreen?.().catch(()=>{})};
+if(!document.documentElement.requestFullscreen)$("full").hidden=true;
+$("play").onclick=play;$("next").onclick=next;$("full").onclick=full;
+$("lock").onclick=()=>{lock=!lock;labels()};
+$("shape").onclick=()=>{round=!round;labels();draw();save()};
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;labels()});
+function setMix(name){
+ let m=MIX[name];
+ if(!m){m={};const pool=MOVES.filter(i=>i!=="pull");for(let i=0;i<4;i++){const k=pool.splice(Math.floor(Math.random()*pool.length),1)[0];m[k]=(.25+Math.random()*.6)*(k==="rot"&&Math.random()<.5?-1:1)}}
+ MOVES.forEach(i=>$(i).value=m[i]||0);read();draw();save();
+}
+document.querySelectorAll("[data-mix]").forEach(b=>b.onclick=()=>setMix(b.dataset.mix));
+/* EXPORT */
+const xs=m=>$("xs").textContent=m;
+let dl=null,recr=null,busy=false;
+const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,"0");return `corde_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`};
+let svURL;
+function manual(name,data){                                  // ripiego: il file in anteprima, si salva a mano
+ const b=data instanceof Blob?data:new Blob([data]);if(svURL)URL.revokeObjectURL(svURL);svURL=URL.createObjectURL(b);
+ const box=$("svm");box.textContent="";const vid=/\.(mp4|webm)$/.test(name),el=document.createElement(vid?"video":"img");
+ el.src=svURL;if(vid){el.controls=el.loop=el.playsInline=el.muted=true;el.play?.().catch(()=>{})}else el.alt=name;box.append(el);
+ const a=document.createElement("a");a.href=svURL;a.download=name;a.style.display="none";document.body.append(a);try{a.click()}catch{}a.remove();
+ $("svt").textContent=(vid?"Video pronto. ":"Foto pronta. ")+"Se non è partito il download: sul computer tasto destro sull'anteprima › Salva con nome; sul telefono tieni premuto › Salva"+(vid?" (o apri il menu ⋮ del video)":"")+".";
+ $("sv").hidden=false;xs("File pronto: "+name)}
+$("svx").onclick=()=>{$("sv").hidden=true;$("svm").textContent="";if(svURL){URL.revokeObjectURL(svURL);svURL=null}};
+async function give(name,data){
+ if(!dl)dl=await Promise.race([window.claude?.use?.("downloads"),new Promise(r=>setTimeout(r,4000))])??null;
+ if(!dl)return manual(name,data);
+ try{await dl.save({filename:name,data});xs("Salvato: "+name)}
+ catch(e){if(["unavailable","not_granted","capability_disabled","capability_removed","host_unavailable","transform_error"].includes(e?.code)){dl=null;return manual(name,data)}
+  xs({declined:"Salvataggio annullato.",rate_limited:"C'è già un salvataggio in corso, riprova tra poco.",too_large:"File troppo grande: prova una durata o una qualità più bassa.",host_unavailable:"Questa app non salva file: apri la pagina da browser o computer."}[e?.code]||"Non riesco a salvare il file qui.")}}
+$("png").onclick=()=>{if(busy)return;draw();cv.toBlob(b=>b?give(stamp()+".png",b):xs("Foto non riuscita."),"image/png")};
+const rate=()=>Math.round(cv.width*cv.height*V.fps*[0,.06,.12,.22][V.q]);
+const lock2=on=>{busy=on;for(const i of["png","ren","res"])$(i).disabled=on};
+$("rec").onclick=()=>{
+ if(recr){recr.stop();return}
+ if(busy)return;
+ const type=["video/mp4;codecs=avc1.640033","video/mp4","video/webm;codecs=vp9","video/webm"].find(t=>window.MediaRecorder?.isTypeSupported?.(t));
+ if(!type){xs("Questo browser non registra video. Usa Render perfetto.");return}
+ const st=cv.captureStream(V.fps);
+ if(snd.src==="file"&&snd.out){snd.tap??=snd.ctx.createMediaStreamDestination();snd.out.connect(snd.tap);snd.tap.stream.getAudioTracks().forEach(t=>st.addTrack(t))}
+ const parts=[];let end;
+ recr=new MediaRecorder(st,{mimeType:type,videoBitsPerSecond:rate(),audioBitsPerSecond:256000});
+ recr.ondataavailable=e=>e.data.size&&parts.push(e.data);
+ recr.onstop=()=>{clearTimeout(end);clearInterval(tick);st.getVideoTracks().forEach(t=>t.stop());recr=null;lock2(false);$("rec").textContent="Registra dal vivo";$("rec").setAttribute("aria-pressed",false);
+  give(stamp()+(type.includes("mp4")?".mp4":".webm"),new Blob(parts,{type}))};
+ recr.start(1000);lock2(true);$("rec").disabled=false;$("rec").textContent="■ Ferma";$("rec").setAttribute("aria-pressed",true);
+ if(!run)play();
+ const t0=performance.now(),tick=setInterval(()=>xs(`● Registro ${cv.width}×${cv.height}… ${((performance.now()-t0)/1000).toFixed(0)} s`+(V.dur?` di ${V.dur}`:"")),250);
+ if(V.dur)end=setTimeout(()=>recr?.stop(),V.dur*1000);
+};
+let lib;
+const loadLib=()=>lib??=new Promise((ok,ko)=>{const e=document.createElement("script");e.src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.js";e.onload=()=>ok(window.Mp4Muxer);e.onerror=ko;document.head.append(e)});
+$("ren").onclick=async()=>{
+ if(busy){busy="stop";return}
+ if(recr)return;
+ if(!window.VideoEncoder){xs("Questo browser non fa il render: usa Registra dal vivo.");return}
+ lock2(true);$("ren").disabled=false;$("ren").textContent="■ Annulla";$("rec").disabled=true;
+ const quit=m=>{lock2(false);$("ren").textContent="Render perfetto";$("rec").disabled=false;xs(m)};
+ const W=cv.width,H=cv.height,F=V.fps,N=Math.round((V.dur||10)*F);
+ let codec=null;
+ for(const[c,m]of[[W*H>2.2e6?"avc1.640034":"avc1.640033","avc"],["vp09.00.51.08","vp9"]]){
+  try{if((await VideoEncoder.isConfigSupported({codec:c,width:W,height:H,bitrate:rate(),framerate:F})).supported){codec=[c,m];break}}catch{}}
+ if(busy==="stop")return quit("Render annullato.");
+ if(!codec)return quit("Questo formato è troppo grande per l'encoder del browser. Prova 1920×1080.");
+ let M;try{M=await loadLib()}catch{return quit("Non riesco a caricare l'encoder MP4. Controlla la connessione.")}
+ if(busy==="stop")return quit("Render annullato.");
+ const was=run,src=snd.src;run=false;labels();if(src!=="test")snd.src="off";   // l'audio dal vivo non segue il render
+ const target=new M.ArrayBufferTarget(),mux=new M.Muxer({target,video:{codec:codec[1],width:W,height:H,frameRate:F},fastStart:"in-memory"});
+ let fail=null;
+ const enc=new VideoEncoder({output:(c,m)=>mux.addVideoChunk(c,m),error:e=>fail=e});
+ enc.configure({codec:codec[0],width:W,height:H,bitrate:rate(),framerate:F,latencyMode:"quality"});
+ for(let i=0;i<N&&!fail&&busy!=="stop";i++){
+  step(V.speed/F,1/F);draw();
+  const f=new VideoFrame(cv,{timestamp:Math.round(i*1e6/F),duration:Math.round(1e6/F)});enc.encode(f,{keyFrame:i%(F*2)===0});f.close();
+  if(enc.encodeQueueSize>6||i%10===0){xs(`Render ${W}×${H}: ${Math.round(100*i/N)}%`);await new Promise(r=>setTimeout(r,0))}
+  while(enc.encodeQueueSize>6)await new Promise(r=>setTimeout(r,5))}
+ const stop=busy==="stop";
+ try{await enc.flush()}catch(e){fail??=e}
+ enc.close();snd.src=src;run=was;labels();
+ if(stop)return quit("Render annullato.");
+ if(fail)return quit("Render non riuscito ("+(fail.message||fail)+").");
+ quit("Render finito: salvo il file…");
+ mux.finalize();give(stamp()+".mp4",new Blob([target.buffer],{type:"video/mp4"}));
+};
+const say=m=>$("st").textContent=m;
+function quiet(){snd.stream?.getTracks().forEach(t=>t.stop());snd.stream=null;snd.el?.pause();snd.node?.disconnect();snd.node=null;snd.src="off";mark()}
+const mark=()=>document.querySelectorAll("[data-src]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.src===snd.src&&snd.src!=="off"));
+function engine(){
+ if(!snd.ctx){snd.ctx=new(window.AudioContext||window.webkitAudioContext)();snd.an=snd.ctx.createAnalyser();snd.an.fftSize=2048;snd.an.smoothingTimeConstant=0;snd.buf=new Float32Array(snd.an.frequencyBinCount)}
+ snd.ctx.resume();snd.pk=[1e-4,1e-4,1e-4]}
+async function mic(){
+ quiet();
+ try{engine();say("Chiedo il microfono…");
+  const m=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  quiet();snd.stream=m;snd.node=snd.ctx.createMediaStreamSource(m);snd.node.connect(snd.an);snd.src="mic";mark();say("● Microfono in ascolto. Nulla viene registrato.");
+ }catch(e){say(e?.name==="NotFoundError"?"Nessun microfono trovato. Usa File o Prova.":"Microfono non disponibile qui (nell'app sul telefono è bloccato). Apri la pagina nel browser, oppure usa File o Prova.")}}
+$("af").onchange=async e=>{
+ const f=e.target.files[0];e.target.value="";if(!f)return;quiet();
+ try{engine();
+  if(!snd.el){snd.el=new Audio();snd.el.loop=true;snd.out=snd.ctx.createMediaElementSource(snd.el)}
+  if(snd.url)URL.revokeObjectURL(snd.url);snd.el.src=snd.url=URL.createObjectURL(f);
+  snd.node=snd.out;snd.out.connect(snd.an);snd.out.connect(snd.ctx.destination);await snd.el.play();snd.src="file";mark();say("In riproduzione: "+f.name);
+ }catch{quiet();say("Non riesco a leggere questo file. Prova con un MP3 o un WAV.")}};
+document.querySelectorAll("[data-src]").forEach(b=>b.onclick=()=>{const k=b.dataset.src;
+ if(k==="mic")mic();else if(k==="file")$("af").click();else{quiet();if(k==="test"){snd.src="test";mark();say("Ritmo di prova a 120 battute, senza suono.")}else say("Audio spento.")}});
+for(const i of["c1","c2"])$(i).addEventListener("input",()=>{$("pal").value=12;read();draw();save()});
+IDS.forEach(i=>$(i).addEventListener("input",()=>{read();if(i==="res")size();draw();save()}));
+// tocco breve = pannello; trascinamento = guida i nodi
+let down=null,moved=false;
+const aim=e=>{ptr.tx=e.clientX/innerWidth;ptr.ty=e.clientY/innerHeight;if(!ptr.seen&&ptr.on<.05){ptr.x=ptr.tx;ptr.y=ptr.ty}ptr.seen=true};
+cv.addEventListener("pointerdown",e=>{down=[e.clientX,e.clientY];moved=false;aim(e)});
+cv.addEventListener("pointermove",e=>{if(e.pointerType==="mouse"||down)aim(e);if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>10)moved=true;if(e.pointerType==="mouse"&&!V.pull)wake()});
+const up=e=>{down=null;if(e.pointerType!=="mouse")ptr.seen=false};
+cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",up);
+cv.addEventListener("pointerleave",()=>ptr.seen=false);
+cv.onclick=()=>{if(moved)return;if(document.body.classList.contains("hide"))wake();else{clearTimeout(timer);document.body.classList.add("hide")}};
+$("p").addEventListener("pointerdown",wake);$("p").addEventListener("pointermove",wake);$("p").addEventListener("input",wake);
+addEventListener("keydown",e=>{if(/INPUT|SELECT|BUTTON/.test(e.target.tagName)){wake();return}if(e.key===" "){e.preventDefault();play()}else if(e.key==="n")next();else if(e.key==="f")full();else if(e.key==="b")$("lock").click();else if(e.key==="r")setMix("caso");else wake()});
+addEventListener("resize",size);
+window.corde={at(s,o={}){run=false;HELD=[];[...MOVES,"white"].forEach(i=>$(i).value=o[i]||0);$("pal").value=o.pal||0;read();if(o.snd)Object.assign(snd,{src:"test"},o.snd);t=s;w=s;for(const k in ph)ph[k]=0;ph.rot=s*V.rot*.6;ph.drift=s*V.drift*5;ph.hue=s*V.hue*6;ph.tunnel=s*V.tunnel*.35;if(o.pull)Object.assign(ptr,{x:.75,y:.3,on:1});draw()}};
+read();labels();size();wake();requestAnimationFrame(n=>{last=n;loop(n)});
+}
+</script></body></html>
