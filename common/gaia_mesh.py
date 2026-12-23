@@ -15,12 +15,20 @@ scritti a mano.
 - Beacon: risponde anche a GAIA_DISCOVER come gaia_beacon.py (proto 1 + campi del mesh), cosi' un
   device trova il primo broker che c'e'. Con --no-hub (Pi: broker solo in locale) non risponde.
 - Stato: gaia/mesh/<nodo>/state (retained) sul broker locale, quindi in tutto il mesh.
+- Siti (fase 4): ogni nodo ha un sito (--site, di base "lan"). Un nodo di un altro sito, o che si
+  sente solo via Tailscale, non entra nell'elezione della LAN. Gli hub dei siti scelgono tra loro un
+  super-hub (stessa regola) e gli si collegano con un TCP diretto tra gaia-mesh (--fed-port, 8898:
+  i broker in Docker di touring e OPS non si raggiungono da fuori). Il super-hub rilancia tra i siti.
+  Basta scrivere da una parte i nodi dell'altro sito (--remote 100.x.x.x): l'altro impara dagli
+  annunci. I retained non si riallineano all'apertura del collegamento (arrivano alla prossima
+  pubblicazione).
 
     python gaia_mesh.py --node touring --prio 60 --mqtt 127.0.0.1:11883 --advertise-port 11883
     python gaia_mesh.py --config mesh.json        (stesse chiavi, vedi Config)
 
 Le variabili GAIA_MESH_* fanno lo stesso (GAIA_MESH_NODE, _PRIO, _MQTT, _ADVERTISE_PORT, _UDP_PORT,
-_UDP_BIND, _PEERS "host:porta,...", _BROADCAST 0/1, _HUB 0 = mai hub, _TOPICS, _EXCLUDE).
+_UDP_BIND, _PEERS "host:porta,...", _BROADCAST 0/1, _HUB 0 = mai hub, _SITE, _REMOTES "host,...", _FED_PORT,
+_TOPICS, _EXCLUDE).
 """
 from __future__ import annotations
 
@@ -28,6 +36,7 @@ import argparse
 import json
 import os
 import socket
+import struct
 import sys
 import threading
 import time
@@ -62,6 +71,9 @@ class Config:
     admin_port: int = 0                   # solo il Core (gaia_admin :8765)
     local_host: str = "127.0.0.1"         # risposta del beacon a chi e' su questa macchina
     can_hub: bool = True                  # False: mai hub (Pi: il suo broker ascolta solo in locale)
+    site: str = "lan"                     # sito (fase 4): l'elezione dell'hub e' tra i nodi dello stesso
+    remotes: list = field(default_factory=list)  # [("host", porta udp)] di altri siti (Tailscale)
+    fed_port: int = 8898                  # TCP tra gli hub dei siti
 
 
 def new_client(cid: str):
@@ -129,6 +141,76 @@ def _is_mine(ip: str) -> bool:
         return False
 
 
+def _is_tailscale(ip: str) -> bool:
+    try:
+        a, b = (int(x) for x in ip.split(".")[:2])
+    except ValueError:
+        return False
+    return a == 100 and 64 <= b <= 127
+
+
+def _recvn(sock, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        part = sock.recv(n - len(buf))
+        if not part:
+            raise OSError("chiuso")
+        buf += part
+    return buf
+
+
+def _send_frame(sock, hdr: dict, payload: bytes = b"") -> None:
+    h = json.dumps(hdr).encode()
+    sock.sendall(struct.pack("!II", len(h), len(payload)) + h + payload)
+
+
+def _read_frame(sock):
+    hl, pl = struct.unpack("!II", _recvn(sock, 8))
+    if hl > (1 << 20) or pl > (64 << 20):
+        raise OSError("frame troppo grande")
+    return json.loads(_recvn(sock, hl)), _recvn(sock, pl)
+
+
+class Link:
+    """collegamento TCP con il gaia-mesh di un altro sito: frame = due lunghezze di 4 byte,
+    intestazione JSON ({t, q, r, v} o {ping}), payload"""
+
+    def __init__(self, sock, remote: str, outgoing: bool, on_frame, on_close):
+        self.sock, self.remote, self.outgoing = sock, remote, outgoing
+        self.on_frame, self.on_close = on_frame, on_close
+        self.wlock = threading.Lock()
+        self.alive = True
+        sock.settimeout(30)                # i ping arrivano ogni 5 s
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def send(self, hdr: dict, payload: bytes = b"") -> None:
+        try:
+            with self.wlock:
+                _send_frame(self.sock, hdr, payload)
+        except OSError:
+            self.close()
+
+    def _read(self):
+        try:
+            while self.alive:
+                hdr, payload = _read_frame(self.sock)
+                if "ping" not in hdr:
+                    self.on_frame(self, hdr, payload)
+        except (OSError, ValueError, struct.error):
+            pass
+        self.close()
+
+    def close(self):
+        if not self.alive:
+            return
+        self.alive = False
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        self.on_close(self)
+
+
 def _lan_ips() -> list:
     """indirizzi IPv4 di questa macchina su cui mandare il broadcast (niente loopback ne' Tailscale)"""
     ips = set()
@@ -137,10 +219,7 @@ def _lan_ips() -> list:
             ips.add(ai[4][0])
     except OSError:
         pass
-    def tailscale(ip):
-        a, b = (int(x) for x in ip.split(".")[:2])
-        return a == 100 and 64 <= b <= 127
-    return sorted(ip for ip in ips if not ip.startswith("127.") and not tailscale(ip))
+    return sorted(ip for ip in ips if not ip.startswith("127.") and not _is_tailscale(ip))
 
 
 def _ip_towards(peer_ip: str) -> str:
@@ -194,8 +273,14 @@ class Mesh:
         self.hub = cfg.node
         self.lock = threading.RLock()
         self.up: Side | None = None           # verso l'hub (solo se l'hub non sono io)
-        self.counts = {"up": 0, "down": 0, "loop": 0}
+        self.counts = {"up": 0, "down": 0, "loop": 0, "fed_in": 0, "fed_out": 0}
         self.stop = threading.Event()
+        # fase 4: nodi di altri siti, collegamenti con loro, chi e' il super-hub
+        self.rpeers: dict = {}                # nodo -> {prio, host, fed_port, is_hub, can_hub, udp, seen}
+        self.links: dict = {}                 # nodo remoto -> Link
+        self.fed_target: str | None = None    # super-hub a cui collegarmi (None: lo sono io, o non sono hub)
+        self.fed_local: Side | None = None    # client sul broker locale per i collegamenti tra siti
+        self.fed_srv = None
         self.local = Side(f"gaia-mesh-{cfg.node}", cfg.mqtt_host, cfg.mqtt_port, self._from_local, [])
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -261,7 +346,7 @@ class Mesh:
         c = self.cfg
         return MAGIC_MESH + json.dumps({"proto": PROTO, "node": c.node, "prio": c.prio,
                                         "mqtt_port": c.advertise_port or c.mqtt_port, "hub": self.hub,
-                                        "can_hub": c.can_hub}).encode()
+                                        "can_hub": c.can_hub, "site": c.site, "fed_port": c.fed_port}).encode()
 
     def _bcast_socks(self) -> list:
         """un socket per interfaccia: su Windows 255.255.255.255 esce da una sola (il touring ne ha 6),
@@ -285,7 +370,9 @@ class Mesh:
     def _announce_loop(self):
         while not self.stop.is_set():
             data = self._announce_payload()
-            for t in self.cfg.peers:
+            with self.lock:
+                remote = {p["udp"] for p in self.rpeers.values()}
+            for t in set(self.cfg.peers) | set(self.cfg.remotes) | remote:
                 try:
                     self.sock.sendto(data, t)
                 except OSError:
@@ -307,7 +394,11 @@ class Mesh:
             for n in gone:
                 say(f"peer uscito: {n}")
                 del self.peers[n]
+            for n in [n for n, p in self.rpeers.items() if now - p["seen"] > self.cfg.ttl]:
+                say(f"nodo remoto uscito: {n}")
+                del self.rpeers[n]
             self._set_hub(elect(self.cfg.node, self.cfg.prio, self.peers, self.cfg.can_hub))
+            self._fed_update()
 
     def _beacon_reply(self, addr) -> bytes:
         c = self.cfg
@@ -346,7 +437,12 @@ class Mesh:
                     continue
                 # dalla stessa macchina (prove, piu' broker su un PC) il broker si raggiunge in locale
                 host = "127.0.0.1" if _is_mine(addr[0]) else addr[0]
+                site = str(m.get("site", "lan"))
+                if site != self.cfg.site or _is_tailscale(addr[0]):
+                    self._remote_announce(n, m, host, addr)
+                    continue
                 with self.lock:
+                    self.rpeers.pop(n, None)          # sentito in LAN: vale la LAN
                     new = n not in self.peers
                     self.peers[n] = {"prio": int(m.get("prio", 0)), "host": host, "port": int(m.get("mqtt_port", 1883)),
                                      "can_hub": m.get("can_hub", True) is not False, "seen": time.monotonic()}
@@ -359,13 +455,161 @@ class Mesh:
             return
         with self.lock:
             st = {"node": self.cfg.node, "prio": self.cfg.prio, "hub": self.hub, "role": "hub" if self.hub == self.cfg.node else "leaf",
-                  "up": bool(self.up and self.up.connected), "peers": sorted(self.peers), "counts": dict(self.counts), "ts": int(time.time() * 1000)}
+                  "up": bool(self.up and self.up.connected), "peers": sorted(self.peers), "counts": dict(self.counts), "ts": int(time.time() * 1000),
+                  "site": self.cfg.site, "remotes": sorted(self.rpeers), "fed": {"target": self.fed_target, "links": sorted(self.links)}}
         topic, data = f"gaia/mesh/{self.cfg.node}/state", json.dumps(st)
         self.local.c.publish(topic, data, qos=0, retain=True)
         # l'inoltro non vede quello che pubblica il client locale stesso (noLocal): all'hub va diretto
         up = self.up
         if up is not None and up.connected:
             up.c.publish(topic, data, qos=0, retain=True, properties=forward_props(None, [self.cfg.node]))
+
+    # ---- siti (fase 4) ------------------------------------------------------------------------
+    def _remote_announce(self, n: str, m: dict, host: str, addr):
+        with self.lock:
+            if n in self.peers:                   # e' anche in LAN: vale quella
+                return
+            new = n not in self.rpeers
+            self.rpeers[n] = {"prio": int(m.get("prio", 0)), "host": host, "fed_port": int(m.get("fed_port", 8898)),
+                              "is_hub": m.get("hub") == n, "can_hub": m.get("can_hub", True) is not False,
+                              "site": str(m.get("site", "lan")), "udp": (addr[0], addr[1]), "seen": time.monotonic()}
+            if new:
+                say(f"nodo remoto: {n} (sito {m.get('site', 'lan')}, prio {m.get('prio')}) su {host}")
+                self._fed_update()
+
+    def _fed_update(self):
+        """se sono l'hub del mio sito: chi e' il super-hub tra gli hub dei siti, e collegamento verso di lui"""
+        with self.lock:
+            if self.hub != self.cfg.node or not self.cfg.can_hub:
+                target = None
+                for link in list(self.links.values()):
+                    link.close()
+                if self.fed_local is not None:
+                    self.fed_local.close()
+                    self.fed_local = None
+            else:
+                if self.fed_local is None:
+                    self.fed_local = Side(f"gaia-mesh-{self.cfg.node}-fed", self.cfg.mqtt_host, self.cfg.mqtt_port, self._fed_out,
+                                          [(t, self._opts(False)) for t in self.cfg.topics])
+                cands = {n: p for n, p in self.rpeers.items() if p["is_hub"] and p["can_hub"] and n not in self.peers}
+                sh = elect(self.cfg.node, self.cfg.prio, cands, True)
+                target = None if sh == self.cfg.node else sh
+                for link in list(self.links.values()):
+                    if link.outgoing and link.remote != target:
+                        link.close()
+            if target != self.fed_target:
+                say(f"super-hub: {target or ('io' if self.hub == self.cfg.node else '-')}")
+            self.fed_target = target
+
+    def _fed_add(self, link: Link):
+        with self.lock:
+            old = self.links.get(link.remote)
+            self.links[link.remote] = link
+        if old is not None and old is not link:
+            old.on_close = lambda _l: None
+            old.close()
+        say(f"collegato al sito di {link.remote} ({'in uscita' if link.outgoing else 'in entrata'})")
+
+    def _fed_gone(self, link: Link):
+        with self.lock:
+            if self.links.get(link.remote) is link:
+                del self.links[link.remote]
+                say(f"scollegato dal sito di {link.remote}")
+
+    def _hello(self, sock) -> str:
+        sock.settimeout(5)
+        _send_frame(sock, {"hello": self.cfg.node, "site": self.cfg.site, "proto": PROTO})
+        hdr, _ = _read_frame(sock)
+        n = str(hdr.get("hello", ""))
+        if not n or n == self.cfg.node:
+            raise OSError("saluto non valido")
+        return n
+
+    def _fed_server(self):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            srv.bind((self.cfg.udp_bind, self.cfg.fed_port))
+        except OSError as e:
+            say(f"porta {self.cfg.fed_port} occupata ({e}): niente collegamenti in entrata tra siti")
+            return
+        srv.listen(8)
+        srv.settimeout(1.0)
+        self.fed_srv = srv
+        while not self.stop.is_set():
+            try:
+                conn, _addr = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            def welcome(c=conn):
+                try:
+                    n = self._hello(c)
+                except (OSError, ValueError, struct.error):
+                    c.close()
+                    return
+                self._fed_add(Link(c, n, False, self._fed_in, self._fed_gone))
+            threading.Thread(target=welcome, daemon=True).start()
+
+    def _fed_client(self):
+        while not self.stop.wait(3.0):
+            with self.lock:
+                tgt = self.fed_target
+                p = self.rpeers.get(tgt) if tgt else None
+                have = tgt in self.links
+            if not p or have:
+                continue
+            try:
+                c = socket.create_connection((p["host"], p["fed_port"]), timeout=5)
+                n = self._hello(c)
+                if n != tgt:
+                    raise OSError(f"risponde {n}, non {tgt}")
+            except (OSError, ValueError, struct.error) as e:
+                say(f"super-hub {tgt} non raggiungibile su {p['host']}:{p['fed_port']} ({e})")
+                continue
+            self._fed_add(Link(c, n, True, self._fed_in, self._fed_gone))
+
+    def _fed_ping(self):
+        while not self.stop.wait(5.0):
+            for link in list(self.links.values()):
+                link.send({"ping": 1})
+
+    def _fed_send(self, topic, payload, qos, retain, path, skip=None):
+        for link in list(self.links.values()):
+            if link is skip:
+                continue
+            if link.remote in path:
+                self.counts["loop"] += 1
+                continue
+            link.send({"t": topic, "q": qos, "r": retain, "v": path}, payload)
+            self.counts["fed_out"] += 1
+
+    def _fed_out(self, _c, _u, msg):
+        """dal broker del mio sito agli altri siti"""
+        if not self.links or not self._wanted(msg.topic):
+            return
+        path = via_of(msg.properties)
+        if self.cfg.node not in path:
+            path = path + [self.cfg.node]
+        self._fed_send(msg.topic, msg.payload, msg.qos, msg.retain, path)
+
+    def _fed_in(self, link: Link, hdr: dict, payload: bytes):
+        """da un altro sito: nel broker del mio sito e, se sono il super-hub, agli altri siti"""
+        topic = hdr.get("t")
+        if not isinstance(topic, str) or not self._wanted(topic):
+            return
+        path = [str(x) for x in hdr.get("v", [])]
+        if self.cfg.node in path:
+            self.counts["loop"] += 1
+            return
+        qos, retain = int(hdr.get("q", 0)), bool(hdr.get("r", False))
+        fl = self.fed_local
+        if fl is not None and fl.connected:
+            fl.c.publish(topic, payload, qos=qos, retain=retain, properties=forward_props(None, path))
+            self.counts["fed_in"] += 1
+        # il client che l'ha appena pubblicato non lo rivede (noLocal): agli altri siti va da qui
+        self._fed_send(topic, payload, qos, retain, path + [self.cfg.node], skip=link)
 
     def _state_loop(self):
         while not self.stop.wait(5.0):
@@ -374,8 +618,11 @@ class Mesh:
     def run(self):
         c = self.cfg
         say(f"gaia-mesh {c.node} prio {c.prio}: broker {c.mqtt_host}:{c.mqtt_port}, udp {c.udp_bind}:{c.udp_port}, "
-            f"peer {c.peers or '-'}, broadcast {'si' if c.broadcast else 'no'}")
-        for f in (self._udp_loop, self._announce_loop, self._state_loop):
+            f"peer {c.peers or '-'}, broadcast {'si' if c.broadcast else 'no'}, sito {c.site}, remoti {c.remotes or '-'}")
+        loops = [self._udp_loop, self._announce_loop, self._state_loop, self._fed_client, self._fed_ping]
+        if c.can_hub:
+            loops.append(self._fed_server)
+        for f in loops:
             threading.Thread(target=f, daemon=True).start()
         try:
             while not self.stop.wait(1.0):
@@ -386,6 +633,12 @@ class Mesh:
 
     def close(self):
         self.stop.set()
+        for link in list(self.links.values()):
+            link.close()
+        if self.fed_srv is not None:
+            self.fed_srv.close()
+        if self.fed_local is not None:
+            self.fed_local.close()
         if self.up is not None:
             self.up.close()
         self.local.close()
@@ -410,6 +663,9 @@ def load_config(argv=None) -> Config:
     ap.add_argument("--no-broadcast", action="store_true")
     ap.add_argument("--admin-port", type=int)
     ap.add_argument("--no-hub", action="store_true", help="mai hub (broker che ascolta solo in locale)")
+    ap.add_argument("--site", help="nome del sito (l'hub si elegge tra i nodi dello stesso sito)")
+    ap.add_argument("--remote", action="append", default=None, help="host[:porta udp] di un gaia-mesh di un altro sito")
+    ap.add_argument("--fed-port", type=int, help="porta TCP tra gli hub dei siti (8898)")
     a = ap.parse_args(argv)
     cfg = Config()
     raw: dict = {}
@@ -439,6 +695,12 @@ def load_config(argv=None) -> Config:
     if v: cfg.admin_port = int(v)
     peers = a.peer if a.peer is not None else (env["GAIA_MESH_PEERS"].split(",") if env.get("GAIA_MESH_PEERS") else raw.get("peers", []))
     cfg.peers = [_hostport(p.strip(), cfg.udp_port) for p in peers if p.strip()]
+    v = pick("site", a.site, "GAIA_MESH_SITE")
+    if v: cfg.site = v
+    v = pick("fed_port", a.fed_port, "GAIA_MESH_FED_PORT", int)
+    if v: cfg.fed_port = int(v)
+    rem = a.remote if a.remote is not None else (env["GAIA_MESH_REMOTES"].split(",") if env.get("GAIA_MESH_REMOTES") else raw.get("remotes", []))
+    cfg.remotes = [_hostport(x.strip(), cfg.udp_port) for x in rem if x.strip()]
     if a.no_broadcast or env.get("GAIA_MESH_BROADCAST") == "0" or raw.get("broadcast") is False:
         cfg.broadcast = False
     if a.no_hub or env.get("GAIA_MESH_HUB") == "0" or raw.get("can_hub") is False:

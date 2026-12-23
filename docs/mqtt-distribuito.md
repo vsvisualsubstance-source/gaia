@@ -42,14 +42,32 @@ touring.
    visto dal richiedente, `mqtt_port`) più `node`, `prio`, `hub`: `common/discovery.py` di oggi lo
    capisce già (provato), quindi un device usa il primo broker che risponde. Su una macchina con
    gaia-mesh il beacon vecchio non serve più (stessa porta).
-7. **Stato.** `gaia/mesh/<nodo>/state` retained: `{node, prio, hub, role, up, peers, counts, ts}`.
+7. **Stato.** `gaia/mesh/<nodo>/state` retained: `{node, prio, hub, role, up, peers, counts, ts,
+   site, remotes, fed}`.
+8. **Siti lontani (fase 4).** Un nodo che si sente solo via Tailscale (100.64.0.0/10), o che ha un
+   altro `--site`, non entra nell'elezione della LAN: è un *remoto*. Gli hub dei siti scelgono tra
+   loro un **super-hub** (stessa regola: priorità più alta) e gli si collegano con un TCP diretto
+   tra gaia-mesh sulla porta 8898 (`--fed-port`), non tra broker: i broker in Docker di touring e
+   OPS non si raggiungono da fuori. Passa tutto `gaia/#` (tranne `gaia/local/#`), come in LAN; il
+   super-hub rilancia tra i siti, con lo stesso elenco dei nodi già visitati contro i giri.
+   - Basta scrivere i nodi dell'altro sito da una parte sola (sul Core `--remote 100.x.x.x`, o
+     `GAIA_MESH_REMOTES`): l'altro impara chi è dagli annunci che riceve e risponde lì.
+   - Il sito non va scritto: di base è `lan` per tutti, e un nodo sentito via Tailscale è comunque
+     remoto. Se lo stesso nodo si sente anche in LAN vale la LAN (touring a casa col Core).
+   - Le foglie (Pi, touring sotto un hub) non hanno collegamenti tra siti: passa tutto dal loro hub.
+   - Se il super-hub sparisce, dopo 7 s il successivo prende il posto e gli altri hub si
+     collegano a lui; quando torna, si torna a lui.
+   - Limite: all'apertura di un collegamento i retained non si riallineano, arrivano alla prossima
+     pubblicazione (stato e orologio dello show si ripubblicano da soli). La porta 8898 non ha
+     password, come i broker: va aperta solo su Tailscale.
 
 ```
 python common/gaia_mesh.py --node touring --prio 60 --mqtt 127.0.0.1:11883 --advertise-port 11883
 ```
 
 Opzioni: `--config file.json` (stesse chiavi), `--udp-port`, `--udp-bind`, `--peer`,
-`--no-broadcast`, `--admin-port` (solo Core); variabili `GAIA_MESH_*` (in testa al file).
+`--no-broadcast`, `--admin-port` (solo Core), `--site`, `--remote host[:porta]`, `--fed-port`;
+variabili `GAIA_MESH_*` (in testa al file).
 
 ## Prova
 
@@ -58,6 +76,13 @@ avviano è in testa al file). I gaia-mesh di prova ascoltano solo su 127.0.0.1, 
 Prova: elezione, Pi → tutti una volta sola, Core → foglie, retained a chi arriva dopo,
 `gaia/local/#` fermo, hub che se ne va e torna, raffica di 300 messaggi senza doppioni, due nodi che
 si credono l'uno l'hub dell'altro. 16/16 il 23/12.
+
+`python common/test_gaia_mesh_siti.py` (fase 4) con quattro mosquitto su 127.0.0.1:21881-21884:
+tre siti (casa: core 100; genova: ops 80 + pi mai hub; terzo: t3 60), distinti dal nome. Prova:
+super-hub core con ops e t3 collegati, il pi senza collegamenti tra siti, messaggi da foglia, da un
+altro sito e dal super-hub a tutti una volta sola, retained tra siti, `gaia/local/#` fermo, core che
+se ne va (super-hub ops, t3 si collega a lui) e torna, raffica di 300 senza doppioni. 13/13 il
+23/12, anche con paho 1.6 (`GAIA_MESH_TEST_PY`) come per l'altra prova.
 
 ## Fasi
 
@@ -96,18 +121,20 @@ si credono l'uno l'hub dell'altro. 16/16 il 23/12.
      Quando è acceso: pull del repo, riavvio dell'agent, `enable mesh`, togliere eventuali bridge
      dalla config mosquitto di OPS, spegnere `beacon` (stessa porta). È a Genova: sulla sua rete
      sarà l'hub per conto suo.
-4. **Tailscale:** peer scritti a mano (`--peer 100.x.x.x:8899`) per collegare più show; da decidere
-   cosa passa (sotto).
+4. **Siti lontani via Tailscale: codice e prova fatti (23/12), da installare.** Scelto: passa tutto
+   `gaia/#`. Da fare: il nuovo `gaia_mesh.py` su Core, touring e Pi (stessa versione, il Pi non ha
+   collegamenti tra siti ma va tenuto uguale), poi sul Core `--remote 100.91.251.83` (OPS) quando
+   OPS è acceso; sul Core la porta TCP 8898 in ingresso da Tailscale.
 
 ## Da decidere
 
-- **Tutto `gaia/#` o una scelta?** Il bridge di oggi dal touring manda al Core solo 20 topic e ne
-  riceve 3. Con gaia-mesh sulla stessa LAN passa tutto, come se ci fosse un solo broker; resta fuori
-  solo `gaia/local/#`.
-- **Un cervello per mesh.** Se sulla stessa rete girano due Node-RED con gli stessi flow (Core e il
-  portable di OPS o del touring), con un broker solo risponderebbero entrambi (doppie risposte,
-  doppio TTS). Proposta: i flow che agiscono controllano `gaia/mesh/<nodo>/state` e lavorano solo
-  sull'hub; oppure il Node-RED portable resta spento quando c'è il Core (come oggi sul touring).
-- **Show lontani (Tailscale):** con più show collegati probabilmente non deve passare tutto (es. i
-  comandi DMX restano nello show): servirà un elenco per i peer Tailscale.
-- **Priorità:** Core 100, OPS 80, touring 60, Pi 10 vanno bene?
+- **Deciso (23/12): passa tutto `gaia/#`**, in LAN e tra siti; resta fuori solo `gaia/local/#`.
+- **Deciso: priorità** Core 100, OPS 80, touring 60, Pi 10.
+- **Deciso: un cervello per rete**, il Node-RED portable resta spento quando c'è il Core.
+- **Un cervello tra siti.** Con i siti collegati, il Node-RED del Core e quello di OPS (Genova)
+  vedono gli stessi messaggi e risponderebbero tutti e due (doppie risposte, doppio TTS). Prima di
+  collegare OPS: o i flow che agiscono lavorano solo se il loro nodo è il super-hub
+  (`gaia/mesh/<nodo>/state`, `fed.target` vuoto), o i comandi a Gaia di ogni sito restano sotto
+  `gaia/local/#`.
+- **Show lontani:** con tutto `gaia/#` tra i siti, i comandi DMX di uno show arrivano anche
+  all'altro sito: chi non deve uscire dallo show va sotto `gaia/local/#` (o in `exclude`).
