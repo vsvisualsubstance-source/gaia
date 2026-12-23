@@ -201,6 +201,13 @@ const DEPTS = {
       libText('laser', lib.laser),
       'Regole: il laser e\' un accento: spento nelle sezioni calme (energia sotto 50), acceso nei momenti forti, al massimo in meta\' delle sezioni. Se il testo dice "niente laser", tutto vuoto.'].join('\n'),
   },
+  patchdeck: {
+    fields: ['patch'],
+    item: lib => ({ patch: pick(lib.patches) }),
+    system: lib => ['Sei il VJ. Per OGNI sezione della scaletta, nello stesso ordine, scegli la patch video di PatchDeck adatta all\'umore e ai colori. Usa SOLO gli id elencati, esattamente come scritti; stringa vuota = resta quella prima.',
+      libText('patch (visual)', lib.patches),
+      'Regole: la prima sezione ha sempre una patch. Cambia patch quando cambia il momento (break, drop, finale); nei picchi i visual piu\' forti, nelle parti calme i piu\' morbidi. Non ripetere la stessa patch in due sezioni di fila.'].join('\n'),
+  },
 };
 function generateDept(dept, { prompt, outline, lib }, callback, model) {
   const D = DEPTS[dept];
@@ -218,9 +225,9 @@ function generateDept(dept, { prompt, outline, lib }, callback, model) {
 // stesso numero di sezioni della scaletta, solo id che esistono, regole del testo (checkTimeline) e dell'energia
 function checkDept(dept, prompt, outline, plan, lib) {
   const D = DEPTS[dept], got = Array.isArray(plan?.sections) ? plan.sections : [], corrections = [];
-  if (got.length !== outline.length) corrections.push(`${dept === 'laser' ? 'laser' : 'luci'}: il modello ha dato ${got.length} sezioni su ${outline.length}${got.length < outline.length ? ', le mancanti restano come la precedente' : ''}.`);
+  if (got.length !== outline.length) corrections.push(`${dept === 'lights' ? 'luci' : dept}: il modello ha dato ${got.length} sezioni su ${outline.length}${got.length < outline.length ? ', le mancanti restano come la precedente' : ''}.`);
   const ok = (list, id) => (list || []).some(x => x.id === id) ? id : '';
-  const lists = { scene: lib.scenes, heads: lib.heads, chase: lib.chases, motion: lib.motions, laser: lib.laser };
+  const lists = { scene: lib.scenes, heads: lib.heads, chase: lib.chases, motion: lib.motions, laser: lib.laser, patch: lib.patches };
   let sections = outline.map((o, i) => {
     const g = got[i] || {}, r = { name: o.name, seconds: o.seconds, energy: o.energy };
     for (const f of D.fields) r[f] = f === 'effects' ? [...new Set((Array.isArray(g.effects) ? g.effects : []).map(e => ok(lib.effects, e)).filter(Boolean))] : ok(lists[f], g[f]);
@@ -240,7 +247,7 @@ function checkDept(dept, prompt, outline, plan, lib) {
   } else if (dept === 'laser' && (lib.laser || []).length) add('laser', 'laser', s => s.laser, (s, i) => { s.laser = lib.laser[i % lib.laser.length].id; });
   const c = checkTimeline(prompt, { sections }, lib);
   sections = c.plan.sections;
-  corrections.push(...c.corrections.filter(m => !/^bpm/.test(m) && !/chiest. nel testo ma il modello/.test(m) && (dept === 'laser' ? /^laser/.test(m) : !/^laser/.test(m))));
+  corrections.push(...c.corrections.filter(m => !/^bpm/.test(m) && !/chiest. nel testo ma il modello/.test(m) && (dept === 'laser' ? /^laser/.test(m) : dept === 'lights' ? !/^laser/.test(m) : false)));
   if (dept === 'lights') {
     let calm = 0;
     sections.forEach(s => { if (s.energy <= 35 && (s.chase || (s.effects || []).length)) { s.chase = ''; s.effects = []; calm++; }
@@ -251,6 +258,11 @@ function checkDept(dept, prompt, outline, plan, lib) {
     if (many) corrections.push(`luci: effetti ridotti a 2-3 in ${many} sezion${many === 1 ? 'e' : 'i'}.`);
     if (calm) corrections.push(`luci: tolti chase, effetti o strobo da ${calm} sezion${calm === 1 ? 'e calma' : 'i calme'} (energia bassa).`);
     sections.forEach(s => { if (s.motion) s.heads = ''; });
+  } else if (dept === 'patchdeck') {
+    // senza patch all'inizio PatchDeck resta su quello che c'era: la prima in elenco; due uguali di fila = una
+    const ps = lib.patches || [];
+    if (ps.length && !sections[0].patch) { sections[0].patch = ps[0].id; corrections.push(`patchdeck: la prima sezione senza patch, messa "${ps[0].name || ps[0].id}".`); }
+    sections.forEach((s, i) => { if (i && s.patch && s.patch === sections[i - 1].patch) s.patch = ''; });
   } else {
     let off = 0;
     sections.forEach(s => { if (s.energy < 50 && s.laser) { s.laser = ''; off++; } });

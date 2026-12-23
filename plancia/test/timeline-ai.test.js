@@ -153,3 +153,48 @@ test('scaletta: "Strobo" e "Laser" non sono sezioni, vanno in quella prima', () 
   assert.deepEqual(plan.sections.map(s => s.name), ['Intro', 'Drop', 'Fine']);
   assert.equal(plan.sections[1].seconds, 60); assert.equal(plan.sections[1].energy, 95); assert.match(plan.sections[1].mood, /strobo, laser/);
 });
+
+// ---- PatchDeck e Audio nella timeline (2026-12-23)
+{
+  const { planAudio, expandTimelinePlan: expand, tlCamelotOk, tlTrackEnergy } = require('../src/65-timeline-ai');
+  const { checkDept } = require('../stage-ai');
+  const OUT = { sections: [{ name: 'Intro', seconds: 30, energy: 20 }, { name: 'Strofa', seconds: 60, energy: 35 }, { name: 'Break', seconds: 30, energy: 30 }, { name: 'Drop', seconds: 60, energy: 95 }, { name: 'Fine', seconds: 60, energy: 30 }] };
+  const TR = Array.from({ length: 40 }, (_, i) => ({ id: 't' + i, title: 'T' + i, folder: i < 5 ? 'TECHNO' : 'HOUSE', seconds: 200 + i * 7, bpm: 118 + i % 14, camelot: ((i % 12) + 1) + (i % 2 ? 'A' : 'B'), lufs: -14 + i % 7 }));
+  test('musica: energia, BPM, mai due volte, cambio al drop, sfuma in fondo', () => {
+    assert.ok(tlTrackEnergy({ lufs: -7, bpm: 128 }) > tlTrackEnergy({ lufs: -14, bpm: 118 }));
+    assert.equal(tlCamelotOk('8A', '9A'), true); assert.equal(tlCamelotOk('8A', '8B'), true); assert.equal(tlCamelotOk('8A', '3B'), false);
+    const r = planAudio(OUT, TR, { bpm: 124, duration: 240 });
+    const tracks = r.cues.filter(c => c.src.kind === 'track');
+    assert.equal(tracks[0].time, 0); assert.equal(tracks[0].fade, 0);
+    assert.ok(tracks.some(c => c.time === 120 && c.label === 'Drop'), JSON.stringify(r.cues));
+    assert.equal(new Set(tracks.map(c => c.src.id)).size, tracks.length);
+    const drop = r.picks.find(p => p.time === 120), intro = r.picks[0];
+    assert.ok(drop.energy > intro.energy + 20, `${intro.energy} -> ${drop.energy}`);
+    assert.ok(r.picks.every(p => Math.abs(p.bpm - 124) / 124 <= .06));
+    assert.equal(r.cues.at(-1).src.kind, 'stop');
+  });
+  test('musica: parole del testo restringono la libreria; libreria vuota avvisa', () => {
+    const r = planAudio(OUT, TR, { prompt: 'show techno di 4 minuti', duration: 240 });
+    assert.ok(r.cues.filter(c => c.src.kind === 'track').every(c => +c.src.id.slice(1) < 5));
+    assert.ok(r.warnings.some(m => /techno/.test(m)));
+    const none = planAudio(OUT, [{ id: 'x', seconds: 30, bpm: 120 }], { duration: 240 });
+    assert.equal(none.cues.length, 0); assert.match(none.warnings[0], /Analizza/);
+  });
+  test('PatchDeck: patch nuova sul deck libero, dissolvenza secondo l\'energia', () => {
+    const x = expand({ sections: OUT.sections.map((s, i) => ({ ...s, patch: ['3', '', '7', '9', '9'][i] })) }, { duration: 240 });
+    assert.deepEqual(x.videoCues.map(c => [c.time, c.deck, c.patch, c.show, c.fade]), [[0, 'A', 3, 'A', 0], [90, 'B', 7, 'B', 4], [120, 'A', 9, 'A', .5]]);
+  });
+  test('PatchDeck: prima sezione sempre con una patch, niente doppioni di fila', () => {
+    const lib = { patches: [{ id: '1', name: 'Tunnel blu' }, { id: '2', name: 'Fuoco' }] };
+    const { plan, corrections } = checkDept('patchdeck', 'show', OUT.sections, { sections: [{ patch: '' }, { patch: '2' }, { patch: '2' }, { patch: '9' }, { patch: '1' }] }, lib);
+    assert.deepEqual(plan.sections.map(s => s.patch), ['1', '2', '', '', '1']);
+    assert.ok(corrections.some(m => /prima sezione/.test(m)));
+  });
+}
+test('musica: niente brano nuovo negli ultimi 45 s, il brano in onda sfuma', () => {
+  const { planAudio } = require('../src/65-timeline-ai');
+  const out = { sections: [{ name: 'Intro', seconds: 60, energy: 30 }, { name: 'Drop', seconds: 90, energy: 95 }, { name: 'Finale', seconds: 30, energy: 10 }] };
+  const tr = Array.from({ length: 20 }, (_, i) => ({ id: 't' + i, title: 'T' + i, seconds: 300, bpm: 124, camelot: '8A', lufs: -16 + i * .5 }));
+  const r = planAudio(out, tr, { bpm: 124, duration: 180 });
+  assert.deepEqual(r.cues.map(c => [c.time, c.src.kind]), [[0, 'track'], [60, 'track'], [176, 'stop']]);
+});

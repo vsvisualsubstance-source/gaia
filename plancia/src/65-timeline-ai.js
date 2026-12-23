@@ -94,11 +94,11 @@ function auditTimeline(d){
 // piano a sezioni -> cue. Una traccia riceve una cue solo quando cambia qualcosa.
 function expandTimelinePlan(plan,{duration=null}={}){
   const warnings=[],secs=(Array.isArray(plan?.sections)?plan.sections:[]).filter(s=>+s?.seconds>0);
-  if(!secs.length)return{duration:duration||180,bpm:+plan?.bpm||120,cues:[],chaseCues:[],fxCues:[],motionCues:[],laserCues:[],warnings:['Il piano non contiene sezioni.']};
+  if(!secs.length)return{duration:duration||180,bpm:+plan?.bpm||120,cues:[],chaseCues:[],fxCues:[],motionCues:[],laserCues:[],videoCues:[],warnings:['Il piano non contiene sezioni.']};
   const sum=secs.reduce((a,s)=>a+ +s.seconds,0),D=Math.max(10,Math.min(3600,+duration||sum)),k=D/sum;
   if(duration&&Math.abs(k-1)>.05)warnings.push(`Il modello ha previsto ${Math.round(sum)} s: sezioni adattate ai ${D} s chiesti.`);
-  const round=t=>Math.round(t*2)/2,cues=[],chaseCues=[],fxCues=[],motionCues=[],laserCues=[];
-  let t=0,chase='',fx='[]',motion='',laser='',scene='',heads='';
+  const round=t=>Math.round(t*2)/2,cues=[],chaseCues=[],fxCues=[],motionCues=[],laserCues=[],videoCues=[];
+  let t=0,chase='',fx='[]',motion='',laser='',scene='',heads='',patch=null,deck='B';
   secs.forEach((s,i)=>{
     const at=round(t),name=String(s.name||`Sezione ${i+1}`).replace(/>/g,'›').trim().slice(0,40);
     if(s.scene&&s.scene!==scene){cues.push({t:at,name,targets:`@${s.scene}`});scene=s.scene}
@@ -109,11 +109,65 @@ function expandTimelinePlan(plan,{duration=null}={}){
     if(ek!==fx){fxCues.push({time:at,label:e.length?name:'',effects:e});fx=ek}
     if((s.motion||'')!==motion){motionCues.push({time:at,label:s.motion?name:'',scene:s.motion||'off'});motion=s.motion||''}
     if((s.laser||'')!==laser){laserCues.push(s.laser?{time:at,label:name,cube:'all',mode:'scene',scene:s.laser}:{time:at,label:'Spento',cube:'all',mode:'off',scene:''});laser=s.laser||''}
+    // PatchDeck: la patch nuova va sul deck libero e si dissolve (lenta nelle parti calme, secca nei picchi)
+    if(+s.patch>0&&+s.patch!==patch){deck=deck==='A'?'B':'A';const e=+s.energy;
+      videoCues.push({time:at,label:name,deck,patch:+s.patch,show:deck,fade:!videoCues.length?0:e<40?4:e<70?2:.5,fx:{}});patch=+s.patch}
     t+=+s.seconds*k;
   });
-  return{duration:Math.round(D),bpm:+plan?.bpm>0?+plan.bpm:null,cues,chaseCues,fxCues,motionCues,laserCues,sections:secs.map(s=>({...s,seconds:Math.round(+s.seconds*k)})),warnings};
+  return{duration:Math.round(D),bpm:+plan?.bpm>0?+plan.bpm:null,cues,chaseCues,fxCues,motionCues,laserCues,videoCues,sections:secs.map(s=>({...s,seconds:Math.round(+s.seconds*k)})),warnings};
 }
-if(typeof module==='object'&&module.exports)module.exports={auditTimeline,expandTimelinePlan};
+// Musica per la timeline: la sceglie il CODICE dalla libreria analizzata, non il modello (che non la
+// conosce). Per ogni brano: energia dal volume (LUFS, o RMS per le analisi vecchie) e dal BPM, vicino al
+// tempo dello show (anche meta'/doppio), tonalita' che si mixa col brano prima (Camelot), mai lo stesso
+// due volte. Un brano suona fino alla sua fine (agganciata al confine di sezione vicino), poi il successivo
+// con dissolvenza; in fondo sfuma. rnd: 0 = sempre il migliore, >0 = uno a caso tra i migliori (↻).
+function tlTrackEnergy(t){
+  const loud=t.lufs!=null?(+t.lufs+16)/8:t.rms_db!=null?(+t.rms_db+20)/12:.5;
+  return Math.max(0,Math.min(100,Math.round(loud*80+(+t.bpm>0?(+t.bpm-118)*1.2:0)+10)));
+}
+function tlCamelotOk(a,b){const m=/^(\d{1,2})([AB])$/,x=m.exec(a||''),y=m.exec(b||'');if(!x||!y)return null;
+  const d=((+x[1]-+y[1])%12+12)%12;return x[2]===y[2]?d===0||d===1||d===11:d===0}
+function planAudio(outline,tracks,{bpm=0,prompt='',duration=0,rnd=0,seed=1}={}){
+  const secs=(outline?.sections||[]).filter(s=>+s.seconds>0),warnings=[];
+  const D=+duration||secs.reduce((a,s)=>a+ +s.seconds,0);
+  let pool=(tracks||[]).filter(t=>+t.seconds>=60&&!t.offline&&+t.bpm>0);
+  if(!pool.length)return{cues:[],picks:[],warnings:['Nessun brano analizzato in libreria (o i dischi sono scollegati): fai "Analizza…" nella Console Audio.']};
+  // parole del testo che sono cartelle, artisti o titoli: restringono la scelta (es. "techno", "Art Of Tones")
+  const words=String(prompt).toLowerCase().match(/[a-zà-ù0-9]{4,}/g)||[],STOP=new Set(['show','minuti','secondi','intro','strofa','break','drop','finale','lenta','lento','veloce','teste','laser','strobo','movimento','colori','calda','caldo','fredda','bianco','rosso','blu','verde','ambra','magenta','viola','giallo','luci','musica','brano','brani','sezione','che','spegne','dopo','prima','poi','con','senza']);
+  const hit=t=>words.filter(w=>!STOP.has(w)&&`${t.folder||''} ${t.artist||''} ${t.title||''}`.toLowerCase().includes(w));
+  const narrowed=pool.filter(t=>hit(t).length);
+  if(narrowed.length>=2){pool=narrowed;warnings.push(`musica: ${narrowed.length} brani che corrispondono a "${[...new Set(narrowed.flatMap(hit))].join(', ')}".`)}
+  if(pool.every(t=>t.lufs==null))warnings.push('musica: libreria senza LUFS (analisi vecchia), energia stimata dall\'RMS: fai "Analizza…" per l\'analisi 3.');
+  let B=+bpm>0?+bpm:0,r=seed>>>0||1;const rand=()=>(r=(r*1664525+1013904223)>>>0)/4294967296;
+  const bounds=[];{let t=0;secs.forEach(s=>{bounds.push({t,s});t+=+s.seconds})}
+  const secAt=t=>{let b=bounds[0];for(const x of bounds)if(x.t<=t+.01)b=x;return b?.s};
+  const cues=[],picks=[],used=new Set();let t=0,prev=null;
+  while(t<D-30&&cues.length<40){
+    // energia media dei prossimi 60 s: il brano deve reggere la parte che copre
+    let eSum=0,n=0;for(let u=t;u<Math.min(D,t+60);u+=5){eSum+=+(secAt(u)?.energy??50);n++}const E=eSum/Math.max(1,n);
+    const score=x=>{const bp=B?Math.min(...[1,.5,2].map(m=>Math.abs(x.bpm*m-B)/B))*100:0,k=prev?tlCamelotOk(x.camelot,prev.camelot):null;
+      return Math.abs(tlTrackEnergy(x)-E)+bp*6+(k===false?25:0)+(used.has(x.id)?1e4:0)};
+    const ranked=pool.map(x=>[score(x),x]).sort((a,b)=>a[0]-b[0]),top=ranked.slice(0,rnd?Math.min(4,ranked.length):1);
+    const pick=top[Math.floor(rand()*top.length)][1];
+    if(!B)B=pick.bpm;
+    const fade=cues.length?4:0,sec=secAt(t);
+    cues.push({time:Math.round(t*2)/2,label:sec?.name||`Musica ${cues.length+1}`,fade,src:{kind:'track',id:pick.id}});
+    picks.push({time:t,id:pick.id,title:pick.title,artist:pick.artist,bpm:pick.bpm,camelot:pick.camelot,energy:tlTrackEnergy(pick),match:prev?tlCamelotOk(pick.camelot,prev.camelot):null});
+    used.add(pick.id);prev=pick;
+    // fine del brano: al confine di sezione entro 30 s prima della fine, se c'e'
+    // ...ma un salto d'energia forte (break -> drop) cambia brano li', se il brano ha suonato almeno 45 s
+    const end=t+(+pick.seconds)-8,jump=bounds.find(b=>b.t>=t+45&&b.t<end&&b.t<=D-45&&Math.abs(+b.s.energy-E)>=40);
+    const near=bounds.filter(b=>b.t>t+30&&b.t<=end&&b.t>=end-30).pop();
+    t=jump?jump.t:near?near.t:end;
+  }
+  const last=picks[picks.length-1],lastEnd=last?last.time+(+(pool.find(x=>x.id===last.id)?.seconds)||0):0;
+  // il brano finisce dopo lo show: sfuma; se finisce prima resta silenzio (avviso)
+  if(lastEnd<D-2)warnings.push(`musica: l'ultimo brano finisce a ${Math.floor(lastEnd/60)}:${String(Math.round(lastEnd%60)).padStart(2,"0")}, ${Math.round(D-lastEnd)} s prima della fine.`);
+  if(lastEnd>D)cues.push({time:Math.max(0,Math.round((D-4)*2)/2),label:'Fine musica',fade:4,src:{kind:'stop',id:''}});
+  if(B&&+bpm>0&&picks.some(p=>Math.min(...[1,.5,2].map(m=>Math.abs(p.bpm*m-bpm)/bpm))>.06))warnings.push(`musica: qualche brano lontano da ${bpm} BPM (più del 6%), non c'era di meglio in libreria.`);
+  return{cues,picks,warnings};
+}
+if(typeof module==='object'&&module.exports)module.exports={auditTimeline,expandTimelinePlan,planAudio,tlTrackEnergy,tlCamelotOk};
 // ---- UI (solo nel browser)
 function timelineAuditData(w){
   const scenes=tdScenes(),cues=L.tlTdDirty||w.cues?parseCues(w):timelineCues(w); // quello che partirebbe con ⇪ TD
@@ -157,19 +211,37 @@ function timelineLibrary(){
   const effectsIn=effects.filter(e=>!e.off);stat.effectsAll=effects.length;stat.effects=effectsIn.length;
   const clean=l=>l.map(({off,...x})=>x);
   return{scenes:clean(scenesIn.length?scenesIn:scenes),heads:heads?sc.filter(s=>kind(s)==='heads').map(P):[],chases:chases().map(P),effects:clean(effectsIn),
-    motions:heads?hmScenes().map(P):[],laser:laserScenes().map(P),stat,patched:pg};
+    motions:heads?hmScenes().map(P):[],laser:laserScenes().map(P),patches:tlPatches(),stat,patched:pg};
 }
-const TL_DEPTS=[{id:'lights',label:'Luci',hint:'scene, teste, chase, effetti, movimento'},{id:'laser',label:'Laser',hint:'scene laser'}];
+// patch di PatchDeck coi nomi (patch_labels); quelle in errore di precarico no. named = quante hanno un nome vero
+function tlPatches(){
+  if(!devIds('patchdeck').length&&!Object.keys(G.pdm||{}).length)return[];
+  const list=pdPatches().map(n=>({id:String(n),name:pdPatchInfo(n).label})).filter(x=>videoPatchState(+x.id)?.state!=='error');
+  return list;
+}
+const tlPatchesNamed=l=>l.filter(x=>!/^patch \d+$/.test(x.name)).length;
+// id: reparto; ai: lo sceglie Ollama (altrimenti il codice)
+const TL_DEPTS=[{id:'lights',label:'Luci',hint:'scene, teste, chase, effetti, movimento',ai:true},{id:'laser',label:'Laser',hint:'scene laser',ai:true},
+  {id:'patchdeck',label:'PatchDeck',hint:'patch video per sezione, deck alternati con dissolvenza',ai:true},{id:'audio',label:'Audio',hint:'brani dalla libreria per BPM, tonalità ed energia (li sceglie il codice)'}];
 // piano unito: scaletta + i reparti fatti -> expandTimelinePlan
 function tlMergedPlan(p){
-  return{bpm:p.outline.bpm,sections:p.outline.sections.map((s,i)=>({...s,...(p.fill.lights?.[i]||{}),...(p.fill.laser?.[i]||{})}))};
+  return{bpm:p.outline.bpm,sections:p.outline.sections.map((s,i)=>({...s,...(p.fill.lights?.[i]||{}),...(p.fill.laser?.[i]||{}),...(p.fill.patchdeck?.[i]||{})}))};
+}
+const tlWhat=f=>[f.lights&&'luci, teste, sequenze, effetti e movimento',f.laser&&'laser',f.patchdeck&&'PatchDeck',f.audio&&'audio'].filter(Boolean).join(', ');
+// cella Audio di una sezione: ▶ dove parte un brano nuovo, ↓ dove continua quello prima
+function tlMusicCell(music,z,x){
+  const i=(x.sections||[]).indexOf(z),t0=(x.sections||[]).slice(0,i).reduce((a,s)=>a+ +s.seconds,0),t1=t0+ +z.seconds;
+  const starts=(lastTlPlan?.fill.audio?.picks||[]).filter(k=>k.time>=t0-.01&&k.time<t1-.01),cur=music(t0);
+  const one=k=>`${k.match===false?'<b class="warn" title="Tonalità che non si mixa col brano prima">⚠</b> ':''}▶ ${esc(k.title)} <span class="hint">${Math.round(k.bpm)} · ${esc(k.camelot||'?')} · en. ${k.energy}${k.time>t0+.5?` · da ${formatCueTime(k.time)}`:''}</span>`;
+  return starts.length?starts.map(one).join('<br>'):cur?`<span class="hint">↓ ${esc(cur.title)}</span>`:'—';
 }
 function openTimelineAI(w){
   const s=$('#scrim');s.hidden=false;const p=lastTlPlan,lib=timelineLibrary(),st=lib.stat;
   const nm=(l,id)=>l.find(y=>y.id===id)?.name||id||'—';
   const models=openTimelineAI.models||[],model=(()=>{try{return localStorage.getItem('tl.aiModel')||''}catch{return''}})();
-  const sel=p?.depts||{lights:true,laser:lib.laser.length>0};
-  const ol=p?.outline,fill=p?.fill||{},x=ol&&(fill.lights||fill.laser)?expandTimelinePlan(tlMergedPlan(p),{duration:p.duration}):null;
+  const sel=p?.depts||{lights:true,laser:lib.laser.length>0,patchdeck:lib.patches.length>0,audio:true};
+  const ol=p?.outline,fill=p?.fill||{},x=ol&&(fill.lights||fill.laser||fill.patchdeck||fill.audio)?expandTimelinePlan(tlMergedPlan(p),{duration:p.duration}):null;
+  const music=t=>{const a=fill.audio?.picks||[];let r=null;for(const k of a)if(k.time<=t+.01)r=k;return r};
   const en=v=>`<span class="tl-en" style="--e:${v}%">${v}</span>`;
   const corr=k=>(p?.corrections?.[k]||[]).map(m=>`<p class="hint warn">${esc(m)}</p>`).join('');
   const meta=k=>p?.meta?.[k]?`<span class="hint">(${esc(p.meta[k].model)}, ${p.meta[k].seconds} s)</span>`:'';
@@ -186,14 +258,14 @@ function openTimelineAI(w){
         <td><input data-f="energy" type="range" min="0" max="100" value="${z.energy}"> ${en(z.energy)}</td><td><input data-f="mood" value="${esc(z.mood||'')}"></td><td><input data-f="colors" value="${esc(z.colors||'')}"></td>
         <td><button class="btn ghost sm" data-del="${i}" title="Togli la sezione">✕</button></td></tr>`).join('')}</table>
       ${ol.notes?`<p class="hint">Ollama: ${esc(ol.notes)}</p>`:''}${corr('outline')}
-      <p class="hint">Sul palco: ${st.scenes} scene${st.scenesAll>st.scenes?` di ${st.scenesAll} (le altre non si vedono sulle luci in patch)`:''}, ${st.effects} effetti${st.effectsAll>st.effects?` di ${st.effectsAll}`:''}${st.heads?'':', niente teste in patch'}, ${lib.laser.length} scene laser.</p>
-      <div class="row">${TL_DEPTS.map(d=>`<label class="chk" title="${esc(d.hint)}"><input type="checkbox" data-dept="${d.id}"${sel[d.id]?' checked':''}${d.id==='laser'&&!lib.laser.length?' disabled':''}> ${d.label}</label>`).join('')}
+      <p class="hint">Sul palco: ${st.scenes} scene${st.scenesAll>st.scenes?` di ${st.scenesAll} (le altre non si vedono sulle luci in patch)`:''}, ${st.effects} effetti${st.effectsAll>st.effects?` di ${st.effectsAll}`:''}${st.heads?'':', niente teste in patch'}, ${lib.laser.length} scene laser, ${lib.patches.length} patch PatchDeck${lib.patches.length&&!tlPatchesNamed(lib.patches)?' (senza nome: Ollama le sceglie a caso, dai i nomi in PatchDeck)':''}, ${AU.tracks.length||'?'} brani.</p>
+      <div class="row">${TL_DEPTS.map(d=>`<label class="chk" title="${esc(d.hint)}"><input type="checkbox" data-dept="${d.id}"${sel[d.id]?' checked':''}${d.id==='laser'&&!lib.laser.length||d.id==='patchdeck'&&!lib.patches.length?' disabled':''}> ${d.label}</label>`).join('')}
         <button class="btn primary" id="taFill">2 · Riempi i reparti</button></div></div>`:''}
-    ${x?`<div class="ai-plan"><h4>Reparti ${meta('lights')} ${meta('laser')}</h4>
-      <table class="ai-table"><tr><th>Sezione</th><th>s</th><th>En.</th>${fill.lights?`<th>Luci <button class="btn ghost sm" data-regen="lights" title="Rigenera le luci">↻</button></th><th>Teste</th><th>Chase</th><th>Effetti</th><th>Movim.</th>`:''}${fill.laser?`<th>Laser <button class="btn ghost sm" data-regen="laser" title="Rigenera il laser">↻</button></th>`:''}</tr>
-      ${(x.sections||[]).map(z=>`<tr><td>${esc(z.name)}</td><td>${z.seconds}</td><td>${en(z.energy)}</td>${fill.lights?`<td>${esc(nm(lib.scenes,z.scene))}</td><td>${esc(nm(lib.heads,z.heads))}</td><td>${esc(nm(lib.chases,z.chase))}</td><td>${esc((z.effects||[]).filter(Boolean).map(e=>nm(lib.effects,e)).join(' + ')||'—')}</td><td>${esc(nm(lib.motions,z.motion))}</td>`:''}${fill.laser?`<td>${esc(nm(lib.laser,z.laser))}</td>`:''}</tr>`).join('')}</table>
-      ${corr('lights')}${corr('laser')}${x.warnings.map(m=>`<p class="hint warn">${esc(m)}</p>`).join('')}
-      <div class="row"><button class="btn primary" id="taApply">Applica alla timeline</button><span class="hint">Sostituisce solo le tracce dei reparti fatti${fill.lights&&fill.laser?'':fill.lights?' (luci, teste, sequenze, effetti, movimento)':' (laser)'}.</span></div></div>`:''}
+    ${x?`<div class="ai-plan"><h4>Reparti ${meta('lights')} ${meta('laser')} ${meta('patchdeck')}</h4>
+      <table class="ai-table"><tr><th>Sezione</th><th>s</th><th>En.</th>${fill.lights?`<th>Luci <button class="btn ghost sm" data-regen="lights" title="Rigenera le luci">↻</button></th><th>Teste</th><th>Chase</th><th>Effetti</th><th>Movim.</th>`:''}${fill.laser?`<th>Laser <button class="btn ghost sm" data-regen="laser" title="Rigenera il laser">↻</button></th>`:''}${fill.patchdeck?`<th>PatchDeck <button class="btn ghost sm" data-regen="patchdeck" title="Rigenera PatchDeck">↻</button></th>`:''}${fill.audio?`<th>Audio <button class="btn ghost sm" data-regen="audio" title="Altri brani">↻</button></th>`:''}</tr>
+      ${(x.sections||[]).map(z=>`<tr><td>${esc(z.name)}</td><td>${z.seconds}</td><td>${en(z.energy)}</td>${fill.lights?`<td>${esc(nm(lib.scenes,z.scene))}</td><td>${esc(nm(lib.heads,z.heads))}</td><td>${esc(nm(lib.chases,z.chase))}</td><td>${esc((z.effects||[]).filter(Boolean).map(e=>nm(lib.effects,e)).join(' + ')||'—')}</td><td>${esc(nm(lib.motions,z.motion))}</td>`:''}${fill.laser?`<td>${esc(nm(lib.laser,z.laser))}</td>`:''}${fill.patchdeck?`<td>${z.patch?esc(nm(lib.patches,String(z.patch))):'<span class="hint">↓ come prima</span>'}</td>`:''}${fill.audio?`<td>${tlMusicCell(music,z,x)}</td>`:''}</tr>`).join('')}</table>
+      ${corr('lights')}${corr('laser')}${corr('patchdeck')}${corr('audio')}${x.warnings.map(m=>`<p class="hint warn">${esc(m)}</p>`).join('')}
+      <div class="row"><button class="btn primary" id="taApply">Applica alla timeline</button><span class="hint">Sostituisce solo le tracce dei reparti fatti: ${tlWhat(fill)}.</span></div></div>`:''}
     ${L.aiTlBackup?'<div class="row"><button class="btn ghost" id="taUndo">↶ Rimetti la timeline di prima</button></div>':''}
   </div>`;
   const q=y=>s.querySelector(y),qa=y=>[...s.querySelectorAll(y)];q('#taClose').onclick=closeSheet;
@@ -218,7 +290,11 @@ function openTimelineAI(w){
     catch(e){busy(false);showError('Timeline AI: '+e.message)}};
   const runDept=async(list)=>{saveOutline();const p=lastTlPlan,duration=parseCueTime(q('#taDur').value);if(duration>=10)p.duration=duration;
     if(list.includes('lights')&&!lib.scenes.length&&!lib.chases.length){showError('DMX Master non pubblica scene: collega Gaia.');return}
-    for(const k of list){busy(true,`Ollama sceglie: ${TL_DEPTS.find(d=>d.id===k).label.toLowerCase()}`);
+    for(const k of list){
+      if(k==='audio'){busy(true,'Scelgo i brani');if(!AU.tracks.length)await auLoadLibrary();
+        const a=planAudio(p.outline,AU.tracks,{bpm:p.outline.bpm,prompt:p.prompt,duration:p.duration,rnd:p.fill.audio?1:0,seed:Date.now()});
+        p.fill.audio={cues:a.cues,picks:a.picks};p.corrections.audio=a.warnings;if(!a.cues.length){delete p.fill.audio;showError(a.warnings[0]||'Nessun brano adatto.')}continue}
+      busy(true,`Ollama sceglie: ${TL_DEPTS.find(d=>d.id===k).label.toLowerCase()}`);
       try{const d=await aiRequest('/api/timeline-ai',{step:k,prompt:p.prompt,outline:p.outline,lib,model:curModel()});
         p.fill[k]=d.plan.sections;p.meta[k]={model:d.model,seconds:d.seconds};p.corrections[k]=d.corrections||[]}
       catch(e){busy(false);showError(`Timeline AI (${k}): ${e.message}`);openTimelineAI(w);return}}
@@ -230,17 +306,20 @@ function openTimelineAI(w){
     runDept(list)};
   qa('[data-regen]').forEach(b=>b.onclick=()=>runDept([b.dataset.regen]));
   if(q('#taApply'))q('#taApply').onclick=async()=>{
-    const L1=!!fill.lights,Z=!!fill.laser;
-    const has=(L1?timelineCues(w).length+chaseDoc().cues.length+fxDoc().cues.length+hmDoc().cues.length:0)+(Z?laserDoc().cues.length:0);
-    const what=[L1&&'luci, teste, sequenze, effetti e movimento',Z&&'laser'].filter(Boolean).join(' e ');
+    const L1=!!fill.lights,Z=!!fill.laser,V=!!fill.patchdeck,A=!!fill.audio;
+    const has=(L1?timelineCues(w).length+chaseDoc().cues.length+fxDoc().cues.length+hmDoc().cues.length:0)+(Z?laserDoc().cues.length:0)+(V?videoDoc().cues.length:0)+(A?audioDoc().cues.length:0);
+    const what=tlWhat(fill);
     if(has&&!await uiConfirm(`Sostituire le cue di ${what} con quelle del piano? Il resto resta com'è.\nSi può rimettere com'era.`,{ok:'Sostituisci'}))return;
-    L.aiTlBackup={cues:w.cues,duration:w.duration,bpm:w.bpm,chase:chaseDoc(),fx:fxDoc(),motion:hmDoc(),laser:laserDoc()};
+    L.aiTlBackup={cues:w.cues,duration:w.duration,bpm:w.bpm,chase:chaseDoc(),fx:fxDoc(),motion:hmDoc(),laser:laserDoc(),video:L.videoTimeline,audio:L.audioTimeline,va:true};
     w.duration=x.duration;if(x.bpm)w.bpm=x.bpm;
     if(L1){w.cues=serializeCues(x.cues);L.chaseTimeline={cues:x.chaseCues};L.fxTimeline={cues:x.fxCues};L.headTimeline={...hmDoc(),cues:x.motionCues}}
     if(Z)L.laserTimeline={...laserDoc(),cues:x.laserCues};
+    // PatchDeck e Audio: solo le cue; LIVE/TIMELINE di quelle tracce resta come l'hai messo tu
+    if(V)L.videoTimeline={...videoDoc(),cues:x.videoCues};
+    if(A)L.audioTimeline={...audioDoc(),cues:fill.audio.cues.map(c=>({...c,src:{...c.src}}))};
     syncShowWidgets(w);tlMarkTd();save();refreshShowTimelines();closeSheet();
     showInfo(`Timeline: ${x.sections?.length||0} sezioni (${what}). Controlla${showClock.authority?', poi ⇪ TD per mandarla a DMX Master':''}.`)};
-  if(q('#taUndo'))q('#taUndo').onclick=()=>{const b=L.aiTlBackup;w.cues=b.cues;w.duration=b.duration;w.bpm=b.bpm;syncShowWidgets(w);L.chaseTimeline=b.chase;L.fxTimeline=b.fx;L.headTimeline=b.motion;L.laserTimeline=b.laser;delete L.aiTlBackup;tlMarkTd();save();refreshShowTimelines();closeSheet();showInfo('Timeline rimessa come prima.')};
+  if(q('#taUndo'))q('#taUndo').onclick=()=>{const b=L.aiTlBackup;w.cues=b.cues;w.duration=b.duration;w.bpm=b.bpm;syncShowWidgets(w);L.chaseTimeline=b.chase;L.fxTimeline=b.fx;L.headTimeline=b.motion;L.laserTimeline=b.laser;if(b.va){for(const k of['video','audio']){const key=k+'Timeline';if(b[k]===undefined)delete L[key];else L[key]=b[k]}}delete L.aiTlBackup;tlMarkTd();save();refreshShowTimelines();closeSheet();showInfo('Timeline rimessa come prima.')};
 }
 async function tlMenu(w){
   const act=await uiChoose('Timeline',[{label:'Tracce da vedere (aggiungi o togli)',value:'tracks'},{label:'✓ Controlla la timeline',value:'audit'},{label:'✨ Timeline da descrizione (Ollama)',value:'ai'}]);
