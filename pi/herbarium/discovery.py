@@ -166,20 +166,28 @@ def discover(cached_host: str | None = None) -> dict | None:
 
     for host in candidates:
         info = _probe(host)
-        if info:
+        if _broker_ok(info):
             _save_cache(info)
             return info
         if _probe_tcp(host):
             return {"service": "gaia-core", "mqtt_host": host, "mqtt_port": 1883}
 
-    info = _broadcast()
-    if info is None:
-        info = _mdns()
-    if info is None:
-        info = _tailscale()
-    if info:
-        _save_cache(info)
-    return info
+    for tier in (_broadcast, _mdns, _tailscale):
+        info = tier()
+        if _broker_ok(info):
+            _save_cache(info)
+            return info
+    return None
+
+
+def _broker_ok(info: dict | None) -> bool:
+    """Un beacon che risponde non basta: il broker che annuncia deve accettare
+    connessioni. 19/12/2026: il beacon della touring (Wi-Fi rete Pubblica, firewall
+    chiuso su 11883) rispondeva, i Pi lo mettevano in cache e l'agent andava in
+    crash a ogni connect, per sempre, anche con Core tornato su."""
+    if not info or not info.get("mqtt_host"):
+        return False
+    return _probe_tcp(info["mqtt_host"], int(info.get("mqtt_port", 1883)))
 
 
 if __name__ == "__main__":

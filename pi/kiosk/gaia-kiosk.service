@@ -28,7 +28,7 @@ ExecStart=/bin/sh -c '. /etc/gaia/nodered_host.conf 2>/dev/null; exec cage -- ch
   --noerrdialogs --disable-infobars --no-first-run \
   --disable-session-crashed-bubble \
   --autoplay-policy=no-user-gesture-required \
-  "${KIOSK_URL:-http://${NODERED_HOST:-192.168.1.142}:${NODERED_PORT:-1880}/welcome.html?cam=localhost&room=${CAMERA_NAME:-cucina}}"'
+  "${KIOSK_URL:-${KIOSK_DEFAULT_URL:-http://${NODERED_HOST:-192.168.1.142}:${NODERED_PORT:-1880}/welcome.html?cam=localhost&room=${CAMERA_NAME:-cucina}}}"'
 ExecStopPost=+/home/asemico/gaia/kiosk/display_power.sh off
 Restart=on-failure
 RestartSec=5

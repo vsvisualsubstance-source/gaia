@@ -994,34 +994,29 @@ def main():
     # Discovery di Gaia Core (cache → beacon UDP broadcast → mDNS).
     # Un MQTT_HOST esplicito da env mantiene la priorità (layering config);
     # GAIA_DISCOVERY=0 disattiva del tutto la ricerca.
+    # 19/12/2026: UN solo giro di discovery all'avvio, poi si parte comunque con la
+    # config locale (device.json). Prima il loop bloccava finche' Core non
+    # rispondeva: con Core spento il Pi restava minuti senza kiosk ne' camera
+    # (schermo nero, sembrava in crash). Il Pi deve funzionare da solo; Core lo
+    # ritrova in background _maybe_rediscover (ogni RECOVERY_THRESHOLD s).
+    found = None
     if "MQTT_HOST" not in os.environ and os.getenv("GAIA_DISCOVERY", "1") != "0":
-        backoff = 5
-        while _running:
-            info = discovery.discover(cached_host=config.MQTT_HOST)
-            if info:
-                if info["mqtt_host"] != config.MQTT_HOST:
-                    print(f"[Agent] Gaia Core trovato: {info['mqtt_host']} (config era {config.MQTT_HOST})")
-                config.MQTT_HOST = info["mqtt_host"]
-                config.MQTT_PORT = int(info.get("mqtt_port", config.MQTT_PORT))
-                break
-            print(f"[Agent] Gaia Core non trovato, ritento tra {backoff}s...")
-            # time.sleep(backoff) intero non va bene: per PEP 475 (Python
-            # 3.5+) un syscall interrotto da segnale si RIPRENDE da solo
-            # invece di restituire subito il controllo -- un SIGTERM
-            # durante questo sleep non fa uscire dal ciclo, lo shutdown
-            # resta bloccato fino a 60s (trovato dal vivo 2026-09-13 su
-            # vsrasp01/pi-b2c8db: restart bloccato "deactivating" per oltre
-            # un minuto). Sleep a passi di 1s, ricontrollando _running ad
-            # ogni giro, così un segnale in arrivo lo interrompe entro 1s.
-            for _ in range(backoff):
-                if not _running:
-                    break
-                time.sleep(1)
-            backoff = min(backoff * 2, 60)
+        try:
+            found = discovery.discover(cached_host=config.MQTT_HOST)
+        except Exception as e:
+            print(f"[Agent] discovery all'avvio fallita: {e}")
+        if found:
+            if found["mqtt_host"] != config.MQTT_HOST:
+                print(f"[Agent] Gaia Core trovato: {found['mqtt_host']} (config era {config.MQTT_HOST})")
+            config.MQTT_HOST = found["mqtt_host"]
+            config.MQTT_PORT = int(found.get("mqtt_port", config.MQTT_PORT))
+        else:
+            print("[Agent] Gaia Core non trovato: parto da solo con la config locale, lo cerco in background")
 
     # Registrazione presso Gaia Core: se l'admin ha assegnato una stanza
     # diversa, vince quella centrale (prima di scrivere device.conf).
-    assigned = _provision_register()
+    # Solo se Core c'e': senza, sarebbe solo un timeout in piu' prima dei servizi.
+    assigned = _provision_register() if (found or "MQTT_HOST" in os.environ) else None
     if assigned and assigned != _device_config.get("stanza"):
         print(f"[Agent] Stanza assegnata da Gaia Core: {assigned}")
         _device_config["stanza"] = assigned
@@ -1035,7 +1030,10 @@ def main():
 
     apply_initial_config()
 
-    _mqtt.connect(config.MQTT_HOST, config.MQTT_PORT, 60)
+    # connect_async: mai un'eccezione qui se il broker non c'e' (prima: crash
+    # e restart a ripetizione dell'agent). paho ritenta da solo
+    # (reconnect_delay_set), _maybe_rediscover cerca un host migliore.
+    _mqtt.connect_async(config.MQTT_HOST, config.MQTT_PORT, 60)
     _mqtt.loop_start()
 
     last_heartbeat = 0

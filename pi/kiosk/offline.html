@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaia · offline</title>
+<!--
+  Pagina locale del kiosk quando nessun Node-RED risponde (Core spento, rete
+  giu'): resolve_url.py la sceglie al posto della Welcome. Mostra ora, stanza e
+  la camera locale, e ogni 5 s prova gli URL in ?next= (separati da |): il primo
+  che risponde sostituisce questa pagina. Niente risorse esterne: deve
+  funzionare senza rete.
+-->
+<style>
+  html,body{margin:0;height:100%;background:#050810;color:#c9d1d9;font-family:system-ui,sans-serif;overflow:hidden;cursor:none}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5vh}
+  #clock{font-size:14vh;font-weight:200;letter-spacing:.04em;color:#e6edf3}
+  #date{font-size:3.2vh;opacity:.6;text-transform:capitalize}
+  #cam{width:34vh;height:34vh;border-radius:50%;object-fit:cover;background:#0d1320;border:1px solid #1f2a3a}
+  #cam.off{display:none}
+  #room{font-size:3vh;letter-spacing:.3em;text-transform:uppercase;opacity:.8}
+  #msg{font-size:2.2vh;opacity:.45}
+  .dot{display:inline-block;width:1.2vh;height:1.2vh;border-radius:50%;background:#d29922;margin-right:1vh;animation:p 2s infinite}
+  @keyframes p{50%{opacity:.25}}
+</style>
+</head>
+<body>
+  <div id="clock">--:--</div>
+  <div id="date"></div>
+  <img id="cam" alt="">
+  <div id="room"></div>
+  <div id="msg"><span class="dot"></span>Gaia non raggiungibile · funziono da solo, riprovo</div>
+<script>
+const q = new URLSearchParams(location.search);
+const next = (q.get('next') || '').split('|').filter(Boolean);
+document.getElementById('room').textContent = q.get('room') || '';
+
+function tick(){
+  const d = new Date();
+  document.getElementById('clock').textContent = d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+  document.getElementById('date').textContent = d.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'});
+}
+tick(); setInterval(tick, 1000);
+
+// camera locale (camera_server :8766); se non c'e' il cerchio sparisce e si riprova
+const cam = document.getElementById('cam');
+cam.onerror = () => { cam.classList.add('off'); setTimeout(() => { cam.src = 'http://localhost:8766/video?t=' + Date.now(); }, 10000); };
+cam.onload  = () => cam.classList.remove('off');
+cam.src = 'http://localhost:8766/video';
+
+async function reachable(url){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 3000);
+  try { await fetch(url, {mode:'no-cors', cache:'no-store', signal:ctl.signal}); return true; }
+  catch(e){ return false; } finally { clearTimeout(t); }
+}
+async function probe(){
+  for (const u of next) if (await reachable(u)) { location.replace(u); return; }
+  setTimeout(probe, 5000);
+}
+setTimeout(probe, 2000);
+</script>
+</body>
+</html>
