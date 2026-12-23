@@ -198,3 +198,29 @@ test('musica: niente brano nuovo negli ultimi 45 s, il brano in onda sfuma', () 
   const r = planAudio(out, tr, { bpm: 124, duration: 180 });
   assert.deepEqual(r.cues.map(c => [c.time, c.src.kind]), [[0, 'track'], [60, 'track'], [176, 'stop']]);
 });
+
+// ---- Video motore e Gaia nella timeline (2026-12-23)
+{
+  const { expandTimelinePlan: expand } = require('../src/65-timeline-ai');
+  const { checkDept } = require('../stage-ai');
+  const OUT = [{ name: 'Intro', seconds: 30, energy: 20 }, { name: 'Strofa', seconds: 30, energy: 35 }, { name: 'Drop', seconds: 30, energy: 95 }, { name: 'Fine', seconds: 30, energy: 15 }];
+  test('video motore: clip in loop, generatori, dissolvenze dall\'energia, nero in fondo se si spegne', () => {
+    const x = expand({ sections: OUT.map((s, i) => ({ ...s, video: ['m:a/blu.mp4', '', 'tunnel', 'm:a/blu.mp4'][i] })) }, { duration: 120, videoOut: true });
+    assert.deepEqual(x.evCues.map(c => [c.time, c.src, c.fade, !!c.loop]), [[0, 'm:a/blu.mp4', 0, true], [60, 'tunnel', .5, false], [90, 'm:a/blu.mp4', 4, true], [116, 'stop', 4, false]]);
+    assert.equal(expand({ sections: OUT.map(s => ({ ...s, video: 'plasma' })) }, { duration: 120 }).evCues.length, 1);
+  });
+  test('gaia: umore dai salti d\'energia, battute un secondo dopo l\'inizio della sezione', () => {
+    const x = expand({ sections: OUT.map((s, i) => ({ ...s, say: ['Benvenuti', '', 'Adesso', 'Grazie'][i] })) }, { duration: 120 });
+    assert.deepEqual(x.gaiaCues.map(c => [c.time, c.action, c.text || c.delta]), [[1, 'say', 'Benvenuti'], [60, 'mood', 30], [61, 'say', 'Adesso'], [90, 'mood', -40], [91, 'say', 'Grazie']]);
+  });
+  test('gaia: parla al massimo in meta\' delle sezioni (prima, ultima, picchi), testo pulito', () => {
+    const { plan, corrections } = checkDept('gaia', 'x', OUT, { sections: OUT.map((s, i) => ({ say: `"Frase ${i}" 🌙` })) }, {});
+    assert.deepEqual(plan.sections.map(s => s.say), ['Frase 0', '', '', 'Frase 3']);
+    assert.ok(corrections.some(m => /tenute 2/.test(m)));
+  });
+  test('video: prima sezione sempre con una sorgente, niente doppioni di fila', () => {
+    const lib = { video: [{ id: 'plasma' }, { id: 'm:x.mp4' }] };
+    const { plan } = checkDept('video', 'x', OUT, { sections: [{ video: '' }, { video: 'm:x.mp4' }, { video: 'm:x.mp4' }, { video: 'inventato' }] }, lib);
+    assert.deepEqual(plan.sections.map(s => s.video), ['plasma', 'm:x.mp4', '', '']);
+  });
+}

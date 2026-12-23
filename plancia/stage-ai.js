@@ -208,13 +208,27 @@ const DEPTS = {
       libText('patch (visual)', lib.patches),
       'Regole: la prima sezione ha sempre una patch. Cambia patch quando cambia il momento (break, drop, finale); nei picchi i visual piu\' forti, nelle parti calme i piu\' morbidi. Non ripetere la stessa patch in due sezioni di fila.'].join('\n'),
   },
+  video: {
+    fields: ['video'],
+    item: lib => ({ video: pick(lib.video) }),
+    system: lib => ['Sei il VJ del motore video. Per OGNI sezione della scaletta, nello stesso ordine, scegli la sorgente video: una clip della cartella video o un generatore. Usa SOLO gli id elencati, esattamente come scritti; stringa vuota = resta quella prima.',
+      libText('video (clip e generatori)', lib.video),
+      'Regole: la prima sezione ha sempre una sorgente. Scegli dal nome cio\' che va con umore e colori; cambia quando cambia il momento; nei picchi le clip piu\' forti o veloci, nelle parti calme le piu\' lente. Non la stessa in due sezioni di fila.'].join('\n'),
+  },
+  gaia: {
+    fields: ['say'],
+    item: () => ({ say: { type: 'string' } }),
+    system: () => ['Sei Gaia, la presenza digitale che vive nello spazio dello show: curiosa, poetica, breve. Per OGNI sezione della scaletta, nello stesso ordine, scrivi in "say" cosa dici al pubblico in quel momento, in italiano, al massimo 12 parole; stringa vuota se stai zitta.',
+      'Regole: parli in poche sezioni (all\'inizio per accogliere, prima del momento forte, alla fine per salutare), zitta nelle altre. Niente emoji, niente virgolette. Segui l\'umore della sezione.'].join('\n'),
+  },
 };
 function generateDept(dept, { prompt, outline, lib }, callback, model) {
   const D = DEPTS[dept];
   if (!D) return callback(new Error(`Reparto sconosciuto: ${dept}`));
   const sections = Array.isArray(outline?.sections) ? outline.sections : [];
   if (!sections.length) return callback(new Error('Manca la scaletta: fai prima il passo 1.'));
-  const schema = { type: 'object', required: ['sections'], properties: { sections: { type: 'array', items: { type: 'object', properties: D.item(lib || {}) } } } };
+  // una voce per sezione, ogni campo presente (i modelli piccoli altrimenti danno [] o tolgono campi)
+  const schema = { type: 'object', required: ['sections'], properties: { sections: { type: 'array', minItems: sections.length, maxItems: sections.length, items: { type: 'object', required: D.fields, properties: D.item(lib || {}) } } } };
   const user = `Show: ${String(prompt || '').slice(0, 1200)}\n\nScaletta (${sections.length} sezioni):\n${outlineText(sections)}\n\nRispondi con ${sections.length} sezioni, nello stesso ordine.`;
   chat(D.system(lib || {}), schema, user, model, (err, out) => {
     if (err) return callback(err);
@@ -227,10 +241,10 @@ function checkDept(dept, prompt, outline, plan, lib) {
   const D = DEPTS[dept], got = Array.isArray(plan?.sections) ? plan.sections : [], corrections = [];
   if (got.length !== outline.length) corrections.push(`${dept === 'lights' ? 'luci' : dept}: il modello ha dato ${got.length} sezioni su ${outline.length}${got.length < outline.length ? ', le mancanti restano come la precedente' : ''}.`);
   const ok = (list, id) => (list || []).some(x => x.id === id) ? id : '';
-  const lists = { scene: lib.scenes, heads: lib.heads, chase: lib.chases, motion: lib.motions, laser: lib.laser, patch: lib.patches };
+  const lists = { scene: lib.scenes, heads: lib.heads, chase: lib.chases, motion: lib.motions, laser: lib.laser, patch: lib.patches, video: lib.video };
   let sections = outline.map((o, i) => {
     const g = got[i] || {}, r = { name: o.name, seconds: o.seconds, energy: o.energy };
-    for (const f of D.fields) r[f] = f === 'effects' ? [...new Set((Array.isArray(g.effects) ? g.effects : []).map(e => ok(lib.effects, e)).filter(Boolean))] : ok(lists[f], g[f]);
+    for (const f of D.fields) r[f] = f === 'say' ? String(g.say || '').replace(/["“”«»]/g, '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').replace(/\s+/g, ' ').trim().split(' ').slice(0, 16).join(' ').slice(0, 120) : f === 'effects' ? [...new Set((Array.isArray(g.effects) ? g.effects : []).map(e => ok(lib.effects, e)).filter(Boolean))] : ok(lists[f], g[f]);
     return r;
   });
   // chiesto nel testo ma dimenticato dal modello: va nei picchi (energia piu' alta), col primo elemento adatto
@@ -258,6 +272,21 @@ function checkDept(dept, prompt, outline, plan, lib) {
     if (many) corrections.push(`luci: effetti ridotti a 2-3 in ${many} sezion${many === 1 ? 'e' : 'i'}.`);
     if (calm) corrections.push(`luci: tolti chase, effetti o strobo da ${calm} sezion${calm === 1 ? 'e calma' : 'i calme'} (energia bassa).`);
     sections.forEach(s => { if (s.motion) s.heads = ''; });
+  } else if (dept === 'video') {
+    const vs = lib.video || [];
+    if (vs.length && !sections[0].video) { sections[0].video = vs[0].id; corrections.push(`video: la prima sezione senza sorgente, messa "${vs[0].name || vs[0].id}".`); }
+    sections.forEach((s, i) => { if (i && s.video && s.video === sections[i - 1].video) s.video = ''; });
+    let st = 0;
+    sections.forEach(s => { if (s.video === 'strobe' && s.energy < 70) { s.video = ''; st++; } });
+    if (st) corrections.push(`video: tolto il generatore Strobo da ${st} sezion${st === 1 ? 'e calma' : 'i calme'}.`);
+  } else if (dept === 'gaia') {
+    // Gaia parla poco: al massimo meta' delle sezioni; restano la prima, l'ultima e le piu' forti
+    const said = sections.map((s, i) => [i, s]).filter(([, s]) => s.say), max = Math.max(1, Math.ceil(sections.length / 2));
+    if (said.length > max) {
+      const keep = new Set([said[0][0], said[said.length - 1][0], ...said.slice(1, -1).sort((a, b) => b[1].energy - a[1].energy).map(([i]) => i)].slice(0, max));
+      said.forEach(([i, s]) => { if (!keep.has(i)) s.say = ''; });
+      corrections.push(`gaia: parlava in ${said.length} sezioni su ${sections.length}, tenute ${max}.`);
+    }
   } else if (dept === 'patchdeck') {
     // senza patch all'inizio PatchDeck resta su quello che c'era: la prima in elenco; due uguali di fila = una
     const ps = lib.patches || [];

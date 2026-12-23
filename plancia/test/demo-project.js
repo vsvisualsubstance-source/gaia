@@ -54,7 +54,7 @@ async function main() {
     // "Applica" di Timeline con Ollama: fetch finta, conferma automatica, poi annulla
     const applied = JSON.parse(await p.ev(`(async()=>{const T=window.__planciaTest,w=T.L.pages.flatMap(p=>p.widgets).find(x=>x.type==='timeline'&&x.addr==='/show'&&!x.readonly),z=ms=>new Promise(r=>setTimeout(r,ms));
       new MutationObserver(()=>{const b=document.querySelector('.ui-confirm [data-v="1"]');if(b)b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))}).observe(document.body,{childList:true,subtree:true});
-      const J=x=>JSON.stringify(x),before=J({cues:w.cues,d:w.duration,bpm:w.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline,v:T.L.videoTimeline,a:T.L.audioTimeline});
+      const J=x=>JSON.stringify(x),before=J({cues:w.cues,d:w.duration,bpm:w.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline,v:T.L.videoTimeline,a:T.L.audioTimeline,e:T.L.engineVideoTimeline,g:T.L.gaiaTimeline});
       const ch=T.L.chases[0].id,fx=T.L.lightFx[0].id,mo=T.L.headMotions[0].id,la=T.L.laserScenes[0].id,realFetch=window.fetch;
       const sents=[];let sent=null;
       const pdId=T.pdDevice();T.G.pdm[pdId]={...(T.G.pdm[pdId]||{}),patches:[1,2,3],patch_labels:['Tunnel blu','Fuoco','Nebbia']};
@@ -62,24 +62,27 @@ async function main() {
       window.fetch=async(u,o)=>{if(String(u).includes('/models'))return{json:async()=>({ok:true,models:['finto'],default:'finto'})};const b=JSON.parse(o.body);sents.push(b);if(b.step==='lights')sent={u,body:b};
         const plan=b.step==='outline'?{bpm:128,notes:'prova',sections:[{name:'Intro',seconds:30,energy:20,mood:'calmo',colors:'blu'},{name:'Drop',seconds:30,energy:90,mood:'picco',colors:'rosso'},{name:'Fine',seconds:30,energy:20,mood:'',colors:'blu'}]}
           :b.step==='patchdeck'?{sections:[{patch:'1'},{patch:'2'},{patch:'3'}]}
+          :b.step==='video'?{sections:[{video:'plasma'},{video:'tunnel'},{video:''}]}
+          :b.step==='gaia'?{sections:[{say:'Benvenuti'},{say:''},{say:'Grazie'}]}
           :b.step==='lights'?{sections:[{scene:'colore_blu',motion:mo},{scene:'colore_rosso',heads:'teste_pubblico',chase:ch,effects:[fx]},{scene:'colore_blu',effects:[]}]}
           :{sections:[{laser:''},{laser:la},{laser:''}]};
         return{json:async()=>({ok:true,model:'finto',seconds:1,corrections:b.step==='lights'?['chase: prova']:[],plan})}};
       T.openTimelineAI(w);document.querySelector('#taPrompt').value='prova';document.querySelector('#taDur').value='1:30';document.querySelector('#taOut').click();await z(300);
       const outRows=document.querySelectorAll('.tl-out tr[data-i]').length,ins=document.querySelector('.tl-out tr[data-i="0"] [data-f=name]');ins.value='Inizio';
       document.querySelectorAll('[data-dept]').forEach(c=>c.checked=true);document.querySelector('#taFill').click();await z(500);window.fetch=realFetch;
-      const pdLib=sents.find(b=>b.step==='patchdeck')?.lib.patches.map(x=>x.name).join(),auCol=[...document.querySelectorAll('.ai-table:not(.tl-out) tr')].map(r=>r.lastElementChild.textContent).join('|');
+      const pdLib=sents.find(b=>b.step==='patchdeck')?.lib.patches.map(x=>x.name).join(),auCol=(()=>{const rows=[...document.querySelectorAll('.ai-table:not(.tl-out) tr')],i=[...rows[0].children].findIndex(c=>/^Audio/.test(c.textContent));return rows.map(r=>r.children[i]?.textContent).join('|')})();
       const steps=sents.map(b=>b.step).join(),renamed=sents.find(b=>b.step==='laser')?.outline.sections[0].name;
       const warned=document.querySelector('.ai-plan:last-of-type')?.textContent.includes('chase: prova'),rows=document.querySelectorAll('.ai-table:not(.tl-out) tr').length;
       document.querySelector('#taApply').click();await z(400);
       const tl=T.L.pages.flatMap(p=>p.widgets).find(x=>x.type==='timeline'&&x.addr==='/show'&&!x.readonly),doc=T.timelineToTD(tl).doc;
-      const after={video:T.L.videoTimeline.cues,audio:T.L.audioTimeline.cues,cues:tl.cues,d:tl.duration,bpm:tl.bpm,chase:T.L.chaseTimeline.cues,fx:T.L.fxTimeline.cues,mo:T.L.headTimeline.cues,la:T.L.laserTimeline.cues,dirty:T.L.tlTdDirty,doc};
+      const after={ev:T.L.engineVideoTimeline.cues,gaia:T.L.gaiaTimeline.cues,video:T.L.videoTimeline.cues,audio:T.L.audioTimeline.cues,cues:tl.cues,d:tl.duration,bpm:tl.bpm,chase:T.L.chaseTimeline.cues,fx:T.L.fxTimeline.cues,mo:T.L.headTimeline.cues,la:T.L.laserTimeline.cues,dirty:T.L.tlTdDirty,doc};
       T.openTimelineAI(tl);document.querySelector('#taUndo').click();await z(200);T.AU.tracks=auBefore;
-      const back=J({cues:tl.cues,d:tl.duration,bpm:tl.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline,v:T.L.videoTimeline,a:T.L.audioTimeline});
+      const back=J({cues:tl.cues,d:tl.duration,bpm:tl.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline,v:T.L.videoTimeline,a:T.L.audioTimeline,e:T.L.engineVideoTimeline,g:T.L.gaiaTimeline});
       return J({sent,warned,rows,after,undone:back===before,leftover:!!T.L.aiTlBackup,steps,outRows,renamed,pdLib,auCol})})()`));
     const af = applied.after;
     check(applied.sent.u === '/api/timeline-ai' && applied.sent.body.lib.scenes.some(s => s.id === 'colore_blu') && !applied.sent.body.lib.scenes.some(s => s.id === 'teste_pubblico') && applied.sent.body.lib.heads.some(s => s.id === 'teste_pubblico'), 'Ollama riceve le librerie vere, scene e teste separate');
-    check(applied.steps === 'outline,lights,laser,patchdeck' && applied.outRows === 3, `due passi: scaletta (${applied.outRows} sezioni), poi i reparti (${applied.steps}; audio nel codice)`);
+    check(applied.after.ev.map(c => c.src).join() === 'plasma,tunnel' && applied.after.gaia.filter(c => c.action === 'say').map(c => c.text).join() === 'Benvenuti,Grazie' && applied.after.gaia.some(c => c.action === 'mood'), `applicata: video motore (${applied.after.ev.map(c => c.src)}) e Gaia (${applied.after.gaia.map(c => c.action + ':' + (c.text || c.delta))})`);
+    check(applied.steps === 'outline,lights,laser,patchdeck,video,gaia' && applied.outRows === 3, `due passi: scaletta (${applied.outRows} sezioni), poi i reparti (${applied.steps}; audio nel codice)`);
     check(applied.pdLib === 'Tunnel blu,Fuoco,Nebbia', `PatchDeck: Ollama riceve le patch coi nomi (${applied.pdLib})`);
     check(/▶ Brano/.test(applied.auCol), `Audio: brani dalla libreria nella tabella (${applied.auCol})`);
     check(applied.after.video.length === 3 && applied.after.video.map(c => c.deck).join() === 'A,B,A' && applied.after.video[0].patch === 1, `applicata: cue PatchDeck a deck alternati (${JSON.stringify(applied.after.video.map(c => [c.time, c.deck, c.patch, c.fade]))})`);
