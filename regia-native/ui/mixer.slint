@@ -157,13 +157,7 @@ export global Mix {
     in property <[FxRow]> spx-rows;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
-    callback open-fx(int);  // -2 = timeline
-    in property <bool> tl-active;
-    in property <int> tl-clips;
-    in property <string> tl-now;
-    in property <bool> tl-fx-on;
-    in property <bool> tl-fx-set;
-    callback tl-fx-toggle();
+    callback open-fx(int);
     // reattivita' audio (2/12): sorgente, inviluppi [bassi, medi, alti, livello, colpo], regolazioni
     in property <[string]> aud-src-opts;
     in property <int> aud-src-index;
@@ -248,7 +242,7 @@ export global Mix {
     callback tp-restart();
     callback tp-loop-toggle();
     callback tp-seek(float, bool);
-    // tasti del mixer (MixerView e pannelli della Standalone): true = usato
+    // tasti del mixer (pannelli della Regia): true = usato
     public function hotkey(t: string) -> bool {
         if (t == Key.Escape && Mix.fx-ch != -1) { Mix.fx-ch = -1; return true; }
         if (t == Key.Escape && Mix.txt-ch != -1) { Mix.txt-ch = -1; return true; }
@@ -449,59 +443,6 @@ export component Strip inherits Rectangle {
     }
 }
 
-// timeline dello show (traccia "Video motore" della Plancia): la suona il motore sopra il mix.
-// Qui si vede cosa sta andando e si mettono gli effetti su tutte le sue clip
-export component TlStrip inherits Rectangle {
-    width: 172px;
-    border-radius: 6px;
-    background: Theme.panel;
-    border-width: Mix.tl-active ? 2px : 1px;
-    border-color: Mix.tl-active ? Theme.warn : Theme.line;
-    VerticalLayout {
-        padding: 6px;
-        spacing: 6px;
-        HorizontalLayout {
-            height: 18px;
-            Text { text: "TIMELINE"; color: Theme.fg; font-size: 14px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; }
-            Text { text: Mix.tl-active ? "attiva" : "ferma"; color: Mix.tl-active ? Theme.warn : Theme.dim; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-        }
-        Text { text: Mix.tl-clips + " clip · traccia Video motore della Plancia"; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
-        Rectangle {
-            height: 64px;
-            border-radius: 4px;
-            background: #111419;
-            Text {
-                x: 6px;
-                width: parent.width - 12px;
-                height: parent.height;
-                text: Mix.tl-now != "" ? "In onda: " + Mix.tl-now : (Mix.tl-active ? "nessuna clip adesso" : "si accende dalla Plancia");
-                color: Mix.tl-now != "" ? Theme.fg : Theme.dim;
-                font-size: 11px;
-                wrap: word-wrap;
-                vertical-alignment: center;
-            }
-        }
-        Btn {
-            text: "FX";
-            min-height: 32px;
-            font-size: 13px;
-            on: Mix.tl-fx-set || Mix.fx-ch == -2;
-            on-color: Mix.fx-ch == -2 ? Theme.warn : Theme.b;
-            clicked => { Mix.open-fx(-2); }
-        }
-        Btn {
-            text: Mix.tl-fx-on ? "Effetti sulla timeline: SÌ" : "Effetti sulla timeline: NO";
-            min-height: 36px;
-            font-size: 11px;
-            on: Mix.tl-fx-on;
-            on-color: Theme.warn;
-            clicked => { Mix.tl-fx-toggle(); }
-        }
-        Text { text: "Con SÌ gli effetti valgono per tutte le clip della timeline; gli effetti dei canali restano sui canali."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
-        Rectangle { vertical-stretch: 1; }
-    }
-}
-
 // indicatori della reattivita' audio
 export component AudMeters inherits HorizontalLayout {
     spacing: 4px;
@@ -693,32 +634,6 @@ export component MixBody inherits VerticalLayout {
     }
 }
 
-// pannello del mix della Regia (scheda MIXER): tutti i corpi in colonna
-component MixPanel inherits Rectangle {
-    width: 300px;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: Theme.line;
-    background: Theme.panel;
-    VerticalLayout {
-        padding: 8px;
-        spacing: 7px;
-        Text { text: "Mix e transizioni"; color: Theme.fg; font-size: 15px; font-weight: 700; }
-        WarnBody { }
-        ResBody { }
-        AudBody { }
-        ScnBody { }
-        MixBody { }
-        Rectangle { vertical-stretch: 1; }
-        Text {
-            text: "Tasti: Spazio AUTO · Invio CUT · 1-9 AUTO del canale · K FTB";
-            color: Theme.dim;
-            font-size: 11px;
-            wrap: word-wrap;
-        }
-    }
-}
-
 // effetti del canale: al posto del pannello del mix, cosi' i monitor restano davanti
 export component FxPanel inherits Rectangle {
     width: 300px;
@@ -732,16 +647,8 @@ export component FxPanel inherits Rectangle {
         HorizontalLayout {
             height: 32px;
             spacing: 6px;
-            Text { text: Mix.fx-ch == -2 ? "Effetti TIMELINE" : "Effetti CH" + (Mix.fx-ch + 1); color: Theme.fg; font-size: 16px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: "Effetti CH" + (Mix.fx-ch + 1); color: Theme.fg; font-size: 16px; font-weight: 800; vertical-alignment: center; horizontal-stretch: 1; }
             Btn { text: "Chiudi"; width: 76px; min-height: 30px; font-size: 12px; clicked => { Mix.fx-ch = -1; } }
-        }
-        if Mix.fx-ch == -2: Btn {
-            text: Mix.tl-fx-on ? "Effetti sulla timeline: SÌ" : "Effetti sulla timeline: NO (impostati, non applicati)";
-            min-height: 30px;
-            font-size: 11px;
-            on: Mix.tl-fx-on;
-            on-color: Theme.warn;
-            clicked => { Mix.tl-fx-toggle(); }
         }
         Btn { text: "Azzera tutti"; min-height: 30px; font-size: 12px; clicked => { Mix.fx-reset(Mix.fx-ch); } }
         Text { text: "Doppio tocco su un cursore = valore iniziale. Li anima il motore: restano anche a Regia chiusa."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
@@ -1058,54 +965,4 @@ export component Picker inherits Rectangle {
             }
         }
     }
-}
-
-export component MixerView inherits Rectangle {
-    callback key(string);
-    public function grab() { fs.focus(); }
-    fs := FocusScope {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height;
-        key-pressed(e) => {
-            if (Mix.pick-ch >= 0) {
-                if (e.text == Key.Escape) { Mix.pick-ch = -1; return accept; }
-                return reject;
-            }
-            if (Mix.hotkey(e.text)) { return accept; }
-            if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") { root.key(e.text); return accept; }
-            return reject;
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 8px;
-                // monitor: bus A, programma, bus B
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 8px;
-                    Monitor { horizontal-stretch: 1; title: "BUS A"; img: Mix.bus-a; has: Mix.has-a; accent: Theme.a; live: Mix.xf < 1; }
-                    Monitor { horizontal-stretch: 2; title: "PROGRAMMA"; img: Mix.pgm; has: Mix.has-pgm; accent: Theme.bad; live: true; }
-                    Monitor { horizontal-stretch: 1; title: "BUS B"; img: Mix.bus-b; has: Mix.has-b; accent: Theme.b; live: Mix.xf > 0; }
-                }
-                // canali
-                Flickable {
-                    height: 500px;
-                    content-width: max(self.width, (Mix.chans.length + 1) * 178px);
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        for c in Mix.chans: Strip { c: c; }
-                        TlStrip { }
-                    }
-                }
-            }
-            if Mix.fx-ch == -1 && Mix.txt-ch == -1: MixPanel { }
-            if Mix.fx-ch != -1: FxPanel { }
-            if Mix.fx-ch == -1 && Mix.txt-ch != -1: TxtPanel { }
-        }
-    }
-    if Mix.pick-ch >= 0: Picker { x: 0; y: 0; width: parent.width; height: parent.height; }
 }

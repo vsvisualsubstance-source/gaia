@@ -77,3 +77,39 @@ test('progetto senza video e audio: set vuoto ma valido', async () => {
   assert.ok(Array.isArray(set.ch) && set.tl.tracks.some(t => t.type === 'cue'));
   assert.ok(!set.tl.tracks.some(t => t.type === 'audio'));
 });
+
+// 23/12/2026: video della timeline da descrizione dentro un montaggio che c'e' gia'
+test('mergeVideo: cambiano solo le clip di CH1/CH2 e i loro bin, il resto del montaggio resta', async () => {
+  const { mergeVideo } = require('../regia-export');
+  const cur = {
+    setname: 'Mio', xf: 0.3, master: 0.8,
+    ch: [{ src: 'tunnel', hue: 40, bin: ['E:/v/x.mp4'] }, { src: 'black', bin: [] }, { src: 'plasma', bin: ['E:/v/c.mp4'] }],
+    scenes: [{ xf: 1 }, null], show: { cues: [{ id: 3, label: 'GO 1' }], sel: 0, sb: 0, nid: 4 }, abin: ['E:/a/s.mp3'],
+    tl: { dur: 40, bpm: 120, nid: 30, tracks: [
+      { id: 1, type: 'black', items: [{ id: 9, t: 0, d: 2 }] },
+      { id: 2, type: 'clip', ch: 0, items: [{ id: 10, t: 0, d: 5, src: 'm:x.mp4' }] },
+      { id: 6, type: 'clip', ch: 2, items: [{ id: 11, t: 0, d: 9, src: 'm:c.mp4' }] },
+      { id: 4, type: 'audio', items: [{ id: 12, t: 0, d: 30, src: 'a:s.mp3' }] },
+    ] },
+  };
+  const fresh = (await regiaSet({ engineVideoTimeline: { cues: [{ time: 0, src: 'plasma' }, { time: 60, src: 'm:prove/a.mp4', fade: 2 }, { time: 80, src: 'm:c.mp4', fade: 1 }] } },
+    { videoFile: r => ({ 'prove/a.mp4': 'C:/v/a.mp4', 'c.mp4': 'D:/altro/c.mp4' })[r] || null })).set;
+  const before = JSON.stringify(cur);
+  const m = mergeVideo(cur, fresh);
+  assert.equal(JSON.stringify(cur), before, 'il montaggio di partenza non si tocca');
+  for (const k of ['setname', 'xf', 'master', 'scenes', 'show', 'abin']) assert.deepEqual(m[k], cur[k], k);
+  assert.equal(m.ch[0].src, 'tunnel'); assert.equal(m.ch[0].hue, 40); assert.deepEqual(m.ch[2], cur.ch[2]);
+  assert.deepEqual(m.ch[0].bin, ['E:/v/x.mp4', 'D:/altro/c.mp4']);
+  assert.deepEqual(m.ch[1].bin, ['C:/v/a.mp4']);
+  const tr = m.tl.tracks;
+  assert.deepEqual(tr.find(t => t.type === 'black'), cur.tl.tracks[0]);
+  assert.deepEqual(tr.find(t => t.type === 'audio'), cur.tl.tracks[3]);
+  assert.deepEqual(tr.find(t => t.ch === 2), cur.tl.tracks[2]);
+  const c0 = tr.find(t => t.type === 'clip' && t.ch === 0), c1 = tr.find(t => t.type === 'clip' && t.ch === 1);
+  assert.deepEqual(c0.items.map(i => i.src), ['plasma', 'm:D:/altro/c.mp4'], 'c.mp4 c\'e\' gia\' (altro file) in CH3: percorso intero');
+  assert.deepEqual(c1.items.map(i => i.src), ['m:a.mp4']);
+  const ids = tr.flatMap(t => [t.id, ...t.items.map(i => i.id)]);
+  assert.equal(new Set(ids).size, ids.length, 'id tutti diversi');
+  assert.ok(m.tl.nid > Math.max(...ids));
+  assert.ok(m.tl.dur >= 81);
+});

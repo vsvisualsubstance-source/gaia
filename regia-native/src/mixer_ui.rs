@@ -198,16 +198,11 @@ pub fn refresh(ui: &AppWindow) {
         g.set_scene_running(m.scene_running);
         g.set_scene_rec(m.scene_rec);
         g.set_scene_clear(m.scene_clear);
-        g.set_tl_active(m.tl_active);
-        g.set_tl_clips(m.tl_clips as i32);
-        g.set_tl_now(m.tl_now.clone().into());
-        g.set_tl_fx_on(m.tl_fx_on);
-        g.set_tl_fx_set(m.tl_fx_set());
         let fc = g.get_fx_ch();
         if fc >= m.chans.len() as i32 {
             g.set_fx_ch(-1);
-        } else if fc >= 0 || fc == -2 {
-            let vals = if fc == -2 { m.tl_fx } else { m.chans[fc as usize].fx };
+        } else if fc >= 0 {
+            let vals = m.chans[fc as usize].fx;
             let spx = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "spectra");
             g.set_spx_on(spx.is_some());
             if let Some(c) = spx {
@@ -672,7 +667,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     });
     g.on_set_fx({
         let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| if i == -2 { m.set_tl_fx(k.max(0) as usize, v as f64) } else { m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64) })
+        move |i, k, v| mix_act(&w, |m| m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64))
     });
     g.on_set_spx({
         let w = w.clone();
@@ -688,11 +683,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     });
     g.on_fx_reset({
         let w = w.clone();
-        move |i| mix_act(&w, |m| if i == -2 { Some(m.tl_fx_reset()) } else { m.fx_reset(i.max(0) as usize) })
-    });
-    g.on_tl_fx_toggle({
-        let w = w.clone();
-        move || mix_act(&w, |m| Some(m.toggle_tl_fx()))
+        move |i| mix_act(&w, |m| m.fx_reset(i.max(0) as usize))
     });
     g.on_set_res({
         move |w, h| {

@@ -29,9 +29,8 @@ function tlTrackDefs(){
     {id:'video',label:'PatchDeck',html:videoLaneHtml,count:()=>videoDoc().cues.length,edit:openVideoCueEditor,
       list:()=>videoDoc().cues,store:cues=>{L.videoTimeline={...videoDoc(),cues}},
       fresh:t=>({time:t,label:'PatchDeck',deck:'A',patch:null,show:null,fx:{}}),copy:c=>({...c,fx:{...(c.fx||{})}})},
-    {id:'vmotore',label:'Video motore (vecchia, sola lettura)',html:evLaneHtml,count:()=>evDoc().cues.length,edit:openEngineVideoCueEditor,
-      list:()=>evDoc().cues,store:cues=>{L.engineVideoTimeline={...evDoc(),cues}},
-      fresh:t=>({time:t,label:'',fade:2,src:''}),copy:c=>({...c})},
+    // 23/12: non la esegue piu' nessuno; si vede per convertirla (CONVERTI nella corsia REGIA)
+    {id:'vmotore',label:'Video motore (vecchia: CONVERTI nella Regia)',html:evLaneHtml,count:()=>evDoc().cues.length},
     // 12/12: montaggio della Regia del progetto, sola lettura (55-regia-lanes.js)
     {id:'regia',label:'Regia · montaggio (sola lettura)',html:rgLaneHtml,count:rgCount},
     {id:'audio',label:'Audio',html:audioLaneHtml,count:()=>audioDoc().cues.length,edit:openAudioCueEditor,

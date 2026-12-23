@@ -118,4 +118,51 @@ async function regiaSet(layout, opt = {}) {
   return { set, report };
 }
 
-module.exports = { regiaSet };
+/**
+ * Video nuovo (un set fatto da regiaSet con le sole clip) dentro un montaggio che c'e' gia'
+ * (23/12/2026, timeline da descrizione): cambiano solo le tracce clip di CH1 e CH2 e i file nei
+ * loro bin; canali (sorgente, effetti, tinta), scene, scaletta, audio, cue e le altre tracce restano.
+ * -> set nuovo (cur non viene toccato)
+ */
+function mergeVideo(cur, fresh) {
+  const set = JSON.parse(JSON.stringify(cur));
+  const tl = set.tl && typeof set.tl === 'object' ? set.tl : (set.tl = { dur: 60, bpm: 120, snap: 'beat', zoom: 1, loop: false, la: 0, lb: 8, follow: true, nid: 1, tracks: [] });
+  if (!Array.isArray(tl.tracks)) tl.tracks = [];
+  if (!Array.isArray(set.ch)) set.ch = [];
+  const fch = fresh.ch || [];
+  for (let i = 0; i < 2; i++) {
+    if (!set.ch[i]) set.ch[i] = chan([]);
+    const bin = Array.isArray(set.ch[i].bin) ? set.ch[i].bin : (set.ch[i].bin = []);
+    for (const p of fch[i]?.bin || []) if (!bin.includes(p)) bin.push(p);
+  }
+  // un nome "m:x.mp4" deve indicare un file solo in tutto il set: se due bin hanno file diversi con
+  // lo stesso nome la clip nuova usa il percorso intero
+  const owner = new Map();
+  for (const c of set.ch) for (const p of c?.bin || []) {
+    const k = base(p).toLowerCase(), had = owner.get(k);
+    owner.set(k, had === undefined || had === p.toLowerCase() ? p.toLowerCase() : null);
+  }
+  const fileOf = new Map();
+  for (const c of fch) for (const p of c?.bin || []) fileOf.set(base(p).toLowerCase(), p);
+  const fix = src => {
+    if (!src.startsWith('m:') || /[\\/]/.test(src.slice(2))) return src;
+    const k = src.slice(2).toLowerCase();
+    return owner.get(k) === null && fileOf.has(k) ? 'm:' + fileOf.get(k) : src;
+  };
+  let nid = Math.max(+tl.nid || 1, ...tl.tracks.flatMap(t => [+t.id || 0, ...(t.items || []).map(it => +it.id || 0)])) + 1;
+  const freshClip = ch => (fresh.tl?.tracks || []).find(t => t.type === 'clip' && t.ch === ch);
+  for (const ch of [0, 1]) {
+    const items = (freshClip(ch)?.items || []).map(it => ({ ...it, id: nid++, src: fix(it.src) }));
+    const mine = tl.tracks.filter(t => t.type === 'clip' && t.ch === ch);
+    if (mine.length) { mine[0].items = items; for (const t of mine.slice(1)) t.items = []; }
+    else {
+      const at = tl.tracks.findIndex(t => t.type !== 'black');
+      tl.tracks.splice(at < 0 ? tl.tracks.length : at, 0, { id: nid++, type: 'clip', ch, mute: false, items });
+    }
+  }
+  tl.nid = nid;
+  tl.dur = Math.max(+tl.dur || 60, +fresh.tl?.dur || 60);
+  return set;
+}
+
+module.exports = { regiaSet, mergeVideo };

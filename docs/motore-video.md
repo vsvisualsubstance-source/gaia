@@ -276,6 +276,11 @@ in affanno con più video insieme.
 **Da fare:** audio NDI (sopra).
 ## Traccia VIDEO MOTORE nella timeline della Plancia (1/12/2026)
 
+> **Tolta il 23/12/2026.** Il motore accetta ancora `tl.set` / `tl.fx` ma non fa niente; il bridge,
+> l'app Show, la Regia nativa e gaia-link non li mandano più. Il video dello show è il montaggio della
+> Regia (`vtl.*`): CONVERTI nella corsia REGIA, la timeline da descrizione e l'export ne fanno uno dalla
+> vecchia traccia. Sotto resta la storia.
+
 Il video dello show si monta nella timeline della Plancia, accanto a luci, laser e audio, e lo esegue
 il **motore da solo** seguendo l'orologio dello show: non serve la Regia aperta, né la pagina della
 Plancia, né il bridge una volta mandato l'elenco.

@@ -74,7 +74,7 @@ function paintRegiaLane(el, w, D, t) {
   if (D > 0) el.querySelectorAll('.tl-rgph').forEach(p => { p.style.left = Math.max(0, Math.min(1, t / D)) * 100 + '%'; });
 }
 async function regiaConvert() {
-  if (!await uiConfirm(`Creo il montaggio della Regia di "${L._projectName || 'progetto'}" dalla traccia VIDEO MOTORE?\nLe clip vanno su CH1 e CH2 alternati, con le stesse dissolvenze; la traccia AUDIO diventa l'audio della Regia. VIDEO MOTORE resta com'è: mettila in LIVE per non vedere tutto due volte.`, { ok: 'CONVERTI' })) return;
+  if (!await uiConfirm(`Creo il montaggio della Regia di "${L._projectName || 'progetto'}" dalla traccia VIDEO MOTORE?\nLe clip vanno su CH1 e CH2 alternati, con le stesse dissolvenze; la traccia AUDIO diventa l'audio della Regia. VIDEO MOTORE resta nel progetto, ma non si vede più: il video è quello del montaggio.`, { ok: 'CONVERTI' })) return;
   try {
     const j = await fetch('/api/show/regia-convert', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.json());
     if (!j.ok) { showError('Montaggio non creato: ' + (j.error || 'errore')); return; }

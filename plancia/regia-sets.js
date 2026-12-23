@@ -34,7 +34,28 @@ function create(dataDir) {
     const st = await fs.promises.stat(f);
     return { path: f, mtime: st.mtimeMs };
   }
-  return { DIR, file, read, write };
+  // copia di riserva prima di cambiare il montaggio da fuori della Regia (timeline da descrizione):
+  // <id>.regia.json.prev, una sola. Se il montaggio non c'era la copia e' "null": restore allora
+  // toglie quello fatto dopo. Senza copia restore non fa niente (due Annulla non cancellano nulla).
+  async function backup(id) {
+    const f = file(id);
+    try { await fs.promises.copyFile(f, f + '.prev'); return true; }
+    catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+      await fs.promises.mkdir(DIR, { recursive: true });
+      await fs.promises.writeFile(f + '.prev', 'null', 'utf8');
+      return false;
+    }
+  }
+  async function restore(id) {
+    const f = file(id);
+    let prev;
+    try { prev = await fs.promises.readFile(f + '.prev', 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { restored: false }; throw e; }
+    if (prev.trim() === 'null') { await fs.promises.rm(f, { force: true }); await fs.promises.rm(f + '.prev', { force: true }); return { restored: true, removed: true }; }
+    await fs.promises.rename(f + '.prev', f);
+    return { restored: true };
+  }
+  return { DIR, file, read, write, backup, restore };
 }
 
 module.exports = { create };

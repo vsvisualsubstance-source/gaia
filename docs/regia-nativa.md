@@ -21,8 +21,8 @@ Un programma a parte (`regia-native/`, eseguibile `gaia-regia.exe`) che comanda 
 La timeline dello show semplificata per chi fa la regia video (tutte le tracce: app Show,
 docs/show-nativo.md, stesso codice: crate `gaia-link` (`link.rs` e `timeline.rs`)). Trasporto (play /
 pausa, STOP con conferma, BACK, GO, salto dal righello), la cue luci in onda e quella dopo, la
-traccia LUCI in sola lettura (per sapere dove si è), VIDEO (PatchDeck) e VIDEO MOTORE con LIVE /
-TIMELINE (secondo tocco di conferma) e l'opzione "Effetti sulla timeline del motore". Orologio in UDP
+traccia LUCI in sola lettura (per sapere dove si è), VIDEO (PatchDeck) e REGIA (la vecchia VIDEO MOTORE è
+tolta il 23/12). Orologio in UDP
 dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce dal bridge
 (`--bridge`). Si aggiorna solo con la vista aperta.
 
@@ -93,7 +93,7 @@ dal motore audio, comandi su MQTT (`--mqtt`, default 127.0.0.1:11883), tracce da
   Colore e Rotazione colore la banda che lo muove e quanto. La fa il motore (docs/motore-video.md,
   "Reattività audio"): resta a Regia chiusa. Il pulsante FX si accende anche se il canale ha la
   reattività. Per la sorgente "motore audio" il motore audio deve mandare `--vban ...,127.0.0.1:6982`.
-- **Striscia TIMELINE** (2/12), dopo i canali: la traccia "Video motore" della timeline dello show
+- **Striscia TIMELINE** (2/12, **tolta il 23/12** con la vecchia timeline del motore), dopo i canali: la traccia "Video motore" della timeline dello show
   (si modifica nella Plancia, la suona il motore sopra il mix): se è attiva, quante clip, cosa sta
   andando. Le clip della timeline sono canali a parte, quindi gli effetti dei canali non le toccano:
   la striscia ha il suo **FX** e l'opzione **Effetti sulla timeline: SÌ / NO** (con NO restano
@@ -199,7 +199,6 @@ target\release\gaia-regia.exe [--ws ws://127.0.0.1:8791] [--bridge 127.0.0.1:808
 ## Da fare
 
 - reattività all'audio (dal motore audio o da un ingresso, da scegliere per show), testo;
-- scene, scaletta con GO, vista della traccia "Video motore" della timeline dello show (la timeline
-  si modifica nella Plancia);
+- scene, scaletta con GO, montaggio della Regia sull'orologio dello show;
 - registrazione;
 - miniatura di ogni uscita nell'elenco; importare i set della Regia web ("Esporta set").

@@ -1,12 +1,12 @@
 'use strict';
 
-// Traccia VIDEO MOTORE: conversione delle cue in clip del motore e collegamento del bridge
-// (engine-video-timeline.js) con un motore finto.
+// Traccia VIDEO MOTORE (vecchia): conversione delle cue in clip (per il montaggio della Regia) e
+// collegamento del bridge al motore, solo in ascolto (engine-video-timeline.js), con un motore finto.
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { WebSocketServer } = require('ws');
-const { engineClips, startEngineVideoTimeline } = require('../engine-video-timeline');
+const { engineClips, startEngineWatch } = require('../engine-video-timeline');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -40,7 +40,7 @@ test('cue -> clip: senza fade e' + "'" + ' uno stacco; cue incomplete o fuori or
   assert.equal(engineClips([{ time: 0, src: 'plasma', until: 20 }, { time: 10, src: 'grid', fade: 1 }])[0].d, 11);
 });
 
-test('bridge: manda la timeline al motore, la rimanda quando cambia e dopo una ricollegata', async () => {
+test('bridge: ascolta il motore (sorgenti, anteprime NDI) e non gli manda niente, anche dopo una ricollegata', async () => {
   const wss = new WebSocketServer({ port: 0 });
   await new Promise(r => wss.on('listening', r));
   const got = [];
@@ -48,40 +48,24 @@ test('bridge: manda la timeline al motore, la rimanda quando cambia e dopo una r
   wss.on('connection', s => {
     conns++; last = s;
     s.on('message', d => got.push(JSON.parse(d)));
-    // il motore manda il suo stato (con i fader, che cambiano sempre)
-    s.send(JSON.stringify({ type: 'state', tl: { active: true, clips: 1, on: [{ label: 'A', src: 'plasma', status: 'pronto', fader: 0.42 }] },
-      sources: { ndi: [{ name: 'PC (Uscita)', url: '1.2.3.4:5961' }], cams: [] } }));
+    s.send(JSON.stringify({ type: 'state', sources: { ndi: [{ name: 'PC (Uscita)', url: '1.2.3.4:5961' }], cams: [] }, ndi_previews: { 'PC (Uscita)': 'ok' } }));
   });
-  let doc = { active: true, cues: [{ time: 0, src: 'plasma', label: 'A' }] };
   const bcs = [];
-  const tl = startEngineVideoTimeline({ getDoc: () => doc, broadcast: m => bcs.push(m), url: `ws://127.0.0.1:${wss.address().port}`, reconnectMs: 50, sendMs: 30 });
+  const w = startEngineWatch({ broadcast: m => bcs.push(m), url: `ws://127.0.0.1:${wss.address().port}`, reconnectMs: 50 });
   try {
     await sleep(300);
-    assert.equal(got.length, 1, 'un invio al collegamento');
-    assert.deepEqual(got[0], { cmd: 'tl.set', active: true, clips: engineClips(doc.cues) });
-    // stato alle pagine: senza fader, con le sorgenti trovate dal motore
     const st = bcs.filter(m => m.type === 'engine_vtl').pop().state;
     assert.equal(st.engine, true);
-    assert.deepEqual(st.on, [{ label: 'A', src: 'plasma', status: 'pronto' }]);
     assert.equal(st.sources.ndi[0].name, 'PC (Uscita)');
-    // stesso documento: niente invii in piu'
-    await sleep(200);
-    assert.equal(got.length, 1);
-    // cambia: si rimanda
-    doc = { active: false, cues: [...doc.cues, { time: 5, src: 'grid', fade: 2 }] };
-    await sleep(200);
-    assert.equal(got.length, 2);
-    assert.equal(got[1].active, false);
-    assert.equal(got[1].clips.length, 2);
-    // il motore si riavvia: alla nuova connessione l'elenco si rimanda
+    assert.deepEqual(st.ndiPv, { 'PC (Uscita)': 'ok' });
+    // il motore si riavvia: si ricollega, sempre senza mandare niente (niente tl.set)
     last.terminate();
     await sleep(400);
     assert.equal(conns, 2);
-    assert.equal(got.length, 3);
-    assert.deepEqual(got[2], got[1]);
-    assert.equal(tl.state().engine, true);
+    assert.equal(got.length, 0);
+    assert.equal(w.state().engine, true);
   } finally {
-    tl.stop();
+    w.stop();
     await new Promise(r => wss.close(r));
   }
 });

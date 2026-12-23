@@ -92,8 +92,6 @@ fn blocks(cues: &[Cue4], dur: f64) -> Vec<Block> {
         .collect()
 }
 
-/// generatori del motore video (hanno una miniatura fatta una volta, plancia/thumbs)
-const GENS: [&str; 11] = ["plasma", "tunnel", "gradient", "bars", "grid", "particles", "noise", "strobe", "testcard", "solid", "black"];
 
 fn arr(v: &Value) -> &[Value] {
     v.as_array().map(|a| a.as_slice()).unwrap_or(&[])
@@ -179,7 +177,6 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
     let doc_lane = |id: &'static str, name: &'static str, key: &'static str, label: &dyn Fn(&Value) -> String| {
         // miniature: clip e generatori del motore video, patch di PatchDeck
         let thumb = |c: &Value| match id {
-            "vmotore" => c["src"].as_str().filter(|x| x.starts_with("m:") || GENS.contains(x)).map(|x| format!("src:{x}")).unwrap_or_default(),
             "video" => c["patch"].as_u64().filter(|n| *n > 0).map(|n| format!("pd:{n}")).unwrap_or_default(),
             "laser" => c["scene"].as_str().filter(|x| !x.is_empty() && c["mode"] == "scene").map(|x| format!("laser:{x}")).unwrap_or_default(),
             _ => String::new(),
@@ -192,7 +189,7 @@ pub fn from_layout(l: &Value, clock_len: f64) -> Show {
         if id == "off" { "■ Fermo".into() } else { name_by_id(&l["headMotions"], id).unwrap_or_else(|| "?".into()) }
     }));
     lanes.push(doc_lane("video", "PATCHDECK", "videoTimeline", &|c| lab(c, "PatchDeck".into())));
-    lanes.push(doc_lane("vmotore", "VIDEO MOTORE", "engineVideoTimeline", &|c| lab(c, src_label(c["src"].as_str().unwrap_or("")))));
+    // 23/12: niente VIDEO MOTORE (traccia vecchia, non si esegue piu'): il video e' la traccia REGIA
     // 12/12: montaggio della Regia del progetto (regiaSet nel layout dello show, regia.rs). Le clip
     // dei canali possono sovrapporsi: qui una fila sola, con il canale nell'etichetta. LIVE /
     // TIMELINE: `regiaTimeline.active` (l'app Show accende o spegne vtl.follow nel motore)
@@ -366,14 +363,14 @@ mod tests {
         let s = from_layout(&layout(), 0.0);
         assert_eq!((s.project.as_str(), s.duration, s.bpm), ("t1", 60.0, 120.0));
         let names: Vec<&str> = s.lanes.iter().map(|l| l.name).collect();
-        assert_eq!(names, ["LUCI", "SEQUENZE", "EFFETTI", "TESTE MOV.", "PATCHDECK", "VIDEO MOTORE", "AUDIO", "LASER"]);
-        // con il montaggio della Regia: la traccia REGIA dopo VIDEO MOTORE, col suo interruttore
+        assert_eq!(names, ["LUCI", "SEQUENZE", "EFFETTI", "TESTE MOV.", "PATCHDECK", "AUDIO", "LASER"]);
+        // con il montaggio della Regia: la traccia REGIA dopo PATCHDECK, col suo interruttore
         let mut l2 = layout();
         l2["regiaSet"] = json!({ "tl": { "tracks": [{ "type": "clip", "ch": 0, "items": [{ "t": 2, "d": 3, "src": "plasma" }] }] } });
         l2["regiaTimeline"] = json!({ "active": true });
         let s2 = from_layout(&l2, 0.0);
         let r = s2.lanes.iter().position(|x| x.id == "regia").unwrap();
-        assert_eq!(s2.lanes[r - 1].id, "vmotore");
+        assert_eq!(s2.lanes[r - 1].id, "video");
         assert_eq!(s2.lanes[r].blocks[0].t0, 2.0);
         assert_eq!(s2.lanes[r].blocks[0].t1, 5.0);
         assert!(s2.lanes[r].blocks[0].label.starts_with("CH1 · "));
@@ -388,9 +385,9 @@ mod tests {
         assert_eq!((ch[0].t0, ch[0].t1, ch[0].label.as_str()), (5.0, 8.0, "Giro"));
         assert_eq!(ch[1].label, "■ Fermo");
         assert_eq!(s.lanes[2].blocks[0].label, "Onda + Scintille");
-        let vm = &s.lanes[5];
-        assert_eq!((vm.blocks[0].label.as_str(), vm.blocks[1].label.as_str(), vm.doc_active), ("NDI MSI (A)", "clip1.mp4", Some(true)));
-        assert_eq!(s.lanes[7].doc_active, Some(false));
+        // la traccia VIDEO MOTORE vecchia del layout non diventa una corsia (23/12)
+        assert!(s.lanes.iter().all(|x| x.id != "vmotore"));
+        assert_eq!(s.lanes[6].doc_active, Some(false));
         // in onda a 6 s: luci cue 0, sequenza Giro; a 9 s la sequenza e' finita (vuoto)
         assert_eq!((s.now(0, 6.0), s.now(1, 6.0), s.now(1, 9.0)), (Some(0), Some(0), None));
         // la durata dell'orologio vale piu' di quella del widget
@@ -428,6 +425,6 @@ mod tests {
         assert!(clock_follows(&l, "t1 · Timeline show") && !clock_follows(&l, "t2 · Timeline show") && clock_follows(&l, ""));
         let s = from_layout(&l, 0.0);
         let st = |i: usize, td: Option<bool>| lane_state(&s.lanes[i], |_| td).0;
-        assert_eq!((st(0, Some(false)), st(1, Some(true)), st(5, None), st(7, None)), ("LIVE".into(), "MUTO".into(), "TIMELINE".into(), "LIVE".into()));
+        assert_eq!((st(0, Some(false)), st(1, Some(true)), st(6, None)), ("LIVE".into(), "MUTO".into(), "LIVE".into()));
     }
 }

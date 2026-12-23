@@ -181,16 +181,9 @@ pub fn engines_text(st: &engines::Status) -> String {
     if !st.on {
         return "Tracce eseguite dal bridge della Plancia".to_string();
     }
-    let (v, pd, lz, hd, au) = (&st.video, &st.pd, &st.laser, &st.heads, &st.audio);
+    let (pd, lz, hd, au) = (&st.pd, &st.laser, &st.heads, &st.audio);
     let deck = |x: Option<i64>| x.map(|p| p.to_string()).unwrap_or_else(|| "-".into());
-    let mut s = format!(
-        "Eseguite qui · VIDEO MOTORE: motore {} · {} clip{} · PATCHDECK: A {} B {}",
-        if v.connected { "collegato" } else { "NON collegato" },
-        v.clips,
-        if v.active { "" } else { " (LIVE)" },
-        deck(pd.deck_a),
-        deck(pd.deck_b),
-    );
+    let mut s = format!("Eseguite qui · PATCHDECK: A {} B {}", deck(pd.deck_a), deck(pd.deck_b));
     if !pd.label.is_empty() {
         s += &format!(" · {}", pd.label);
     }
@@ -242,7 +235,7 @@ mod tests {
         st.on = true;
         st.lease_ok = true;
         let s = engines_text(&st);
-        assert!(s.starts_with("Eseguite qui · VIDEO MOTORE: motore NON collegato"));
+        assert!(s.starts_with("Eseguite qui · PATCHDECK: A - B -"));
         assert!(s.ends_with("bridge in pausa su queste tracce"));
         assert!(!s.contains("REGIA"));
         // montaggio della Regia nello show: TIMELINE ma il motore e' tornato al banco

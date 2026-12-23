@@ -1,5 +1,5 @@
-//! Motori dello show eseguiti dall'app Show (fase 2, docs/show-nativo.md): VIDEO MOTORE, PatchDeck,
-//! LASER, TESTE, AUDIO. Qui solo il coordinamento: a ogni giro le tracce dello show caricato ai
+//! Motori dello show eseguiti dall'app Show (fase 2, docs/show-nativo.md): montaggio della Regia,
+//! PatchDeck, LASER, TESTE, AUDIO. Qui solo il coordinamento: a ogni giro le tracce dello show caricato ai
 //! motori, e ogni 3 s il permesso al bridge (`/api/show/run/native`, 10 s: se l'app si ferma il
 //! bridge riprende da solo). Niente interfaccia: lo stato lo legge `view::engines_text`.
 
@@ -16,7 +16,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// tracce che i motori di qui sanno eseguire
-pub const KEYS: [&str; 5] = ["engineVideoTimeline", "videoTimeline", "laserTimeline", "headTimeline", "audioTimeline"];
+pub const KEYS: [&str; 4] = ["videoTimeline", "laserTimeline", "headTimeline", "audioTimeline"];
 
 /// vtl.follow per il motore (offset 0: il tempo della Regia e' quello dello show).
 fn follow_cmd(on: bool) -> String {
@@ -42,7 +42,6 @@ pub struct Status {
     pub on: bool,
     /// il bridge ha confermato la pausa sulle tracce
     pub lease_ok: bool,
-    pub video: engine_video::Status,
     pub pd: patchdeck::Status,
     pub laser: laser::Status,
     pub heads: heads::Status,
@@ -53,7 +52,6 @@ pub struct Status {
 }
 
 pub struct Engines {
-    ev: engine_video::EngineVideo,
     pd: patchdeck::PatchDeck,
     lz: laser::Laser,
     hd: heads::Heads,
@@ -80,11 +78,10 @@ impl Engines {
     pub fn start(o: Opts, off: bool) -> Engines {
         Engines {
             rg: engine_video::EngineVideo::start(o.engine_url.clone()),
-            rf: engine_video::EngineVideo::start(o.engine_url.clone()),
+            rf: engine_video::EngineVideo::start(o.engine_url),
             rg_has: false,
             rg_on: false,
             rf_fix: None,
-            ev: engine_video::EngineVideo::start(o.engine_url),
             pd: patchdeck::PatchDeck::new(o.patchdeck),
             lz: laser::Laser::new(o.laser),
             hd: heads::Heads::new(o.osc_port),
@@ -116,7 +113,6 @@ impl Engines {
         let on = !self.off && has_run;
         let doc = |k: &str| l.sh.lock().unwrap().run.as_ref().map(|r| r[k].clone()).unwrap_or_default();
         if on && (self.rev != rev || self.was_off) {
-            self.ev.set(&doc("engineVideoTimeline"));
             self.regia(&doc("regiaSet"), doc("regiaTimeline")["active"] == true);
         }
         // 22/12: LIVE / TIMELINE lo decide lo show (regiaTimeline.active). Se il motore ha l'altro
@@ -192,7 +188,6 @@ impl Engines {
             has_run: self.has_run,
             on: !self.off,
             lease_ok: self.lease_ok,
-            video: self.ev.status.lock().unwrap().clone(),
             pd: self.pd.status.clone(),
             laser: self.lz.status.clone(),
             heads: self.hd.status.clone(),

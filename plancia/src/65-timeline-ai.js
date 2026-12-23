@@ -238,7 +238,7 @@ const tlPatchesNamed=l=>l.filter(x=>!/^patch \d+$/.test(x.name)).length;
 // id: reparto; ai: lo sceglie Ollama (altrimenti il codice)
 const TL_DEPTS=[{id:'lights',label:'Luci',hint:'scene, teste, chase, effetti, movimento',ai:true},{id:'laser',label:'Laser',hint:'scene laser',ai:true},
   {id:'patchdeck',label:'PatchDeck',hint:'patch video per sezione, deck alternati con dissolvenza',ai:true},{id:'audio',label:'Audio',hint:'brani dalla libreria per BPM, tonalità ed energia (li sceglie il codice)'},
-  {id:'video',label:'Video motore',hint:'clip della cartella video e generatori, con dissolvenza; poi CONVERTI nella Regia',ai:true},{id:'gaia',label:'Gaia',hint:'battute di Gaia nei momenti chiave; il suo umore segue l\'energia',ai:true}];
+  {id:'video',label:'Video (Regia)',hint:'clip della cartella video e generatori, con dissolvenza, nel montaggio della Regia (corsie REGIA)',ai:true},{id:'gaia',label:'Gaia',hint:'battute di Gaia nei momenti chiave; il suo umore segue l\'energia',ai:true}];
 // piano unito: scaletta + i reparti fatti -> expandTimelinePlan
 function tlMergedPlan(p){
   return{bpm:p.outline.bpm,sections:p.outline.sections.map((s,i)=>({...s,...(p.fill.lights?.[i]||{}),...(p.fill.laser?.[i]||{}),...(p.fill.patchdeck?.[i]||{}),...(p.fill.video?.[i]||{}),...(p.fill.gaia?.[i]||{})}))};
@@ -334,21 +334,30 @@ function openTimelineAI(w){
   qa('[data-regen]').forEach(b=>b.onclick=()=>runDept([b.dataset.regen]));
   if(q('#taApply'))q('#taApply').onclick=async()=>{
     const L1=!!fill.lights,Z=!!fill.laser,V=!!fill.patchdeck,A=!!fill.audio,EV=!!fill.video,GA=!!fill.gaia;
-    const has=(L1?timelineCues(w).length+chaseDoc().cues.length+fxDoc().cues.length+hmDoc().cues.length:0)+(Z?laserDoc().cues.length:0)+(V?videoDoc().cues.length:0)+(A?audioDoc().cues.length:0)+(EV?evDoc().cues.length:0)+(GA?gaiaDoc().cues.length:0);
+    const has=(L1?timelineCues(w).length+chaseDoc().cues.length+fxDoc().cues.length+hmDoc().cues.length:0)+(Z?laserDoc().cues.length:0)+(V?videoDoc().cues.length:0)+(A?audioDoc().cues.length:0)+(EV&&RGS.id===L._projectId&&RGS.set?1:0)+(GA?gaiaDoc().cues.length:0);
     const what=tlWhat(fill);
     if(has&&!await uiConfirm(`Sostituire le cue di ${what} con quelle del piano? Il resto resta com'è.\nSi può rimettere com'era.`,{ok:'Sostituisci'}))return;
-    L.aiTlBackup={cues:w.cues,duration:w.duration,bpm:w.bpm,chase:chaseDoc(),fx:fxDoc(),motion:hmDoc(),laser:laserDoc(),video:L.videoTimeline,audio:L.audioTimeline,engineVideo:L.engineVideoTimeline,gaia:L.gaiaTimeline,va:true};
+    L.aiTlBackup={cues:w.cues,duration:w.duration,bpm:w.bpm,chase:chaseDoc(),fx:fxDoc(),motion:hmDoc(),laser:laserDoc(),video:L.videoTimeline,audio:L.audioTimeline,gaia:L.gaiaTimeline,va:true};
     w.duration=x.duration;if(x.bpm)w.bpm=x.bpm;
     if(L1){w.cues=serializeCues(x.cues);L.chaseTimeline={cues:x.chaseCues};L.fxTimeline={cues:x.fxCues};L.headTimeline={...hmDoc(),cues:x.motionCues}}
     if(Z)L.laserTimeline={...laserDoc(),cues:x.laserCues};
     // PatchDeck e Audio: solo le cue; LIVE/TIMELINE di quelle tracce resta come l'hai messo tu
     if(V)L.videoTimeline={...videoDoc(),cues:x.videoCues};
     if(A)L.audioTimeline={...audioDoc(),cues:fill.audio.cues.map(c=>({...c,src:{...c.src}}))};
-    if(EV)L.engineVideoTimeline={...evDoc(),cues:x.evCues};
     if(GA)L.gaiaTimeline={...gaiaDoc(),cues:x.gaiaCues};
     syncShowWidgets(w);tlMarkTd();save();refreshShowTimelines();closeSheet();
-    showInfo(`Timeline: ${x.sections?.length||0} sezioni (${what}). Controlla${showClock.authority?', poi ⇪ TD per mandarla a DMX Master':''}.${EV?' Video motore: TIMELINE per vederlo, o CONVERTI (corsia REGIA) per farne il montaggio della Regia.':''}`)};
-  if(q('#taUndo'))q('#taUndo').onclick=()=>{const b=L.aiTlBackup;w.cues=b.cues;w.duration=b.duration;w.bpm=b.bpm;syncShowWidgets(w);L.chaseTimeline=b.chase;L.fxTimeline=b.fx;L.headTimeline=b.motion;L.laserTimeline=b.laser;if(b.va){for(const k of['video','audio','engineVideo','gaia']){const key=k+'Timeline';if(b[k]===undefined)delete L[key];else L[key]=b[k]}}delete L.aiTlBackup;tlMarkTd();save();refreshShowTimelines();closeSheet();showInfo('Timeline rimessa come prima.')};
+    // 23/12: il video va nel montaggio della Regia del progetto (corsie REGIA), non piu' in VIDEO MOTORE
+    let vmsg='';
+    if(EV){const r=await tlVideoToRegia(x.evCues);if(r.ok){L.aiTlBackup.regia=r.id;vmsg=` Video: ${r.report?.clips||0} clip nel montaggio della Regia${r.merged?' (canali, scene e scaletta restano)':''}${r.report?.missing?.length?`, ${r.report.missing.length} file non trovati`:''}.`}else vmsg=` Video non messo nel montaggio: ${r.error}.`}
+    showInfo(`Timeline: ${x.sections?.length||0} sezioni (${what}). Controlla${showClock.authority?', poi ⇪ TD per mandarla a DMX Master':''}.${vmsg}`)};
+  if(q('#taUndo'))q('#taUndo').onclick=()=>{const b=L.aiTlBackup;w.cues=b.cues;w.duration=b.duration;w.bpm=b.bpm;syncShowWidgets(w);L.chaseTimeline=b.chase;L.fxTimeline=b.fx;L.headTimeline=b.motion;L.laserTimeline=b.laser;if(b.va){for(const k of['video','audio','gaia']){const key=k+'Timeline';if(b[k]===undefined)delete L[key];else L[key]=b[k]}}if(b.regia)fetch('/api/show/regia-restore',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:b.regia})}).then(()=>rgEnsure(true)).catch(()=>{});delete L.aiTlBackup;tlMarkTd();save();refreshShowTimelines();closeSheet();showInfo('Timeline rimessa come prima.')};
+}
+// video della timeline da descrizione nel montaggio della Regia del progetto (bridge regia-convert)
+async function tlVideoToRegia(cues){
+  if(!L._projectId)return{ok:false,error:'apri o salva prima un progetto (il montaggio della Regia è del progetto)'};
+  try{const j=await fetch('/api/show/regia-convert',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:L._projectId,cues})}).then(r=>r.json());
+    if(j.ok){rgEnsure(true);return{...j,id:L._projectId}}return{ok:false,error:j.error||'errore'}}
+  catch(e){return{ok:false,error:e.message}}
 }
 async function tlMenu(w){
   const act=await uiChoose('Timeline',[{label:'Tracce da vedere (aggiungi o togli)',value:'tracks'},{label:'✓ Controlla la timeline',value:'audit'},{label:'✨ Timeline da descrizione (Ollama)',value:'ai'}]);

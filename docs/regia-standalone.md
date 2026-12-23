@@ -561,6 +561,7 @@ pagina lo scarica come `<progetto>.regia.json`; nella Standalone si apre con Apr
 
 ## Punto d'unione Plancia / Show / Regia (12/12/2026)
 
+(23/12: `tl.set` tolto dal motore, resta solo `vtl.*`; vedi "Una sola timeline video" in fondo.)
 Oggi il motore ha due timeline video che non si conoscono: `tl.set` (traccia VIDEO MOTORE della
 Plancia, una clip dopo l'altra sull'orologio dello show) e `vtl.set` (timeline della Regia: tracce per
 canale, automazioni, scene, Nero, FX audio della clip; trasporto suo o Ableton Link). Per questo il
@@ -636,8 +637,8 @@ montaggio della Regia non si vede nella Plancia.
      (si riprende con LIVE → TIMELINE). Senza montaggio l'app non manda niente alla Regia.
    - **Converti:** nella Plancia, corsia REGIA senza montaggio e con cue VIDEO MOTORE: pulsante
      **CONVERTI** (`POST /api/show/regia-convert`, codice di `regia-export.js`): crea il montaggio
-     del progetto, mai sopra uno che c'è già. VIDEO MOTORE resta: va messa in LIVE per non vedere
-     tutto due volte. `tl.set` resta per i progetti vecchi.
+     del progetto, mai sopra uno che c'è già. VIDEO MOTORE resta nel progetto ma il motore non la
+     esegue più (23/12).
    - Prova del motore con i comandi dell'app Show: `montaggio_dall_app_show` (gaia-video, con
      gaia-link come dev-dependency).
 
@@ -662,8 +663,8 @@ stesso exe. Decisione del 12/12: **tre app, un nome ciascuna**.
 - Senza Plancia o senza progetto aperto la Regia lo dice e lavora su file; su un PC dove si
   sistemano solo i proiettori basta non aprire un progetto.
 - **VIDEO MOTORE** nella Plancia è in sola lettura (niente tocchi, CUE e trascinamenti; si vede
-  solo se ha cue): resta l'interruttore LIVE / TIMELINE per i progetti vecchi, CONVERTI nella
-  corsia REGIA ne fa il montaggio. Il motore e l'app Show la eseguono ancora (`tl.set`).
+  solo se ha cue): dal 23/12 niente più LIVE / TIMELINE e nessuno la esegue: CONVERTI nella corsia
+  REGIA ne fa il montaggio.
 - La **Regia web v8** resta solo come sorgente da importare (Apri… legge i suoi set).
 
 ## 0.8.4 (14/12/2026)
@@ -696,3 +697,22 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   file del prossimo GO.
 - **Verifica show**: apre una volta ogni file di scaletta e timeline e dice cosa non va (mancanti,
   formati, lenti, decodifica sul processore, bitrate alti).
+
+## Una sola timeline video (23/12/2026)
+
+La vecchia timeline del motore (`tl.set` / `tl.fx`, traccia VIDEO MOTORE della Plancia) è tolta:
+- **motore** (`engine.rs`): via le clip `TlClip`, i 4 canali da `TL_BASE`, `tl_tick`, gli effetti
+  della timeline, `tl` nello stato e nel modello. `tl.set` / `tl.fx` si accettano e non fanno niente.
+  Restano le clip a tempo dei canali (`ch.set` con `sync:"clock"`, `CLIP_PREROLL`) e le automazioni
+  della `vtl`.
+- **bridge**: `engine-video-timeline.js` ora ascolta soltanto il motore (`startEngineWatch`, stato
+  `engine_vtl` per la Plancia) e non manda niente; `engineVideoTimeline` non è più tra le tracce che
+  esegue. `/api/show/export` di un progetto senza montaggio e con VIDEO MOTORE attiva ne mette uno
+  (`layout.regiaSet`) nel pacchetto.
+- **timeline da descrizione**: il reparto "Video (Regia)" scrive il montaggio della Regia:
+  `POST /api/show/regia-convert {id, cues}`. Se il montaggio c'è già, rimpiazza solo le clip dei
+  canali 1 e 2 (`mergeVideo` in `regia-export.js`) dopo una copia `<id>.regia.json.prev`
+  (`regia-sets.js` `backup`); **Annulla** chiama `POST /api/show/regia-restore {id}`.
+- **Plancia**: VIDEO MOTORE si vede solo se ha cue, in sola lettura, con la scritta "CONVERTI nella
+  corsia REGIA". **App Show**: niente più VIDEO MOTORE (motori eseguiti: PatchDeck A/B). **Regia
+  nativa**: via la striscia TIMELINE e i suoi effetti. **gaia-link**: via la corsia vmotore.

@@ -73,14 +73,20 @@ async function main() {
       const pdLib=sents.find(b=>b.step==='patchdeck')?.lib.patches.map(x=>x.name).join(),auCol=(()=>{const rows=[...document.querySelectorAll('.ai-table:not(.tl-out) tr')],i=[...rows[0].children].findIndex(c=>/^Audio/.test(c.textContent));return rows.map(r=>r.children[i]?.textContent).join('|')})();
       const steps=sents.map(b=>b.step).join(),renamed=sents.find(b=>b.step==='laser')?.outline.sections[0].name;
       const warned=document.querySelector('.ai-plan:last-of-type')?.textContent.includes('chase: prova'),rows=document.querySelectorAll('.ai-table:not(.tl-out) tr').length;
+      // il video va nel montaggio della Regia del progetto: chiamate al bridge finte, progetto di prova
+      const rg=[],pid=T.L._projectId,evBefore=J(T.L.engineVideoTimeline)||'';T.L._projectId='proj-prova-ai';
+      window.fetch=async(u,o)=>{rg.push([String(u).split('?')[0],o&&o.body?JSON.parse(o.body):null]);return{json:async()=>({ok:true,report:{clips:2,missing:[]},merged:false,backup:false})}};
       document.querySelector('#taApply').click();await z(400);
       const tl=T.L.pages.flatMap(p=>p.widgets).find(x=>x.type==='timeline'&&x.addr==='/show'&&!x.readonly),doc=T.timelineToTD(tl).doc;
-      const after={ev:T.L.engineVideoTimeline.cues,gaia:T.L.gaiaTimeline.cues,video:T.L.videoTimeline.cues,audio:T.L.audioTimeline.cues,cues:tl.cues,d:tl.duration,bpm:tl.bpm,chase:T.L.chaseTimeline.cues,fx:T.L.fxTimeline.cues,mo:T.L.headTimeline.cues,la:T.L.laserTimeline.cues,dirty:T.L.tlTdDirty,doc};
+      const conv=rg.find(x=>x[0]==='/api/show/regia-convert');
+      const after={ev:conv?conv[1].cues:[],evId:conv&&conv[1].id,evSame:(J(T.L.engineVideoTimeline)||'')===evBefore,gaia:T.L.gaiaTimeline.cues,video:T.L.videoTimeline.cues,audio:T.L.audioTimeline.cues,cues:tl.cues,d:tl.duration,bpm:tl.bpm,chase:T.L.chaseTimeline.cues,fx:T.L.fxTimeline.cues,mo:T.L.headTimeline.cues,la:T.L.laserTimeline.cues,dirty:T.L.tlTdDirty,doc};
       T.openTimelineAI(tl);document.querySelector('#taUndo').click();await z(200);T.AU.tracks=auBefore;
+      const restored=rg.find(x=>x[0]==='/api/show/regia-restore');after.restore=restored&&restored[1].id;window.fetch=realFetch;T.L._projectId=pid;
       const back=J({cues:tl.cues,d:tl.duration,bpm:tl.bpm,c:T.L.chaseTimeline,f:T.L.fxTimeline,m:T.L.headTimeline,l:T.L.laserTimeline,v:T.L.videoTimeline,a:T.L.audioTimeline,e:T.L.engineVideoTimeline,g:T.L.gaiaTimeline});
       return J({sent,warned,rows,after,undone:back===before,leftover:!!T.L.aiTlBackup,steps,outRows,renamed,pdLib,auCol})})()`));
     const af = applied.after;
     check(applied.sent.u === '/api/timeline-ai' && applied.sent.body.lib.scenes.some(s => s.id === 'colore_blu') && !applied.sent.body.lib.scenes.some(s => s.id === 'teste_pubblico') && applied.sent.body.lib.heads.some(s => s.id === 'teste_pubblico'), 'Ollama riceve le librerie vere, scene e teste separate');
+    check(af.evId === 'proj-prova-ai' && af.restore === 'proj-prova-ai' && af.evSame, `video nel montaggio della Regia del progetto (regia-convert ${af.evId}), annulla lo rimette (regia-restore ${af.restore}), VIDEO MOTORE non toccata`);
     check(applied.after.ev.map(c => c.src).join() === 'plasma,tunnel' && applied.after.gaia.filter(c => c.action === 'say').map(c => c.text).join() === 'Benvenuti,Grazie' && applied.after.gaia.some(c => c.action === 'mood'), `applicata: video motore (${applied.after.ev.map(c => c.src)}) e Gaia (${applied.after.gaia.map(c => c.action + ':' + (c.text || c.delta))})`);
     check(applied.steps === 'outline,lights,laser,patchdeck,video,gaia' && applied.outRows === 3, `due passi: scaletta (${applied.outRows} sezioni), poi i reparti (${applied.steps}; audio nel codice)`);
     check(applied.pdLib === 'Tunnel blu,Fuoco,Nebbia', `PatchDeck: Ollama riceve le patch coi nomi (${applied.pdLib})`);

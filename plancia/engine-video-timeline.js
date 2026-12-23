@@ -1,10 +1,10 @@
 'use strict';
-// Traccia VIDEO MOTORE della timeline dello show (Plancia, src/54-engine-video-timeline.js).
-// Il bridge trasforma le cue in clip a tempo e le manda al motore video (video-engine, comando
-// tl.set, ws://127.0.0.1:8791): il motore le esegue da solo seguendo l'orologio dello show, anche
-// senza pagine aperte e anche se il bridge cade. Il bridge rimanda l'elenco quando cambia e quando
-// il motore si ricollega (riavvio del servizio).
-// Documento nel layout condiviso:
+// Collegamento del bridge al motore video (ws://127.0.0.1:8791), solo in ascolto: per le pagine
+// lo stato del motore (collegato, sorgenti NDI e webcam, anteprime NDI) come messaggio engine_vtl.
+// 23/12/2026: non manda piu' la traccia VIDEO MOTORE (tl.set, tolto dal motore): il video dello show
+// e' il montaggio della Regia (vtl.*). engineClips resta: le cue della traccia vecchia diventano clip
+// del montaggio (regia-export.js, CONVERTI ed esportazione dello show).
+// Documento vecchio nel layout:
 //   layout.engineVideoTimeline = {active, cues: [{time, label, fade, until?, src, in?, loop?}]}
 // src: "m:<file della cartella video>", generatore (plasma, tunnel...), "ndi:<nome>", "cam:<nome>",
 // "stop" (sfuma a nero). Una cue sostituisce quella prima con una dissolvenza incrociata di `fade`
@@ -31,21 +31,9 @@ function engineClips(cues) {
   return out;
 }
 
-function startEngineVideoTimeline({ getDoc, broadcast, paused = () => false, url = process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:8791', reconnectMs = 2000, sendMs = 500 }) {
-  let ws = null, lastSent = '', lastBc = '', lastBcAt = 0, stopped = false;
-  let st = { engine: false, active: false, clips: 0, on: [], sources: { ndi: [], cams: [] } };
-
-  const send = () => {
-    if (!ws || ws.readyState !== 1) return;
-    // la traccia la esegue l'app Show (permesso /api/show/run/native): niente al motore; a permesso
-    // scaduto (app Show chiusa o ferma) si rimanda tutto
-    if (paused()) { lastSent = ''; return; }
-    const doc = getDoc() || {};
-    const msg = JSON.stringify({ cmd: 'tl.set', active: !!doc.active, clips: engineClips(doc.cues) });
-    if (msg === lastSent) return;
-    ws.send(msg);
-    lastSent = msg;
-  };
+function startEngineWatch({ broadcast, url = process.env.VIDEO_ENGINE_WS || 'ws://127.0.0.1:8791', reconnectMs = 2000 }) {
+  let ws = null, lastBc = '', lastBcAt = 0, stopped = false;
+  let st = { engine: false, sources: { ndi: [], cams: [] } };
   // stato per le pagine: solo quello che cambia di rado (niente fader, che cambiano a ogni frame)
   const bc = (force) => {
     const j = JSON.stringify(st), now = Date.now();
@@ -57,32 +45,27 @@ function startEngineVideoTimeline({ getDoc, broadcast, paused = () => false, url
     let sock;
     try { sock = new WebSocket(url); } catch { setTimeout(connect, 2000); return; }
     ws = sock;
-    sock.on('open', () => { lastSent = ''; send(); });
     sock.on('message', d => {
       let m; try { m = JSON.parse(d); } catch { return; }
       if (m.type !== 'state') return;
-      const tl = m.tl || {};
-      st = { engine: true, active: !!tl.active, clips: tl.clips || 0,
-        on: (tl.on || []).map(x => ({ label: x.label, src: x.src, status: x.status })), sources: m.sources || { ndi: [], cams: [] },
+      st = { engine: true, sources: m.sources || { ndi: [], cams: [] },
         // anteprime NDI fatte dal motore (8/12/2026, video-engine/src/ndi_preview.rs): null = motore che non le sa fare
         ndiPv: m.ndi_previews || null };
       bc(false);
     });
     sock.on('close', () => {
       if (ws === sock) ws = null;
-      if (st.engine) { st = { ...st, engine: false, on: [] }; bc(false); }
+      if (st.engine) { st = { ...st, engine: false }; bc(false); }
       if (!stopped) setTimeout(connect, reconnectMs);
     });
     sock.on('error', () => { /* close arriva subito dopo */ });
   };
-  const t1 = setInterval(send, sendMs);       // la timeline cambia nel layout condiviso: si confronta e si rimanda
   const t2 = setInterval(() => bc(true), 5000); // le pagine aperte dopo ricevono lo stato
   connect();
   return {
     state: () => st,
-    clips: () => engineClips((getDoc() || {}).cues),
-    stop: () => { stopped = true; clearInterval(t1); clearInterval(t2); if (ws) ws.terminate(); },
+    stop: () => { stopped = true; clearInterval(t2); if (ws) ws.terminate(); },
   };
 }
 
-module.exports = { startEngineVideoTimeline, engineClips };
+module.exports = { startEngineWatch, engineClips };

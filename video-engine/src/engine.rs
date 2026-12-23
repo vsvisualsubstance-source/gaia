@@ -26,25 +26,9 @@ pub const GK_CANVAS: u32 = 12;
 /// codice per il compositore del generatore "tessuto" (tessuto.rs): simulazione con stato sulla GPU
 pub const GK_TESSUTO: u32 = 13;
 
-/// Timeline del motore (traccia "Video motore" della Plancia, comando tl.set): clip che seguono
-/// l'orologio dello show, eseguiti dal motore da solo, anche senza pagine aperte. Hanno un piccolo
-/// gruppo di canali tutto loro (numerati da TL_BASE), separato dai canali della Regia, e si
-/// disegnano sopra il mix della Regia.
-pub const TL_BASE: usize = 100;
-const TL_POOL: usize = 4;
-const TL_PREROLL: f64 = 1.0; // il clip si apre un secondo prima, cosi' il primo frame e' pronto
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TlClip {
-    pub t: f64,
-    pub d: f64,
-    pub fi: f64,
-    pub fo: f64,
-    pub src: String,
-    pub inn: f64,
-    pub looping: bool,
-    pub label: String,
-}
+/// clip a tempo (ch.set con sync "clock" e durata): il file si apre un secondo prima del suo inizio,
+/// cosi' il primo frame e' pronto
+const CLIP_PREROLL: f64 = 1.0;
 
 /// percorso di un file: "m:<relativo>" nella cartella video (niente ".."), oppure assoluto
 fn resolve_in(video_dir: &Path, src: &str) -> Result<PathBuf, String> {
@@ -131,7 +115,7 @@ fn tick_chan(c: &mut Chan, now: f64, dt: f64, clock: (f64, bool)) {
         if c.cfg.fo > 0.0 { f *= ((d - rel) / c.cfg.fo).clamp(0.0, 1.0); }
         c.cfg.fader = f;
         c.fade = None;
-        c.clip_on = rel >= -TL_PREROLL && rel <= d;
+        c.clip_on = rel >= -CLIP_PREROLL && rel <= d;
         if !c.clip_on { c.has_frame = false; } // fuori finestra: il frame vecchio non si mostra piu'
     }
 }
@@ -584,7 +568,7 @@ pub struct Load {
     pub live: bool, // path e' la sorgente dal vivo (cam:, ndi:, live:test)
 }
 
-/// id delle aperture del cue in standby (fuori dai canali e dalla timeline, TL_BASE + pool)
+/// id delle aperture del cue in standby (fuori dai canali)
 pub const PRE_ID: usize = 1 << 20;
 
 /// cue in standby aperto prima del GO (preload): il file e' gia' preparato, decodificati i primi
@@ -647,20 +631,12 @@ pub struct Engine {
     regia_model: Value,
     regia_frame: Value,
     pub regia_at: Option<f64>, // ultimo frame della Regia (tempo del motore)
-    // timeline del motore (tl.set)
-    pub tl: Vec<TlClip>,
-    pub tl_active: bool,
     /// timeline della v8 (Regia Standalone), vtl.rs
     pub vtl: vtl::Vtl,
     /// Ableton Link (link.rs): None = spento
     link: Option<link::LinkSt>,
     /// cue audio e tracce audio della timeline (acue.rs)
     au: acue::AudioShow,
-    pub tl_pool: Vec<Chan>,
-    tl_slot: Vec<Option<usize>>, // per ogni canale del gruppo: il clip che sta suonando
-    // effetti sulle clip della timeline (2/12, Regia nativa), se tl_fx_on: tutte le clip insieme
-    pub tl_fx: Fx,
-    pub tl_fx_on: bool,
     // reattivita' audio: regolazioni, bande grezze di adesso (le mette main.rs a ogni frame, None se
     // la sorgente tace), inviluppi [bassi, medi, alti, livello, colpo] e rilevamento del colpo
     pub audio_cfg: AudioCfg,
@@ -672,7 +648,6 @@ pub struct Engine {
     pub scenes: Vec<Value>,
     pub scene_last: Option<usize>,
     pub scene_run: Option<SceneRun>,
-    tl_hph: f32,
 }
 
 pub fn clampf(v: f64, a: f64, b: f64) -> f64 { if v.is_nan() { a } else { v.clamp(a, b) } }
@@ -690,8 +665,7 @@ impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, pre: Pre::default(), pre_serial: 0, notes: Vec::new(), live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
-            tl: Vec::new(), tl_active: false, tl_pool: (0..TL_POOL).map(|_| Chan::default()).collect(), tl_slot: vec![None; TL_POOL],
-            tl_fx: Fx::default(), tl_fx_on: false, tl_hph: 0.0, vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
+            vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
             audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0,
             scenes: vec![Value::Null; SCENES], scene_last: None, scene_run: None };
         e.resize(n);
@@ -753,8 +727,8 @@ impl Engine {
                 }
             };
         }
-        let name = if ch >= TL_BASE { format!("TL{}", ch - TL_BASE + 1) } else { format!("CH{}", ch + 1) };
-        let c = if ch >= TL_BASE { self.tl_pool.get_mut(ch - TL_BASE)? } else { self.chans.get_mut(ch)? };
+        let name = format!("CH{}", ch + 1);
+        let c = self.chans.get_mut(ch)?;
         if c.serial != serial { return None; } // superata da un'altra sorgente
         c.loading = false;
         match r {
@@ -1066,41 +1040,10 @@ impl Engine {
                 if let Some(x) = v["release"].as_f64() { a.release = (x as f32).clamp(0.0, 0.99); }
                 if let Some(x) = v["beat"].as_f64() { a.beat_th = (x as f32).clamp(1.0, 3.0); }
             }
-            "tl.fx" => {
-                // {cmd:"tl.fx", fx?:{...}|"reset", on?}: effetti su tutte le clip della timeline
-                self.tl_fx_cfg(v);
-                if let Some(on) = v["on"].as_bool() { self.tl_fx_on = on; }
-            }
-            "tl.set" => {
-                // {cmd:"tl.set", active, clips:[{t, d, fi, fo, src, in, loop, label}], fx?, fx_on?}
-                self.tl_fx_cfg(v);
-                if let Some(a) = v["active"].as_bool() { self.tl_active = a; }
-                if let Some(cl) = v["clips"].as_array() {
-                    let f = |c: &Value, k: &str, d: f64| c[k].as_f64().filter(|x| x.is_finite()).unwrap_or(d);
-                    let new: Vec<TlClip> = cl.iter().filter_map(|c| {
-                        let src = c["src"].as_str()?.to_string();
-                        Some(TlClip { t: f(c, "t", 0.0), d: f(c, "d", 0.0).max(0.04), fi: f(c, "fi", 0.0).max(0.0), fo: f(c, "fo", 0.0).max(0.0), src,
-                                      inn: f(c, "in", 0.0).max(0.0), looping: c["loop"].as_bool().unwrap_or(true), label: c["label"].as_str().unwrap_or("").into() })
-                    }).collect();
-                    // i clip gia' aperti restano aperti se sono gli stessi (stessa sorgente, inizio e punto
-                    // nel file): cambiano solo durata e dissolvenze, senza riaprire il file
-                    let mut slot = vec![None; TL_POOL];
-                    for s in 0..TL_POOL {
-                        let Some(k) = self.tl_slot[s] else { continue };
-                        let Some(old) = self.tl.get(k) else { continue };
-                        if let Some(nk) = new.iter().position(|n| n.src == old.src && (n.t - old.t).abs() < 1e-6 && (n.inn - old.inn).abs() < 1e-6 && n.looping == old.looping) {
-                            let c = &mut self.tl_pool[s].cfg;
-                            (c.d, c.fi, c.fo) = (new[nk].d, new[nk].fi, new[nk].fo);
-                            slot[s] = Some(nk);
-                        } else {
-                            self.tl_pool[s] = Chan::default();
-                        }
-                    }
-                    self.tl = new;
-                    self.tl_slot = slot;
-                }
-                if !self.tl_active { for s in 0..TL_POOL { self.tl_pool[s] = Chan::default(); self.tl_slot[s] = None; } }
-            }
+            // vecchia timeline del motore (traccia VIDEO MOTORE della Plancia), tolta il 23/12/2026:
+            // la sostituisce il montaggio della Regia (vtl.*). Accettati senza fare niente, cosi'
+            // un client vecchio non riceve errori
+            "tl.set" | "tl.fx" => {}
             "link" => self.link_cmd(v),
             "vtl.set" | "vtl.play" | "vtl.stop" | "vtl.seek" | "vtl.follow" => {
                 self.vtl_cmd(cmd, v)?;
@@ -1124,10 +1067,7 @@ impl Engine {
         for c in &mut self.chans { tick_chan(c, now, dt, clock); }
         self.link_tick();
         self.vtl_tick(dt, clock, &mut loads);
-        self.tl_tick(clock.0, &mut loads);
         self.preload_tick(&mut loads);
-        for c in &mut self.tl_pool { tick_chan(c, now, dt, clock); }
-        if self.tl_fx.hspin != 0.0 { self.tl_hph = (self.tl_hph + self.tl_fx.hspin * dt as f32).rem_euclid(360.0); }
         if let Some(f) = self.master_fade {
             let k = (now - f.t0) / f.d;
             if k >= 1.0 { self.master = f.to; self.master_fade = None; } else { self.master = f.from + (f.to - f.from) * ease(k.max(0.0)); }
@@ -1143,7 +1083,6 @@ impl Engine {
         // fine del cue in onda (showTick della Regia)
         // sorgenti dal vivo: se cadono si riaprono dopo 3 s (webcam ricollegata, NDI tornato)
         for (i, c) in self.chans.iter_mut().enumerate() { live_retry(c, i, now, &mut loads); }
-        for (k, c) in self.tl_pool.iter_mut().enumerate() { live_retry(c, TL_BASE + k, now, &mut loads); }
         self.clock_playing = clock.1;
         let Some((cue, ch, paused)) = self.live.as_ref().map(|l| (l.cue, l.ch, l.paused)) else { return loads };
         let Some(q) = self.cues.get(cue).cloned() else { self.live = None; return loads };
@@ -1187,7 +1126,7 @@ impl Engine {
     fn audio_gains(&self) {
         let m = if self.blackout { 0.0 } else { self.master.clamp(0.0, 1.0) };
         let xf = self.xf.clamp(0.0, 1.0);
-        for c in self.chans.iter().chain(self.tl_pool.iter()) {
+        for c in &self.chans {
             let Some(f) = c.player.as_ref().and_then(|p| p.audio.as_ref()) else { continue };
             let bus = match c.cfg.bus.as_str() { "A" => 1.0 - xf, "B" => xf, _ => 1.0 };
             // volume e muto del canale: solo per l'audio dei file (Regia Standalone)
@@ -1236,7 +1175,6 @@ impl Engine {
             Some(crate::check::Item { what, k, name: name.to_string(), src: src.to_string(), path, audio })
         };
         let mut v: Vec<_> = self.cues.iter().enumerate().filter_map(|(k, q)| item(format!("Cue {}", k + 1), k as i64, &q.name, &q.src)).collect();
-        v.extend(self.tl.iter().filter_map(|c| item("Timeline dello show".into(), -1, &c.label, &c.src)));
         for t in &self.vtl.tracks {
             if let vtl::VTrack::Clip { items, .. } | vtl::VTrack::Audio { items, .. } = t {
                 v.extend(items.iter().filter_map(|it| item("Timeline".into(), -1, "", &it.src)));
@@ -1255,30 +1193,6 @@ impl Engine {
         json!({ "src": self.pre.src, "status": st })
     }
 
-    /// timeline del motore: apre i clip che servono adesso (dal secondo prima del loro inizio) nei
-    /// canali del gruppo e chiude quelli finiti
-    fn tl_tick(&mut self, pos: f64, loads: &mut Vec<Load>) {
-        let need: Vec<usize> = if self.tl_active {
-            (0..self.tl.len()).filter(|&k| { let c = &self.tl[k]; pos >= c.t - TL_PREROLL && pos <= c.t + c.d }).collect()
-        } else { Vec::new() };
-        for s in 0..TL_POOL {
-            if let Some(k) = self.tl_slot[s] { if !need.contains(&k) { self.tl_slot[s] = None; self.tl_pool[s] = Chan::default(); } }
-        }
-        let vd = self.video_dir.clone();
-        for k in need {
-            if self.tl_slot.contains(&Some(k)) { continue; }
-            let Some(s) = self.tl_slot.iter().position(|x| x.is_none()) else { break };
-            let clip = self.tl[k].clone();
-            self.tl_slot[s] = Some(k);
-            let c = &mut self.tl_pool[s];
-            *c = Chan::default();
-            c.cfg.sync = Sync::Clock;
-            (c.cfg.t, c.cfg.d, c.cfg.fi, c.cfg.fo, c.cfg.op, c.cfg.inn) = (clip.t, clip.d, clip.fi, clip.fo, 1.0, clip.inn);
-            c.cfg.bus = "T".into();
-            if let Some(l) = load_into(c, TL_BASE + s, &clip.src, clip.looping, 0.0, &vd) { loads.push(l); }
-        }
-    }
-
     /// frame nuovi dai player: `put(canale, frame)` li carica in GPU
     /// `extra`: canali che servono anche a fader giu' (anteprime, uscite che mostrano un canale)
     pub fn pull_frames(&mut self, extra: &[usize], mut put: impl FnMut(usize, &Frame)) -> u64 {
@@ -1286,7 +1200,6 @@ impl Engine {
         let mut errs: Vec<f64> = Vec::new();
         let playing_clock = self.clock_playing;
         for (i, c) in self.chans.iter_mut().enumerate() { skipped += pull_one(i, c, extra, playing_clock, &mut put, &mut errs); }
-        for (k, c) in self.tl_pool.iter_mut().enumerate() { skipped += pull_one(TL_BASE + k, c, extra, playing_clock, &mut put, &mut errs); }
         for e in errs {
             self.clock_err.0 += 1;
             self.clock_err.1 += e;
@@ -1304,13 +1217,6 @@ impl Engine {
                     self.audio_fx(c.aud_eff(), &mut d.fx);
                     if d.gk == GK_TESSUTO { d.ear = [self.aenv[0], self.aenv[1], self.aenv[2], self.aenv[4]]; }
                 }
-                chans.push(d);
-            }
-        }
-        // timeline del motore: sopra il mix della Regia
-        for (k, c) in self.tl_pool.iter().enumerate() {
-            if let Some(mut d) = draw_of(c, TL_BASE + k, false) {
-                if self.tl_fx_on { d.fx = self.tl_fx; d.fx.fhue += self.tl_hph; }
                 chans.push(d);
             }
         }
@@ -1427,13 +1333,6 @@ impl Engine {
         fx.noise = (fx.noise + m(1)).clamp(0.0, 1.0);
         fx.deform = (fx.deform + m(2)).clamp(0.0, 1.0);
         fx.fhue += m(3) * 180.0;
-    }
-
-    fn tl_fx_cfg(&mut self, v: &Value) {
-        if v["fx"].as_str() == Some("reset") { self.tl_fx = Fx::default(); }
-        if let Some(o) = v["fx"].as_object() { apply_fx(&mut self.tl_fx, o); }
-        if let Some(on) = v["fx_on"].as_bool() { self.tl_fx_on = on; }
-        if self.tl_fx.hspin == 0.0 { self.tl_hph = 0.0; }
     }
 
     /// stato lento della Regia: risoluzione, transizione, uscite, sorgenti e blend dei canali
@@ -1603,17 +1502,10 @@ impl Engine {
             json!({ "i": l.cue, "ch": l.ch, "name": q.name, "src": q.src, "end": q.end, "el": (el * 10.0).round() / 10.0,
                     "dur": (dur * 10.0).round() / 10.0, "paused": l.paused, "held": l.held })
         });
-        let tl_on: Vec<Value> = (0..TL_POOL).filter_map(|s| {
-            let k = self.tl_slot[s]?;
-            let (c, clip) = (&self.tl_pool[s], self.tl.get(k)?);
-            Some(json!({ "clip": k, "label": clip.label, "src": clip.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
-                         "size": c.player.as_ref().map(|p| format!("{}x{}", p.width, p.height)) }))
-        }).collect();
         json!({ "ch": ch, "cues": self.cues.len(), "sb": self.sb, "pre": self.pre_state(), "live": live,
                 "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout, "vtl": self.vtl_state(), "au": self.au_state(),
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
-                "tl": { "active": self.tl_active, "clips": self.tl.len(), "on": tl_on, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on },
                 "scenes": { "full": self.scenes.iter().map(|x| x.is_object()).collect::<Vec<_>>(), "last": self.scene_last, "running": self.scene_run.is_some() },
                 "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th,
                               "env": self.aenv.map(|x| (x * 1000.0).round() / 1000.0) },
@@ -1634,7 +1526,6 @@ impl Engine {
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
-        let tl: Vec<Value> = self.tl.iter().map(|c| json!({ "t": c.t, "d": c.d, "fi": c.fi, "fo": c.fo, "src": c.src, "in": c.inn, "loop": c.looping, "label": c.label })).collect();
         // stato della Regia con i valori di adesso: canali, fader, crossfader e master possono essere
         // cambiati anche da comandi singoli (Regia nativa, scaletta), e al riavvio non devono tornare
         // quelli dell'ultimo regia.model / regia.frame
@@ -1657,8 +1548,7 @@ impl Engine {
         }).collect();
         rf["ch"] = json!(rows);
         json!({ "v": 1, "link": { "on": self.link.is_some() }, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
-                "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf },
-                "tl": { "active": self.tl_active, "clips": tl, "fx": fx_json(&self.tl_fx), "fx_on": self.tl_fx_on } })
+                "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf } })
     }
 
     /// riprende un modello salvato: canali con la loro posizione, cue in onda senza rifare il GO
@@ -1697,11 +1587,6 @@ impl Engine {
             let mut a = m["audio_in"].clone();
             a["cmd"] = json!("audio.in");
             let _ = self.handle(&a);
-        }
-        if m["tl"].is_object() {
-            let mut t = m["tl"].clone();
-            t["cmd"] = json!("tl.set");
-            let _ = self.handle(&t).map(|l| loads.extend(l));
         }
         if let Some(l) = m.get("live").filter(|l| l.is_object()) {
             let (cue, ch) = (l["cue"].as_u64().unwrap_or(0) as usize, l["ch"].as_u64().unwrap_or(0) as usize);
@@ -1999,32 +1884,6 @@ mod tests {
     }
 
     #[test]
-    fn effetti_sulla_timeline() {
-        let mut e = eng();
-        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": [{ "t": 0, "d": 10, "src": "plasma" }] })).unwrap();
-        run(&mut e, 0.0, 0.5);
-        let tl = |e: &Engine| e.scene(&[]).chans.into_iter().find(|d| d.ch >= TL_BASE).map(|d| d.fx);
-        assert_eq!(tl(&e).map(|f| f.zoom), Some(1.0));
-        // effetti impostati ma spenti: le clip restano come sono
-        e.handle(&json!({ "cmd": "tl.fx", "fx": { "zoom": 2, "hspin": 60 } })).unwrap();
-        assert_eq!(tl(&e).map(|f| f.zoom), Some(1.0));
-        // accesi: tutte le clip, con la rotazione della tinta animata dal motore
-        e.handle(&json!({ "cmd": "tl.fx", "on": true })).unwrap();
-        run(&mut e, 0.5, 1.5);
-        let f = tl(&e).unwrap();
-        assert!((f.zoom - 2.0).abs() < 1e-6 && (f.fhue - 60.0).abs() < 2.0, "{f:?}");
-        assert_eq!(e.state()["tl"]["fx_on"], true);
-        // un tl.set dalla Plancia (senza fx) non li tocca; al riavvio restano
-        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": [{ "t": 0, "d": 12, "src": "plasma" }] })).unwrap();
-        assert!(e.tl_fx_on && (e.tl_fx.zoom - 2.0).abs() < 1e-6);
-        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
-        e2.restore(&e.model(), 0.0);
-        assert!(e2.tl_fx_on && (e2.tl_fx.zoom - 2.0).abs() < 1e-6 && (e2.tl_fx.hspin - 60.0).abs() < 1e-6);
-        e.handle(&json!({ "cmd": "tl.fx", "fx": "reset", "on": false })).unwrap();
-        assert!(!e.tl_fx_on && e.tl_fx.zoom == 1.0);
-    }
-
-    #[test]
     fn mixer_dalla_regia_nativa() {
         let mut e = eng();
         e.handle(&json!({ "cmd": "regia.frame", "xf": 0.0, "master": 1.0, "ch": [[1, 1.5, 10, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, null, false, 0, 1]] })).unwrap();
@@ -2100,44 +1959,6 @@ mod tests {
         assert_eq!(at(&mut e, 19.0), 0.0);
         assert_eq!(at(&mut e, 12.0), 0.8); // seek indietro: si ricalcola
         assert!((e.chans[0].time - 2.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn timeline_del_motore() {
-        let mut e = Engine::new(PathBuf::from("C:/video"), 2);
-        // tre clip: plasma 0-12 (dissolve in 2 s nel secondo), file 10-22, testcard 20-...
-        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": [
-            { "t": 0, "d": 12, "fi": 0, "fo": 2, "src": "plasma" },
-            { "t": 10, "d": 12, "fi": 2, "fo": 2, "src": "m:prove/a.mp4", "in": 5 },
-            { "t": 20, "d": 1e6, "fi": 2, "fo": 0, "src": "testcard" }] })).unwrap();
-        let at = |e: &mut Engine, pos: f64| e.tick(pos, 0.0, (pos, true));
-        assert!(at(&mut e, 1.0).is_empty());
-        let sc = e.scene(&[]);
-        assert_eq!(sc.chans.len(), 1);
-        assert_eq!((sc.chans[0].ch, sc.chans[0].gk, sc.chans[0].bus), (TL_BASE, 6, 2));
-        // 9,5 s: il file si apre (un secondo prima) ma non si vede ancora
-        let l = at(&mut e, 9.5);
-        assert!(l.len() == 1 && l[0].ch == TL_BASE + 1 && l[0].path.ends_with("a.mp4"));
-        // 11 s: dissolvenza a meta' tra plasma e file (il file non ha ancora frame: si disegna solo il plasma)
-        at(&mut e, 11.0);
-        assert!((e.tl_pool[0].cfg.fader - 0.5).abs() < 1e-9 && (e.tl_pool[1].cfg.fader - 0.5).abs() < 1e-9);
-        assert!((e.tl_pool[1].time - 6.0).abs() < 1e-9); // punto nel file: 11 - 10 + 5
-        // 13 s: plasma finito e chiuso
-        at(&mut e, 13.0);
-        assert!(e.tl_slot[0].is_none());
-        // stesso elenco rimandato: il file resta aperto (stesso serial)
-        let serial = e.tl_pool[1].serial;
-        let m = e.model();
-        e.handle(&json!({ "cmd": "tl.set", "active": true, "clips": m["tl"]["clips"] })).unwrap();
-        assert_eq!(e.tl_pool[1].serial, serial);
-        // spenta: niente piu' clip
-        e.handle(&json!({ "cmd": "tl.set", "active": false })).unwrap();
-        at(&mut e, 21.0);
-        assert!(e.scene(&[]).chans.is_empty());
-        // il modello salvato riprende la timeline
-        let mut e2 = Engine::new(PathBuf::from("C:/video"), 1);
-        e2.restore(&m, 0.0);
-        assert!(e2.tl_active && e2.tl.len() == 3);
     }
 
     #[test]

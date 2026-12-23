@@ -254,7 +254,7 @@ function setShowRun(run) {
 // L'app Show lo rinnova ogni pochi secondi; se si chiude o si blocca, il bridge riprende da solo
 const nativeLease = new Map();
 const nativeRuns = key => !!showRun && (nativeLease.get(key) || 0) > Date.now();
-const RUN_KEYS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'engineVideoTimeline', 'headTimeline'];
+const RUN_KEYS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'headTimeline'];
 const showMedia = {
   // clip su un disco (m:E:/...): il motore le apre anche fuori dalle cartelle video scelte
   // solo se il file c'e' davvero: su un'altra macchina il clip relativo va preso dalla copia
@@ -294,9 +294,16 @@ function showRoute(req, res) {
           const set = { ...rs.set };
           if (set.gaia && typeof set.gaia === 'object') { const { engine, ...g } = set.gaia; set.gaia = g; }
           j.pkg.layout = { ...j.pkg.layout, regiaSet: set };
+          return null;
         }
-        return audioLib.playlists();
-      }).then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(), analysisDir: audioLib.CACHE,
+        // 23/12: progetto senza montaggio ma con la traccia VIDEO MOTORE vecchia (che non si esegue
+        // piu'): il montaggio si fa qui, solo video (l'audio resta sulla traccia AUDIO dello show)
+        const ev = j.pkg?.layout?.engineVideoTimeline;
+        if (!ev?.active || !(ev.cues || []).length) return null;
+        const lay = j.pkg.layout;
+        return regiaExport.regiaSet({ _projectName: lay._projectName, showBpm: lay.showBpm, engineVideoTimeline: ev }, { name: lay._projectName, videoFile: showMedia.videoFile })
+          .then(r => { j.pkg.layout = { ...lay, regiaSet: r.set }; });
+      }).then(() => audioLib.playlists()).then(playlists => showPkg.exportShow(j.pkg, { ...showMedia, media: !!j.media, playlists, host: require('os').hostname(), analysisDir: audioLib.CACHE,
         thumb: async k => { try { return await fs.promises.readFile(thumbFile(k)); } catch { return null; } } }))
         .then(r => reply(200, { ok: true, ...r }), fail);
     });
@@ -340,16 +347,34 @@ function showRoute(req, res) {
   } else if (p === '/api/show/regia-convert' && req.method === 'POST') {
     // "Converti in timeline Regia": dalla traccia VIDEO MOTORE (e AUDIO) del progetto aperto il suo
     // montaggio della Regia (regia-export.js). Non sostituisce un montaggio che c'e' gia'
-    body(4096, () => {
-      const lay = sharedState.layout, id = lay?._projectId;
+    // 23/12: {id, cues} = video della timeline da descrizione (cue come VIDEO MOTORE): solo il video,
+    // l'audio resta sulla traccia AUDIO; se il montaggio c'e' gia' cambiano solo le clip di CH1/CH2
+    // (regiaExport.mergeVideo), con la copia di riserva per Annulla (/api/show/regia-restore)
+    body(4 * 1024 * 1024, j => {
+      const lay = sharedState.layout, fromAi = Array.isArray(j?.cues);
+      const id = (fromAi && j.id) || lay?._projectId;
       if (!id) return reply(200, { ok: false, error: 'nessun progetto aperto' });
+      if (fromAi && !(sharedState.projects || []).some(x => x && x.id === id)) return reply(200, { ok: false, error: 'progetto non salvato' });
+      const src = fromAi ? { _projectName: lay?._projectName, showBpm: lay?.showBpm, engineVideoTimeline: { cues: j.cues } } : lay;
       regiaSets.read(id).then(cur => {
-        if (cur.set) return reply(200, { ok: false, error: 'il progetto ha già un montaggio della Regia' });
-        return Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(lay, {
-          name: lay._projectName, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile,
+        if (cur.set && !fromAi) return reply(200, { ok: false, error: 'il progetto ha già un montaggio della Regia' });
+        return Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(src, {
+          name: lay?._projectName, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile,
           lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
-        })).then(r => regiaSets.write(id, r.set).then(w => reply(200, { ok: true, ...w, report: r.report })));
+        })).then(async r => {
+          const backup = fromAi ? await regiaSets.backup(id) : false;
+          const set = cur.set ? regiaExport.mergeVideo(cur.set, r.set) : r.set;
+          const w = await regiaSets.write(id, set);
+          reply(200, { ok: true, ...w, report: r.report, merged: !!cur.set, backup });
+        });
       }).catch(fail);
+    });
+  } else if (p === '/api/show/regia-restore' && req.method === 'POST') {
+    // Annulla della timeline da descrizione: il montaggio di prima (o nessuno, se non c'era)
+    body(4096, j => {
+      const id = j?.id || sharedState.layout?._projectId;
+      if (!id) return reply(200, { ok: false, error: 'nessun progetto aperto' });
+      regiaSets.restore(id).then(r => reply(200, { ok: true, ...r }), fail);
     });
   } else if (p === '/api/show/regia-open' && req.method === 'POST') {
     // "Apri in Regia" dalla timeline: la Regia nativa in modalita' progetto, su questo PC
@@ -999,8 +1024,9 @@ const audioEngine = require('./audio-engine-link').startAudioEngineLink({
 const diag = require('./diag').startDiag({ engineStateAt: () => audioEngine.stateAt() });
 // Timeline AUDIO: brani e playlist sui deck del motore, seguendo l'orologio dello show (layout.audioTimeline)
 const audioTl = require('./audio-timeline').startAudioTimeline({ paused: () => nativeRuns('audioTimeline'), getDoc: () => runLayout()?.audioTimeline, engine: audioEngine, lib: audioLib, broadcast });
-// Timeline VIDEO MOTORE: le cue diventano clip a tempo che il motore video esegue da solo (layout.engineVideoTimeline)
-const engineVideoTl = require('./engine-video-timeline').startEngineVideoTimeline({ paused: () => nativeRuns('engineVideoTimeline'), getDoc: () => runLayout()?.engineVideoTimeline, broadcast });
+// Stato del motore video per le pagine (sorgenti, anteprime NDI). 23/12: la traccia VIDEO MOTORE non
+// si esegue piu': il video dello show e' il montaggio della Regia
+require('./engine-video-timeline').startEngineWatch({ broadcast });
 // Autoplay della Console Audio (audio-auto.js): playlist o libreria, in ordine o a caso, indipendente
 // dalla timeline; se la traccia AUDIO sta guidando i deck (accesa e orologio vivo) aspetta
 const audioAuto = require('./audio-auto').startAudioAuto({ engine: audioEngine, lib: audioLib, broadcast,

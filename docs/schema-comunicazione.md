@@ -54,7 +54,7 @@ dell'immagine.
 | Plancia bridge | :8080 | HTTP + WS | pagina Plancia, `/api/...`, `/api/show/regia-set` |
 | gaia-audio | :8790 | WS JSON | Console, Plancia, Show: mixer, tracce audio, orologio |
 | gaia-audio → tutti | UDP 47810 (127.0.0.1 + multicast 239.255.42.99) | UDP 50 Hz | **orologio dello show** (MQTT come riserva) |
-| gaia-video | :8791 | WS JSON | Regia, Show, Plancia: canali, mix, scene, `tl.set`, `vtl.*` |
+| gaia-video | :8791 | WS JSON | Regia, Show, Plancia: canali, mix, scene, `vtl.*` |
 | gaia-video → gaia-audio | VBAN :6981 | UDP | audio delle clip / NDI sulla striscia VIDEO della Console |
 | gaia-audio → gaia-video | VBAN :6982 | UDP | mix della Console come ingresso del motore video |
 | TD DMX Master | OSC (IP da `dmx-master.js`) + MQTT | OSC / MQTT | luci; timeline TD dalla Plancia |
@@ -81,8 +81,8 @@ Regia (Salva) ──PUT /api/show/regia-set──▶ bridge ──GET (ogni 5 s)
                                                            LIVE     = banco della Regia
 ```
 
-Nel motore video ci sono due timeline: `tl.*` (VIDEO MOTORE della Plancia, vecchia, sola lettura) e
-`vtl.*` (montaggio della Regia; `vtl.follow {on, offset}` la aggancia all'orologio dello show).
+Nel motore video c'è una sola timeline: `vtl.*` (montaggio della Regia; `vtl.follow {on, offset}` la
+aggancia all'orologio dello show). La vecchia `tl.*` (VIDEO MOTORE) è tolta il 23/12.
 
 ## 4. Modalità show
 

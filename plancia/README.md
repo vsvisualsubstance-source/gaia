@@ -159,8 +159,8 @@ controlli) e `src/65-timeline-ai.js` (finestra ed espansione in cue).
    - `planAudio`: tracce della libreria con energia da LUFS/RMS e BPM, tonalità compatibili (Camelot),
      BPM metà/doppio; cambio traccia ai salti di energia ≥ 40, mai negli ultimi 45 s; sfumata a fine
      show.
-   - Video motore: clip in loop e generatori in `L.engineVideoTimeline`; poi **CONVERTI** nella
-     corsia REGIA ne fa il montaggio della Regia.
+   - Video (Regia): clip in loop e generatori scritti nel montaggio della Regia
+     (`/api/show/regia-convert` con i cue; se c'è già, cambiano solo le clip dei canali 1 e 2).
 3. **Applica** scrive le tracce (con copia di riserva: **Annulla** la rimette com'era); poi `⇪ TD` per
    mandare le luci a DMX Master.
 

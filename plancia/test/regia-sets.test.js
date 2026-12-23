@@ -42,3 +42,23 @@ test('rifiuta cio\' che non e\' un set e gli id strani', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('backup e restore: Annulla rimette il montaggio di prima, o lo toglie se non c\'era', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rgs-'));
+  const s = require('../regia-sets').create(dir);
+  // non c'era: backup "null", restore toglie quello nuovo
+  assert.equal(await s.backup('p1'), false);
+  await s.write('p1', { ch: [], tl: { tracks: [] }, v: 'nuovo' });
+  assert.deepEqual(await s.restore('p1'), { restored: true, removed: true });
+  assert.equal((await s.read('p1')).set, null);
+  // c'era: restore lo rimette; un secondo restore non fa niente
+  await s.write('p1', { ch: [], v: 'mio' });
+  assert.equal(await s.backup('p1'), true);
+  await s.write('p1', { ch: [], v: 'ai' });
+  assert.deepEqual(await s.restore('p1'), { restored: true });
+  assert.equal((await s.read('p1')).set.v, 'mio');
+  assert.deepEqual(await s.restore('p1'), { restored: false });
+  assert.equal((await s.read('p1')).set.v, 'mio');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

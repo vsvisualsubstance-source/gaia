@@ -13,7 +13,7 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
 - **Trasporto:** tempo grande (verde quando suona), durata, BPM, loop; **INIZIO** (salto a 0),
   **PLAY / PAUSA**, **STOP** (chiede conferma: un secondo tocco entro 3 s), **BACK**, **GO**.
   Toccando il righello si salta in quel punto.
-- **Tracce:** LUCI, SEQUENZE, EFFETTI, TESTE MOV., VIDEO (PatchDeck), VIDEO MOTORE, AUDIO, LASER
+- **Tracce:** LUCI, SEQUENZE, EFFETTI, TESTE MOV., VIDEO (PatchDeck), AUDIO, LASER
   (e REGIA, il montaggio della Regia, se lo show ce l'ha: 12/12, docs/regia-standalone.md "Punto d'unione"),
   con i blocchi come nella Plancia (un blocco dura fino alla cue dopo, o fino al suo bordo destro).
   Il blocco in onda si accende; sotto il nome della traccia c'è cosa sta andando. Testina rossa.
@@ -23,7 +23,7 @@ tracce, e la fa andare. Non modifica le cue: quelle si preparano nella Plancia.
   - SEQUENZE, EFFETTI: mute di DMX Master (`show_mute_chases`, `show_mute_effects`): MUTO / TIMELINE;
   - REGIA: `regiaTimeline.active`; l'app manda al motore il montaggio e `vtl.follow` (TIMELINE =
     segue l'orologio dello show, LIVE = banco della Regia; di base LIVE);
-  - TESTE MOV., VIDEO, VIDEO MOTORE, AUDIO, LASER: flag `active` della traccia nel progetto,
+  - TESTE MOV., VIDEO, AUDIO, LASER: flag `active` della traccia nel progetto,
     mandato al bridge come modifica del layout condiviso: lo segue il bridge (che esegue quelle
     tracce) e lo vedono subito i tablet.
 - **Colonna destra, due schede:**
@@ -130,8 +130,8 @@ Lo show finito si esporta dalla Plancia e si carica dall'app Show, senza pagine 
   `/api/show/run` = tracce in mano all'app Show). Se il bridge non risponde, l'app Show legge lo show
   caricato da `plancia/data/show-run.json` (o `GAIA_SHOW_RUN`) e va avanti da sola. Scheda SHOW:
   interruttore **APP SHOW / BRIDGE** (`--motori-bridge` per partire col bridge).
-  - **VIDEO MOTORE** (`src/engines/engine_video.rs`, da `engine-video-timeline.js`): clip a tempo al motore
-    video (`tl.set`, `--engine ws://127.0.0.1:8791`), rimandate a ogni ricollegamento. Provato
+  - ~~**VIDEO MOTORE**~~ (tolta il 23/12: il video è il montaggio della Regia; `engine_video.rs` ora
+    manda solo quello): clip a tempo al motore video (`tl.set`, `--engine ws://127.0.0.1:8791`), rimandate a ogni ricollegamento. Provato
     3/12: passaggio al permesso, motore riavviato senza bridge (clip rimandate dall'app Show), app
     Show chiusa (il bridge riprende).
   - **VIDEO PatchDeck** (`src/engines/patchdeck.rs`, da `video-timeline.js`, stessi test): stato a strati,

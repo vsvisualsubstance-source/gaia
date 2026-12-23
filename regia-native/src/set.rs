@@ -553,10 +553,6 @@ fn fresh(ui: &AppWindow, demo: bool) {
     ]);
     apply(&json!({ "ch": ch, "xf": 0, "master": 1, "scenes": [null, null, null, null, null, null, null, null] }), false);
     engine::send(json!({ "cmd": "model.set", "model": { "cues": [], "sb": 0 } }));
-    // la timeline del bridge (VIDEO MOTORE della Plancia) nel motore dello show resta com'e'
-    if !project_mode() {
-        engine::send(json!({ "cmd": "tl.set", "active": false, "clips": [] }));
-    }
     crate::bins::clear();
     crate::abin::clear();
     if demo {

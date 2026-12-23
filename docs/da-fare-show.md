@@ -129,9 +129,9 @@ sul msi della timeline da descrizione è poco importante per ora.
 - Tessuto: "Immagine tua"; Regia web: RTSP.
 
 **Pulizia**
-- Due timeline video nel motore: `tl.*` (VIDEO MOTORE, vecchia) e `vtl.*` (Regia). La timeline da
-  descrizione scrive ancora la vecchia e poi serve CONVERTI: meglio scrivere direttamente il montaggio
-  della Regia e poi spegnere `tl.*`.
+- ~~Due timeline video nel motore~~: fatto il 23/12, resta solo `vtl.*` (docs/regia-standalone.md
+  "Una sola timeline video"). Da fare: CONVERTI sui progetti con cue VIDEO MOTORE ("LT 28/11 Mauro",
+  "t1").
 - ~~`discovery.py` in 8 copie e `net_resolve.py` in 7, in 4 versioni ciascuno~~: fatto il 23/12, copia
   canonica in `common/`, `python scripts/sync_common.py` copia, `--check` controlla.
 - `web/` e `ops/gaia-portable/web/` sono due copie a mano che differiscono solo per indirizzi e porte:

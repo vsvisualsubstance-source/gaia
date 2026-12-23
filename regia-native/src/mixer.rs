@@ -354,13 +354,6 @@ pub struct Mixer {
     /// la Regia web manda i frame al motore (stato "regia"): comanda lei il mixer
     pub web: bool,
     pub got_state: bool,
-    /// timeline dello show (traccia "Video motore" della Plancia, la suona il motore): accesa, quante
-    /// clip, cosa sta andando, effetti su tutte le clip e se sono accesi
-    pub tl_active: bool,
-    pub tl_clips: usize,
-    pub tl_now: String,
-    pub tl_fx: [f64; NFX],
-    pub tl_fx_on: bool,
     /// reattivita' audio: sorgente, regolazioni, inviluppi [bassi, medi, alti, livello, colpo],
     /// se il suono arriva, da dove o perche' no; ingressi trovati dal motore
     pub aud_src: String,
@@ -378,7 +371,6 @@ pub struct Mixer {
     pub scene_running: bool,
     pub scene_rec: bool,
     pub scene_clear: bool,
-    touch_tl: Option<Instant>,
     touch_ch: Vec<Option<Instant>>,
     touch_fx: Vec<Option<Instant>>,
     touch_xf: Option<Instant>,
@@ -402,11 +394,6 @@ impl Default for Mixer {
             touch_ao: None,
             web: false,
             got_state: false,
-            tl_active: false,
-            tl_clips: 0,
-            tl_now: String::new(),
-            tl_fx: fx_home(),
-            tl_fx_on: false,
             aud_src: "off".into(),
             aud_gain: 1.8,
             aud_release: 0.6,
@@ -421,7 +408,6 @@ impl Default for Mixer {
             scene_running: false,
             scene_rec: false,
             scene_clear: false,
-            touch_tl: None,
             touch_ch: Vec::new(),
             touch_fx: Vec::new(),
             touch_xf: None,
@@ -564,27 +550,6 @@ impl Mixer {
         }
         self.aout = v["au"]["out"].clone();
         self.mics = v["sources"]["mics"].as_array().map(|m| m.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-        let tl = &v["tl"];
-        self.tl_active = tl["active"].as_bool().unwrap_or(false);
-        self.tl_clips = tl["clips"].as_u64().unwrap_or(0) as usize;
-        self.tl_now = tl["on"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|c| {
-                        let l = c["label"].as_str().filter(|l| !l.is_empty()).map(String::from).unwrap_or_else(|| src_label(c["src"].as_str().unwrap_or("")));
-                        format!("{l} {:.0} %", c["fader"].as_f64().unwrap_or(0.0) * 100.0)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            })
-            .unwrap_or_default();
-        if !fresh(self.touch_tl) && tl["fx"].is_object() {
-            for (k, f) in FX.iter().enumerate() {
-                self.tl_fx[k] = tl["fx"][f.0].as_f64().unwrap_or(f.4);
-            }
-            self.tl_fx_on = tl["fx_on"].as_bool().unwrap_or(false);
-        }
     }
 
     fn touch(&mut self, i: usize) {
@@ -796,33 +761,6 @@ impl Mixer {
         Some(json!({ "cmd": "ch.set", "ch": i, "fx": "reset" }))
     }
 
-    /// un effetto sulle clip della timeline
-    pub fn set_tl_fx(&mut self, k: usize, v: f64) -> Option<Value> {
-        let f = FX.get(k)?;
-        let v = if matches!(f.5, "dsty" | "smode") { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
-        self.tl_fx[k] = v;
-        self.touch_tl = Some(Instant::now());
-        Some(json!({ "cmd": "tl.fx", "fx": { f.0: v } }))
-    }
-
-    pub fn tl_fx_reset(&mut self) -> Value {
-        self.tl_fx = fx_home();
-        self.touch_tl = Some(Instant::now());
-        json!({ "cmd": "tl.fx", "fx": "reset" })
-    }
-
-    /// effetti sulla timeline: accesi o spenti (restano impostati)
-    pub fn toggle_tl_fx(&mut self) -> Value {
-        self.tl_fx_on = !self.tl_fx_on;
-        self.touch_tl = Some(Instant::now());
-        json!({ "cmd": "tl.fx", "on": self.tl_fx_on })
-    }
-
-    /// la timeline ha almeno un effetto impostato
-    pub fn tl_fx_set(&self) -> bool {
-        self.tl_fx.iter().zip(FX.iter()).any(|(v, f)| (v - f.4).abs() > 1e-6)
-    }
-
     /// reattivita' audio di un canale: banda (indice in ABANDS) o quanto (k = posizione in ATGT)
     pub fn set_aud(&mut self, i: usize, k: usize, band: Option<usize>, amount: Option<f64>) -> Option<Value> {
         let t = ATGT.get(k)?.0;
@@ -965,20 +903,6 @@ mod tests {
         // appena toccato: lo stato vecchio non lo riporta indietro
         m.adopt(&json!({ "ch": [{ "src": "plasma" }], "audio_in": { "src": "motore" } }));
         assert_eq!(m.aud_src, "in:");
-    }
-
-    #[test]
-    fn effetti_timeline() {
-        let mut m = Mixer::default();
-        m.adopt(&json!({ "ch": [], "tl": { "active": true, "clips": 3, "on": [{ "label": "", "src": "plasma", "fader": 0.5 }],
-                                          "fx": { "zoom": 2.0 }, "fx_on": false } }));
-        assert!(m.tl_active && m.tl_clips == 3 && m.tl_now == "Plasma 50 %" && m.tl_fx_set() && !m.tl_fx_on);
-        assert_eq!(m.toggle_tl_fx(), json!({ "cmd": "tl.fx", "on": true }));
-        assert_eq!(m.set_tl_fx(4, 500.0).unwrap(), json!({ "cmd": "tl.fx", "fx": { "sat": 300.0 } }));
-        // appena toccati: lo stato vecchio non li riporta indietro
-        m.adopt(&json!({ "ch": [], "tl": { "active": true, "fx": { "zoom": 2.0 }, "fx_on": false } }));
-        assert!(m.tl_fx_on && m.tl_fx[4] == 300.0);
-        assert_eq!(m.tl_fx_reset()["fx"], "reset");
     }
 
     #[test]
