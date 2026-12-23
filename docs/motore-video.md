@@ -1,5 +1,10 @@
 # Motore video nativo (`gaia-video`)
 
+> **Stato al 23/12/2026:** in uso sulla touring (servizio `video` dell'agente, con sipario e
+> watchdog veloce), comandato dalla Regia nativa, dall'app Show e dalla Regia web. Fasi 0–5 fatte.
+> Le aggiunte di dicembre (ritaglio, profondità e stereo, Tessuto, Spectra, standby, Verifica show)
+> sono nella sezione "Dicembre 2026". Il resto del documento è il contratto e il diario di novembre.
+
 > 30/11/2026, contratto; fase 0 provata, fase 1 fatta (vedi sotto). Il video dello show esce da un processo nativo, non dal
 > browser. Le interfacce (oggi Regia web, poi un'interfaccia nativa) lo comandano e basta.
 > Stesso schema del motore audio (`audio-engine/`, Rust).
@@ -495,8 +500,40 @@ riserva.
 - **NDI Runtime** per i plugin NDI.
 - **Rust + MSVC Build Tools** solo dove si compila; sulle macchine dello show basta l'eseguibile.
 
+## Dicembre 2026: effetti, generatori, standby, verifica
+
+Sezione di riferimento per le aggiunte dopo il 10/12 (Regia Standalone 0.8 e seguenti). Tutto passa
+da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa e la Regia web.
+
+| Cosa | Dove | Comando / stato |
+|---|---|---|
+| **Ritaglio per canale** (22/12, 0.8.5) | `engine.rs` `apply_crop`, prima del riempimento | `ch.set {crop:{l,t,r,b}}`, fino al 45% per lato |
+| **Profondità** (22/12): finta, dalla luminanza | `comp.rs` `SH_DEPTH`, passaggio dopo il blur | `fx.depth` 0..1, `fx.dsty` 0 Kinect, 1 Linee, 2 Punti |
+| **Stereo** (22/12) | stesso passaggio | `fx.stereo` 0..1, `fx.smode` 0 anaglifo, 1 affiancato |
+| **Tessuto** (22/12): la pagina `tessuto_v5` di Nicola portata in WGSL | `tessuto.rs` (generatore 13) | `ch.set {tes:{...}}`, stessi nomi e limiti della pagina; colori dalla tinta del canale; audio dalle bande del motore |
+| **Spectra** (22/12): analisi audio, 11 viste + griglie | `spectra.rs`, CPU con tiny-skia in un thread a 30 fps, arriva come `Kind::Canvas` | sorgente `spectra`, `ch.set {spx:{view,pal,log,gain,speed,labels}}`; audio da `audio_in.rs` |
+| **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
+| **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
+| **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
+
+Note:
+- **Standby**: un H.264 già in cache si apre in 100–150 ms, al primo accesso in 450–750 ms; con lo
+  standby il GO non aspetta. Cambiato lo standby (GO, salto, scaletta modificata) il vecchio si chiude.
+- **Verifica show** apre una volta ogni file di scaletta, timeline della Regia e timeline dello show,
+  uno alla volta in un thread a parte (lo show in onda non si ferma). Segnala file mancanti, formati
+  non decodificabili, apertura oltre 1 s (`SLOW_MS`), decodifica sul processore, bitrate oltre 80 Mbit/s
+  (`HEAVY_MBPS`). Aprendoli li lascia nella cache del disco.
+- **Formati**: si resta su **H.264** (decisione del 22/12). DXV3 (il codec di Resolume, gran parte della
+  libreria VJ su E:) il nostro GStreamer non lo decodifica: "missing a plug-in". HAP e ProRes sì.
+- **WGSL**: `naga` è una dipendenza di sviluppo che valida gli shader nei test (`cargo test`); una
+  parola riservata (per esempio `of`) altrimenti rompe solo a runtime.
+- **Tessuto sull'AMD 780M** della touring: valori di base 60 fps; con `parts=1` e dimensione grande circa
+  24 fps.
+
 ## Aperto
 
-- Interfaccia nativa: Qt/QML o Slint. Si decide con la Console Audio, il primo pilota.
-- Audio dei file video: per ora niente (l'audio NDI c'è, vedi sopra); se servirà, passerà dal motore audio (canale o VBAN), non dal
-  motore video.
+- Tessuto: manca "Immagine tua" fra le texture.
+- Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.
+- Mac: `vtdec` e Metal, mai provato.
+- Decisi (storia): l'interfaccia nativa è Slint (`docs/console-nativa.md`, `docs/regia-standalone.md`);
+  l'audio dei file video passa dal motore audio (VBAN :6981, striscia VIDEO della Console).

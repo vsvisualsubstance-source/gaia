@@ -1,5 +1,11 @@
 # Plancia
 
+> **23/12/2026.** Oggi la Plancia è il **banco di preparazione** di Gaia Show: progetti, palco e
+> luci, timeline a tracce (luci, chase, effetti, teste, laser, PatchDeck, audio, video motore,
+> Gaia), Console Audio, scene, mapping, Render 3D. Lo show dal vivo si fa con le app native (Show,
+> Regia, Console): `docs/schema-comunicazione.md`. La Regia web sta in `regia/` (`docs/regia.md`).
+> Indice di tutti i documenti: `docs/README.md`.
+
 Superficie di controllo OSC/MIDI che gira nel browser di qualsiasi tablet o telefono. Un piccolo bridge Node sul computer serve la pagina e traduce i messaggi in OSC (UDP) e MIDI.
 
 ```
@@ -93,7 +99,7 @@ Il MIDI usa il pacchetto opzionale `easymidi`. Su Windows serve una porta virtua
 - **Porte**: il bridge apre tutte le porte in ingresso (vedi `MIDI_IN`), e un controller collegato dopo si apre da solo entro 3 s. Le porte aperte sono in `⋯` → MIDI in ingresso e nella stampa d'avvio del bridge.
 - **MIDI in rete (RTP-MIDI)**: su Windows si installa **rtpMIDI** (Tobias Erichsen, gratuito), su macOS è già nel sistema (Configurazione MIDI Audio → Rete). La sessione di rete diventa una porta MIDI normale: in ingresso il bridge la apre da solo, in uscita si mette il suo nome in `MIDI_OUT`.
 - **Test**: `test/midi-in.test.js` (logica) e `test/midi-learn.js` (impara, CC eseguito dal bridge, PANIC; con `PLANCIA_MIDI_FAKE=1` il bridge di prova accetta messaggi MIDI finti).
-- **In arrivo** (nota OPS 38, attende DMX Master): orologio dello show da **Ableton Link** (musica dal vivo: BPM, battuta, fase) o da timecode **MTC/LTC** (musica riprodotta: posizione), scelto con `show_clock_source`; nella Plancia selettore della sorgente e indicatore di battuta.
+- **Orologio da Link o timecode**: fatto nel motore audio (14/12, `docs/show-clock.md`: MTC, LTC, Art-Net in ingresso; MTC, MIDI clock, LTC in uscita; Ableton Link nell'app Show). Manca la scelta della sorgente dalla Plancia: oggi si fa dall'app Show.
 
 ## Interfaccia
 
@@ -132,6 +138,39 @@ Tutti i numeri partono come float OSC.
 - Nel menu della cue le scene sono **raggruppate per tipo**, ricavato dalle categorie: Complete, Colore (palette e/o look dei rig), Teste, Strobo, Accensioni, Audio, Miste. Il tipo compare anche sui blocchi della traccia LUCI.
 - **Scene dalle palette** (`＋ Scene…`): per ogni palette scelta crea una scena colore `pal_<nome>` (Warm → `pal_warm`) con la sola categoria **Palette** (nota TD 52): imposta la palette sui rig scelti, cattura, rimette le palette di prima; se la timeline di DMX Master è attiva la spegne durante la composizione e poi la riaccende. Una scena `pal_*` già esistente viene portata alla sola categoria Palette (`show_scene_update`) e ricatturata, senza cancellarla, quindi vale anche se una cue la usa. **Le luci cambiano dal vivo** per qualche secondo per ogni palette: non durante lo show.
 - I parametri "Avanzate" di una cue (es. `dmx_a_palette=Warm`) valgono solo per la timeline locale della Plancia: non vanno a DMX Master. Per una palette in timeline si usa una scena palette.
+
+## Timeline da descrizione (Ollama)
+
+Timeline → menu → **✨ Timeline da descrizione (Ollama)**: si descrive lo show a parole e la durata, e
+Ollama prepara la timeline in due passi (23/12/2026). Codice: `stage-ai.js` (bridge, prompt e
+controlli) e `src/65-timeline-ai.js` (finestra ed espansione in cue).
+
+1. **Scaletta**: sezioni con nome, durata ed energia 0–100 (`generateOutline`). La scaletta si può
+   correggere a mano prima del passo 2. `checkOutline` sistema quello che un modello piccolo sbaglia:
+   energia dal nome della sezione (intro, drop, outro…), sezioni con solo un effetto unite alla
+   precedente, durate scalate alla durata chiesta.
+2. **Reparti**, a scelta: **luci**, **laser**, **PatchDeck**, **video motore**, **Gaia** via Ollama
+   (`generateDept` + `checkDept`), **audio** scelto dal codice (`planAudio`). Ogni reparto si rigenera
+   da solo.
+   - `checkDept`: solo id che esistono (scene, chase, effetti, patch, clip del palco patchato); quello
+     chiesto nella descrizione e dimenticato va sulle sezioni più forti; strobo solo con energia
+     ≥ 70; al massimo 2–3 effetti a sezione; laser spento sotto energia 50; Gaia parla al massimo in
+     metà delle sezioni, ≤ 16 parole.
+   - `planAudio`: tracce della libreria con energia da LUFS/RMS e BPM, tonalità compatibili (Camelot),
+     BPM metà/doppio; cambio traccia ai salti di energia ≥ 40, mai negli ultimi 45 s; sfumata a fine
+     show.
+   - Video motore: clip in loop e generatori in `L.engineVideoTimeline`; poi **CONVERTI** nella
+     corsia REGIA ne fa il montaggio della Regia.
+3. **Applica** scrive le tracce (con copia di riserva: **Annulla** la rimette com'era); poi `⇪ TD` per
+   mandare le luci a DMX Master.
+
+Bridge: `GET /api/timeline-ai/models` (modelli di testo installati in Ollama),
+`POST /api/timeline-ai {step: outline|lights|laser|patchdeck|video|gaia, ...}`. Ollama:
+`STAGE_AI_OLLAMA` (default `http://127.0.0.1:11434`); modello: quello scelto nella finestra, altrimenti
+`STAGE_AI_MODEL` se installato, altrimenti il migliore fra quelli installati (qwen2.5 14b → 7b → 3b,
+llama3.1). Sulla touring c'è solo `qwen2.5:3b`: scaletta ~30 s, reparti ~45 s; con un modello più
+grande (msi) da provare. In modalità show Ollama è spento, quindi la finestra dice che non è
+raggiungibile. Test: `test/timeline-ai.test.js`, `test/demo-project.js`.
 
 ## Template
 

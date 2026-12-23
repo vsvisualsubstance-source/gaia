@@ -97,3 +97,45 @@ I tool sono raggruppati per area con un parametro `action`: `sentinel_app`, `sen
 - uno spazio `personal/` e `knowledge/user/` che gli aggiornamenti non toccano.
 
 Riferimento: `C:\Users\nicol\Sentinel\workspace` sul msi.
+
+## Punti aperti (23/12/2026)
+
+Raccolti dai "Da fare" dei documenti e dalle note di lavoro. Le voci 1–3 qui sopra sono fatte, salvo
+le prove con apparecchi e file veri.
+
+**Prove da fare**
+- Timecode con apparecchi veri (interfaccia MIDI, LTC da un registratore); GDTF e MVR veri.
+- Timeline da descrizione con un modello più grande sul msi (qwen2.5:7b o 14b).
+- Libreria musicale su D: all'analisi 3 (disco collegato, "Analizza").
+- Latenza (note dell'8/12): buffer VBAN delle luci 40 → 30 → 20 ms, msi a 48 kHz ovunque, "Max Latency"
+  di VB-Cable, crash di TD DMX col Setup sul msi.
+
+**Da consegnare**
+- Setup nuovo della Regia (0.8.6) e di Gaia Show con undo, Spectra, Tessuto, standby e Verifica show:
+  oggi ci sono solo sulla touring.
+- Modifiche del Pi Ingresso ferme nel working tree dal 19/12 (agent senza attesa del Core, discovery
+  che controlla il broker, pagina offline del kiosk): da provare sul Pi, poi commit.
+
+**Funzioni mancanti**
+- Chase dal vivo senza Plancia: `chase-engine.js` gira ancora nel bridge (`docs/show-nativo.md`).
+- Sorgente dell'orologio scelta dalla Plancia (oggi solo dall'app Show).
+- Show: tracce nascoste/mostrate, zoom per show lunghi.
+- gaia-mcp fase 2 (scrittura, con le regole di sicurezza della voce 3).
+- Tessuto: "Immagine tua"; Regia web: RTSP.
+- MQTT distribuito: broker che si parlano in LAN, device che si agganciano al primo broker trovato
+  (oggi ogni collegamento è fatto a mano e ogni trasloco casa/tour rompe qualcosa).
+
+**Pulizia**
+- Due timeline video nel motore: `tl.*` (VIDEO MOTORE, vecchia) e `vtl.*` (Regia). La timeline da
+  descrizione scrive ancora la vecchia e poi serve CONVERTI: meglio scrivere direttamente il montaggio
+  della Regia e poi spegnere `tl.*`.
+- `discovery.py` in 8 copie (4 versioni diverse) e `net_resolve.py` in 7 copie (4 versioni): un modulo
+  solo, copiato dal deploy.
+- `web/` e `ops/gaia-portable/web/` sono due copie a mano che differiscono solo per indirizzi e porte:
+  un file di configurazione e una cartella sola.
+- `plancia/regia/index.html` (2837 righe): v15 di Nicola e strato Gaia nello stesso file; separare lo
+  strato Gaia in un file a parte renderebbe banale la prossima versione di Nicola (il 22/12 è servito
+  un merge a tre vie).
+- File Rust grandi: `video-engine/src/engine.rs` (2177 righe), `regia-native/src/tl.rs` (2086),
+  `show.rs` (1531), `comp.rs` (1577).
+- `debug_ingresso.jpg` nella radice del repo, non usato da nessuno.

@@ -1,7 +1,7 @@
 # Schema di comunicazione — Gaia complessivo
 
 Come si parlano i pezzi di Gaia: la casa/cervello (Pi, Core, Node-RED, Ollama, TouchDesigner) e la
-piattaforma show (Plancia, motori, Regia, Show, Console). Aggiornato al 12/12/2026.
+piattaforma show (Plancia, motori, Regia, Show, Console). Aggiornato al 23/12/2026.
 Dettagli: `docs/architettura.md` (cervello, agenti, TD), `docs/regia-standalone.md` (punto d'unione
 Plancia / Regia / Show), `docs/show-nativo.md`, `docs/motore-video.md`.
 
@@ -49,7 +49,7 @@ dell'immagine.
 | mosquitto (Core) | :1883, WS :9001 | MQTT | cervello di casa, Pi, OpenHAB |
 | mosquitto (OPS / touring, Docker) | :11883, WS :19001 | MQTT | agenti, TD, orologio di riserva, Plancia `/mqtt` |
 | Node-RED | :1880 (OPS), :1881 sulla touring (Docker `gaia-portable-nodered`) | HTTP / MQTT | brain, Device Registry, web statico |
-| Ollama | :11434 | HTTP | LLM (Node-RED, Stage AI della Plancia) |
+| Ollama | :11434 | HTTP | LLM (Node-RED; nella Plancia "Palco da descrizione" e "Timeline da descrizione", `/api/timeline-ai`) |
 | ops/agent | :8796 | HTTP | pagina servizi; comandi via MQTT |
 | Plancia bridge | :8080 | HTTP + WS | pagina Plancia, `/api/...`, `/api/show/regia-set` |
 | gaia-audio | :8790 | WS JSON | Console, Plancia, Show: mixer, tracce audio, orologio |
@@ -90,4 +90,11 @@ Nel motore video ci sono due timeline: `tl.*` (VIDEO MOTORE della Plancia, vecch
 non da palco (elenco `liveshow.stop` / `liveshow.docker` nel manifest: oggi Ollama e il container
 Node-RED `gaia-portable-nodered`) e lo ricorda in `agent_config.json` → `liveshow`. Con `false` li
 riaccende. Durante lo show quindi **il cervello (Node-RED, Ollama) tace**; la piattaforma show non
-dipende da loro (Stage AI della Plancia resta senza LLM).
+dipende da loro (Palco e Timeline da descrizione della Plancia restano senza LLM).
+
+## 5. Regia web fuori dalla piattaforma
+
+La Regia web (`plancia/regia/index.html`) vive anche **da sola sul sito** (`/avtools/regia/private/`,
+cartella fatta da `node plancia/regia/build-web.js`): niente bridge, niente motore, niente MQTT.
+Servita dal bridge (`:8080/regia/`) usa invece cartella video, NDI, orologio dello show e il motore
+video (WS `/video-engine` del bridge → gaia-video :8791). Dettagli in `docs/regia.md`.

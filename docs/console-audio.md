@@ -1,6 +1,14 @@
 # Console Audio — motore `gaia-audio` (Rust) + sezione in Plancia
 
-Stato (2026-11-05): **fase 1 in prova su OPS**. Il motore suona (`gaia-audio
+> **Stato al 23/12/2026:** il motore e' in uso su touring e OPS (servizio `audio`
+> dell'agente), con la Console nativa (`docs/console-nativa.md`) e la sezione
+> Console Audio della Plancia. Ultimo passo: **analisi 3** (forma d'onda fine,
+> tonalita', LUFS, AUTO GAIN), installata sulla touring il 22/12. Le tracce su D:
+> passano all'analisi 3 solo con il disco collegato e "Analizza". Il documento
+> e' un diario: le sezioni piu' nuove sono "Libreria e analisi" e "Analisi, sync
+> e regolazioni a mano".
+
+Stato (2026-11-05, storia): **fase 1 in prova su OPS**. Il motore suona (`gaia-audio
 serve`), il bridge lo collega e la console lo usa quando c'e'; manca la
 prova d'ascolto con l'operatore. Non va in produzione in un giorno di show.
 
@@ -342,6 +350,13 @@ sulle altre uscite e lo segnala nello stato.
   (niente scalini a zoom stretto), a zoom largo il massimo dei punti; due
   viste, RGB (un'onda colorata: basse rosse, medie verdi, alte blu, dalla
   media delle bande) e 3 BANDE (basse blu, medie ambra, alte bianche);
+  la **panoramica** della traccia intera (23/12) usa la media di ogni colonna,
+  stirata fra il 3° percentile e il massimo (`h = 0,1 + 0,9·t^1,5`), cosi' gli
+  stacchi si vedono (`auOverCols` in `plancia/src/52-audio-console.js`,
+  `over_cols` in `console-native/src/library.rs`); il dettaglio che scorre
+  copia i pixel interi (`span_col`), 0,7 ms a fotogramma. Se scorre a scatti,
+  prima di tutto controllare che la scheda audio sia collegata: senza la Z1
+  manca l'orologio dell'audio;
 - **AUTO GAIN** (mixer, `mix.set {autogain}`, salvato in `<cache>/mixer.json`):
   ogni traccia portata a −10 LUFS, correzione fra −8 e +6 dB sopra la manopola
   GAIN; lo stato del deck ha `auto_db`;
@@ -366,6 +381,9 @@ sulle altre uscite e lo segnala nello stato.
   manopole K7 (A) e K8 (B): centro 0, ai lati ±20 ms; la riga di stato mostra "fine";
 - senza griglia (confidenza bassa) il sync e' solo di tempo e la pagina
   lo segnala.
+
+Teoria e diagnosi dei problemi di BPM/sync/keylock:
+[audio-sync-bpm.md](audio-sync-bpm.md).
 
 **Regolazioni a mano**:
 - deck: fader del tempo (±8/16/50%), nudge (spinta/freno finche' tenuto), fase fine,

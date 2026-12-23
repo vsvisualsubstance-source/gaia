@@ -678,3 +678,21 @@ nessuna funzione nuova nella Standalone. Setup `RegiaStandalone-0.8.4.exe`.
 - **Una Regia sola per motore** sulla stessa macchina: la seconda apertura porta davanti quella
   gia' aperta (lock TCP su porta del motore + 20000).
 Setup `RegiaStandalone-0.8.5.exe`.
+
+## Dopo la 0.8.5 (22–23/12/2026, sulla touring, non ancora in un setup)
+
+Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.8.6).
+
+- **Annulla / Ripeti** (`undo.rs`, come la v15): una fotografia del set 0,7 s dopo l'ultima modifica;
+  restano fuori i controlli dal vivo (fader, tinta, velocità, crossfader, master) e le cose della
+  macchina (uscite, risoluzione, audio, layout). Annulla manda solo le differenze. Lo spettacolo non
+  si annulla: dopo GO, scene, play/stop della timeline la fotografia successiva è il nuovo punto di
+  partenza; con la timeline in play non si fotografa.
+- **Segui la scaletta** (`show.follow`, come la v15).
+- **Generatori Spectra e Tessuto** nel motore, con i loro cursori nel pannello effetti (Spectra per
+  primo fra i generatori); **profondità e stereo** fra gli effetti del canale. Dettagli in
+  `docs/motore-video.md`, "Dicembre 2026".
+- **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il
+  file del prossimo GO.
+- **Verifica show**: apre una volta ogni file di scaletta e timeline e dice cosa non va (mancanti,
+  formati, lenti, decodifica sul processore, bitrate alti).

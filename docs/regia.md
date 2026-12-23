@@ -1,16 +1,52 @@
-# Regia video
+# Regia video (web)
 
-> **17/11: in pausa.** Il video dello show resta sui motori nativi (PatchDeck/TouchDesigner, Resolume),
-> comandati dalla Plancia (riga VIDEO). Un'uscita video da browser ha limiti da show (uscite legate
-> alla finestra di controllo, niente HAP, nessuna sincronia garantita). Se servira' un motore nostro
-> sara' un player nativo in Rust (wgpu, ffmpeg/HAP, NDI SDK, mapping). Regia resta nel repo come
-> riferimento per l'interfaccia (scaletta, timeline, mapping) e il codice qui sotto funziona.
+> **Stato al 23/12/2026.** La Regia web (`plancia/regia/index.html`) è attiva e vive in tre modi:
+>
+> 1. **Sul sito, da sola** (dal 23/12): `node plancia/regia/build-web.js` scrive
+>    `dist/avtools/regia/private/` (`regia.html`, `fonts/`, `gen/`), da pubblicare via FTP così
+>    com'è. Niente bridge e niente motore: file locali, set salvati su disco, generatori nel browser.
+> 2. **Servita dal bridge** (`http://<macchina>:8080/regia/`): in più cartella video, NDI,
+>    orologio dello show e, se c'è, il **motore video** (WS `/video-engine` del bridge → gaia-video
+>    :8791). Con il motore collegato il video vero lo fa il motore, la pagina comanda e mostra.
+> 3. **Aperta come file** (`file://`): come la versione originale, senza le tre cose del punto 2.
+>
+> La pagina si accorge del bridge chiedendo `GET /api/video/library` (JSON con `ok` e `files`);
+> `?standalone` la forza da sola anche sotto il bridge. Ogni chiamata al bridge o al motore passa da
+> `onBridge` / `ENG.st`: una funzione nuova deve funzionare anche senza.
+>
+> È la **v15 di Nicola + lo strato Gaia** (motore, NDI, libreria, orologio dello show), unite il 22/12
+> con un merge a tre vie sulla base del 16/11. La Regia di Gaia Show resta quella nativa
+> (`gaia-regia`, `docs/regia-standalone.md`); questa è la stessa idea nel browser e il riferimento
+> dell'interfaccia.
 
-Regia è il mixer video nel browser fatto da Nicola: canali, bus A/B, effetti, scene, scaletta con GO, timeline, uscite mappate sui proiettori e registrazione.
+Regia è il mixer video nel browser fatto da Nicola: canali, bus A/B, effetti, scene, scaletta con GO,
+timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
+
+## Generatori
+
+| Generatore | Dove gira |
+|---|---|
+| Plasma, Tunnel, Barre, Particelle, Rumore, Gradiente, Griglia, Test card, Colore, Nero, Strobo | nel browser (shader); con il motore, nel motore |
+| Testo | canvas nel browser; con il motore, mandato come sorgente `canvas:` |
+| Spectra (analisi audio, 11 viste) | nel browser dall'audio della pagina; con il motore lo disegna il motore (`spectra.rs`, `ch.set {spx}`) |
+| **Tessuto** | pagina `gen/tessuto.html`; con il motore lo disegna il motore (`tessuto.rs`, pannello parametri, `ch.set {tes}`) |
+| **Corde cinetiche**, **Creste** | pagine `gen/corde.html`, `gen/creste.html`; con il motore la pagina viene mandata come sorgente `canvas:` |
+
+I **generatori-pagina** (`PAGEGEN` nel codice) sono le pagine HTML di Nicola copiate senza modifiche in
+`plancia/regia/gen/`. La Regia le carica in un iframe fuori schermo a 1280×720 e a ogni fotogramma
+copia nel canale il loro canvas più grande; "Controlli" mostra la pagina stessa, in scala, davanti.
+**Un generatore-pagina nuovo** = il file in `gen/` + una riga in `PAGEGEN` e in `GENS`.
+
+## Storia
+
+> **17/11: in pausa** (superato il 30/11 dal motore video nativo e il 22/12 dalla v15). Allora il
+> video dello show restava sui motori nativi (PatchDeck/TouchDesigner, Resolume): un'uscita video da
+> browser ha limiti da show (uscite legate alla finestra di controllo, niente HAP, nessuna sincronia
+> garantita). Da qui è nato `gaia-video` (`docs/motore-video.md`). Le sezioni qui sotto descrivono lo
+> strato Gaia della pagina e valgono ancora.
 
 - **Dove sta:** `plancia/regia/index.html`.
-- **Chi la serve:** il bridge della Plancia.
-- **Dove gira:** sulla macchina collegata ai proiettori, a schermo intero.
+- **Chi la serve:** il bridge della Plancia, oppure un qualsiasi server statico (versione per il sito).
 - **Che rapporto ha con la Plancia:** non fa parte del bundle della Plancia, che resta il pannello di comando.
 
 ## Aprirla
@@ -86,15 +122,19 @@ L'opzione **Orologio show** nella barra della timeline fa seguire alla timeline 
 ## Da fare
 
 1. **RTSP:** passa dal gateway.
-2. **Salvataggio:** lo stato di Regia va spostato nel progetto della Plancia. Oggi è nel browser (`localStorage` `regia4ch.v2`) più "Esporta set" e "Importa set".
-3. **Plancia:** la riga VIDEO della timeline sceglie la destinazione, PatchDeck o Regia, e lo stato di Regia (in onda, uscite, errori) torna alla Plancia.
-4. **Audio reattivo:** prenderlo dal motore audio o dal VBAN invece che dal microfono.
-5. **Prestazioni:** provare con i video veri su OPS e sulla touring (iGPU).
+2. **Tessuto senza motore:** "Immagine tua" fra le texture manca anche nel motore.
+3. **Prestazioni:** provare i generatori-pagina su tablet e iGPU (sono pagine WebGL intere).
+4. Fatti: stato nel progetto (set del progetto, `data/regia/<id>.regia.json`, via la Regia nativa);
+   destinazione video dalla Plancia (corsie REGIA); audio reattivo dal motore (Spectra, Tessuto).
 
 ## Prova
 
 ```
 node plancia/test/regia-smoke.js [video.mp4]
 ```
+
+Versione per il sito: `node plancia/regia/build-web.js`, poi un server statico qualsiasi sulla
+cartella `dist/avtools/regia/private/` (per esempio `npx http-server`), e aprire `regia.html`: la
+console del browser non deve avere errori e i tre generatori-pagina devono disegnare.
 
 Avvia un bridge di prova con una cartella video temporanea e Regia in Edge headless. Controlla font, cartella, Range, file nel canale, cue ripresi per nome, clip in timeline, orologio sul topic di prova e NDI con il gateway assente.

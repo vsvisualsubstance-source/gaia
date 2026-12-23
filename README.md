@@ -50,6 +50,22 @@ core-node-0/
 ├── node-red/              ← flows git-tracked (vive su OPS dall'8 agosto 2026)
 │   └── flows.json         flussi principali (copia del live)
 ├── esp/sim/               ← simulatore "mattone" (Casa Zero), protocollo Pi-compatibile
+│
+│   PIATTAFORMA SHOW (Gaia Show, vedi docs/schema-comunicazione.md)
+├── plancia/               ← Plancia web: bridge Node :8080, progetti, timeline, Console Audio;
+│                            regia/ = Regia web (anche da sola sul sito, build-web.js)
+├── audio-engine/          gaia-audio (Rust): deck, mixer, orologio dello show UDP 47810, analisi
+├── video-engine/          gaia-video (Rust, wgpu + GStreamer): canali, mix, uscite, generatori
+├── regia-native/          gaia-regia (Slint): la Regia di Gaia Show e la Regia Standalone
+├── show-native/           gaia-show (Slint): fa andare lo show (tracce, GO, Link)
+├── console-native/        gaia-console (Slint): Console Audio nativa
+├── gaia-link/             crate comune: collegamenti allo show (orologio, timeline, bridge)
+├── gaia-mcp/              server MCP di Gaia (sola lettura)
+├── ui-kit/                componenti Slint comuni
+├── host/, installer/      avviatore e Setup.exe di Gaia Show
+├── video-gateway/         gateway NDI → WebRTC per le anteprime nel browser
+├── web/                   pagine web di Gaia per Core (ops/gaia-portable/web = copia per OPS)
+├── scripts/               deploy verso OPS (Node-RED, web, OTA dei Pi)
 ├── docs/                  ← contratti e protocolli — architettura.md è la mappa
 │                            di sistema completa, discovery-protocol.md il dettaglio
 │                            fallback rete, installation-touring.md le macchine touring
@@ -320,8 +336,8 @@ si azzerano invece diary/events/thoughts/memories/chatLog/emotions/gestures/sess
 # gira solo su OPS dal 10/8/2026)
 docker compose up -d
 
-# Node-RED gira in Docker su OPS (container gaia-nodered-test), non su Core —
-# se non risponde su :1880, va riavviato/verificato LÌ, non qui
+# Node-RED: dal 16/12/2026 Gaia a casa è il Node-RED del Core (:1880); OPS in
+# trasferta ha il suo stack "Gaia Portable" (:1881), vedi la sezione Node-RED sopra
 
 # Verifica servizi Core
 systemctl status gaia-listener gaia-tccm
@@ -444,16 +460,18 @@ Autore: Mauro Spagnoli — GAIA, coscienza artificiale per la casa.
 
 `ops/laser/` è l'unico mittente verso i LaserCube WiFi (protocollo UDP LaserOS), con tutta la sicurezza, le modalità per cubo (Test, Scene, PatchDeck, Yolo) e le scene animate. Gira su OPS come servizio `laser` dell'agent (device `laser-ops`); setup idempotente con `ops/setup/setup_laser.ps1`. Si comanda dalla pagina Laser della Plancia (`plancia/README.md`, sezione Laser). Dettagli in [`ops/laser/README.md`](ops/laser/README.md).
 
-## Plancia Video Service
+## Piattaforma show (Gaia Show)
 
-Plancia's Video Service provides low-latency browser previews of NDI video sources using GStreamer and WebRTC.
+Plancia (web, prepara), motori nativi `gaia-audio` e `gaia-video` (Rust), app native Regia, Show e
+Console (Slint). Regola: **si prepara nel web, si va in scena con le app native**. Da dove partire:
 
-The service is intended for video monitoring and preview, not for critical show control. Its failure or restart must not interrupt TouchDesigner, Resolume, DMX, laser control, or other show-critical processes.
+- [`docs/schema-comunicazione.md`](docs/schema-comunicazione.md): chi parla con chi, porte, chi comanda cosa;
+- [`docs/README.md`](docs/README.md): indice di tutti i documenti, con lo stato di ciascuno;
+- [`docs/da-fare-show.md`](docs/da-fare-show.md): punti aperti.
 
-The architecture proposal and implementation plan are maintained in TD4PatchDeck:
+Compilazione: un solo workspace Cargo (`Cargo.toml` in cima), eseguibili in `target/release`.
+Test: `cargo test --workspace`; Plancia `cd plancia && npm test` (unitari) e `npm run check` (tutto,
+con il browser).
 
-- [Plancia Video Service — Architecture Proposal](https://github.com/vsvisualsubstance-source/TD4PatchDeck/blob/main/docs/architecture/plancia-video-service.md)
-
-**Initial scope:** NDI ingestion, low-latency video processing, H.264 encoding, WebRTC browser delivery, HTTP API, diagnostics, and multi-client previews.
-
-**Status:** Architecture proposed; proof of concept pending.
+> L'anteprima NDI nel browser (ex "Plancia Video Service", proposta in TD4PatchDeck) è il gateway
+> `video-gateway/` (NDI → WebRTC, porta 8788); il video dello show esce dal motore nativo `gaia-video`.
