@@ -80,10 +80,26 @@ fn set_name(p: &Option<PathBuf>) -> String {
 fn shown_name(s: &SetState) -> String {
     match &s.proj {
         Some((_, n)) => match &s.show {
-            Some(sh) => format!("SHOW IN CORSO: {sh} · Salva lo manda allo show"),
+            Some(sh) => format!("Show caricato: {sh}"),
             None => format!("Progetto: {n}"),
         },
         None => set_name(&s.path),
+    }
+}
+
+/// 23/12: testi di Salva, Salva con nome, Apri e la nota accanto, secondo dove va il set:
+/// nel progetto della Plancia (che lo mostra nelle corsie REGIA), nello show caricato o su file
+fn save_texts(s: &SetState, dirty: bool, project_mode: bool) -> (&'static str, &'static str, &'static str, String) {
+    let saved = |what: &str| if s.saved_at.is_empty() { String::new() } else { format!("salvato alle {} {what}", s.saved_at).trim_end().to_string() };
+    match (&s.proj, &s.show) {
+        (Some(_), Some(_)) => ("Salva nello show", "Copia su file…", "Importa file…",
+            if dirty { "● non salvato: lo show ha ancora la versione di prima".into() } else if s.saved_at.is_empty() { "uguale allo show".into() } else { saved("· lo show ha questa versione") }),
+        (Some(_), None) => ("Salva nel progetto", "Copia su file…", "Importa file…",
+            if dirty { "● non salvato: la Plancia vede ancora la versione di prima".into() } else if s.saved_at.is_empty() { "uguale a quello della Plancia".into() } else { saved("· la Plancia lo vede nelle corsie REGIA") }),
+        (None, _) if project_mode => ("Salva su file", "Salva con nome…", "Apri…",
+            if dirty { "● non salvato · senza progetto della Plancia: si lavora su file".into() } else { "senza progetto della Plancia: si lavora su file (la Plancia non lo vede)".into() }),
+        (None, _) => ("Salva", "Salva con nome…", "Apri…",
+            if dirty { "● modifiche non salvate".into() } else { saved("") }),
     }
 }
 
@@ -92,7 +108,11 @@ pub fn refresh(ui: &AppWindow) {
         let s = s.borrow();
         ui.set_set_name(shown_name(&s).into());
         let d = DIRTY.load(Ordering::Relaxed);
-        ui.set_set_note(if d { "● modifiche non salvate".into() } else if s.saved_at.is_empty() { "".into() } else { format!("salvato alle {}", s.saved_at).into() });
+        let (save, save_as, open, note) = save_texts(&s, d, project_mode());
+        ui.set_set_note(note.into());
+        ui.set_save_text(save.into());
+        ui.set_save_as_text(save_as.into());
+        ui.set_open_text(open.into());
         ui.set_set_dirty(d);
     });
 }

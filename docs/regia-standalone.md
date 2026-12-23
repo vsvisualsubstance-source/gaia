@@ -600,6 +600,10 @@ montaggio della Regia non si vede nella Plancia.
      all'avvio; **Salva** lo riscrive (`PUT /api/show/regia-set?id=` `{set}`); **Apri…** importa un
      file nel progetto (poi Salva); **Salva con nome…** ne fa una copia su file. Senza Plancia o
      senza progetto aperto lo dice e si lavora su file.
+   - Dal 23/12 i pulsanti dicono dove va il set: **Salva nel progetto** (o **Salva nello show** con
+     uno show caricato), **Importa file…**, **Copia su file…**; senza progetto **Salva su file**.
+     Accanto, il nome e una nota: "uguale a quello della Plancia", "● non salvato: la Plancia vede
+     ancora la versione di prima", "salvato alle HH:MM · la Plancia lo vede nelle corsie REGIA".
    - Dati dell'utente a parte (`%LOCALAPPDATA%\RegiaStandalone\progetto`), libreria in comune con
      la Standalone. Titolo "Gaia · Regia · Progetto: <nome>".
    - Barra della Timeline: **SEGUI SHOW** / **SEGUE LO SHOW** (`vtl.follow`): PLAY spento e LINK
