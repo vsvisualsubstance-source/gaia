@@ -628,7 +628,7 @@ const TAU=Math.PI*2, $=s=>document.querySelector(s), clamp=(v,a,b)=>v<a?a:v>b?b:
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const BLENDS=[['source-over','Normal'],['lighter','Add'],['screen','Screen'],['multiply','Multiply'],['overlay','Overlay'],['difference','Difference'],['exclusion','Exclusion'],['lighten','Lighten'],['darken','Darken'],['color-dodge','Color dodge'],['color-burn','Color burn'],['hard-light','Hard light'],['soft-light','Soft light'],['hue','Hue'],['saturation','Saturation'],['color','Color'],['luminosity','Luminosity']];
 const TRANS=[['dissolve','Dissolvenza'],['add','Additiva'],['dip','Dip to black'],['blend','Blend mode'],['wipeL','Wipe orizzontale'],['wipeV','Wipe verticale'],['iris','Iris']];
-const GENS={spectra:'Spectra (analisi audio)',plasma:'Plasma',tunnel:'Tunnel',bars:'Barre',particles:'Particelle',noise:'Rumore',gradient:'Gradiente',grid:'Griglia',testcard:'Test card',solid:'Colore',black:'Nero',text:'Testo',strobe:'Strobo'};
+const GENS={spectra:'Spectra (analisi audio)',tessuto:'Tessuto (motore)',plasma:'Plasma',tunnel:'Tunnel',bars:'Barre',particles:'Particelle',noise:'Rumore',gradient:'Gradiente',grid:'Griglia',testcard:'Test card',solid:'Colore',black:'Nero',text:'Testo',strobe:'Strobo'};
 const MEDIA={video:'File video…',image:'Immagine…',webcam:'Webcam',lib:'Dalla cartella video…',ndi:'NDI…'};
 const FXDEF={zoom:1,rot:0,fhue:0,hspin:0,inv:0,blur:0,bri:100,con:100,sat:100,noise:0,deform:0,dfreq:4};
 const PARAMS=[['speed','Velocità',0,4,.01,'x',1],['hue','Tinta gen.',0,360,1,'deg',0],['fx.zoom','Scala',.25,4,.01,'x',1],['fx.rot','Rotazione',-180,180,1,'deg',0],
@@ -835,10 +835,44 @@ function spxPanel(i){const p=`ch.${i}.spx`;return `<div class="sect">CH${i+1} ·
   <label>Velocità spettrogramma<input type="range" min="1" max="8" step="1" data-path="${p}.speed" data-def="2"></label>
   <label class="chk"><input type="checkbox" data-path="${p}.labels"> Etichette e scale</label></div>`}
 
+/* ---------- TESSUTO (22/12, generatore del motore: video-engine/src/tessuto.rs) ----------
+   La materia che cresce di Tessuto v5 la simula il motore sulla GPU: qui i parametri (stessi nomi e
+   limiti della Regia nativa, regia-native/src/mixer.rs TES), mandati al motore con ch.set "tes".
+   Senza motore l'anteprima del canale e' solo un'idea del tessuto, disegnata qui. */
+const TES=[['Movimento',[['speed','Velocità',0,3,1],['zoom','Zoom',-1,1,.35],['rot','Rotazione',0,1,.3],['drift','Deriva del centro',0,1,.5],['flow','Flusso',0,1,.12]]],
+  ['Struttura',[['min','Dettaglio minimo',0,5,0],['max','Dettaglio massimo',2,7,4],['bal','Celle piccole / masse grandi',0,1,.5],['zone','Separazione tra zone',0,1,1],['grain','Grana',0,1,.5]]],
+  ['Luce',[['relief','Contrasto rilievo',0,1,.5],['height','Altezza rilievo',0,1.5,.45],['mass','Ombre grandi',0,1,.5],['angle','Direzione della luce',0,360,180],['lum','Luminosità',0,1,.55],['vig','Caduta della luce',0,1,.5]]],
+  ['Colore',[['inten','Intensità colore',0,1,.4],['tri','Mix dei tre colori',0,1,0]]],
+  ['Particelle',[['parts','Quantità particelle',0,1,.55],['psize','Dimensione particelle',0,1,.15],['dep','Deposito nei solchi',0,1,.25],['pag','Agitazione particelle',0,1,.35]]],
+  ['Texture',[['txa','Rilievo texture',0,1,.5],['txd','Chiaroscuro texture',0,1,.35],['tsc','Finezza texture',.4,5,1.6],['tso','Texture solo sulle zone lisce',0,1,.5],['tfl','Texture segue la materia',0,1,1]]],
+  ['Audio',[['abass','Audio bassi: spinta',0,1,0],['amid','Audio medi: rilievo',0,1,0],['ahigh','Audio alti: grana e particelle',0,1,0]]]];
+const TES_TEX=['Nessuna','Pietra','Carta','Tela','Crepe','Pori','Fibre','Metallo spazzolato'];
+const TES_PRE=[['Base',{}],['Cellule',{min:2.2,max:4.6,bal:.45,zoom:.2,flow:.2,relief:.6,tex:2}],['Pelle',{min:0,max:6.5,bal:.75,zoom:.12,speed:.5,relief:.38,flow:.5,tex:5,tsc:2}],
+  ['Lava',{min:1.4,max:6,bal:.6,zoom:.6,flow:.9,relief:.62,speed:.8,height:1,tex:4,txd:.6}],['Polvere',{min:0,max:3.6,bal:.25,zoom:.5,relief:.55,flow:.4,tex:1,tsc:3,parts:1,psize:.2,pag:.7}],['Risucchio',{zoom:-.6,rot:.8,flow:.3}]];
+function defTes(){const o={res:0,tex:1};for(const[,l]of TES)for(const[k,,,,d]of l)o[k]=d;return o}
+// un preset: tutto ai valori iniziali, poi quelli del preset; qualita' e audio restano come sono
+function tesPreset(i,k){const c=S.ch[i],old=c.tes||defTes();c.tes={...defTes(),...TES_PRE[k][1],res:old.res,abass:old.abass,amid:old.amid,ahigh:old.ahigh};dirty();buildInsp()}
+function tesPanel(i){const p=`ch.${i}.tes`,eng=!!(S.eng.on&&ENG.st);
+  return `<div class="sect">CH${i+1} · Tessuto <span class="hint">${eng?'lo simula il motore sulla GPU; colori dalla tinta del canale (Mix dei tre colori: tinta, +120°, +240°)':'lo simula il motore: accendi "Uscite dal motore" per vederlo vero, qui c\'è solo un\'idea'}</span></div>
+  <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px">${TES_PRE.map(([n],k)=>`<button class="btn sm" data-act="tespre" data-ch="${i}" data-k="${k}">${n}</button>`).join('')}</div>
+  <div class="tfields" style="margin-bottom:6px"><label>Texture della materia<select data-path="${p}.tex" data-num>${TES_TEX.map((n,k)=>`<option value="${k}">${n}</option>`).join('')}</select></label>
+  <label>Qualità<select data-path="${p}.res" data-num><option value="0">540 righe (leggera)</option><option value="1">720 righe</option></select></label></div>
+  ${TES.map(([g,l])=>`<div class="hint" style="margin:6px 0 2px">${g}</div><div class="pgrid">${l.map(([k,n,mn,mx,d])=>`<label class="prow"><span>${n}</span><input type="range" min="${mn}" max="${mx}" step="${k==='angle'?1:(mx-mn)/200}" data-path="${p}.${k}" data-def="${d}"><output data-out="${p}.${k}" data-fmt="${k==='angle'?'deg':'f2'}"></output></label>`).join('')}</div>`).join('')}`}
+
 /* ---------- generatori ---------- */
 const hsl=(h,s,l)=>`hsl(${((h%360)+360)%360},${s}%,${l}%)`;
 function hslRgb(h,s,l){h=((h%360)+360)%360/360;const f=n=>{const k=(n+h*12)%12;return l-s*Math.min(l,1-l)*Math.max(-1,Math.min(k-3,9-k,1))};return [f(0),f(8),f(4)]}
 const GEN={
+  // Tessuto: la simulazione vera e' nel motore; qui rilievo finto (onde a piu' scale con luce radente)
+  tessuto(g,W,H,t,c,r){const s=r.scr,o={...defTes(),...(c.tes||{})},w=112,h=63;if(!s.tc){s.tc=mk(w,h);s.tx=s.tc.getContext('2d');s.ti=s.tx.createImageData(w,h);s.f=new Float32Array(w*h)}
+    const f=s.f,d=s.ti.data,sp=t*(.2+.5*o.speed),sc=.05+.03*(7-o.max)+.02*o.min,la=o.angle*Math.PI/180,lx=Math.cos(la),ly=Math.sin(la);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const u=x*sc,v=y*sc;f[y*w+x]=Math.sin(u+sp)*Math.cos(v-sp*.7)+.5*Math.sin(u*2.1-v*1.7+sp*1.3)+.25*Math.sin(u*4.3+v*3.9-sp)*o.grain*2}
+    const [R,G,B]=hslRgb(c.hue,.35+.6*o.inten,.5);let i=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const a=f[y*w+Math.min(w-1,x+1)]-f[y*w+Math.max(0,x-1)],b=f[Math.min(h-1,y+1)*w+x]-f[Math.max(0,y-1)*w+x];
+      const sh=Math.max(0,Math.min(1,.5+(a*lx+b*ly)*(1+2*o.relief)*o.height*2)),vg=1-o.vig*.6*Math.hypot(x/w-.5,y/h-.5)*2,L=sh*vg*(.5+o.lum);
+      d[i++]=255*Math.min(1,R*L*1.6);d[i++]=255*Math.min(1,G*L*1.6);d[i++]=255*Math.min(1,B*L*1.6);d[i++]=255}
+    s.tx.putImageData(s.ti,0,0);g.imageSmoothingEnabled=true;g.drawImage(s.tc,0,0,W,H);
+    if(!(S.eng.on&&ENG.st)){g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,H-H*.11,W,H*.11);g.fillStyle='#cfd6e0';g.font=`600 ${H*.05}px sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText('TESSUTO · anteprima: quello vero lo disegna il motore',W/2,H-H*.055)}},
   plasma(g,W,H,t,c,r){const s=r.scr;if(!s.pl){s.pl=mk(128,72);s.px=s.pl.getContext('2d');s.pi=s.px.createImageData(128,72)}
     const d=s.pi.data,hr=c.hue*Math.PI/180,cx=64+30*Math.sin(t*.37),cy=36+20*Math.cos(t*.29);let i=0;
     for(let y=0;y<72;y++)for(let x=0;x<128;x++){const v=Math.sin(x*.09+t)+Math.sin(y*.11-t*1.3)+Math.sin((x+y)*.06+t*.7)+Math.sin(Math.hypot(x-cx,y-cy)*.15-t*1.1),a=v*1.2+hr;
@@ -1212,7 +1246,7 @@ function delClip(i,k){const r=RT[i],c=r.bin[k];if(!c)return;if(r.media===c.el){i
 async function startCam(i,dev){const r=RT[i];try{const st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...(dev?{deviceId:{exact:dev}}:{})},audio:false});
   stopCam(r);if(r.media&&r.mtype==='video')r.media.pause();const v=document.createElement('video');v.srcObject=st;v.muted=true;v.playsInline=true;await v.play();
   r.media=v;r.stream=st;r.mtype='webcam';r.camDev=dev||'';r.camLabel=(st.getVideoTracks()[0]||{}).label||'';r.mname=dev?srcLabel('cam:'+dev):'Webcam';S.ch[i].src='webcam';dirty();if(S.sel===i)buildInsp()}catch(e){toast(dev?'Ingresso video non disponibile: è collegato e libero?':'Webcam non disponibile')}}
-function onSrc(i,v){const r=RT[i];if(GEN[v]){const was=S.ch[i].src;S.ch[i].src=v;r.scr={};if(v==='text')r.time=0;if(S.sel===i&&v!==was&&['text','spectra'].some(x=>x===v||x===was))setTimeout(buildInsp);if(r.mtype==='video'&&r.media)r.media.pause();dirty();return}
+function onSrc(i,v){const r=RT[i];if(GEN[v]){const was=S.ch[i].src;S.ch[i].src=v;r.scr={};if(v==='text')r.time=0;if(S.sel===i&&v!==was&&['text','spectra','tessuto'].some(x=>x===v||x===was))setTimeout(buildInsp);if(r.mtype==='video'&&r.media)r.media.pause();dirty();return}
   if(v==='webcam'){startCam(i);return}
   if(v==='lib'){openLib();return}if(v==='ndi'){ndiPick(i);return}
   for(let k=r.bin.length-1;k>=0;k--)if(r.bin[k].type===v){selectClip(i,k);return}
@@ -1354,6 +1388,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   else if(a==='libref')libLoad(true).then(libRender);
   else if(a==='libch'||a==='libcue'||a==='libtl')libAct(a,el.dataset.rel);
   else if(a==='libdir')libAddDir(el.dataset.dir);
+  else if(a==='tespre')tesPreset(+el.dataset.ch,+el.dataset.k);
   else if(a==='libbrowse')libBrowse(el.dataset.path);
   else if(a==='libopen')openLib();
   else if(a==='librootpick'){const p=el.dataset.path,n=p.replace(/\/+$/,'').split('/').pop();
@@ -1373,8 +1408,8 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#rgModal')&&!$('
    (regia.frame: crossfader, master, fader ed effetti gia' calcolati, audio compreso, tempo dei
    generatori e posizione dei video). Le finestre di uscita del browser restano chiuse. Se la Regia
    si chiude il motore tiene l'ultimo stato: le uscite non si fermano. */
-const ENG={ws:null,st:null,last:'',warned:new Set(),monSig:'',img:{},ver:{},drawn:{},imgAt:0,pvAt:0,snapAsk:{},snap:{}};
-const EGENS=new Set(['black','solid','testcard','bars','gradient','plasma','tunnel','grid','noise','strobe','particles']);
+const ENG={ws:null,st:null,last:'',tes:{},warned:new Set(),monSig:'',img:{},ver:{},drawn:{},imgAt:0,pvAt:0,snapAsk:{},snap:{}};
+const EGENS=new Set(['black','solid','testcard','bars','gradient','plasma','tunnel','grid','noise','strobe','particles','tessuto']);
 /* testo: lo disegna la Regia (font e animazioni sono suoi) e lo manda al motore come WebP con la
    trasparenza: fino a 30 al secondo se e' animato, solo quando cambia (e ogni 2 s) se e' fermo.
    Messaggio binario [67 'C'][canale][WebP]. Se la Regia si chiude il motore tiene l'ultima immagine. */
@@ -1411,6 +1446,8 @@ function engSend(o){const ws=ENG.ws;if(!ws||ws.readyState!==1||ws.bufferedAmount
 function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   const m=engModel(),js=JSON.stringify(m);if(js!==ENG.last&&engSend({cmd:'regia.model',...m}))ENG.last=js;
   engSend({cmd:'regia.frame',...engFrame()});
+  // Tessuto: parametri al motore quando cambiano (e alla riconnessione)
+  S.ch.forEach((c,i)=>{if(c.src!=='tessuto')return;const t=c.tes||defTes(),js=JSON.stringify(t);if(ENG.tes[i]!==js&&engSend({cmd:'ch.set',ch:i,tes:t}))ENG.tes[i]=js});
   /* webcam: su Windows di solito la usa un programma alla volta. Con il motore collegato la Regia la
      rilascia (il nome resta in camLabel) e la apre il motore; spegnendo "Uscite dal motore" la riprende. */
   if(ENG.st)RT.forEach((r,i)=>{if(S.ch[i].src==='webcam'&&r.stream){r.stream.getTracks().forEach(t=>t.stop());r.stream=null}});
@@ -1423,7 +1460,7 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   m.ch.forEach((c,i)=>{if(!c.src.startsWith('x:')||S.ch[i].fader<=.001)return;const k=i+'|'+c.src;if(ENG.warned.has(k))return;ENG.warned.add(k);
     toast(c.src==='x:file'?`CH${i+1}: il file non è nella cartella video, sul motore resta nero. Caricalo dalla cartella video.`:`CH${i+1}: "${c.src.slice(2)}" non c'è ancora nel motore, sull'uscita resta nero.`)})}
 function engConnect(){if(!onBridge||ENG.ws)return;let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`)}catch(e){return}
-  ENG.ws=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{ENG.last='';ENG.pvAt=0;ENG.snap={};if(S.eng.on)engSend({cmd:'blackout',on:false})};
+  ENG.ws=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{ENG.last='';ENG.tes={};ENG.pvAt=0;ENG.snap={};if(S.eng.on)engSend({cmd:'blackout',on:false})};
   ws.onmessage=e=>{if(e.data instanceof ArrayBuffer){const u=new Uint8Array(e.data),n=u[0],key=new TextDecoder().decode(u.subarray(1,1+n));
       createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(b=>{const o=ENG.img[key];if(o&&o.close)o.close();ENG.img[key]=b;ENG.ver[key]=(ENG.ver[key]||0)+1;ENG.imgAt=performance.now();if(key in ENG.snapAsk)ENG.snap[key]={src:ENG.snapAsk[key],at:ENG.imgAt}}).catch(()=>{});return}
     let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){ENG.st=m;const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
@@ -1531,7 +1568,7 @@ function txtPanel(i){const p=`ch.${i}.txt`;
   </div></div>`}
 function buildInsp(){const i=S.sel,r=RT[i],c=S.ch[i],vid=r.mtype==='video'&&r.media;
   const bin=r.bin.map((cl,k)=>`<div class="clip${r.media===cl.el?' on':''}"><button class="clipb" data-act="clip" data-ch="${i}" data-k="${k}" title="${esc(cl.name+' · '+(cl.info||''))}"><span>${cl.type==='video'?'▶':'▣'}</span><span>${esc(cl.name)}</span></button><button class="clipx" data-act="clipdel" data-ch="${i}" data-k="${k}" aria-label="Rimuovi ${esc(cl.name)}">×</button></div>`).join('');
-  if(!c.spx)c.spx=defSpx();$('#insp').innerHTML=(c.src==='text'?txtPanel(i):'')+(c.src==='spectra'?spxPanel(i):'')+`
+  if(!c.spx)c.spx=defSpx();if(c.src==='tessuto'&&!c.tes)c.tes=defTes();$('#insp').innerHTML=(c.src==='text'?txtPanel(i):'')+(c.src==='spectra'?spxPanel(i):'')+(c.src==='tessuto'?tesPanel(i):'')+`
   <div class="sect">CH${i+1} · effetti <span class="hint">doppio click su un cursore = valore iniziale</span><button class="btn sm" data-act="fxreset" data-ch="${i}">Reset FX</button></div>
   <div class="pgrid">${PARAMS.map(([k,l,mn,mx,st,f,d])=>`<label class="prow"><span>${l}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-path="ch.${i}.${k}" data-def="${d}"><output data-out="ch.${i}.${k}" data-fmt="${f}"></output></label>`).join('')}</div>
   <div class="sect">CH${i+1} · audioreattività <span class="hint">banda e quantità per ogni effetto; si somma al valore del cursore${S.audio.react?'':' · <b style="color:var(--pgm)">SPENTA in generale</b>: accendila col pulsante Audioreattività in alto'}</span></div>
@@ -1585,7 +1622,7 @@ function buildMapEd(){const el=$('#maped'),k=S.outputs.findIndex(o=>o.id===S.ed)
 function buildAll(){buildRecUI();buildTLInsp();buildShowList();buildShowEdit();buildStrips();buildInsp();buildScenes();buildOuts();buildMapEd()}
 $('#transSel').innerHTML=opts(TRANS);$('#transBlendSel').innerHTML=opts(BLENDS);
 
-const FMT={dps:v=>Math.round(v)+'°/s',pct:v=>Math.round(v*100)+'%',x:v=>v.toFixed(2)+'×',deg:v=>Math.round(v)+'°',px:v=>v.toFixed(1)+'px','%':v=>Math.round(v)+'%',f1:v=>v.toFixed(1)};
+const FMT={f2:v=>(+v).toFixed(2),dps:v=>Math.round(v)+'°/s',pct:v=>Math.round(v*100)+'%',x:v=>v.toFixed(2)+'×',deg:v=>Math.round(v)+'°',px:v=>v.toFixed(1)+'px','%':v=>Math.round(v)+'%',f1:v=>v.toFixed(1)};
 const fmtT=s=>isFinite(s)?`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`:'–';
 let scrubbing=false;
 function sync(){const ae=document.activeElement;
@@ -1947,7 +1984,7 @@ function pickCh(q){const n=S.ch.length;if(q.ch>=0&&q.ch<n)return q.ch;if(n===1)r
   const busy=j=>j===SHOW.liveCh||S.ch[j].fader>.01||((TW.get(`ch.${j}.fader`)||{}).to>0);const base=SHOW.liveCh<0?-1:SHOW.liveCh;
   for(let s=1;s<=n;s++){const j=(base+s+n)%n;if(!busy(j))return j}return (base+1+n)%n}
 function loadSrc(i,src){const r=RT[i],c=S.ch[i];
-  if(GEN[src]){if(r.mtype==='video'&&r.media)r.media.pause();const was=c.src;c.src=src;r.scr={};if(src==='text')r.time=0;if(S.sel===i&&src!==was&&['text','spectra'].some(x=>x===src||x===was))buildInsp();return true}
+  if(GEN[src]){if(r.mtype==='video'&&r.media)r.media.pause();const was=c.src;c.src=src;r.scr={};if(src==='text')r.time=0;if(S.sel===i&&src!==was&&['text','spectra','tessuto'].some(x=>x===src||x===was))buildInsp();return true}
   if(src==='webcam'){if(r.mtype!=='webcam')startCam(i);else c.src='webcam';return true}
   if(src.startsWith('cam:')){const dev=src.slice(4);if(r.mtype==='webcam'&&r.camDev===dev)c.src='webcam';else startCam(i,dev);return true}
   if(src.startsWith('ndi:')){const n=src.slice(4);if(r.mtype==='ndi'&&r.ndi&&r.ndi.name===n)c.src='ndi';else startNdi(i,n);return true}
@@ -2467,7 +2504,7 @@ function tlSanitize(){const T=S.tl;T.dur=clamp(+T.dur||60,1,36000);T.bpm=clamp(+
     else if(tr.type==='cue')for(const c of tr.items){c.t=Math.max(0,+c.t||0);c.k=clamp(Math.round(+c.k||0),0,7);c.f=Math.max(0,+c.f||0)}
     else{const [,,lo,hi]=lpar(tr.path);for(const k of tr.keys){k.t=Math.max(0,+k.t||0);k.v=isFinite(+k.v)?clamp(+k.v,lo,hi):lo}}}}
 function ensureSrc(i,it){const r=RT[i],c=S.ch[i],src=it.src;
-  if(GEN[src]){if(c.src!==src){const was=c.src;c.src=src;r.scr={};if(src==='text')r.time=0;if(r.mtype==='video'&&r.media)r.media.pause();if(S.sel===i&&src!==was&&['text','spectra'].some(x=>x===src||x===was))buildInsp()}return true}
+  if(GEN[src]){if(c.src!==src){const was=c.src;c.src=src;r.scr={};if(src==='text')r.time=0;if(r.mtype==='video'&&r.media)r.media.pause();if(S.sel===i&&src!==was&&['text','spectra','tessuto'].some(x=>x===src||x===was))buildInsp()}return true}
   if(src==='webcam'){if(r.mtype==='webcam'){c.src='webcam';return true}if(!r.camP){r.camP=true;startCam(i).finally(()=>r.camP=false)}return false}
   if(src.startsWith('ndi:')){const n=src.slice(4);if(r.mtype==='ndi'&&r.ndi&&r.ndi.name===n){c.src='ndi';return !!r.ndi.live}startNdi(i,n);return false}
   const k=r.bin.findIndex(b=>'m:'+b.name===src);
