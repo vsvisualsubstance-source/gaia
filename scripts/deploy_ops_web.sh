@@ -63,6 +63,7 @@ echo "Da copiare:"; sed 's/^/  /' "$TMP/changed.txt"
 if [ "$DRY" = 1 ]; then echo "--dry-run: niente copiato"; exit 0; fi
 
 while read -r rel; do
+  rel="${rel%$'\r'}"   # python su Windows scrive CRLF
   dir=$(dirname "$rel")
   if [ "$dir" != "." ]; then
     ssh "${SSH_OPTS[@]}" "vsvis@$OPS_HOST" "if not exist \"${DEST//\//\\}\\${dir//\//\\}\" mkdir \"${DEST//\//\\}\\${dir//\//\\}\"" >/dev/null
