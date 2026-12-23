@@ -83,11 +83,16 @@ function sferaUniforme(casa, C, n) {
 }
 const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+// il payload _brain del Node-RED non ha mood_rgb, solo il nome del mood: stessi colori della
+// Plancia (plancia/src/70-gaia-mqtt.js, MOOD_INKS e MOOD_ALIAS)
+const MOOD_INKS = { neutra: [0, 255, 204], calm: [80, 230, 190], stress: [255, 115, 85], social: [255, 195, 100], curiosity: [190, 135, 255] };
+const MOOD_ALIAS = { serena: 'calm', sofferente: 'stress', instabile: 'stress', viva: 'social', stabile: 'neutra', neutrale: 'neutra' };
 function moodRgb(s) {
   const m = s && s.mood_rgb;
   if (Array.isArray(m) && m.length >= 3) return m.slice(0, 3).map(Number);
   if (m && typeof m === 'object' && 'r' in m) return [+m.r, +m.g, +m.b];
-  return MOOD_DEFAULT;
+  const k = String((s && s.mood) || '').toLowerCase();
+  return MOOD_INKS[MOOD_ALIAS[k] || k] || MOOD_DEFAULT;
 }
 
 function shader(gl, type, src) {
