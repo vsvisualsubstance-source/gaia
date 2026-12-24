@@ -97,13 +97,15 @@ function gPaint(el,w){
 function gOrb(el,t){
   const c=el.querySelector('.ga-orbw canvas');if(!c||!c._d)return;const g=c.getContext('2d');g.setTransform(c._d,0,0,c._d,0,0);
   const W=c.width/c._d,H=c.height/c._d,m=moodOf(),e=clamp((+m.s.energy||50)/100),R=Math.min(W,H)*.36,cx=W/2,cy=H*.44;
-  // quando dall'orbe emerge il viso di Gaia (72c-gaia-volto.js) l'orbe si abbassa, cosi' il viso si legge
-  g.clearRect(0,0,W,H);g.globalCompositeOperation='lighter';g.globalAlpha=1-0.6*clamp(VOLTO.k);
+  // 24/12: al posto dell'orbe c'e' il volto di Gaia (72c-gaia-volto.js); l'orbe solo se il volto non c'e'
+  if(VOLTO.orbeOk&&VOLTO.frames.orbe?.f.style.display==='block'){if(!c._vuoto){g.clearRect(0,0,W,H);c._vuoto=true}return}
+  c._vuoto=false;
+  g.clearRect(0,0,W,H);g.globalCompositeOperation='lighter';
   const sp=m.key==='stress'?.0028:m.key==='calm'?.0009:.0016,br=1+.06*Math.sin(t*sp*2);
   glow(g,cx,cy,R*2.1*br,m.rgb,.28+.25*e);
   for(let i=0;i<5;i++){const r=R*(.55+i*.16)*br,a=t*sp*(i%2?1:-1)*(1+i*.2);g.strokeStyle=rgba(m.rgb,.5-i*.08);g.lineWidth=1.2;
     g.beginPath();for(let k=0;k<=64;k++){const th=k/64*Math.PI*2,rr=r*(1+.05*Math.sin(th*(3+i)+a*3));const x=cx+Math.cos(th)*rr,y=cy+Math.sin(th)*rr;k?g.lineTo(x,y):g.moveTo(x,y)}g.stroke()}
-  glow(g,cx,cy,R*.55,[1,1,1],.35);glow(g,cx,cy,R*.9,m.rgb,.7);g.globalCompositeOperation='source-over';g.globalAlpha=1;
+  glow(g,cx,cy,R*.55,[1,1,1],.35);glow(g,cx,cy,R*.9,m.rgb,.7);g.globalCompositeOperation='source-over';
 }
 
 /* verifica raggiungibilità: MQTT con una connessione di prova, HTTP con fetch no-cors (risponde = raggiungibile) */

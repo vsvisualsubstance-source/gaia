@@ -5,10 +5,11 @@
 // viene posato sopra il widget a ogni fotogramma: cosi' non ricarica il modello (2 MB) a ogni
 // ridisegno. I dati glieli passa la Plancia (postMessage), dalla stessa anima del widget Gaia:
 // funziona anche in simulazione.
-// Due posti: il widget "Volto di Gaia" (pagina intera, sfera di particelle compresa) e l'orbe del
-// widget Gaia (24/12: solo il viso, che nasce dall'orbe disegnata dalla Plancia, gOrb; senza tocchi).
-const VOLTO={frames:{},timer:0,k:0,modo:null};
-const VOLTO_SRC={pagina:'/volto/?embed=1',orbe:'/volto/?embed=1&sfera=0&testo=0&n=9000'};
+// Due posti: il widget "Volto di Gaia" (pagina intera, sfera di particelle compresa) e il widget
+// Gaia, dove dal 24/12 il volto prende il posto dell'orbe (sempre visibile, senza tocchi). L'orbe
+// (gOrb) resta solo finche' il volto non e' pronto, o se non parte (niente WebGL).
+const VOLTO={frames:{},timer:0,k:0,modo:null,orbeOk:false};
+const VOLTO_SRC={pagina:'/volto/?embed=1',orbe:'/volto/?embed=1&modo=volto&testo=0&n=10000'};
 function voltoFrame(key){
   let v=VOLTO.frames[key];if(v)return v;
   const f=document.createElement('iframe');f.title='Volto di Gaia';f.src=VOLTO_SRC[key];
@@ -17,13 +18,14 @@ function voltoFrame(key){
   f.setAttribute('allowtransparency','true');
   document.body.appendChild(f);v=VOLTO.frames[key]={f,seen:0,sig:'',sent:0};
   if(!VOLTO.timer)VOLTO.timer=setInterval(()=>{const t=performance.now();for(const x of Object.values(VOLTO.frames))if(t-x.seen>250&&x.f.style.display!=='none'){x.f.style.display='none';if(x===VOLTO.frames.orbe)VOLTO.k=0}},200);
+  if(key==='orbe')f.addEventListener('load',()=>{VOLTO.orbeOk=false});
   return v;
 }
 addEventListener('message',e=>{
   if(e.origin!==location.origin||!e.data)return;
   const key=Object.keys(VOLTO.frames).find(k=>VOLTO.frames[k].f.contentWindow===e.source);if(!key)return;
   const v=VOLTO.frames[key];
-  if(e.data.gaiaVolto==='pronto'){v.sig='';if(key==='pagina'&&VOLTO.modo)voltoPost(v,{gaiaVolto:'modo',modo:VOLTO.modo})}
+  if(e.data.gaiaVolto==='pronto'){v.sig='';if(key==='orbe')VOLTO.orbeOk=true;if(key==='pagina'&&VOLTO.modo)voltoPost(v,{gaiaVolto:'modo',modo:VOLTO.modo})}
   else if(e.data.gaiaVolto==='modo'&&key==='pagina')VOLTO.modo=e.data.modo;
   else if(e.data.gaiaVolto==='k'&&key==='orbe')VOLTO.k=+e.data.k||0;
 });
