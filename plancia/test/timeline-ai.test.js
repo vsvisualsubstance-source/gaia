@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { checkPlan, checkTimeline, countsInText, timelineSchema } = require('../stage-ai');
-const { auditTimeline, expandTimelinePlan } = require('../src/65-timeline-ai');
+const { auditTimeline, auditRegia, expandTimelinePlan } = require('../src/65-timeline-ai');
 const { expandStagePlan } = require('../src/65-stage-ai');
 
 test('counts in the text: words, digits, sums, "con schermo"', () => {
@@ -255,4 +255,27 @@ test('audit: chase that stops puts back the scene from before; movement stops at
   assert.deepEqual(fx({ ...mv, cues: [{ t: 30, name: 'Pubblico', sceneId: 'pos' }] }), [{ op: 'motionOff', time: 30, label: 'Ferma il movimento a "Pubblico"' }]);
   // posizione insieme al movimento: e' voluta, niente pulsante
   assert.deepEqual(fx({ ...mv, cues: [{ t: 10, name: 'Pubblico', sceneId: 'pos' }] }), []);
+});
+
+test('auditRegia: clips past the end, overlaps on a channel, fades, missing files; the audio mix is wanted', () => {
+  const set = tracks => ({ tl: { tracks } });
+  const r = (tracks, o) => auditRegia(set(tracks), { duration: 60, ...o });
+  // oltre la fine: si toglie; che finisce dopo: si accorcia
+  assert.deepEqual(r([{ id: 1, type: 'clip', ch: 0, items: [{ id: 7, t: 61, d: 5, src: 'lava' }] }]).map(x => [x.level, x.track, x.fix.op]), [['errore', 'REGIA CH1', 'rgDel']]);
+  assert.deepEqual(r([{ id: 1, type: 'clip', ch: 1, items: [{ id: 7, t: 50, d: 20, src: 'm:clip/onde.mp4' }] }])[0].fix, { op: 'rgTrim', tr: 1, it: 7, d: 10, label: 'Accorciala alla fine dello show' });
+  // due clip sullo stesso canale: la prima si accorcia fino alla seconda
+  const ov = r([{ id: 2, type: 'clip', ch: 0, items: [{ id: 1, t: 0, d: 20, src: 'lava' }, { id: 2, t: 15, d: 10, src: 'tessuto' }] }]);
+  assert.deepEqual(ov.map(x => x.fix), [{ op: 'rgTrim', tr: 2, it: 1, d: 15, label: 'Accorcia "lava" fino a "tessuto"' }]);
+  // sull'AUDIO i brani accavallati sono il mix: niente
+  assert.equal(r([{ id: 3, type: 'audio', items: [{ id: 1, t: 0, d: 20, src: 'a:A.mp3' }, { id: 2, t: 15, d: 10, src: 'a:B.mp3' }] }]).length, 0);
+  // dissolvenze piu' lunghe della clip: si riducono in proporzione
+  assert.deepEqual(r([{ id: 4, type: 'clip', ch: 0, items: [{ id: 1, t: 0, d: 4, fi: 3, fo: 3, src: 'lava' }] }])[0].fix, { op: 'rgFades', tr: 4, it: 1, fi: 2, fo: 2, label: 'Dissolvenze a 2 + 2 s' });
+  // file che non c'e' nella cartella video (solo se la cartella e' stata letta); nessun pulsante
+  const miss = [{ id: 5, type: 'clip', ch: 0, items: [{ id: 1, t: 0, d: 5, src: 'm:via.mp4' }, { id: 2, t: 6, d: 5, src: 'm:onde.mp4' }] }];
+  assert.deepEqual(r(miss, { files: ['clip/onde.mp4'] }).map(x => [x.level, x.msg.slice(0, 5), !!x.fix]), [['errore', '"via"', false]]);
+  assert.equal(r(miss, { files: null }).length, 0);
+  // traccia muta con clip: una nota; nomi lunghi accorciati
+  assert.match(r([{ id: 6, type: 'clip', ch: 2, mute: true, items: [{ id: 1, t: 0, d: 5, src: 'lava' }] }])[0].msg, /muta/);
+  assert.match(r([{ id: 1, type: 'clip', ch: 0, items: [{ id: 7, t: 70, d: 5, src: 'm:' + 'x'.repeat(60) + '.mp4' }] }])[0].msg, /^"x{30}…"/);
+  assert.deepEqual(auditRegia(null), []);
 });

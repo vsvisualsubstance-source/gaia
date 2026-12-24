@@ -20,17 +20,18 @@ function saSetModel(v){SA.pick=v||'ollama|';localStorage.setItem('plancia.saMode
 const SA_CHECK=/c+o+n+t+r+o+l+|ver+if+ic|er+or+|probl|sbagl|cor+eg|cor+ez+ion|sistem|non va/i; // anche con le lettere doppie sbagliate
 function saAudit(){
   const w=typeof tlShowWidget==='function'?tlShowWidget():null;if(!w)return{list:[],text:'',w:null};
-  let list=[];try{list=auditTimeline(timelineAuditData(w))}catch(e){return{list:[],text:'',w:null}}
+  if(!EVL.files)evLoadFiles();
+  let list=[];try{list=showAuditList(w)}catch(e){return{list:[],text:'',w:null}}
   const D=timelineDuration(w),rows=list.slice(0,40).map((x,i)=>`[${i+1}] ${x.level} · ${x.track} · ${formatCueTime(x.t)} · ${x.msg}${x.fix?' · correzione: '+x.fix.label:''}`);
-  const text=`CONTROLLO DELLA TIMELINE (progetto "${L._projectName||'senza nome'}", durata ${formatCueTime(D)}): ${list.length?list.length+' problemi'+(list.length>40?', qui i primi 40':''):'nessun problema'}.\n`+rows.join('\n');
+  const text=`CONTROLLO DELLA TIMELINE E DEL MONTAGGIO DELLA REGIA (righe REGIA; progetto "${L._projectName||'senza nome'}", durata ${formatCueTime(D)}): ${list.length?list.length+' problemi'+(list.length>40?', qui i primi 40':''):'nessun problema'}.\n`+rows.join('\n');
   return{list:list.slice(0,40),text,w};
 }
 function saCheckReply(ctl){
   const l=ctl.list,n=k=>l.filter(x=>x.level===k).length,fixable=l.filter(x=>x.fix).length;
-  if(!l.length)return`Ho controllato la timeline dello show: nessun problema.`;
+  if(!l.length)return`Ho controllato la timeline dello show e il montaggio della Regia: nessun problema.`;
   const row=(x,i)=>`- [${i+1}] ${x.track} ${formatCueTime(x.t)}: ${x.msg}`;
   const err=l.map((x,i)=>[x,i]).filter(([x])=>x.level==='errore'),rest=l.map((x,i)=>[x,i]).filter(([x])=>x.level!=='errore');
-  return`Ho controllato la timeline dello show: **${n('errore')} errori**, ${n('attenzione')} da guardare, ${n('info')} note.\n`
+  return`Ho controllato la timeline dello show${RGS.set&&RGS.id===L._projectId?' e il montaggio della Regia':''}: **${n('errore')} errori**, ${n('attenzione')} da guardare, ${n('info')} note.\n`
     +[...err,...rest].slice(0,8).map(([x,i])=>row(x,i)).join('\n')+(l.length>8?`\n- …e altri ${l.length-8}: Controllo completo.`:'')
     +(fixable?`\n${fixable===1?'Uno si corregge':fixable+' si correggono'} col pulsante qui sotto; il resto va sistemato a mano.`:'\nNessuno si corregge da solo: vanno sistemati a mano.');
 }
@@ -49,6 +50,11 @@ async function saAsk(text){
   SA.msgs.push({who:'tu',text,ts:Date.now()});SA.busy=true;SA.t0=Date.now();SA.v++;G.dirty=true;
   const tick=setInterval(()=>{SA.v++;G.dirty=true},1000);
   const hist=SA.msgs.filter(m=>m.who==='tu'||m.who==='show').map(m=>({role:m.who==='tu'?'user':'assistant',content:m.text}));
+  // montaggio della Regia e cartella video: si caricano dalla timeline; se la Plancia e' partita sulla
+  // pagina Gaia non ci sono ancora (al massimo 3 s, poi si controlla con quello che c'e')
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  if(L._projectId&&RGS.id!==L._projectId&&!RGS.loading)rgEnsure(true);
+  await Promise.race([Promise.all([EVL.files?null:evLoadFiles(),(async()=>{for(let i=0;i<30&&RGS.loading;i++)await wait(100)})()]),wait(3000)]);
   const ctl=saAudit(),check=SA_CHECK.test(text);
   // domanda di controllo: risponde il codice, subito e senza modello (il 3B di touring ricopia l'elenco
   // e basta); le domande libere vanno al modello, col controllo nel contesto

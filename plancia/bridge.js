@@ -336,7 +336,8 @@ function showRoute(req, res) {
       fs.promises.stat(regiaSets.file(id)).then(st => st.mtimeMs === since ? reply(200, { ok: true, project, unchanged: true, mtime: since }) : regiaSets.read(id).then(r => reply(200, { ok: true, project, ...r })),
         e => e.code === 'ENOENT' ? reply(200, { ok: true, project, set: null, mtime: 0 }) : fail(e));
     } else if (req.method === 'GET') regiaSets.read(id).then(r => reply(200, { ok: true, project, show, ...r }), fail);
-    else body(96 * 1024 * 1024, j => regiaSets.write(id, j.set).then(r => {
+    // ?backup=1 (correzioni del controllo, 24/12): prima la copia per Annulla (/api/show/regia-restore)
+    else body(96 * 1024 * 1024, j => (q.get('backup') === '1' ? regiaSets.backup(id) : Promise.resolve()).then(() => regiaSets.write(id, j.set)).then(r => {
       if (show && showRun && showRun.project === id && j.set && typeof j.set === 'object') {
         // come nel pacchetto: senza la copia del modello del motore
         const set = { ...j.set };
@@ -345,6 +346,17 @@ function showRoute(req, res) {
       }
       reply(200, { ok: true, project, show, ...r });
     }, fail));
+  } else if (p === '/api/show/regia-running' && req.method === 'GET') {
+    // 24/12: la Regia nativa e' aperta in modalita' progetto su questo PC? Le correzioni del montaggio
+    // dalla Plancia si fanno solo a Regia chiusa: la Regia non rilegge il file e al suo Salva le cancellerebbe
+    if (process.platform !== 'win32') return reply(200, { ok: true, running: false, checked: false });
+    require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "Get-CimInstance Win32_Process -Filter \"Name='gaia-regia.exe'\" | ForEach-Object { $_.CommandLine }"],
+    { timeout: 10000, windowsHide: true }, (err, out) => {
+      if (err) return reply(200, { ok: false, error: 'non so se la Regia è aperta: ' + err.message });
+      const lines = String(out).split(/\r?\n/).filter(l => /--progetto/.test(l));
+      reply(200, { ok: true, running: lines.length > 0, checked: true });
+    });
   } else if (p === '/api/show/regia-convert' && req.method === 'POST') {
     // "Converti in timeline Regia": dalla traccia VIDEO MOTORE (e AUDIO) del progetto aperto il suo
     // montaggio della Regia (regia-export.js). Non sostituisce un montaggio che c'e' gia'

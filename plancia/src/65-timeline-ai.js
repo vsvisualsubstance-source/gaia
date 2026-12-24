@@ -103,6 +103,35 @@ function auditTimeline(d){
   const rank={errore:0,attenzione:1,info:2};
   return out.sort((a,b)=>rank[a.level]-rank[b.level]||a.t-b.t);
 }
+// montaggio della Regia del progetto (24/12): stesse righe di auditTimeline (level, track, t, msg, fix).
+// set = set della Regia v8 (tl.tracks: black | clip (ch) | audio, items {id,t,d,fi,fo,src,txt});
+// duration = durata dello show (la timeline della Plancia); files = cartella video (percorsi relativi), null = non letta.
+// fix: rgDel {tr,it} | rgTrim {tr,it,d} | rgFades {tr,it,fi,fo} (tr/it = id di traccia e clip)
+function auditRegia(set,{duration=0,files=null}={}){
+  const out=[],add=(level,track,t,msg,fix)=>out.push(fix?{level,track,t,msg,fix}:{level,track,t,msg}),D=+duration||0;
+  const tracks=set&&set.tl&&Array.isArray(set.tl.tracks)?set.tl.tracks:[];
+  const r1=v=>Math.floor(v*10)/10,name=x=>x.type==='black'?'REGIA NERO':x.type==='audio'?'REGIA AUDIO':'REGIA CH'+((+x.ch||0)+1);
+  const lbl=it=>{if(it.txt&&it.txt.text)return String(it.txt.text);const s=String(it.src||'');const n=/^[ma]:/.test(s)?s.slice(2).split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,4}$/i,'').trim():s||'clip';return n.length>32?n.slice(0,30).trim()+'…':n};
+  for(const x of tracks){
+    const items=(Array.isArray(x.items)?x.items:[]).filter(it=>Number.isFinite(+it.t)).sort((a,b)=>a.t-b.t),trk=name(x);
+    if(!items.length)continue;
+    if(x.mute&&x.type!=='black')add('info',trk,+items[0].t,`La traccia è muta: le sue ${items.length} clip non ${x.type==='audio'?'si sentono':'si vedono'}.`);
+    items.forEach((it,i)=>{
+      const t=+it.t,d=Math.max(0,+it.d||0),nm=`"${lbl(it)}"`,ref={tr:x.id,it:it.id},next=items[i+1];
+      if(D&&t>=D)add('errore',trk,t,`${nm} parte dopo la fine dello show (${D} s): non ${x.type==='audio'?'si sentirà':'si vedrà'} mai.`,{op:'rgDel',...ref,label:'Togli la clip'});
+      else if(D&&t+d>D+.5)add('info',trk,t,`${nm} va oltre la fine dello show di ${Math.round(t+d-D)} s.`,{op:'rgTrim',...ref,d:r1(D-t),label:'Accorciala alla fine dello show'});
+      // sull'AUDIO i brani che si accavallano sono il mix (dissolvenza incrociata): voluto
+      if(x.type!=='audio'&&next&&+next.t<t+d-.05&&+next.t>t)add('attenzione',trk,+next.t,`${nm} e "${lbl(next)}" si sovrappongono per ${(t+d-next.t).toFixed(1)} s sullo stesso canale.`,{op:'rgTrim',...ref,d:r1(next.t-t),label:`Accorcia ${nm} fino a "${lbl(next)}"`});
+      const fi=Math.max(0,+it.fi||0),fo=Math.max(0,+it.fo||0);
+      if(x.type!=='black'&&d>0&&fi+fo>d+.01){const k=d/(fi+fo);
+        add('attenzione',trk,t,`${nm}: le dissolvenze (entra ${fi} s, esce ${fo} s) sono più lunghe della clip (${d} s).`,{op:'rgFades',...ref,fi:r1(fi*k),fo:r1(fo*k),label:`Dissolvenze a ${r1(fi*k)} + ${r1(fo*k)} s`})}
+      if(Array.isArray(files)&&files.length&&/^m:/.test(String(it.src||''))){const f=String(it.src).slice(2).replace(/\\/g,'/');
+        if(!files.some(r=>{r=String(r).replace(/\\/g,'/');return r===f||r.endsWith('/'+f)}))add('errore',trk,t,`${nm}: il file non c'è nella cartella video del motore.`)}
+    });
+  }
+  const rank={errore:0,attenzione:1,info:2};
+  return out.sort((a,b)=>rank[a.level]-rank[b.level]||a.t-b.t);
+}
 // piano a sezioni -> cue. Una traccia riceve una cue solo quando cambia qualcosa.
 function expandTimelinePlan(plan,{duration=null,videoOut=false}={}){
   const warnings=[],secs=(Array.isArray(plan?.sections)?plan.sections:[]).filter(s=>+s?.seconds>0);
@@ -185,15 +214,23 @@ function planAudio(outline,tracks,{bpm=0,prompt='',duration=0,rnd=0,seed=1}={}){
   if(B&&+bpm>0&&picks.some(p=>Math.min(...[1,.5,2].map(m=>Math.abs(p.bpm*m-bpm)/bpm))>.06))warnings.push(`musica: qualche brano lontano da ${bpm} BPM (più del 6%), non c'era di meglio in libreria.`);
   return{cues,picks,warnings};
 }
-if(typeof module==='object'&&module.exports)module.exports={auditTimeline,expandTimelinePlan,planAudio,tlTrackEnergy,tlCamelotOk};
+if(typeof module==='object'&&module.exports)module.exports={auditTimeline,auditRegia,expandTimelinePlan,planAudio,tlTrackEnergy,tlCamelotOk};
 // ---- UI (solo nel browser)
 function timelineAuditData(w){
   const scenes=tdScenes(),cues=L.tlTdDirty||w.cues?parseCues(w):timelineCues(w); // quello che partirebbe con ⇪ TD
   return{cues,duration:timelineDuration(w),bpm:+w.bpm||hmBpm(),scenes,chases:chases(),chaseCues:chaseDoc().cues,fx:lightFx(),fxCues:fxDoc().cues,motions:hmScenes(),motionCues:hmDoc().cues,
     chasesInTd:chaseTdReady(),patchFixtures:(tdParams().dmx_fixtures||[]).filter(f=>f.enabled!==0),patchGroups:[...new Set((tdParams().dmx_fixtures||[]).filter(f=>f.enabled!==0&&f.group!=='heads').map(f=>f.group))],laserScenes:laserScenes(),laserCues:laserDoc().cues,videoCues:videoDoc().cues,fixtures:L.fixtures,groups:groupsOf(),footprint:f=>modelFootprint(f.model||typeDefaultModel(f.type))||0};
 }
+// timeline + montaggio della Regia del progetto (corsie REGIA), in un elenco solo
+const rgAuditOpts=w=>({duration:timelineDuration(w),files:EVL.files&&EVL.files.length?EVL.files:null});
+function showAuditList(w){
+  const tl=auditTimeline(timelineAuditData(w)),rg=RGS.set&&RGS.id===L._projectId?auditRegia(RGS.set,rgAuditOpts(w)):[];
+  const rank={errore:0,attenzione:1,info:2};
+  return[...tl,...rg].sort((a,b)=>rank[a.level]-rank[b.level]||a.t-b.t);
+}
 function openTimelineAudit(w){
-  const list=auditTimeline(timelineAuditData(w)),s=$('#scrim');s.hidden=false;
+  if(!EVL.files)evLoadFiles();
+  const list=showAuditList(w),s=$('#scrim');s.hidden=false;
   const n=l=>list.filter(x=>x.level===l).length,dirty=L.tlTdDirty&&isShowTimeline(w)&&showClock.authority;
   s.innerHTML=`<div class="sheet" role="dialog" aria-label="Controllo timeline">
     <div class="top"><h3>✓ Controllo della timeline</h3><button class="btn ghost" id="auClose">Chiudi</button></div>
@@ -223,6 +260,7 @@ async function tlFixApply(w,item){
   const fix=item&&item.fix;if(!w||!fix)return false;
   const why=tlFixBlocked(w);if(why){showError('Correzione non fatta: '+why+'.');return false}
   // il controllo si rifà adesso: se il problema non c'e' piu' (gia' corretto, timeline cambiata) non si tocca niente
+  if(/^rg/.test(fix.op))return rgFixApply(w,item);
   if(!auditTimeline(timelineAuditData(w)).some(x=>tlFixKey(x)===tlFixKey(item))){showInfo('Già a posto: il problema non c\'è più nella timeline.');return false}
   const near=(a,b)=>Math.abs(+a-+b)<.01;
   if(fix.op==='lightDel'||fix.op==='lightFade'||fix.op==='lightAdd'){
@@ -254,9 +292,42 @@ async function tlFixApply(w,item){
   showInfo(`Fatto: ${fix.label.toLowerCase()} (${item.track} ${formatCueTime(item.t)}).${clockFollow(w)?' ⇪ TD per mandarla a DMX Master.':''}`);
   return true;
 }
+// montaggio della Regia: si cambia il file del progetto dal bridge (con la copia per Annulla), solo a
+// Regia chiusa su questo PC: la Regia non rilegge il file, al suo Salva cancellerebbe la correzione
+async function rgRunning(){
+  try{const j=await fetch('/api/show/regia-running',{cache:'no-store'}).then(r=>r.json());
+    if(!j.ok)return j.error||'non so se la Regia è aperta';
+    return j.running?'la Regia è aperta su questo PC: salva lì e chiudila, poi riprova (al suo prossimo Salva cancellerebbe la correzione)':''}
+  catch(e){return'bridge non raggiungibile: '+e.message}
+}
+async function rgFixApply(w,item){
+  const fix=item.fix,id=L._projectId;
+  if(!id){showError('Nessun progetto aperto.');return false}
+  const busy=await rgRunning();if(busy){showError('Correzione non fatta: '+busy+'.');return false}
+  let j;try{j=await fetch('/api/show/regia-set?id='+encodeURIComponent(id),{cache:'no-store'}).then(r=>r.json())}catch(e){showError('Montaggio non letto: '+e.message);return false}
+  if(!j.ok||!j.set){showError('Montaggio della Regia non letto'+(j.error?': '+j.error:'.'));return false}
+  if(!auditRegia(j.set,rgAuditOpts(w)).some(x=>tlFixKey(x)===tlFixKey(item))){showInfo('Già a posto: il problema non c\'è più nel montaggio.');rgEnsure(true);return false}
+  const set=JSON.parse(JSON.stringify(j.set)),tr=(set.tl.tracks||[]).find(x=>x.id===fix.tr),k=tr?(tr.items||[]).findIndex(x=>x.id===fix.it):-1;
+  if(k<0){showError('Clip non trovata nel montaggio.');return false}
+  if(fix.op==='rgDel')tr.items.splice(k,1);
+  else if(fix.op==='rgTrim'){const it=tr.items[k];it.d=Math.max(.1,+fix.d);const f=(+it.fi||0)+(+it.fo||0);if(f>it.d){const q=it.d/f;it.fi=Math.floor((+it.fi||0)*q*10)/10;it.fo=Math.floor((+it.fo||0)*q*10)/10}}
+  else if(fix.op==='rgFades'){tr.items[k].fi=+fix.fi;tr.items[k].fo=+fix.fo}
+  else{showError('Correzione sconosciuta.');return false}
+  try{const r=await fetch('/api/show/regia-set?id='+encodeURIComponent(id)+'&backup=1',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({set})}).then(r=>r.json());
+    if(!r.ok){showError('Montaggio non salvato: '+(r.error||'errore'));return false}}
+  catch(e){showError('Montaggio non salvato: '+e.message);return false}
+  TLFIX.undo={label:fix.label,regia:id};TLFIX.v++;G.dirty=true;rgEnsure(true);
+  showInfo(`Fatto nel montaggio della Regia: ${fix.label.toLowerCase()} (${item.track} ${formatCueTime(item.t)}). Si vede alla prossima apertura della Regia.`);
+  return true;
+}
 async function tlFixUndo(){
   const u=TLFIX.undo,w=tlShowWidget();if(!u||!w)return;
   const why=tlFixBlocked(w);if(why){showError('Annulla non fatto: '+why+'.');return}
+  if(u.regia){const busy=await rgRunning();if(busy){showError('Annulla non fatto: '+busy+'.');return}
+    try{const r=await fetch('/api/show/regia-restore',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:u.regia})}).then(r=>r.json());
+      if(!r.ok||!r.restored){showError('Annulla non fatto: '+(r.error||'copia del montaggio non trovata'));return}}
+    catch(e){showError('Annulla non fatto: '+e.message);return}
+    TLFIX.undo=null;TLFIX.v++;G.dirty=true;rgEnsure(true);showInfo(`Annullato nel montaggio: ${u.label.toLowerCase()}.`);return}
   TLFIX.undo=null;
   if(u.key){if(u.doc===undefined)delete L[u.key];else L[u.key]=u.doc}
   else{w.cues=u.cues;w.duration=u.duration;w.bpm=u.bpm;syncShowWidgets(w)}
