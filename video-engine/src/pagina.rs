@@ -12,12 +12,14 @@ pub type Par = (&'static str, f32, f32, f32, bool);
 pub const MAXP: usize = 104;
 /// quanti bersagli dell'audio al massimo
 pub const MAXT: usize = 32;
+/// quanti colori al massimo ha una palette
+pub const MAXC: usize = 6;
 
 /// com'e' fatta una pagina
 pub trait Def: Copy + Clone + PartialEq + std::fmt::Debug + 'static {
     const P: &'static [Par];
-    const COL_A: [&'static str; 5];
-    const COL_B: [&'static str; 5];
+    const COL_A: &'static [&'static str];
+    const COL_B: &'static [&'static str];
     /// comandi che il canale esegue una volta sola ("goccia", ...)
     const CMD: &'static [&'static str];
 }
@@ -32,13 +34,13 @@ fn hex_of(c: [f32; 3]) -> String {
     let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02x}{:02x}{:02x}", b(c[0]), b(c[1]), b(c[2]))
 }
-fn pal(h: &[&str; 5]) -> [[f32; 3]; 5] { h.map(|x| hex(x).unwrap()) }
+fn pal(h: &[&str]) -> [[f32; 3]; MAXC] { std::array::from_fn(|i| h.get(i).map_or([0.0; 3], |x| hex(x).unwrap())) }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pag<D: Def> {
     pub v: [f32; MAXP],
-    pub col: [[f32; 3]; 5],
-    pub colb: [[f32; 3]; 5],
+    pub col: [[f32; 3]; MAXC],
+    pub colb: [[f32; 3]; MAXC],
     /// cresce a ogni "restart": il canale ricomincia
     pub seq: u32,
     /// quante volte e' arrivato ogni comando di D::CMD
@@ -52,7 +54,7 @@ impl<D: Def> Default for Pag<D> {
     fn default() -> Self {
         let mut v = [0.0; MAXP];
         for (i, p) in D::P.iter().enumerate() { v[i] = p.1; }
-        Self { v, col: pal(&D::COL_A), colb: pal(&D::COL_B), seq: 0, cmd: [0; 4], last_inv: 1.0, d: PhantomData }
+        Self { v, col: pal(D::COL_A), colb: pal(D::COL_B), seq: 0, cmd: [0; 4], last_inv: 1.0, d: PhantomData }
     }
 }
 
@@ -74,7 +76,7 @@ impl<D: Def> Pag<D> {
         if self.g("inv") > 0.0 { self.last_inv = self.g("inv"); }
         for (k, dst) in [("col", &mut self.col), ("colB", &mut self.colb)] {
             let Some(a) = o.get(k).and_then(|a| a.as_array()) else { continue };
-            for (i, c) in a.iter().take(5).enumerate() {
+            for (i, c) in a.iter().take(D::COL_A.len()).enumerate() {
                 if let Some(c) = c.as_str().and_then(hex) { dst[i] = c; }
             }
         }
@@ -93,8 +95,8 @@ impl<D: Def> Pag<D> {
     pub fn json(&self) -> Value {
         let mut m = Map::new();
         for (i, p) in D::P.iter().enumerate() { m.insert(p.0.into(), json!((self.v[i] as f64 * 1000.0).round() / 1000.0)); }
-        m.insert("col".into(), json!(self.col.map(hex_of)));
-        m.insert("colB".into(), json!(self.colb.map(hex_of)));
+        m.insert("col".into(), json!(self.col[..D::COL_A.len()].iter().map(|c| hex_of(*c)).collect::<Vec<_>>()));
+        m.insert("colB".into(), json!(self.colb[..D::COL_A.len()].iter().map(|c| hex_of(*c)).collect::<Vec<_>>()));
         Value::Object(m)
     }
 
@@ -122,21 +124,21 @@ impl<D: Def> Pag<D> {
 
 /// colori mostrati: inseguono le palette A e B con la dissolvenza
 #[derive(Clone, Copy)]
-pub struct Tinte([[[f32; 3]; 5]; 2]);
+pub struct Tinte([[[f32; 3]; MAXC]; 2]);
 impl Tinte {
     pub fn new<D: Def>(p: &Pag<D>) -> Self { Self([p.col, p.colb]) }
     pub fn insegui<D: Def>(&mut self, p: &Pag<D>, dis: f32, sec: f32) {
         let k = if dis < 0.05 { 1.0 } else { 1.0 - (-sec / dis * 3.0).exp() };
         for (j, target) in [p.col, p.colb].iter().enumerate() {
-            for i in 0..5 {
+            for i in 0..MAXC {
                 for z in 0..3 { self.0[j][i][z] += (target[i][z] - self.0[j][i][z]) * k; }
             }
         }
     }
-    /// cinque vec4 per lo shader, col mix A/B
-    pub fn mix(&self, m: f32) -> [f32; 20] {
-        let mut o = [0f32; 20];
-        for i in 0..5 {
+    /// un vec4 per colore, col mix A/B
+    pub fn mix(&self, m: f32) -> [f32; MAXC * 4] {
+        let mut o = [0f32; MAXC * 4];
+        for i in 0..MAXC {
             for z in 0..3 { o[i * 4 + z] = self.0[0][i][z] + (self.0[1][i][z] - self.0[0][i][z]) * m; }
         }
         o
@@ -164,6 +166,58 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
     o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
     o.uv = vec2<f32>(p.x, 1.0 - p.y);
     return o;
+}
+"#;
+
+/// numeri a caso dello shader, smoothstep del GLSL (anche coi limiti alla rovescia), lettura senza mip
+pub const BASE: &str = r#"
+fn h1(q: f32) -> f32 { var p = fract(q * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+fn h2(q: vec2<f32>) -> f32 { var p = fract(q.xyx * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+// come smoothstep del GLSL, anche coi limiti alla rovescia
+fn ss(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+fn tx(t: texture_2d<f32>, s: sampler, p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, s, p, 0.0); }
+"#;
+/// inversione (u.im modo, u.iq quantita') e giro di tinta
+pub const COLORE: &str = r#"
+fn inverti(c0: vec3<f32>) -> vec3<f32> {
+    if (u.iq <= 0.0) { return c0; }
+    let c = clamp(c0, vec3<f32>(0.0), vec3<f32>(1.0));
+    let a = max(c.r, max(c.g, c.b));
+    let b = min(c.r, min(c.g, c.b));
+    var n = 1.0 - c;
+    if (u.im > 1.5) { n = a + b - c; }
+    if (u.im > 2.5) { n = 1.0 - a - b + c; }
+    let w = min(n.r, min(n.g, n.b));
+    if (u.im < 1.5 || u.im > 2.5) { n -= w * 0.75 * ss(0.12, 0.6, w); }
+    return mix(c, n, u.iq);
+}
+fn hue(c: vec3<f32>, a: f32) -> vec3<f32> {
+    let k = vec3<f32>(0.57735);
+    return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
+}
+"#;
+/// a meta' (o meno), quattro letture
+pub const SH_GIU: &str = r#"
+struct U { dx: f32, dy: f32 };
+@fragment fn fs_giu(i: VOut) -> @location(0) vec4<f32> {
+    var c = vec3<f32>(0.0);
+    for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { c += min(tx(A, smp, i.uv + (vec2<f32>(f32(x), f32(y)) - 0.5) * vec2<f32>(u.dx, u.dy) * 2.0).rgb, vec3<f32>(4.0)); } }
+    return vec4<f32>(c * 0.25, 1.0);
+}
+"#;
+/// sfocatura gaussiana in una direzione, 17 letture
+pub const SH_BLUR: &str = r#"
+struct U { dx: f32, dy: f32 };
+@fragment fn fs_blur(i: VOut) -> @location(0) vec4<f32> {
+    var c = vec3<f32>(0.0);
+    var w = 0.0;
+    for (var k = -8; k <= 8; k++) {
+        let x = f32(k);
+        let g = exp(-x * x / 22.0);
+        c += g * tx(A, smp, i.uv + vec2<f32>(u.dx, u.dy) * x).rgb;
+        w += g;
+    }
+    return vec4<f32>(c / w, 1.0);
 }
 "#;
 
@@ -276,6 +330,38 @@ impl Kit {
         p.set_pipeline(&self.pipes[k].p);
         p.set_bind_group(0, &bg, &[]);
         p.draw(0..3, 0..1);
+    }
+}
+
+/// passaggio con le texture A, B, D, T ai primi posti, poi `smp` e `u` (la `struct U` sta in `src`)
+pub fn passo(fs: &'static str, src: &[&str], tex: usize, fmt: wgpu::TextureFormat) -> Passo {
+    let mut s = String::from(VS);
+    for (i, n) in ["A", "B", "D", "T"].iter().take(tex).enumerate() { s += &format!("@group(0) @binding({i}) var {n}: texture_2d<f32>;\n"); }
+    s += &format!("@group(0) @binding({tex}) var smp: sampler;\n@group(0) @binding({}) var<uniform> u: U;\n", tex + 1);
+    s += BASE;
+    for x in src { s += x; }
+    Passo { fs, src: s, tex, fmt }
+}
+
+/// spettro mostrato: normalizzato sul picco recente e ammorbidito, come nelle pagine
+pub struct Spettro {
+    picco: f32,
+}
+impl Default for Spettro {
+    fn default() -> Self { Self { picco: 0.2 } }
+}
+impl Spettro {
+    /// `spe`: quanto l'audio spinge sul bersaglio. Torna la spinta (0 senza audio) e le 64 fasce
+    pub fn fasce(&mut self, x: &Option<[f32; 64]>, spe: f32) -> (f32, [f32; 64]) {
+        let mut sp = [0f32; 64];
+        let Some(x) = x.as_ref().filter(|_| spe > 0.0) else { return (0.0, sp) };
+        self.picco = x.iter().fold((self.picco * 0.998).max(0.2), |a, b| a.max(*b));
+        for i in 0..64 { let y = x[i] / self.picco; sp[i] = y * y * (spe * 1.8).min(1.4); }
+        for _ in 0..2 {
+            let mut p = sp[0];
+            for i in 0..64 { let y = sp[i]; sp[i] = (p + 2.0 * y + sp[(i + 1).min(63)]) / 4.0; p = y; }
+        }
+        (spe, sp)
     }
 }
 

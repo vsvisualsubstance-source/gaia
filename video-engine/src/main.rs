@@ -41,6 +41,8 @@ mod creste;
 mod lava;
 mod pagina;
 mod cellule;
+mod lettere;
+mod testi;
 mod check;
 mod clock;
 mod engine;
@@ -753,10 +755,13 @@ impl App {
                 rq = Some(comp::RecReq { src: r.src.clone(), w: r.w, h: r.h, pts: now_i.duration_since(r.started).as_secs_f64() });
             }
         }
-        // Cellule: lo spettro "nelle celle", solo se un canale lo usa
+        // Cellule e Testi: lo spettro "nelle celle" e "nei caratteri", solo se un canale lo usa
         if let Some(c) = self.comp.as_mut() {
             let usa = scene.chans.iter().any(|d| d.gk == engine::GK_CELLULE && d.cel.punta(cellule::SPE));
-            c.cel.spettro = if usa { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
+            let usat = scene.chans.iter().any(|d| d.gk == engine::GK_TESTI && d.tst.p.punta(testi::SPE));
+            let x = if usa || usat { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
+            c.cel.spettro = x;
+            c.tst.spettro = x;
         }
         let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv, rq.as_ref()), None => false };
         if let (Some(c), Some(r)) = (self.comp.as_mut(), &self.recorder) {

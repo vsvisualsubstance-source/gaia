@@ -74,9 +74,10 @@ pub static PAGINA: Pagina = Pagina {
     note: "La materia la simula il motore. L'audio è quello scelto in Audio; i preset non toccano audio e simulazione.",
     par: &LAVA,
     scelte,
-    cols: COLS,
-    col_a: COL_A,
-    col_b: COL_B,
+    cols: &COLS,
+    col_a: &COL_A,
+    col_b: &COL_B,
+    testi: &[],
     fissi: &[],
     dis: "dis",
     vecchi: &[],
@@ -90,8 +91,8 @@ pub static PAGINA: Pagina = Pagina {
 
 // ---------- palette ----------
 /// le palette della pagina: nome, cinque colori
-pub fn palettes() -> Vec<(&'static str, [String; 5])> {
-    let p = |a: [&str; 5]| a.map(String::from);
+pub fn palettes() -> Vec<(&'static str, Vec<String>)> {
+    let p = |a: [&str; 5]| a.map(String::from).to_vec();
     vec![
         ("Normale", p(COL_A)),
         ("R", mono("#ff0000")),
@@ -117,9 +118,9 @@ pub fn palettes() -> Vec<(&'static str, [String; 5])> {
     ]
 }
 /// palette nuova a caso (palCaso della pagina)
-pub fn pal_random() -> [String; 5] {
+pub fn pal_random() -> Vec<String> {
     let h = r(0.0, 360.0);
-    [hsl(h, 0.9, r(0.15, 0.6)), hsl(h + r(90.0, 170.0), 1.0, 0.52), hsl(h + r(40.0, 90.0), 1.0, r(0.15, 0.35)), hsl(h + r(180.0, 260.0), 1.0, 0.55), hsl(h - r(20.0, 60.0), 1.0, 0.3)]
+    vec![hsl(h, 0.9, r(0.15, 0.6)), hsl(h + r(90.0, 170.0), 1.0, 0.52), hsl(h + r(40.0, 90.0), 1.0, r(0.15, 0.35)), hsl(h + r(180.0, 260.0), 1.0, 0.55), hsl(h - r(20.0, 60.0), 1.0, 0.3)]
 }
 /// "Casuale" della pagina: muove i cursori della materia e cambia la palette A
 pub fn random_look() -> Value {

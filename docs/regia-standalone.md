@@ -710,6 +710,10 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   **Tessuto Cellule** (24/12: 85 cursori della pagina v2, stessa sezione della Lava, `pagina.rs`; pulsanti Goccia,
   Onda d'urto, Casuale tutto o della stessa forma, Forma successiva, Cambia inquadratura; 18 preset
   pronti, i tuoi in `cellule-preset.json`; blur e mosh entrano nel casuale solo se sono accesi);
+  **Tessuto Testi** (24/12: 92 cursori della pagina v2, stessa sezione, palette a sei colori; campi "Le mie
+  frasi" e "Parole per i testi generati", Frasi da .txt, Carica carattere; pulsanti Testi nuovi, Ripulisci
+  il mosh, Casuale, Forma successiva, Taglio di camera; 14 preset pronti, i tuoi in `testi-preset.json`; le
+  frasi si salvano nel set, non nei preset);
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il

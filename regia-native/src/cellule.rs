@@ -117,9 +117,10 @@ pub static PAGINA: Pagina = Pagina {
     note: "Il tessuto lo simula il motore. L'audio è quello scelto in Audio; i preset non toccano audio, velocità generale e qualità.",
     par: &CELLULE,
     scelte,
-    cols: ["Uno", "Due", "Tre", "Quattro", "Bordi"],
-    col_a: COL_A,
-    col_b: COL_B,
+    cols: &["Uno", "Due", "Tre", "Quattro", "Bordi"],
+    col_a: &COL_A,
+    col_b: &COL_B,
+    testi: &[],
     fissi: &["speed"],
     dis: "dis2",
     vecchi: &[("tes", 0.0), ("vol", 0.0), ("luc", 0.0)],
@@ -244,8 +245,8 @@ fn caso(ora: &Value, forma: usize, pal: bool) -> Value {
 }
 
 /// le palette della pagina: nome, cinque colori (l'ultimo e' quello dei bordi)
-fn palettes() -> Vec<(&'static str, [String; 5])> {
-    let p = |a: [&str; 5]| a.map(String::from);
+fn palettes() -> Vec<(&'static str, Vec<String>)> {
+    let p = |a: [&str; 5]| a.map(String::from).to_vec();
     vec![
         ("Feedback", p(["#ff00dc", "#ff0012", "#4a0cff", "#00ff3c", "#000000"])),
         ("Fredda", p(["#0050ff", "#00e0c0", "#6a00ff", "#ff0060", "#000006"])),
@@ -273,9 +274,9 @@ fn palettes() -> Vec<(&'static str, [String; 5])> {
     ]
 }
 /// palette nuova a caso (palCaso della pagina)
-fn pal_random() -> [String; 5] {
+fn pal_random() -> Vec<String> {
     let h = r(0.0, 360.0);
-    [hsl(h, 1.0, 0.54), hsl(h + r(40.0, 200.0), 0.9, 0.27), hsl(h + r(25.0, 140.0), 1.0, 0.55), hsl(h + r(140.0, 260.0), 1.0, 0.5), "#000000".into()]
+    vec![hsl(h, 1.0, 0.54), hsl(h + r(40.0, 200.0), 0.9, 0.27), hsl(h + r(25.0, 140.0), 1.0, 0.55), hsl(h + r(140.0, 260.0), 1.0, 0.5), "#000000".into()]
 }
 
 fn builtin() -> Vec<(&'static str, Value)> {

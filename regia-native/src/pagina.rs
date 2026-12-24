@@ -1,5 +1,5 @@
-//! Base comune delle pagine Tessuto nella Regia nativa (24/12/2026): Lava e Cellule, poi le altre.
-//! Una pagina e' una tabella di cursori (nomi e limiti del motore), due palette a cinque colori, i
+//! Base comune delle pagine Tessuto nella Regia nativa (24/12/2026): Lava, Cellule, Testi, poi le altre.
+//! Una pagina e' una tabella di cursori (nomi e limiti del motore), due palette (cinque o sei colori), i
 //! pulsanti, i preset pronti e quelli dell'utente in %LOCALAPPDATA%\\RegiaStandalone\\<file>. Si
 //! importa anche il file che la pagina esporta.
 //!
@@ -31,10 +31,12 @@ pub struct Pagina {
     pub par: &'static [Par],
     /// scelte di un'unita' ("inv", "tgt", ...): vuoto = numero
     pub scelte: fn(&str) -> &'static [&'static str],
-    /// nomi dei cinque colori, palette iniziali
-    pub cols: [&'static str; 5],
-    pub col_a: [&'static str; 5],
-    pub col_b: [&'static str; 5],
+    /// nomi dei colori, palette iniziali
+    pub cols: &'static [&'static str],
+    pub col_a: &'static [&'static str],
+    pub col_b: &'static [&'static str],
+    /// testi dell'utente: chiave e valore iniziale. Restano fuori da preset e casuali
+    pub testi: &'static [(&'static str, &'static str)],
     /// fuori dai preset, oltre ad audio e qualita'
     pub fissi: &'static [&'static str],
     /// dissolvenza fra palette: nei preset solo se la dicono
@@ -42,14 +44,14 @@ pub struct Pagina {
     /// valori da dare ai preset della pagina di prima, che non hanno la prima chiave
     pub vecchi: &'static [(&'static str, f64)],
     pub act: &'static [(&'static str, Act)],
-    pub palettes: fn() -> Vec<(&'static str, [String; 5])>,
-    pub pal_random: fn() -> [String; 5],
+    pub palettes: fn() -> Vec<(&'static str, Vec<String>)>,
+    pub pal_random: fn() -> Vec<String>,
     pub builtin: fn() -> Vec<(&'static str, Value)>,
     pub file: &'static str,
     pub format: &'static str,
 }
 
-pub static PAGINE: [&Pagina; 2] = [&crate::lava::PAGINA, &crate::cellule::PAGINA];
+pub static PAGINE: [&Pagina; 3] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA];
 pub const NPAG: usize = PAGINE.len();
 /// posizione della pagina di una sorgente
 pub fn di(src: &str) -> Option<usize> {
@@ -61,11 +63,12 @@ pub const HIST: [&str; 2] = ["‹ Precedente", "Successivo ›"];
 pub const PAL_ACT: [&str; 4] = ["Casuale", "Mescola", "Successiva", "Scambia A e B"];
 const AUDIO: [&str; 8] = ["dbass", "abass", "dmid", "amid", "dhigh", "ahigh", "dkick", "akick"];
 
-/// valori di una pagina su un canale: cursori e palette A (0..5) e B (5..10)
+/// valori di una pagina su un canale: cursori, palette A e B una dopo l'altra, testi
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vals {
     pub v: Vec<f64>,
-    pub cols: [String; 10],
+    pub cols: Vec<String>,
+    pub testi: Vec<String>,
 }
 /// valori iniziali di tutte le pagine
 pub fn home() -> Vec<Vals> {
@@ -101,8 +104,8 @@ fn scale(h: &str, k: f64) -> String {
     let c = crate::mixer::hex_rgb(h).map(|x| ((x as f64 * k).round()).min(255.0) as u8);
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
-pub fn mono(h: &str) -> [String; 5] {
-    [scale(h, 0.5), h.to_string(), scale(h, 0.06), scale(h, 0.78), scale(h, 0.2)]
+pub fn mono(h: &str) -> Vec<String> {
+    vec![scale(h, 0.5), h.to_string(), scale(h, 0.06), scale(h, 0.78), scale(h, 0.2)]
 }
 pub fn pal_shuffle(c: &[String]) -> Vec<String> {
     let mut c = c.to_vec();
@@ -112,8 +115,8 @@ pub fn pal_shuffle(c: &[String]) -> Vec<String> {
     }
     c
 }
-fn hex5(a: &Value, d: &[&str; 5]) -> Vec<String> {
-    (0..5).map(|i| a[i].as_str().and_then(crate::mixer::hex_norm).unwrap_or_else(|| d[i].to_string())).collect()
+fn colori(a: &Value, d: &[&str]) -> Vec<String> {
+    d.iter().enumerate().map(|(i, d)| a[i].as_str().and_then(crate::mixer::hex_norm).unwrap_or_else(|| d.to_string())).collect()
 }
 
 #[cfg(test)]
@@ -152,23 +155,21 @@ impl Pagina {
     pub fn from(&self, o: &Value) -> Vals {
         Vals {
             v: self.par.iter().map(|f| o[f.0].as_f64().unwrap_or(f.4)).collect(),
-            cols: std::array::from_fn(|i| {
-                let (k, d) = if i < 5 { ("col", self.col_a[i]) } else { ("colB", self.col_b[i - 5]) };
-                o[k][i % 5].as_str().and_then(crate::mixer::hex_norm).unwrap_or_else(|| d.to_string())
-            }),
+            cols: [colori(&o["col"], self.col_a), colori(&o["colB"], self.col_b)].concat(),
+            testi: self.testi.iter().map(|t| o[t.0].as_str().unwrap_or(t.1).to_string()).collect(),
         }
     }
     /// tutti i parametri, palette comprese
     pub fn snapshot(&self, x: &Vals) -> Value {
         let mut o: Map<String, Value> = self.par.iter().zip(&x.v).map(|(f, v)| (f.0.to_string(), json!(v))).collect();
-        o.insert("col".into(), json!(x.cols[..5]));
-        o.insert("colB".into(), json!(x.cols[5..]));
+        o.insert("col".into(), json!(x.cols[..self.cols.len()]));
+        o.insert("colB".into(), json!(x.cols[self.cols.len()..]));
         Value::Object(o)
     }
     /// la palette dopo quella data (la prima se non e' nell'elenco)
-    pub fn pal_next(&self, c: &[String]) -> [String; 5] {
+    pub fn pal_next(&self, c: &[String]) -> Vec<String> {
         let all = (self.palettes)();
-        let i = all.iter().position(|p| p.1.as_slice() == c).map(|i| (i + 1) % all.len()).unwrap_or(0);
+        let i = all.iter().position(|p| p.1 == c).map(|i| (i + 1) % all.len()).unwrap_or(0);
         all[i].1.clone()
     }
 
@@ -207,9 +208,9 @@ impl Pagina {
                     m.insert(f.0.into(), json!(x));
                 }
             }
-            for (k, d) in [("col", &self.col_a), ("colB", &self.col_b)] {
+            for (k, d) in [("col", self.col_a), ("colB", self.col_b)] {
                 if src.get(k).is_some_and(|a| a.is_array()) {
-                    m.insert(k.into(), json!(hex5(&src[k], d)));
+                    m.insert(k.into(), json!(colori(&src[k], d)));
                 }
             }
         }

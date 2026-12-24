@@ -64,8 +64,8 @@ fn ti(k: &str) -> usize { TARGETS.iter().position(|t| *t == k).unwrap() }
 pub struct D;
 impl Def for D {
     const P: &'static [Par] = &PARAMS;
-    const COL_A: [&'static str; 5] = ["#ff00dc", "#ff0012", "#4a0cff", "#00ff3c", "#000000"];
-    const COL_B: [&'static str; 5] = ["#0050ff", "#00e0c0", "#6a00ff", "#ff0060", "#000006"];
+    const COL_A: &'static [&'static str] = &["#ff00dc", "#ff0012", "#4a0cff", "#00ff3c", "#000000"];
+    const COL_B: &'static [&'static str] = &["#0050ff", "#00e0c0", "#6a00ff", "#ff0060", "#000006"];
     const CMD: &'static [&'static str] = &["goccia", "onda", "taglio"];
 }
 pub type Cellule = Pag<D>;
@@ -73,8 +73,6 @@ pub type Cellule = Pag<D>;
 const NG: usize = 14;
 
 const COMMON: &str = r#"
-fn h1(q: f32) -> f32 { var p = fract(q * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-fn h2(q: vec2<f32>) -> f32 { var p = fract(q.xyx * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
 fn h4(p: vec3<f32>) -> vec4<f32> {
     var q = fract(p.xyzx * vec4<f32>(0.1031, 0.1030, 0.0973, 0.1099));
     q += dot(q, q.wzxy + 33.33);
@@ -89,9 +87,6 @@ fn vn(p: vec3<f32>) -> vec4<f32> {
     let b = mix(mix(h4(i + vec3<f32>(0.0, 0.0, 1.0)), h4(i + vec3<f32>(1.0, 0.0, 1.0)), w.x), mix(h4(i + vec3<f32>(0.0, 1.0, 1.0)), h4(i + vec3<f32>(1.0, 1.0, 1.0)), w.x), w.y);
     return mix(a, b, w.z);
 }
-// come smoothstep del GLSL, anche coi limiti alla rovescia
-fn ss(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-fn tx(t: texture_2d<f32>, s: sampler, p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, s, p, 0.0); }
 "#;
 
 /// la materia: m = coordinata trasportata dal flusso, tag = goccia (serve u.fre ruv te dvx dvy)
@@ -568,46 +563,8 @@ struct U { dec: f32, zo: f32, ro: f32, asp: f32 };
     return vec4<f32>(mix(tx(A, smp, i.uv).rgb, tx(B, smp, p).rgb, u.dec), 1.0);
 }
 "#;
-const SH_GIU: &str = r#"
-struct U { dx: f32, dy: f32 };
-@fragment fn fs_giu(i: VOut) -> @location(0) vec4<f32> {
-    var c = vec3<f32>(0.0);
-    for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { c += min(tx(A, smp, i.uv + (vec2<f32>(f32(x), f32(y)) - 0.5) * vec2<f32>(u.dx, u.dy) * 2.0).rgb, vec3<f32>(4.0)); } }
-    return vec4<f32>(c * 0.25, 1.0);
-}
-"#;
-const SH_BLUR: &str = r#"
-struct U { dx: f32, dy: f32 };
-@fragment fn fs_blur(i: VOut) -> @location(0) vec4<f32> {
-    var c = vec3<f32>(0.0);
-    var w = 0.0;
-    for (var k = -8; k <= 8; k++) {
-        let x = f32(k);
-        let g = exp(-x * x / 22.0);
-        c += g * tx(A, smp, i.uv + vec2<f32>(u.dx, u.dy) * x).rgb;
-        w += g;
-    }
-    return vec4<f32>(c / w, 1.0);
-}
-"#;
 const SH_SHOW: &str = r#"
 struct U { bag: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32 };
-fn inverti(c0: vec3<f32>) -> vec3<f32> {
-    if (u.iq <= 0.0) { return c0; }
-    let c = clamp(c0, vec3<f32>(0.0), vec3<f32>(1.0));
-    let a = max(c.r, max(c.g, c.b));
-    let b = min(c.r, min(c.g, c.b));
-    var n = 1.0 - c;
-    if (u.im > 1.5) { n = a + b - c; }
-    if (u.im > 2.5) { n = 1.0 - a - b + c; }
-    let w = min(n.r, min(n.g, n.b));
-    if (u.im < 1.5 || u.im > 2.5) { n -= w * 0.75 * ss(0.12, 0.6, w); }
-    return mix(c, n, u.iq);
-}
-fn hue(c: vec3<f32>, a: f32) -> vec3<f32> {
-    let k = vec3<f32>(0.57735);
-    return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
-}
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     // la pagina ha la y in su
     let uv = vec2<f32>(i.uv.x, 1.0 - i.uv.y);
@@ -645,19 +602,11 @@ const OUTF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const F16: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 fn passi(fl: wgpu::TextureFormat) -> Vec<Passo> {
-    let p = |fs: &'static str, src: &str, tex: usize, campo: bool, fmt| {
-        let mut s = String::from(pagina::VS);
-        for (i, n) in ["A", "B", "D", "T"].iter().take(tex).enumerate() { s += &format!("@group(0) @binding({i}) var {n}: texture_2d<f32>;\n"); }
-        s += &format!("@group(0) @binding({tex}) var smp: sampler;\n@group(0) @binding({}) var<uniform> u: U;\n", tex + 1);
-        s += COMMON;
-        if campo { s += CAMPO; }
-        s += src;
-        Passo { fs, src: s, tex, fmt }
-    };
+    let p = |fs, src: &str, tex, campo: bool, fmt| pagina::passo(fs, &[COMMON, if campo { CAMPO } else { "" }, if src == SH_SHOW { pagina::COLORE } else { "" }, src], tex, fmt);
     vec![
         p("fs_cam", SH_CAM, 1, true, F16), p("fs_sfu", SH_SFU, 1, false, F16), p("fs_flu", SH_FLU, 4, false, fl), p("fs_mat", SH_MAT, 1, true, F16),
         p("fs_orlo", SH_ORLO, 1, false, F16), p("fs_vol", SH_VOL, 2, false, F16), p("fs_sep", SH_SEP, 1, false, F16), p("fs_dir", SH_DIR, 1, false, F16),
-        p("fs_mosh", SH_MOSH, 2, false, F16), p("fs_scia", SH_SCIA, 2, false, F16), p("fs_giu", SH_GIU, 1, false, F16), p("fs_blur", SH_BLUR, 1, false, F16),
+        p("fs_mosh", SH_MOSH, 2, false, F16), p("fs_scia", SH_SCIA, 2, false, F16), p("fs_giu", pagina::SH_GIU, 1, false, F16), p("fs_blur", pagina::SH_BLUR, 1, false, F16),
         p("fs_show", SH_SHOW, 3, false, OUTF), p("fs_tur", SH_TUR, 0, false, F16),
     ]
 }
@@ -800,7 +749,7 @@ pub struct Gpu {
     chans: HashMap<usize, Ch>,
     /// spettro di adesso (64 fasce, 0..1), None senza audio
     pub spettro: Option<[f32; 64]>,
-    picco: f32,
+    fasce: pagina::Spettro,
 }
 
 impl Gpu {
@@ -809,7 +758,7 @@ impl Gpu {
         let (tx, pronto) = std::sync::mpsc::channel();
         let dev = device.clone();
         let _ = std::thread::Builder::new().name("shader cellule".into()).spawn(move || { let _ = tx.send(Kit::new(&dev, &passi(fl))); });
-        Self { kit: None, pronto, fl, chans: HashMap::new(), spettro: None, picco: 0.2 }
+        Self { kit: None, pronto, fl, chans: HashMap::new(), spettro: None, fasce: Default::default() }
     }
 
     /// a ogni frame, prima dei canali
@@ -906,17 +855,7 @@ impl Gpu {
         c.tcam += sv as f64;
 
         // spettro nelle celle, normalizzato sul picco recente
-        let spe = mm("spe");
-        let mut sp = [0f32; 64];
-        if let Some(x) = self.spettro.filter(|_| spe > 0.0) {
-            self.picco = x.iter().fold((self.picco * 0.998).max(0.2), |a, b| a.max(*b));
-            for i in 0..64 { let y = x[i] / self.picco; sp[i] = y * y * (spe * 1.8).min(1.4); }
-            for _ in 0..2 {
-                let mut p = sp[0];
-                for i in 0..64 { let y = sp[i]; sp[i] = (p + 2.0 * y + sp[(i + 1).min(63)]) / 4.0; p = y; }
-            }
-        }
-        let spe = if self.spettro.is_some() { spe } else { 0.0 };
+        let (spe, sp) = self.fasce.fasce(&self.spettro, mm("spe"));
         Self::disegna(kit, &mut g, c, p, &m, spe, &sp, s);
     }
 
@@ -986,7 +925,7 @@ impl Gpu {
             (z("iso") + mm("iso")).min(1.0), p.g("isn"), z("iss"), z("riem"), p.g("mis"), z("stac"), z("ban"), z("inte") * (1.0 + mm("inte") * 0.8), spe, (c.tm * 8.0) as f32, (c.te * 0.05) as f32,
             z("tes"), 2.9 / z("tesd"), (z("tesm") + mm("tesm") * 0.4).min(1.0), z("tesw") * (1.0 + mm("tesm") * 2.0), z("tesv"), (z("nuc") + mm("nuc") * 0.6).min(1.0), z("tesc"), mm("nuc"), 0.0, 0.0,
         ];
-        u.extend_from_slice(&c.tinte.mix((p.g("mix") + mm("mix")).min(1.0)));
+        u.extend_from_slice(&c.tinte.mix((p.g("mix") + mm("mix")).min(1.0))[..20]);
         u.extend_from_slice(sp);
         let mut src = di(TS);
         kit.pass(g, MAT, &src.0, &[&c.m[0].view], &u);

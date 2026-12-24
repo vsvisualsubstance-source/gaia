@@ -197,6 +197,11 @@ export global Mix {
     in-out property <int> pag-pal-index;
     in-out property <int> pag-bank;
     in property <[CrsCol]> pag-cols;
+    // Tessuto Testi: le frasi dell'utente, le parole dei testi generati, il file del carattere
+    in property <bool> pag-testi;
+    in-out property <string> pag-frasi;
+    in-out property <string> pag-parole;
+    in property <string> pag-file;
     callback open-fx(int);
     // reattivita' audio (2/12): sorgente, inviluppi [bassi, medi, alti, livello, colpo], regolazioni
     in property <[string]> aud-src-opts;
@@ -256,6 +261,8 @@ export global Mix {
     callback pag-color(int, string, string);
     callback pag-hsv(int, string, float, float, float);
     callback pag-bank-changed();
+    callback pag-testo(int, int, string);
+    callback pag-carica(int, int);
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
     callback select-ch(int);
@@ -837,6 +844,18 @@ export component FxPanel inherits Rectangle {
                     LineEdit { horizontal-stretch: 1; text <=> Mix.pag-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
                     Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 1, 0, Mix.pag-preset-name); } }
                     Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 3, 0, ""); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.pag-on && Mix.pag-testi: VerticalLayout {
+                    spacing: 3px;
+                    Text { text: "Le mie frasi (una per riga)"; color: Theme.dim; font-size: 11px; font-weight: 700; }
+                    TextEdit { height: 116px; font-size: 12px; wrap: no-wrap; text <=> Mix.pag-frasi; edited(t) => { Mix.pag-testo(Mix.fx-ch, 0, t); } }
+                    Text { text: "Parole per i testi generati"; color: Theme.dim; font-size: 11px; font-weight: 700; }
+                    LineEdit { font-size: 11px; text <=> Mix.pag-parole; edited(t) => { Mix.pag-testo(Mix.fx-ch, 1, t); } }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        Btn { text: "Frasi da .txt…"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-carica(Mix.fx-ch, 0); } }
+                        Btn { text: Mix.pag-file == "" ? "Carica carattere…" : Mix.pag-file; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-carica(Mix.fx-ch, 1); } }
+                    }
                 }
                 if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;

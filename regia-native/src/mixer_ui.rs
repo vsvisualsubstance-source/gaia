@@ -310,10 +310,16 @@ pub fn refresh(ui: &AppWindow) {
                 }
                 let rows: Vec<FxRow> = pg.par.iter().enumerate().map(|(k, f)| FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.v[k] as f32, text: pg.text(k, c.v[k]).into() }).collect();
                 PAG_MODEL.with(|tm| common::model_sync(tm, rows));
+                // frasi e parole: si riscrivono solo se diverse, cosi' il cursore resta dov'e' mentre si scrive
+                let t = |k: usize| SharedString::from(c.testi.get(k).map_or("", |t| t.as_str()));
+                g.set_pag_testi(pg.testi.len() >= 2);
+                if g.get_pag_frasi() != t(0) { g.set_pag_frasi(t(0)); }
+                if g.get_pag_parole() != t(1) { g.set_pag_parole(t(1)); }
+                g.set_pag_file(std::path::Path::new(t(2).as_str()).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default().into());
                 let b = g.get_pag_bank().clamp(0, 1) as usize;
-                let cols: Vec<CrsCol> = (0..5)
+                let cols: Vec<CrsCol> = (0..pg.cols.len())
                     .map(|n| {
-                        let hex = c.cols[b * 5 + n].clone();
+                        let hex = c.cols[b * pg.cols.len() + n].clone();
                         let rgb = mixer::hex_rgb(&hex);
                         let (h, s, v) = mixer::rgb_hsv(rgb);
                         let key = format!("{}{n}", if b == 0 { "a" } else { "b" });
@@ -913,6 +919,33 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_pag_bank_changed({
         let w = w.clone();
         move || if let Some(ui) = w.upgrade() { refresh(&ui) }
+    });
+    g.on_pag_testo({
+        let w = w.clone();
+        move |i, k, t| mix_act(&w, |m| m.pag_testo(i.max(0) as usize, k.max(0) as usize, &t))
+    });
+    // 0 frasi da un file .txt, 1 un carattere dell'utente
+    g.on_pag_carica({
+        let w = w.clone();
+        move |i, a| {
+            let i = i.max(0) as usize;
+            let w = w.clone();
+            std::thread::spawn(move || {
+                let d = rfd::FileDialog::new();
+                let d = if a == 0 { d.set_title("Frasi (una per riga)").add_filter("Testo", &["txt"]) } else { d.set_title("Carattere per i testi").add_filter("Carattere", &["ttf", "otf"]) };
+                let Some(f) = d.pick_file() else { return };
+                let letto = if a == 0 { std::fs::read(&f).map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string()).map_err(|e| e.to_string()) } else { Ok(f.to_string_lossy().to_string()) };
+                let nome = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let _ = w.clone().upgrade_in_event_loop(move |ui| {
+                    let say = match letto {
+                        Err(e) => format!("File non letto: {e}"),
+                        Ok(t) if a == 0 => { mix_act(&w, |m| m.pag_testo(i, 0, &t)); format!("Frasi da {nome} su CH{}", i + 1) }
+                        Ok(t) => { mix_act(&w, |m| m.pag_testo(i, 2, &t)); mix_act(&w, |m| m.pag_font(i)); format!("Carattere {nome} su CH{}", i + 1) }
+                    };
+                    crate::common::info(&ui, say);
+                });
+            });
+        }
     });
     // preset della pagina: 0 richiama, 1 salva col nome, 2 elimina, 3 importa un file
     g.on_pag_preset({

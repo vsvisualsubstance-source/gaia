@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 17] = [
+pub const GENS: [(&str, &str); 18] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
@@ -18,6 +18,7 @@ pub const GENS: [(&str, &str); 17] = [
     ("creste", "Creste"),
     ("lava", "Tessuto Lava"),
     ("cellule", "Tessuto Cellule"),
+    ("testi", "Tessuto Testi"),
     ("tunnel", "Tunnel"),
     ("bars", "Barre"),
     ("particles", "Particelle"),
@@ -1028,21 +1029,38 @@ impl Mixer {
         self.chans[i].pag[n].v[k] = v;
         self.pag_msg(i, p.key, json!({ f.0: v }))
     }
+    /// un testo della pagina (frasi, parole, file del carattere)
+    pub fn pag_testo(&mut self, i: usize, k: usize, t: &str) -> Option<Value> {
+        let (n, p) = self.pagina(i)?;
+        let key = p.testi.get(k)?.0;
+        let c = &mut self.chans[i].pag[n].testi[k];
+        if c == t {
+            return None;
+        }
+        *c = t.to_string();
+        self.pag_msg(i, p.key, json!({ key: t }))
+    }
+    /// passa al carattere caricato dall'utente (l'ultimo dell'elenco)
+    pub fn pag_font(&mut self, i: usize) -> Option<Value> {
+        let k = self.pagina(i)?.1.par.iter().position(|f| f.0 == "font")?;
+        self.set_pag(i, k, 6.0)
+    }
     /// i parametri del canale, palette comprese (per salvare un preset)
     pub fn pag_snapshot(&self, i: usize) -> Option<Value> {
         let (n, p) = self.pagina(i)?;
         Some(p.snapshot(&self.chans[i].pag[n]))
     }
-    /// un colore: key "a0".."a4" (palette A) o "b0".."b4" (palette B), "#rrggbb"
+    /// un colore: key "a0", "a1"... (palette A) o "b0"... (palette B), "#rrggbb"
     pub fn pag_color(&mut self, i: usize, key: &str, hex: &str) -> Option<Value> {
         let (p, pg) = self.pagina(i)?;
         let hex = hex_norm(hex)?;
         let (bank, n) = key.split_at(1);
-        let n: usize = n.parse().ok().filter(|n| *n < 5)?;
+        let n: usize = n.parse().ok().filter(|n| *n < pg.cols.len())?;
+        let nc = pg.cols.len();
         let b = match bank { "a" => 0, "b" => 1, _ => return None };
         let c = &mut self.chans[i].pag[p].cols;
-        c[b * 5 + n] = hex;
-        let o = json!({ if b == 0 { "col" } else { "colB" }: c[b * 5..b * 5 + 5] });
+        c[b * nc + n] = hex;
+        let o = json!({ if b == 0 { "col" } else { "colB" }: c[b * nc..(b + 1) * nc] });
         self.pag_msg(i, pg.key, o)
     }
     /// palette (bank 0 = A, 1 = B): 0 metti quella dell'elenco, 1 casuale, 2 mescola,
@@ -1051,21 +1069,22 @@ impl Mixer {
         let (p, pg) = self.pagina(i)?;
         let b = bank.min(1);
         let c = &mut self.chans[i].pag[p].cols;
-        let cur = c[b * 5..b * 5 + 5].to_vec();
+        let nc = pg.cols.len();
+        let cur = c[b * nc..(b + 1) * nc].to_vec();
         let new: Vec<String> = match a {
-            0 => (pg.palettes)().get(idx)?.1.to_vec(),
-            1 => (pg.pal_random)().to_vec(),
+            0 => (pg.palettes)().get(idx)?.1.clone(),
+            1 => (pg.pal_random)(),
             2 => crate::pagina::pal_shuffle(&cur),
-            3 => pg.pal_next(&cur).to_vec(),
+            3 => pg.pal_next(&cur),
             4 => {
-                let (x, y) = c.split_at_mut(5);
+                let (x, y) = c.split_at_mut(nc);
                 x.swap_with_slice(y);
                 return self.pag_msg(i, pg.key, json!({ "swap": true }));
             }
             _ => return None,
         };
         for (k, h) in new.iter().enumerate() {
-            c[b * 5 + k] = h.clone();
+            c[b * nc + k] = h.clone();
         }
         self.pag_msg(i, pg.key, json!({ if b == 0 { "col" } else { "colB" }: new }))
     }
@@ -1114,8 +1133,9 @@ impl Mixer {
                 c.v[k] = p.clean(k, v);
             }
         }
-        for (key, b) in [("col", 0), ("colB", 5)] {
-            for n in 0..5 {
+        let nc = p.cols.len();
+        for (key, b) in [("col", 0), ("colB", nc)] {
+            for n in 0..nc {
                 if let Some(h) = o[key][n].as_str().and_then(hex_norm) {
                     c.cols[b + n] = h;
                 }
@@ -1405,6 +1425,26 @@ mod tests {
         m.pag_preset(0, &crate::lava::PAGINA.get("Magma").unwrap()).unwrap();
         assert_eq!(m.chans[0].pag[0].v[k("vel")], 0.7);
         assert_eq!(m.pag_scorri(0, false).1, "Casuale 1 di 4");
+    }
+
+    #[test]
+    fn testi_colori_e_frasi() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { src: "testi".into(), ..Default::default() });
+        m.touch_fx.push(None);
+        let act = |n: &str| crate::testi::PAGINA.act.iter().position(|a| a.0 == n).unwrap();
+        // sei colori per palette
+        assert_eq!(m.pag_color(0, "b5", "#010203").unwrap()["testi"]["colB"], json!(["#14e6a0", "#58d860", "#ffe100", "#ff2a1e", "#e8f4ff", "#010203"]));
+        assert_eq!((m.pag_color(0, "a6", "#010203"), m.chans[0].pag[2].cols.len()), (None, 12));
+        m.pag_pal(0, 0, 4, 0).unwrap();
+        assert_eq!(m.chans[0].pag[2].cols[5], "#010203");
+        // le frasi: al motore solo quando cambiano, e i casuali non le toccano
+        assert_eq!(m.pag_testo(0, 0, "ciao\nmondo").unwrap()["testi"], json!({ "frasi": "ciao\nmondo" }));
+        assert_eq!((m.pag_testo(0, 0, "ciao\nmondo"), m.pag_testo(0, 9, "x")), (None, None));
+        assert!(m.pag_act(0, act("Casuale tutto")).unwrap()["testi"].get("frasi").is_none());
+        assert_eq!(m.chans[0].pag[2].testi[0], "ciao\nmondo");
+        assert_eq!(m.pag_act(0, act("Testi nuovi")).unwrap()["testi"], json!({ "nuovi": true }));
+        assert_eq!(m.pag_font(0).unwrap()["testi"], json!({ "font": 6.0 }));
     }
 
     #[test]

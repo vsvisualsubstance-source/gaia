@@ -65,7 +65,7 @@ pub fn project_mode() -> bool {
     PROJECT_MODE.load(Ordering::Relaxed)
 }
 
-const GENS: [&str; 18] = ["spectra", "plasma", "tessuto", "corde", "creste", "lava", "cellule", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+const GENS: [&str; 19] = ["spectra", "plasma", "tessuto", "corde", "creste", "lava", "cellule", "testi", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 const IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
 
 fn settings_file() -> PathBuf {
@@ -796,6 +796,7 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "crs": if c["crs"].is_object() { c["crs"].clone() } else { old["crs"].clone() },
                         "lava": if c["lava"].is_object() { c["lava"].clone() } else { old["lava"].clone() },
                         "cellule": if c["cellule"].is_object() { c["cellule"].clone() } else { old["cellule"].clone() },
+                        "testi": if c["testi"].is_object() { c["testi"].clone() } else { old["testi"].clone() },
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });
