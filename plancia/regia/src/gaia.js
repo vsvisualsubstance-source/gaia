@@ -33,7 +33,14 @@ function tesPanel(i){const p=`ch.${i}.tes`,eng=!!(S.eng.on&&ENG.st);
    cosi' la simulazione non riparte) e ne copia la tela nel canale a ogni frame. I controlli sono quelli della
    pagina: "Controlli" la mostra in primo piano, scalata. Vanno anche senza bridge e senza motore (sito web);
    col motore il frame va al motore come Testo e Spectra (canvas:). Tessuto col motore lo disegna il motore. */
-const PAGEGEN={tessuto:'gen/tessuto.html',corde:'gen/corde.html',creste:'gen/creste.html'};
+const PAGEGEN={tessuto:'gen/tessuto.html',corde:'gen/corde.html',creste:'gen/creste.html',lava:'gen/lava.html',cellule:'gen/cellule.html',linee:'gen/linee.html',rilievo:'gen/rilievo.html',testi:'gen/testi.html',veli:'gen/veli.html'};
+/* Un generatore di pagina si aggiunge qui e basta: etichetta in GENS, voce in
+   PAGEGEN, riga in GEN, e il file in private/gen/ piu' la chiave in $GEN di
+   tools/regia-assembla.php. Tutto il resto del programma chiede a PAGEGEN,
+   non ha piu' elenchi di nomi scritti a mano. */
+const pgIspeziona = s => s==='text' || s==='spectra' || !!PAGEGEN[s];   // ha un suo pannello
+const pgTela      = s => s==='text' || s==='spectra' || (!!PAGEGEN[s] && s!=='tessuto'); // disegna in una tela propria
+                                      // (Tessuto no: col motore acceso lo disegna il motore)
 const PG_W=1280,PG_H=720;
 function pgHost(){let h=document.getElementById('pgHost');if(!h){h=document.createElement('div');h.id='pgHost';document.body.appendChild(h)}return h}
 function pgEnsure(i,key){const r=RT[i];if(r.pg&&r.pgKey===key)return r.pg;pgDrop(i);
@@ -58,7 +65,9 @@ function pageGen(key){return function(g,W,H,t,c,r){const i=RT.indexOf(r),pg=pgEn
 function pgPanel(i){const k=S.ch[i].src;return `<div class="sect">CH${i+1} · ${esc(GENS[k])} <span class="hint">la pagina gira qui nel browser, senza motore; i suoi controlli (preset, cursori, microfono) sono nella pagina</span><button class="btn sm" data-act="pgopen" data-ch="${i}">Controlli</button></div>`}
 
 //@@ gen
-  corde:pageGen('corde'),creste:pageGen('creste'),_tesPage:pageGen('tessuto'),
+  corde:pageGen('corde'),creste:pageGen('creste'),lava:pageGen('lava'),
+  cellule:pageGen('cellule'),linee:pageGen('linee'),rilievo:pageGen('rilievo'),
+  testi:pageGen('testi'),veli:pageGen('veli'),_tesPage:pageGen('tessuto'),
   // Tessuto: la simulazione vera e' nel motore; qui rilievo finto (onde a piu' scale con luce radente)
   tessuto(g,W,H,t,c,r){if(!(S.eng.on&&ENG.st))return GEN._tesPage(g,W,H,t,c,r);const s=r.scr,o={...defTes(),...(c.tes||{})},w=112,h=63;if(!s.tc){s.tc=mk(w,h);s.tx=s.tc.getContext('2d');s.ti=s.tx.createImageData(w,h);s.f=new Float32Array(w*h)}
     const f=s.f,d=s.ti.data,sp=t*(.2+.5*o.speed),sc=.05+.03*(7-o.max)+.02*o.min,la=o.angle*Math.PI/180,lx=Math.cos(la),ly=Math.sin(la);
@@ -240,7 +249,7 @@ function engMonOpts(){const st=ENG.st,ms=(st&&st.monitors)||[],def=st?st.default
 function engSrc(i){const c=S.ch[i],r=RT[i];if(EGENS.has(c.src))return c.src;
   if(c.src==='text')return 'canvas:text';
   if(c.src==='spectra')return 'canvas:spectra';
-  if(c.src==='corde'||c.src==='creste')return 'canvas:'+c.src;
+  if(PAGEGEN[c.src])return 'canvas:'+c.src;   // Tessuto e' gia' uscito sopra con EGENS
   if(c.src==='webcam')return 'cam:'+(r.camLabel||'');
   if(c.src==='ndi'){const n=r.ndiName||c.ndi;return n?'ndi:'+n:'x:ndi'}
   if((c.src==='video'||c.src==='image')&&r.mname)return LIB.files.some(f=>f.rel===r.mname)?'m:'+r.mname:'x:file';

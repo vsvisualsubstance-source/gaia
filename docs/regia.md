@@ -1,10 +1,11 @@
 # Regia video (web)
 
-> **Stato al 23/12/2026.** La Regia web (`plancia/regia/index.html`) è attiva e vive in tre modi:
+> **Stato al 24/12/2026.** La Regia web (`plancia/regia/index.html`) è attiva e vive in tre modi:
 >
 > 1. **Sul sito, da sola** (dal 23/12): `node plancia/regia/build-web.js` scrive
 >    `dist/avtools/regia/private/` (`regia.html`, `fonts/`, `gen/`), da pubblicare via FTP così
 >    com'è. Niente bridge e niente motore: file locali, set salvati su disco, generatori nel browser.
+>    Questa `regia.html` ha i generatori-pagina dentro il file e funziona anche con un doppio clic.
 > 2. **Servita dal bridge** (`http://<macchina>:8080/regia/`): in più cartella video, NDI,
 >    orologio dello show e, se c'è, il **motore video** (WS `/video-engine` del bridge → gaia-video
 >    :8791). Con il motore collegato il video vero lo fa il motore, la pagina comanda e mostra.
@@ -33,13 +34,31 @@ timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
 | Testo | canvas nel browser; con il motore, mandato come sorgente `canvas:` |
 | Spectra (analisi audio, 11 viste) | nel browser dall'audio della pagina; con il motore lo disegna il motore (`spectra.rs`, `ch.set {spx}`) |
 | **Tessuto** | pagina `gen/tessuto.html`; con il motore lo disegna il motore (`tessuto.rs`, pannello parametri, `ch.set {tes}`) |
-| **Tessuto Lava** | pagina `tessuto_lava_v2.html` (ancora fuori da `gen/`); nella Regia nativa la disegna il motore (`lava.rs`, sorgente `lava`, `ch.set {lava}`), dal 23/12 |
-| **Corde cinetiche**, **Creste** | pagine `gen/corde.html`, `gen/creste.html`; con il motore la pagina viene mandata come sorgente `canvas:`. Nella Regia nativa le disegna il motore: Corde (`corde.rs`) e Creste (`creste.rs`, fase 1: forme e onda di colore, anche come effetto su ogni canale), dal 23/12 |
+| **Tessuto Corde, Creste, Lava, Cellule, Linee, Rilievo, Testi, Veli** | pagine `gen/<chiave>.html`; con il motore la pagina viene mandata come sorgente `canvas:` |
+
+Le pagine sono quelle consegnate da Mauro il 24/12 (TD4Gaia `docs/regia/`, spiegate in `docs/REGIA.md`).
+La Regia nativa usa invece i generatori del motore, che per ora vengono dalle pagine **precedenti**:
+
+| Generatore | Pagina web | Motore (Regia nativa) |
+|---|---|---|
+| Tessuto | v8 | da v5 (`tessuto.rs`) |
+| Lava | v3 | da v2 (`lava.rs`) |
+| Corde | "Tessuto Corde", nuova (i preset vecchi non passano) | da "Corde cinetiche" (`corde.rs`) |
+| Creste | "Tessuto Creste", **un altro strumento** | da "Creste Video V13" (`creste.rs`) |
+| Cellule, Linee, Rilievo, Testi, Veli | sì | non ancora |
 
 I **generatori-pagina** (`PAGEGEN` nel codice) sono le pagine HTML di Nicola copiate senza modifiche in
 `plancia/regia/gen/`. La Regia le carica in un iframe fuori schermo a 1280×720 e a ogni fotogramma
 copia nel canale il loro canvas più grande; "Controlli" mostra la pagina stessa, in scala, davanti.
-**Un generatore-pagina nuovo** = il file in `gen/` + una riga in `PAGEGEN` e in `GENS`.
+**Un generatore-pagina nuovo** = il file in `gen/<chiave>.html`, una voce in `GENS` (`src/regia.html`), una in
+`PAGEGEN` e una in `GEN` (`src/gaia.js`), poi `node plancia/regia/build.js`. Il resto chiede a `pgIspeziona` e
+`pgTela`, che si ricavano da `PAGEGEN`.
+
+**Pagine dentro `regia.html`** (solo la versione per il sito, le mette `build-web.js`): da cartella locale Chrome
+dà a ogni file un'origine opaca, `contentDocument` di un iframe con `src` torna null e il canale resta nero senza
+errori; con `srcdoc` l'iframe eredita l'origine della Regia. Sono in base64 a righe da 120 caratteri perché il
+filtro HTML dell'hosting mozza le righe oltre 1 MiB, e stanno subito dopo `<body>` perché i primi fotogrammi
+partono mentre la pagina si legge ancora. Senza i blocchi la Regia ripiega su `src`.
 
 ## Storia
 
@@ -165,6 +184,6 @@ node plancia/test/regia-smoke.js [video.mp4]
 
 Versione per il sito: `node plancia/regia/build-web.js`, poi un server statico qualsiasi sulla
 cartella `dist/avtools/regia/private/` (per esempio `npx http-server`), e aprire `regia.html`: la
-console del browser non deve avere errori e i tre generatori-pagina devono disegnare.
+console del browser non deve avere errori e i nove generatori-pagina devono disegnare. Va provata anche con un doppio clic, da cartella.
 
 Avvia un bridge di prova con una cartella video temporanea e Regia in Edge headless. Controlla font, cartella, Range, file nel canale, cue ripresi per nome, clip in timeline, orologio sul topic di prova e NDI con il gateway assente.
