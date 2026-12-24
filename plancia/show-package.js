@@ -24,16 +24,20 @@ const fileOf = (name, dir = DIR) => path.join(dir, slug(name) + EXT);
 const mediaDirOf = (file) => file.slice(0, -EXT.length) + '-media';
 
 // montaggio della Regia (regiaSet, 12/12/2026): file usati dalle clip della timeline e dai canali,
-// risolti come la Regia (nome -> percorso dai bin dei canali e dal bin audio). {video:[...], audio:[...]}
+// risolti come la Regia (nome -> percorso dai bin dei canali e dal bin audio), e il carattere da file di
+// Tessuto Testi (24/12/2026). {video:[...], audio:[...], font:[...]}
 const isAbs = p => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/') || p.startsWith('\\\\');
 const baseName = p => String(p).split(/[\\/]/).pop();
 function regiaFiles(set) {
-  const video = new Set(), audio = new Set();
-  if (!set || typeof set !== 'object') return { video: [], audio: [] };
+  const video = new Set(), audio = new Set(), font = new Set();
+  if (!set || typeof set !== 'object') return { video: [], audio: [], font: [] };
+  const testiClip = (set.tl?.tracks || []).some(tr => tr?.type === 'clip' && (tr.items || []).some(it => it?.src === 'testi'));
   const bins = [], abin = (Array.isArray(set.abin) ? set.abin : []).map(x => typeof x === 'string' ? x : x?.path).filter(Boolean);
   for (const c of Array.isArray(set.ch) ? set.ch : []) {
     for (const p of Array.isArray(c?.bin) ? c.bin : []) if (typeof p === 'string') bins.push(p);
     if (typeof c?.file === 'string' && c.file) { bins.push(c.file); if (isAbs(c.file)) video.add(c.file); }
+    const f = c?.testi?.file;
+    if (typeof f === 'string' && isAbs(f) && (c.src === 'testi' || testiClip)) font.add(f);
   }
   const find = (n, list) => isAbs(n) ? n : list.find(p => p === n || baseName(p) === n) || null;
   for (const tr of set.tl?.tracks || []) for (const it of tr?.items || []) {
@@ -41,7 +45,7 @@ function regiaFiles(set) {
     if (tr.type === 'clip' && src.startsWith('m:')) { const f = find(src.slice(2), bins); if (f) video.add(f); }
     if (tr.type === 'audio' && src.startsWith('a:')) { const f = find(src.slice(2), abin); if (f) audio.add(f); }
   }
-  return { video: [...video], audio: [...audio] };
+  return { video: [...video], audio: [...audio], font: [...font] };
 }
 // riscrive i percorsi del montaggio verso le copie accanto al pacchetto (map: vecchio -> nuovo)
 function remapRegia(set, map) {
@@ -50,6 +54,7 @@ function remapRegia(set, map) {
   for (const c of Array.isArray(set.ch) ? set.ch : []) {
     if (Array.isArray(c?.bin)) c.bin = c.bin.map(p => typeof p === 'string' ? re(p) : p);
     if (typeof c?.file === 'string') c.file = re(c.file);
+    if (typeof c?.testi?.file === 'string') c.testi.file = re(c.testi.file);
   }
   if (Array.isArray(set.abin)) set.abin = set.abin.map(x => typeof x === 'string' ? re(x) : x && x.path ? { ...x, path: re(x.path) } : x);
   for (const tr of set.tl?.tracks || []) for (const it of tr?.items || []) {
@@ -68,7 +73,7 @@ function mediaRefs(layout, playlists = []) {
     if (s.kind === 'playlist') for (const id of (playlists.find(p => p.id === s.id)?.tracks || [])) audio.add(String(id));
   }
   const rg = regiaFiles(layout?.regiaSet);
-  return { video: [...video], audio: [...audio], regia: [...rg.video.map(f => ({ type: 'video', f })), ...rg.audio.map(f => ({ type: 'audio', f }))] };
+  return { video: [...video], audio: [...audio], regia: [...rg.video.map(f => ({ type: 'video', f })), ...rg.audio.map(f => ({ type: 'audio', f })), ...rg.font.map(f => ({ type: 'font', f }))] };
 }
 
 // playlist usate dalla traccia AUDIO (per id)
@@ -129,7 +134,7 @@ async function exportShow(pkg, { media = false, dir = DIR, videoFile, audioFile,
     const mdir = mediaDirOf(file);
     for (const m of out.media) {
       if (!m.file) continue;
-      const sub = m.type === 'video' ? 'video' : 'audio';
+      const sub = m.type === 'video' || m.type === 'font' ? m.type : 'audio';
       const rel = `${sub}/${path.basename(m.file)}`;
       const dst = path.join(mdir, sub, path.basename(m.file));
       await fs.promises.mkdir(path.dirname(dst), { recursive: true });

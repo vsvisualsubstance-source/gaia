@@ -69,8 +69,9 @@ test('montaggio della Regia nel pacchetto: file usati, copia e ricollocazione', 
   const src = path.join(tmp, 'src'); fs.mkdirSync(src);
   const giro = path.join(src, 'giro.mov').replace(/\\/g, '/'), brano = path.join(src, 'brano.wav').replace(/\\/g, '/');
   fs.writeFileSync(giro, 'video'); fs.writeFileSync(brano, 'audio');
+  const font = path.join(src, 'Mio.ttf').replace(/\\/g, '/'); fs.writeFileSync(font, 'font');
   const regiaSet = {
-    ch: [{ src: 'video', bin: [giro, 'Z:/non/usato.mp4'] }, { src: 'plasma' }],
+    ch: [{ src: 'video', bin: [giro, 'Z:/non/usato.mp4'] }, { src: 'plasma' }, { src: 'testi', testi: { frasi: 'ciao', file: font } }, { src: 'lava', testi: { file: '' } }],
     abin: [brano],
     tl: { dur: 60, tracks: [
       { type: 'clip', ch: 0, items: [{ t: 0, d: 10, src: 'm:giro.mov' }, { t: 20, d: 5, src: 'plasma' }] },
@@ -78,22 +79,26 @@ test('montaggio della Regia nel pacchetto: file usati, copia e ricollocazione', 
     ] },
   };
   // solo i file usati dalle clip (non tutto il bin)
-  assert.deepStrictEqual(sp.regiaFiles(regiaSet), { video: [giro], audio: [brano] });
+  assert.deepStrictEqual(sp.regiaFiles(regiaSet), { video: [giro], audio: [brano], font: [font] });
+  // canale che non usa Testi: il carattere rimasto nei parametri non si copia
+  assert.deepStrictEqual(sp.regiaFiles({ ch: [{ src: 'lava', testi: { file: font } }] }).font, []);
   const lay = { _projectName: 'Rg', pages: [{ widgets: [] }], regiaSet };
   const here = { videoFile: () => null, audioFile: async () => { throw new Error('no'); } };
   const dir = path.join(tmp, 'shows');
   const r = await sp.exportShow({ format: 'gaia-show', name: 'Rg', layout: lay }, { ...here, dir, media: true });
-  assert.strictEqual(r.copied, 2);
+  assert.strictEqual(r.copied, 3);
   assert.deepStrictEqual(r.missing, []);
   const { pkg, file } = await sp.readShow(path.basename(r.file), dir);
   // altra macchina: i file non ci sono -> il montaggio va verso le copie accanto al pacchetto
   fs.rmSync(src, { recursive: true, force: true });
   const m = await sp.placeMedia(pkg, file, here);
-  assert.deepStrictEqual(m.moved.sort(), ['r:' + brano, 'r:' + giro].sort());
+  assert.deepStrictEqual(m.moved.sort(), ['r:' + brano, 'r:' + giro, 'r:' + font].sort());
   const rs = pkg.layout.regiaSet;
   assert.ok(rs.ch[0].bin[0].endsWith('/video/giro.mov') && rs.ch[0].bin[0] !== giro);
   assert.strictEqual(rs.ch[0].bin[1], 'Z:/non/usato.mp4');
   assert.ok(rs.abin[0].endsWith('/audio/brano.wav'));
+  assert.ok(rs.ch[2].testi.file.endsWith('/font/Mio.ttf') && rs.ch[2].testi.file !== font);
+  assert.strictEqual(rs.ch[2].testi.frasi, 'ciao');
   // le clip per nome restano per nome: si risolvono dal bin (ora verso la copia)
   assert.strictEqual(rs.tl.tracks[0].items[0].src, 'm:giro.mov');
   fs.rmSync(tmp, { recursive: true, force: true });
