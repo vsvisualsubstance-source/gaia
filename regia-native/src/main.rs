@@ -22,6 +22,8 @@ mod common;
 mod cronologia;
 mod crs_preset;
 mod lava;
+mod cellule;
+mod pagina;
 mod engine;
 mod layout;
 mod local;

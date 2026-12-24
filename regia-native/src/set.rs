@@ -65,7 +65,7 @@ pub fn project_mode() -> bool {
     PROJECT_MODE.load(Ordering::Relaxed)
 }
 
-const GENS: [&str; 17] = ["spectra", "plasma", "tessuto", "corde", "creste", "lava", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+const GENS: [&str; 18] = ["spectra", "plasma", "tessuto", "corde", "creste", "lava", "cellule", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 const IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
 
 fn settings_file() -> PathBuf {
@@ -662,8 +662,10 @@ fn apply(v: &Value, with_outs: bool) {
             if c["crs"].is_object() {
                 m["crs"] = c["crs"].clone();
             }
-            if c["lava"].is_object() {
-                m["lava"] = c["lava"].clone();
+            for p in crate::pagina::PAGINE {
+                if c[p.key].is_object() {
+                    m[p.key] = c[p.key].clone();
+                }
             }
             m["vol"] = json!(c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0));
             m["amute"] = json!(c["amute"].as_bool().unwrap_or(false));
@@ -793,6 +795,7 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "cde": if c["cde"].is_object() { c["cde"].clone() } else { old["cde"].clone() },
                         "crs": if c["crs"].is_object() { c["crs"].clone() } else { old["crs"].clone() },
                         "lava": if c["lava"].is_object() { c["lava"].clone() } else { old["lava"].clone() },
+                        "cellule": if c["cellule"].is_object() { c["cellule"].clone() } else { old["cellule"].clone() },
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });

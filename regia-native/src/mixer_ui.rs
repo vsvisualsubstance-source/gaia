@@ -26,8 +26,10 @@ thread_local! {
     static CDE_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
-    static LAVA_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
-    static LAVA_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
+    /// pagina mostrata nel pannello (posizione in pagina::PAGINE), 99 = nessuna
+    static PAG_NOW: std::cell::Cell<usize> = const { std::cell::Cell::new(99) };
+    static PAG_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
+    static PAG_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
     static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
 }
 
@@ -68,6 +70,21 @@ pub fn preview_wants(want: &mut serde_json::Map<String, Value>) {
             SNAP_ASK.with(|a| a.borrow_mut().insert(i, src));
         }
     }
+}
+
+fn strs<T: Into<SharedString>>(a: impl IntoIterator<Item = T>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(a.into_iter().map(Into::into).collect::<Vec<SharedString>>()))
+}
+/// il pannello passa a un'altra pagina Tessuto: titolo, pulsanti (tre per riga), preset, palette
+fn pag_page(g: &Mix, p: &crate::pagina::Pagina) {
+    g.set_pag_title(p.title.into());
+    g.set_pag_note(p.note.into());
+    let names: Vec<&str> = p.act.iter().map(|a| a.0).collect();
+    g.set_pag_acts(ModelRc::new(VecModel::from(names.chunks(3).map(|c| strs(c.iter().copied())).collect::<Vec<_>>())));
+    g.set_pag_presets(strs(p.names()));
+    g.set_pag_preset_index(0);
+    g.set_pag_pals(strs((p.palettes)().into_iter().map(|p| p.0)));
+    g.set_pag_pal_index(0);
 }
 
 /// righe dei canali e controlli del mix, dallo stato del mixer
@@ -284,32 +301,26 @@ pub fn refresh(ui: &AppWindow) {
                     }
                 });
             }
-            let lava = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "lava");
-            g.set_lava_on(lava.is_some());
-            if let Some(c) = lava {
-                LAVA_MODEL.with(|tm| {
-                    for (k, f) in crate::lava::LAVA.iter().enumerate() {
-                        let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.lava[k] as f32, text: crate::lava::text(k, c.lava[k]).into() };
-                        if k < tm.row_count() {
-                            if tm.row_data(k).as_ref() != Some(&r) {
-                                tm.set_row_data(k, r);
-                            }
-                        } else {
-                            tm.push(r);
-                        }
-                    }
-                });
-                let b = g.get_lava_bank().clamp(0, 1) as usize;
+            let pag = if fc >= 0 { m.pagina(fc as usize) } else { None };
+            g.set_pag_on(pag.is_some());
+            if let Some((n, pg)) = pag {
+                let c = &m.chans[fc as usize].pag[n];
+                if PAG_NOW.with(|p| p.replace(n)) != n {
+                    pag_page(&g, pg);
+                }
+                let rows: Vec<FxRow> = pg.par.iter().enumerate().map(|(k, f)| FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.v[k] as f32, text: pg.text(k, c.v[k]).into() }).collect();
+                PAG_MODEL.with(|tm| common::model_sync(tm, rows));
+                let b = g.get_pag_bank().clamp(0, 1) as usize;
                 let cols: Vec<CrsCol> = (0..5)
                     .map(|n| {
-                        let hex = c.lava_cols[b * 5 + n].clone();
+                        let hex = c.cols[b * 5 + n].clone();
                         let rgb = mixer::hex_rgb(&hex);
                         let (h, s, v) = mixer::rgb_hsv(rgb);
                         let key = format!("{}{n}", if b == 0 { "a" } else { "b" });
-                        CrsCol { key: key.into(), label: crate::lava::COLS[n].into(), col: slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]), hex: hex.into(), h: h as f32, s: s as f32, v: v as f32 }
+                        CrsCol { key: key.into(), label: pg.cols[n].into(), col: slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]), hex: hex.into(), h: h as f32, s: s as f32, v: v as f32 }
                     })
                     .collect();
-                LAVA_COLS_MODEL.with(|cm| {
+                PAG_COLS_MODEL.with(|cm| {
                     if cm.row_count() == cols.len() {
                         for (p, r) in cols.into_iter().enumerate() {
                             if cm.row_data(p).as_ref() != Some(&r) {
@@ -583,13 +594,10 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_cde_rows(CDE_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_rows(CRS_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_cols(CRS_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_lava_rows(LAVA_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_lava_cols(LAVA_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_lava_acts(ModelRc::new(VecModel::from(crate::lava::ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
-    g.set_lava_hists(ModelRc::new(VecModel::from(crate::lava::HIST.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
-    g.set_lava_pal_acts(ModelRc::new(VecModel::from(crate::lava::PAL_ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
-    g.set_lava_pals(ModelRc::new(VecModel::from(crate::lava::palettes().into_iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
-    g.set_lava_presets(ModelRc::new(VecModel::from(crate::lava::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
+    g.set_pag_rows(PAG_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_pag_cols(PAG_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
+    g.set_pag_hists(strs(crate::pagina::HIST));
+    g.set_pag_pal_acts(strs(crate::pagina::PAL_ACT));
     g.set_crs_pal(ModelRc::new(VecModel::from(
         mixer::CRS_PAL.iter().map(|h| { let c = mixer::hex_rgb(h); CrsSw { hex: (*h).into(), col: slint::Color::from_rgb_u8(c[0], c[1], c[2]) } }).collect::<Vec<_>>(),
     )));
@@ -874,66 +882,67 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |i, p| mix_act(&w, |m| m.cde_mix(i.max(0) as usize, p.max(0) as usize))
     });
-    g.on_set_lava({
+    g.on_set_pag({
         let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.set_lava(i.max(0) as usize, k.max(0) as usize, v as f64))
+        move |i, k, v| mix_act(&w, |m| m.set_pag(i.max(0) as usize, k.max(0) as usize, v as f64))
     });
-    g.on_lava_act({
+    g.on_pag_act({
         let w = w.clone();
-        move |i, a| mix_act(&w, |m| m.lava_act(i.max(0) as usize, a.max(0) as usize))
+        move |i, a| mix_act(&w, |m| m.pag_act(i.max(0) as usize, a.max(0) as usize))
     });
-    g.on_lava_hist({
+    g.on_pag_hist({
         let w = w.clone();
         move |i, d| {
             let mut say = String::new();
-            mix_act(&w, |m| { let (v, s) = m.lava_scorri(i.max(0) as usize, d > 0); say = s; v });
+            mix_act(&w, |m| { let (v, s) = m.pag_scorri(i.max(0) as usize, d > 0); say = s; v });
             if let Some(ui) = w.upgrade() { crate::common::info(&ui, say) }
         }
     });
-    g.on_lava_pal({
+    g.on_pag_pal({
         let w = w.clone();
-        move |i, b, a, idx| mix_act(&w, |m| m.lava_pal(i.max(0) as usize, b.max(0) as usize, a.max(0) as usize, idx.max(0) as usize))
+        move |i, b, a, idx| mix_act(&w, |m| m.pag_pal(i.max(0) as usize, b.max(0) as usize, a.max(0) as usize, idx.max(0) as usize))
     });
-    g.on_lava_color({
+    g.on_pag_color({
         let w = w.clone();
-        move |i, key, hex| mix_act(&w, |m| m.lava_color(i.max(0) as usize, &key, &hex))
+        move |i, key, hex| mix_act(&w, |m| m.pag_color(i.max(0) as usize, &key, &hex))
     });
-    g.on_lava_hsv({
+    g.on_pag_hsv({
         let w = w.clone();
-        move |i, key, h, s, v| mix_act(&w, |m| m.lava_color(i.max(0) as usize, &key, &mixer::hsv_hex(h as f64, s as f64, v as f64)))
+        move |i, key, h, s, v| mix_act(&w, |m| m.pag_color(i.max(0) as usize, &key, &mixer::hsv_hex(h as f64, s as f64, v as f64)))
     });
-    g.on_lava_bank_changed({
+    g.on_pag_bank_changed({
         let w = w.clone();
         move || if let Some(ui) = w.upgrade() { refresh(&ui) }
     });
-    // preset della Lava: 0 richiama, 1 salva col nome, 2 elimina, 3 importa un file
-    g.on_lava_preset({
+    // preset della pagina: 0 richiama, 1 salva col nome, 2 elimina, 3 importa un file
+    g.on_pag_preset({
         let w = w.clone();
         move |i, a, idx, name| {
             let i = i.max(0) as usize;
-            let names = crate::lava::names();
+            let Some((_, pg)) = MIX.with(|m| m.borrow().pagina(i)) else { return };
+            let names = pg.names();
             let picked = names.get(idx.max(0) as usize).cloned();
             let say = |m: String| if let Some(ui) = w.upgrade() { crate::common::info(&ui, m) };
             let list = |w: &slint::Weak<AppWindow>| if let Some(ui) = w.upgrade() {
-                ui.global::<Mix>().set_lava_presets(ModelRc::new(VecModel::from(crate::lava::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
+                ui.global::<Mix>().set_pag_presets(strs(pg.names()));
             };
             match a {
                 0 => {
-                    let Some(p) = picked.as_deref().and_then(crate::lava::get) else { return say("Scegli un preset".into()) };
-                    mix_act(&w, |m| m.lava_preset(i, &p));
+                    let Some(p) = picked.as_deref().and_then(|n| pg.get(n)) else { return say("Scegli un preset".into()) };
+                    mix_act(&w, |m| m.pag_preset(i, &p));
                     say(format!("Preset «{}» su CH{}", picked.unwrap_or_default(), i + 1));
                 }
                 1 => {
-                    let snap = MIX.with(|m| m.borrow().lava_snapshot(i));
+                    let snap = MIX.with(|m| m.borrow().pag_snapshot(i));
                     let Some(s) = snap else { return };
-                    match crate::lava::save(&name, &s) {
+                    match pg.save(&name, &s) {
                         Ok(()) => { list(&w); say(format!("Preset «{}» salvato", name.trim())); }
                         Err(e) => say(format!("Preset non salvato: {e}")),
                     }
                 }
                 2 => {
                     let Some(n) = picked else { return };
-                    match crate::lava::delete(&n) {
+                    match pg.delete(&n) {
                         Ok(()) => { list(&w); say(format!("Preset «{n}» eliminato")); }
                         Err(e) => say(format!("Preset non eliminato: {e}")),
                     }
@@ -941,10 +950,12 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                 3 => {
                     let w = w.clone();
                     std::thread::spawn(move || {
-                        let Some(f) = rfd::FileDialog::new().set_title("Preset Tessuto Lava (JSON esportato dalla pagina o dalla Regia)").add_filter("JSON", &["json"]).pick_file() else { return };
-                        let r = std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| crate::lava::import(&t));
+                        let Some(f) = rfd::FileDialog::new().set_title(format!("Preset {} (JSON esportato dalla pagina o dalla Regia)", pg.title)).add_filter("JSON", &["json"]).pick_file() else { return };
+                        let r = std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| pg.import(&t));
                         let _ = w.clone().upgrade_in_event_loop(move |ui| {
-                            ui.global::<Mix>().set_lava_presets(ModelRc::new(VecModel::from(crate::lava::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
+                            if PAG_NOW.with(|p| p.get()) < crate::pagina::NPAG && std::ptr::eq(crate::pagina::PAGINE[PAG_NOW.with(|p| p.get())], pg) {
+                                ui.global::<Mix>().set_pag_presets(strs(pg.names()));
+                            }
                             crate::common::info(&ui, match r { Ok(n) => format!("Preset importati: {n}"), Err(e) => format!("Import non riuscito: {e}") });
                         });
                     });

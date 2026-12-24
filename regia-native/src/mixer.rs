@@ -10,13 +10,14 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 16] = [
+pub const GENS: [(&str, &str); 17] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
     ("corde", "Corde cinetiche"),
     ("creste", "Creste"),
     ("lava", "Tessuto Lava"),
+    ("cellule", "Tessuto Cellule"),
     ("tunnel", "Tunnel"),
     ("bars", "Barre"),
     ("particles", "Particelle"),
@@ -107,7 +108,7 @@ fn tes_fisso(k: &str) -> bool {
 }
 /// "Casuale" della pagina: forma, movimento, granuli, texture, particelle e luce (non i colori)
 fn tes_random() -> Vec<(&'static str, f64)> {
-    let r = |a: f64, b: f64| (crate::lava::r(a, b) * 100.0).round() / 100.0;
+    let r = |a: f64, b: f64| (crate::pagina::r(a, b) * 100.0).round() / 100.0;
     vec![
         ("speed", r(0.4, 1.4)), ("zoom", r(-0.5, 0.8)), ("rot", r(0.0, 0.9)), ("drift", r(0.2, 1.0)), ("flow", r(0.0, 1.0)),
         ("min", r(0.0, 2.5)), ("max", r(4.0, 6.8)), ("bal", r(0.2, 0.8)), ("relief", r(0.35, 0.65)), ("height", r(0.1, 1.1)),
@@ -545,8 +546,8 @@ pub struct Chan {
     pub crs: [f64; NCRS],       // Creste, nell'ordine di CRS
     pub crs_raw: Value,         // Creste come le manda il motore (anche i colori), per i preset
     pub cde: [f64; NCDE],       // parametri delle Corde, nell'ordine di CDE
-    pub lava: [f64; crate::lava::NLAVA], // Tessuto Lava, nell'ordine di lava::LAVA
-    pub lava_cols: [String; 10],         // palette A (0..5) e B (5..10) della Lava
+    /// pagine Tessuto (Lava, Cellule...), nell'ordine di pagina::PAGINE
+    pub pag: Vec<crate::pagina::Vals>,
     /// trasporto del canale: posizione e durata del video (0 = non e' un video), in pausa
     pub pos: f64,
     pub dur: f64,
@@ -565,7 +566,7 @@ pub struct Chan {
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, lava: crate::lava::home(), lava_cols: crate::lava::cols_from(&Value::Null), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, pag: crate::pagina::home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
     }
 }
 
@@ -604,8 +605,8 @@ pub struct Mixer {
     pub scene_clear: bool,
     touch_ch: Vec<Option<Instant>>,
     touch_fx: Vec<Option<Instant>>,
-    /// i casuali della Lava usciti su ogni canale (non si salvano)
-    lava_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
+    /// i casuali usciti su ogni canale, per pagina (non si salvano), e l'ultimo pulsante usato
+    pag_hist: std::collections::HashMap<(usize, usize), (crate::cronologia::Cronologia, usize)>,
     /// i casuali del Tessuto
     tes_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
     touch_xf: Option<Instant>,
@@ -645,7 +646,7 @@ impl Default for Mixer {
             scene_clear: false,
             touch_ch: Vec::new(),
             touch_fx: Vec::new(),
-            lava_hist: Default::default(),
+            pag_hist: Default::default(),
             tes_hist: Default::default(),
             touch_xf: None,
             touch_master: None,
@@ -718,9 +719,10 @@ impl Mixer {
             if !fresh(self.touch_fx[i]) && c["cde"].is_object() {
                 ch.cde = cde_from(&c["cde"]);
             }
-            if !fresh(self.touch_fx[i]) && c["lava"].is_object() {
-                ch.lava = crate::lava::from(&c["lava"]);
-                ch.lava_cols = crate::lava::cols_from(&c["lava"]);
+            for (k, p) in crate::pagina::PAGINE.iter().enumerate() {
+                if !fresh(self.touch_fx[i]) && c[p.key].is_object() {
+                    ch.pag[k] = p.from(&c[p.key]);
+                }
             }
             if !fresh(self.touch_fx[i]) && c["crs"].is_object() {
                 ch.crs = crs_from(&c["crs"]);
@@ -1007,136 +1009,140 @@ impl Mixer {
         Some(json!({ "cmd": "ch.set", "ch": i, "crs": { f.0: v } }))
     }
 
-    /// un parametro della Lava (k = posizione in lava::LAVA)
-    pub fn set_lava(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
-        let f = crate::lava::LAVA.get(k)?;
-        let c = self.chans.get_mut(i)?;
-        let v = crate::lava::clean(k, v);
-        c.lava[k] = v;
+    /// la pagina Tessuto della sorgente del canale: posizione in pagina::PAGINE e tabella
+    pub fn pagina(&self, i: usize) -> Option<(usize, &'static crate::pagina::Pagina)> {
+        let k = crate::pagina::di(&self.chans.get(i)?.src)?;
+        Some((k, crate::pagina::PAGINE[k]))
+    }
+    fn pag_msg(&mut self, i: usize, key: &str, o: Value) -> Option<Value> {
         if let Some(t) = self.touch_fx.get_mut(i) {
             *t = Some(Instant::now());
         }
-        Some(json!({ "cmd": "ch.set", "ch": i, "lava": { f.0: v } }))
+        Some(json!({ "cmd": "ch.set", "ch": i, key: o }))
     }
-
-    /// i parametri della Lava del canale, palette comprese (per salvare un preset)
-    pub fn lava_snapshot(&self, i: usize) -> Option<Value> {
-        let c = self.chans.get(i)?;
-        let mut o: serde_json::Map<String, Value> = crate::lava::LAVA.iter().zip(c.lava).map(|(f, x)| (f.0.to_string(), json!(x))).collect();
-        o.insert("col".into(), json!(c.lava_cols[..5]));
-        o.insert("colB".into(), json!(c.lava_cols[5..]));
-        Some(Value::Object(o))
+    /// un cursore della pagina
+    pub fn set_pag(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
+        let (n, p) = self.pagina(i)?;
+        let f = p.par.get(k)?;
+        let v = p.clean(k, v);
+        self.chans[i].pag[n].v[k] = v;
+        self.pag_msg(i, p.key, json!({ f.0: v }))
     }
-
-    /// un colore della Lava: key "a0".."a4" (palette A) o "b0".."b4" (palette B), "#rrggbb"
-    pub fn lava_color(&mut self, i: usize, key: &str, hex: &str) -> Option<Value> {
+    /// i parametri del canale, palette comprese (per salvare un preset)
+    pub fn pag_snapshot(&self, i: usize) -> Option<Value> {
+        let (n, p) = self.pagina(i)?;
+        Some(p.snapshot(&self.chans[i].pag[n]))
+    }
+    /// un colore: key "a0".."a4" (palette A) o "b0".."b4" (palette B), "#rrggbb"
+    pub fn pag_color(&mut self, i: usize, key: &str, hex: &str) -> Option<Value> {
+        let (p, pg) = self.pagina(i)?;
         let hex = hex_norm(hex)?;
         let (bank, n) = key.split_at(1);
         let n: usize = n.parse().ok().filter(|n| *n < 5)?;
         let b = match bank { "a" => 0, "b" => 1, _ => return None };
-        let c = self.chans.get_mut(i)?;
-        c.lava_cols[b * 5 + n] = hex;
-        if let Some(t) = self.touch_fx.get_mut(i) {
-            *t = Some(Instant::now());
-        }
-        let pal = &c.lava_cols[b * 5..b * 5 + 5];
-        Some(json!({ "cmd": "ch.set", "ch": i, "lava": { if b == 0 { "col" } else { "colB" }: pal } }))
+        let c = &mut self.chans[i].pag[p].cols;
+        c[b * 5 + n] = hex;
+        let o = json!({ if b == 0 { "col" } else { "colB" }: c[b * 5..b * 5 + 5] });
+        self.pag_msg(i, pg.key, o)
     }
-
-    /// palette della Lava (bank 0 = A, 1 = B): 0 metti quella dell'elenco, 1 casuale, 2 mescola,
+    /// palette (bank 0 = A, 1 = B): 0 metti quella dell'elenco, 1 casuale, 2 mescola,
     /// 3 successiva, 4 scambia A e B
-    pub fn lava_pal(&mut self, i: usize, bank: usize, a: usize, idx: usize) -> Option<Value> {
-        let c = self.chans.get_mut(i)?;
+    pub fn pag_pal(&mut self, i: usize, bank: usize, a: usize, idx: usize) -> Option<Value> {
+        let (p, pg) = self.pagina(i)?;
         let b = bank.min(1);
-        let cur = c.lava_cols[b * 5..b * 5 + 5].to_vec();
+        let c = &mut self.chans[i].pag[p].cols;
+        let cur = c[b * 5..b * 5 + 5].to_vec();
         let new: Vec<String> = match a {
-            0 => crate::lava::palettes().get(idx)?.1.to_vec(),
-            1 => crate::lava::pal_random().to_vec(),
-            2 => crate::lava::pal_shuffle(&cur),
-            3 => crate::lava::pal_next(&cur).to_vec(),
+            0 => (pg.palettes)().get(idx)?.1.to_vec(),
+            1 => (pg.pal_random)().to_vec(),
+            2 => crate::pagina::pal_shuffle(&cur),
+            3 => pg.pal_next(&cur).to_vec(),
             4 => {
-                let (x, y) = c.lava_cols.split_at_mut(5);
+                let (x, y) = c.split_at_mut(5);
                 x.swap_with_slice(y);
-                if let Some(t) = self.touch_fx.get_mut(i) {
-                    *t = Some(Instant::now());
-                }
-                return Some(json!({ "cmd": "ch.set", "ch": i, "lava": { "swap": true } }));
+                return self.pag_msg(i, pg.key, json!({ "swap": true }));
             }
             _ => return None,
         };
         for (k, h) in new.iter().enumerate() {
-            c.lava_cols[b * 5 + k] = h.clone();
+            c[b * 5 + k] = h.clone();
         }
-        if let Some(t) = self.touch_fx.get_mut(i) {
-            *t = Some(Instant::now());
-        }
-        Some(json!({ "cmd": "ch.set", "ch": i, "lava": { if b == 0 { "col" } else { "colB" }: new } }))
+        self.pag_msg(i, pg.key, json!({ if b == 0 { "col" } else { "colB" }: new }))
     }
-
-    /// pulsanti della Lava (lava::ACT): riparti, casuale (materia e palette A), inverti i colori.
-    /// I cursori seguono lo stato che torna dal motore
-    pub fn lava_act(&mut self, i: usize, a: usize) -> Option<Value> {
-        self.chans.get(i)?;
-        let o = match a {
-            0 => json!({ "restart": true }),
-            1 => return self.lava_random(i),
-            2 => json!({ "invert": true }),
-            _ => return None,
-        };
-        if let Some(t) = self.touch_fx.get_mut(i) {
-            *t = None;
+    /// pulsanti della sezione (Pagina::act)
+    pub fn pag_act(&mut self, i: usize, a: usize) -> Option<Value> {
+        use crate::pagina::Act;
+        let (p, pg) = self.pagina(i)?;
+        match &pg.act.get(a)?.1 {
+            Act::Cmd(c) => {
+                let m = self.pag_msg(i, pg.key, json!({ *c: true }));
+                // i cursori seguono lo stato che torna dal motore
+                if let Some(t) = self.touch_fx.get_mut(i) {
+                    *t = None;
+                }
+                m
+            }
+            Act::Caso(f) => {
+                let ora = self.pag_look(i)?;
+                let msg = self.pag_put(i, f(&ora));
+                let new = self.pag_look(i)?;
+                let h = self.pag_hist.entry((i, p)).or_default();
+                h.0.nuovo(ora, new);
+                h.1 = a;
+                msg
+            }
+            Act::Metti(f) => {
+                let ora = self.pag_look(i)?;
+                let o = f(&ora);
+                self.pag_hist.entry((i, p)).or_default().0.esci(ora);
+                self.pag_put(i, o)
+            }
         }
-        Some(json!({ "cmd": "ch.set", "ch": i, "lava": o }))
     }
-
-    /// l'aspetto della Lava del canale: tutto tranne audio e simulazione
-    fn lava_look(&self, i: usize) -> Option<Value> {
-        self.lava_snapshot(i).map(|s| crate::lava::keep(&s))
+    /// l'aspetto del canale: tutto tranne audio e qualita'
+    fn pag_look(&self, i: usize) -> Option<Value> {
+        let (_, p) = self.pagina(i)?;
+        self.pag_snapshot(i).map(|s| p.keep(&s))
     }
     /// mette un aspetto sul canale. Anche i cursori, subito: due clic di fila non devono ricordare
     /// i valori vecchi mentre lo stato torna dal motore
-    fn lava_put(&mut self, i: usize, o: Value) -> Option<Value> {
-        let c = self.chans.get_mut(i)?;
-        for (k, f) in crate::lava::LAVA.iter().enumerate() {
+    fn pag_put(&mut self, i: usize, o: Value) -> Option<Value> {
+        let (n, p) = self.pagina(i)?;
+        let c = &mut self.chans[i].pag[n];
+        for (k, f) in p.par.iter().enumerate() {
             if let Some(v) = o[f.0].as_f64() {
-                c.lava[k] = crate::lava::clean(k, v);
+                c.v[k] = p.clean(k, v);
             }
         }
         for (key, b) in [("col", 0), ("colB", 5)] {
             for n in 0..5 {
                 if let Some(h) = o[key][n].as_str().and_then(hex_norm) {
-                    c.lava_cols[b + n] = h;
+                    c.cols[b + n] = h;
                 }
             }
         }
-        if let Some(t) = self.touch_fx.get_mut(i) {
-            *t = Some(Instant::now());
-        }
-        Some(json!({ "cmd": "ch.set", "ch": i, "lava": o }))
-    }
-    fn lava_random(&mut self, i: usize) -> Option<Value> {
-        let ora = self.lava_look(i)?;
-        let msg = self.lava_put(i, crate::lava::random_look());
-        let new = self.lava_look(i)?;
-        self.lava_hist.entry(i).or_default().nuovo(ora, new);
-        msg
+        self.pag_msg(i, p.key, o)
     }
     /// ‹ Precedente / Successivo › fra i casuali: il comando per il motore e cosa dire
-    pub fn lava_scorri(&mut self, i: usize, avanti: bool) -> (Option<Value>, String) {
-        use crate::cronologia::Passo;
-        let Some(ora) = self.lava_look(i) else { return (None, String::new()) };
-        match self.lava_hist.entry(i).or_default().scorri(avanti, ora) {
+    pub fn pag_scorri(&mut self, i: usize, avanti: bool) -> (Option<Value>, String) {
+        use crate::{cronologia::Passo, pagina::Act};
+        let (Some((p, pg)), Some(ora)) = (self.pagina(i), self.pag_look(i)) else { return (None, String::new()) };
+        let h = self.pag_hist.entry((i, p)).or_default();
+        // oltre l'ultimo: un altro casuale come l'ultimo fatto (o il primo della sezione)
+        let caso = |a: &usize| matches!(pg.act.get(*a), Some((_, Act::Caso(_))));
+        let a = Some(h.1).filter(caso).or_else(|| (0..pg.act.len()).find(caso)).unwrap_or(0);
+        match h.0.scorri(avanti, ora) {
             Passo::Fermo(m) => (None, m.into()),
-            Passo::Casuale => (self.lava_random(i), "Casuale nuovo".into()),
-            Passo::Vai(o, n, tot) => (self.lava_put(i, o), format!("Casuale {n} di {tot}")),
+            Passo::Casuale => (self.pag_act(i, a), "Casuale nuovo".into()),
+            Passo::Vai(o, n, tot) => (self.pag_put(i, o), format!("Casuale {n} di {tot}")),
         }
     }
-
-    /// richiama un preset della Lava (lava::get: tutti i parametri tranne audio e simulazione)
-    pub fn lava_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
-        let ora = self.lava_look(i)?;
-        self.lava_hist.entry(i).or_default().esci(ora);
-        self.lava_put(i, p.clone())
+    /// richiama un preset (Pagina::get: tutti i parametri tranne audio e qualita')
+    pub fn pag_preset(&mut self, i: usize, o: &Value) -> Option<Value> {
+        let (p, _) = self.pagina(i)?;
+        let ora = self.pag_look(i)?;
+        self.pag_hist.entry((i, p)).or_default().0.esci(ora);
+        self.pag_put(i, o.clone())
     }
 
     /// i parametri Creste del canale per un preset (colori compresi, i cursori appena mossi sopra)
@@ -1229,7 +1235,7 @@ impl Mixer {
         let c = self.chans.get(i)?;
         Some(Value::Object(TES.iter().zip(c.tes).filter(|(f, _)| !tes_fisso(f.0)).map(|(f, x)| (f.0.to_string(), json!(x))).collect()))
     }
-    /// mette i parametri sul canale e, subito, sui cursori (come lava_put)
+    /// mette i parametri sul canale e, subito, sui cursori (come pag_put)
     fn tes_put(&mut self, i: usize, o: Value) -> Option<Value> {
         let c = self.chans.get_mut(i)?;
         for (j, f) in TES.iter().enumerate() {
@@ -1377,28 +1383,51 @@ mod tests {
     #[test]
     fn lava_casuali_avanti_e_indietro() {
         let mut m = Mixer::default();
-        m.chans.push(Chan { lava: crate::lava::home(), lava_cols: crate::lava::cols_from(&Value::Null), ..Default::default() });
+        m.chans.push(Chan { src: "lava".into(), ..Default::default() });
         m.touch_fx.push(None);
         let k = |key: &str| crate::lava::LAVA.iter().position(|f| f.0 == key).unwrap();
-        m.set_lava(0, k("abass"), 0.4);
-        assert_eq!(m.lava_scorri(0, false).0, None);
-        let start = m.lava_look(0).unwrap();
-        m.lava_act(0, 1).unwrap();
-        m.set_lava(0, k("lucido"), 0.7); // ritocco sul primo casuale
-        let first = m.lava_look(0).unwrap();
+        m.set_pag(0, k("abass"), 0.4);
+        assert_eq!(m.pag_scorri(0, false).0, None);
+        let start = m.pag_look(0).unwrap();
+        m.pag_act(0, 1).unwrap();
+        m.set_pag(0, k("lucido"), 0.7); // ritocco sul primo casuale
+        let first = m.pag_look(0).unwrap();
         assert!(start != first);
-        m.lava_act(0, 1).unwrap();
+        m.pag_act(0, 1).unwrap();
         // senza aspettare il motore: torna il ritocco, poi la partenza; l'audio non si tocca
-        let (msg, say) = m.lava_scorri(0, false);
+        let (msg, say) = m.pag_scorri(0, false);
         assert_eq!((msg.unwrap()["lava"].clone(), say.as_str()), (first.clone(), "Casuale 2 di 3"));
         assert!(first.get("abass").is_none());
-        m.lava_scorri(0, false);
-        assert_eq!(m.lava_look(0).unwrap(), start);
-        assert_eq!(m.chans[0].lava[k("abass")], 0.4);
+        m.pag_scorri(0, false);
+        assert_eq!(m.pag_look(0).unwrap(), start);
+        assert_eq!(m.chans[0].pag[0].v[k("abass")], 0.4);
         // un preset in mezzo, poi indietro
-        m.lava_preset(0, &crate::lava::get("Magma").unwrap()).unwrap();
-        assert_eq!(m.chans[0].lava[k("vel")], 0.7);
-        assert_eq!(m.lava_scorri(0, false).1, "Casuale 1 di 4");
+        m.pag_preset(0, &crate::lava::PAGINA.get("Magma").unwrap()).unwrap();
+        assert_eq!(m.chans[0].pag[0].v[k("vel")], 0.7);
+        assert_eq!(m.pag_scorri(0, false).1, "Casuale 1 di 4");
+    }
+
+    #[test]
+    fn cellule_pulsanti() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { src: "cellule".into(), ..Default::default() });
+        m.touch_fx.push(None);
+        let act = |n: &str| crate::cellule::PAGINA.act.iter().position(|a| a.0 == n).unwrap();
+        let k = |key: &str| crate::cellule::CELLULE.iter().position(|f| f.0 == key).unwrap();
+        assert_eq!(m.pag_act(0, act("Goccia")).unwrap()["cellule"], json!({ "goccia": true }));
+        m.pag_act(0, act("Forma successiva")).unwrap();
+        assert_eq!(m.chans[0].pag[1].v[k("forma")], 1.0);
+        // il casuale della stessa forma tiene forma e palette; la Lava del canale non si tocca
+        let (lava, cols) = (m.chans[0].pag[0].clone(), m.chans[0].pag[1].cols.clone());
+        m.pag_act(0, act("Casuale stessa forma")).unwrap();
+        assert_eq!((m.chans[0].pag[1].v[k("forma")], &m.chans[0].pag[1].cols, &m.chans[0].pag[0]), (1.0, &cols, &lava));
+        // Successivo ripete lo stesso tipo di casuale
+        m.pag_scorri(0, true);
+        assert_eq!((m.chans[0].pag[1].v[k("forma")], &m.chans[0].pag[1].cols), (1.0, &cols));
+        assert_eq!(m.pag_act(0, act("Cambia inquadratura")).unwrap()["cellule"]["taglio"], json!(true));
+        // una sorgente che non e' una pagina
+        m.chans[0].src = "plasma".into();
+        assert_eq!((m.set_pag(0, 0, 1.0), m.pag_act(0, 0), m.pag_scorri(0, true).0), (None, None, None));
     }
 
     #[test]

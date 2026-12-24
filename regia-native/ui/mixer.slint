@@ -182,19 +182,21 @@ export global Mix {
     in property <[CrsSw]> crs-pal;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
-    // Tessuto Lava (23/12): cursori, palette A/B (lava-bank = quella mostrata), preset
-    in property <bool> lava-on;
-    in property <[FxRow]> lava-rows;
-    in property <[string]> lava-acts;
-    in property <[string]> lava-hists;
-    in property <[string]> lava-pal-acts;
-    in property <[string]> lava-presets;
-    in-out property <int> lava-preset-index;
-    in-out property <string> lava-preset-name;
-    in property <[string]> lava-pals;
-    in-out property <int> lava-pal-index;
-    in-out property <int> lava-bank;
-    in property <[CrsCol]> lava-cols;
+    // pagine Tessuto (Lava, Cellule...): titolo, cursori, pulsanti a righe di tre, palette A/B (pag-bank = quella mostrata), preset
+    in property <bool> pag-on;
+    in property <[FxRow]> pag-rows;
+    in property <string> pag-title;
+    in property <string> pag-note;
+    in property <[[string]]> pag-acts;
+    in property <[string]> pag-hists;
+    in property <[string]> pag-pal-acts;
+    in property <[string]> pag-presets;
+    in-out property <int> pag-preset-index;
+    in-out property <string> pag-preset-name;
+    in property <[string]> pag-pals;
+    in-out property <int> pag-pal-index;
+    in-out property <int> pag-bank;
+    in property <[CrsCol]> pag-cols;
     callback open-fx(int);
     // reattivita' audio (2/12): sorgente, inviluppi [bassi, medi, alti, livello, colpo], regolazioni
     in property <[string]> aud-src-opts;
@@ -246,14 +248,14 @@ export global Mix {
     callback crs-hsv(int, string, float, float, float);
     callback tes-preset(int, int);
     callback tes-act(int, int);
-    callback set-lava(int, int, float);
-    callback lava-act(int, int);
-    callback lava-hist(int, int);
-    callback lava-preset(int, int, int, string);
-    callback lava-pal(int, int, int, int);
-    callback lava-color(int, string, string);
-    callback lava-hsv(int, string, float, float, float);
-    callback lava-bank-changed();
+    callback set-pag(int, int, float);
+    callback pag-act(int, int);
+    callback pag-hist(int, int);
+    callback pag-preset(int, int, int, string);
+    callback pag-pal(int, int, int, int);
+    callback pag-color(int, string, string);
+    callback pag-hsv(int, string, float, float, float);
+    callback pag-bank-changed();
     // canale selezionato (Regia Standalone, pannello "Canale selezionato"): file e trasporto
     in-out property <int> sel-ch: 0;
     callback select-ch(int);
@@ -811,60 +813,63 @@ export component FxPanel inherits Rectangle {
                     }
                 }
                 if Mix.fx-ch >= 0 && Mix.cde-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
-                if Mix.fx-ch >= 0 && Mix.lava-on: Text { text: "Tessuto Lava"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
-                if Mix.fx-ch >= 0 && Mix.lava-on: Text { text: "La materia la simula il motore. L'audio è quello scelto in Audio; i preset non toccano audio e simulazione."; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: Text { text: Mix.pag-title; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.pag-on: Text { text: Mix.pag-note; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+                if Mix.fx-ch >= 0 && Mix.pag-on: VerticalLayout {
                     spacing: 3px;
-                    for p[k] in Mix.lava-acts: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.lava-act(Mix.fx-ch, k); } }
+                    for riga[n] in Mix.pag-acts: HorizontalLayout {
+                        spacing: 3px;
+                        for p[k] in riga: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-act(Mix.fx-ch, n * 3 + k); } }
+                    }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;
-                    for p[k] in Mix.lava-hists: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.lava-hist(Mix.fx-ch, k); } }
+                    for p[k] in Mix.pag-hists: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-hist(Mix.fx-ch, k); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;
-                    ComboBox { horizontal-stretch: 1; model: Mix.lava-presets; current-index <=> Mix.lava-preset-index; }
-                    Btn { text: "Richiama"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.lava-preset(Mix.fx-ch, 0, Mix.lava-preset-index, ""); } }
-                    Btn { text: "Elimina"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.lava-preset(Mix.fx-ch, 2, Mix.lava-preset-index, ""); } }
+                    ComboBox { horizontal-stretch: 1; model: Mix.pag-presets; current-index <=> Mix.pag-preset-index; }
+                    Btn { text: "Richiama"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 0, Mix.pag-preset-index, ""); } }
+                    Btn { text: "Elimina"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 2, Mix.pag-preset-index, ""); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;
-                    LineEdit { horizontal-stretch: 1; text <=> Mix.lava-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
-                    Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.lava-preset(Mix.fx-ch, 1, 0, Mix.lava-preset-name); } }
-                    Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.lava-preset(Mix.fx-ch, 3, 0, ""); } }
+                    LineEdit { horizontal-stretch: 1; text <=> Mix.pag-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
+                    Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 1, 0, Mix.pag-preset-name); } }
+                    Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 3, 0, ""); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;
                     height: 30px;
-                    Btn { text: "Palette A"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.lava-bank == 0; clicked => { Mix.lava-bank = 0; Mix.lava-bank-changed(); } }
-                    Btn { text: "Palette B"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.lava-bank == 1; clicked => { Mix.lava-bank = 1; Mix.lava-bank-changed(); } }
+                    Btn { text: "Palette A"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.pag-bank == 0; clicked => { Mix.pag-bank = 0; Mix.pag-bank-changed(); } }
+                    Btn { text: "Palette B"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.pag-bank == 1; clicked => { Mix.pag-bank = 1; Mix.pag-bank-changed(); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;
-                    for p[k] in Mix.lava-pal-acts: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 10px; clicked => { Mix.lava-pal(Mix.fx-ch, Mix.lava-bank, k + 1, 0); } }
+                    for p[k] in Mix.pag-pal-acts: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 10px; clicked => { Mix.pag-pal(Mix.fx-ch, Mix.pag-bank, k + 1, 0); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
                     spacing: 3px;
-                    ComboBox { horizontal-stretch: 1; model: Mix.lava-pals; current-index <=> Mix.lava-pal-index; }
-                    Btn { text: "Metti"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.lava-pal(Mix.fx-ch, Mix.lava-bank, 0, Mix.lava-pal-index); } }
+                    ComboBox { horizontal-stretch: 1; model: Mix.pag-pals; current-index <=> Mix.pag-pal-index; }
+                    Btn { text: "Metti"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-pal(Mix.fx-ch, Mix.pag-bank, 0, Mix.pag-pal-index); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: VerticalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: VerticalLayout {
                     spacing: 6px;
-                    for c in Mix.lava-cols: CrsColorBox { c: c; hex(h) => { Mix.lava-color(Mix.fx-ch, c.key, h); } hsv(a, b, d) => { Mix.lava-hsv(Mix.fx-ch, c.key, a, b, d); } }
+                    for c in Mix.pag-cols: CrsColorBox { c: c; hex(h) => { Mix.pag-color(Mix.fx-ch, c.key, h); } hsv(a, b, d) => { Mix.pag-hsv(Mix.fx-ch, c.key, a, b, d); } }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: VerticalLayout {
+                if Mix.fx-ch >= 0 && Mix.pag-on: VerticalLayout {
                     spacing: 2px;
-                    for r[k] in Mix.lava-rows: VerticalLayout {
+                    for r[k] in Mix.pag-rows: VerticalLayout {
                         spacing: 0px;
                         HorizontalLayout {
                             height: 16px;
                             Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                             Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
                         }
-                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-lava(Mix.fx-ch, k, v); } }
+                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-pag(Mix.fx-ch, k, v); } }
                     }
                 }
-                if Mix.fx-ch >= 0 && Mix.lava-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
+                if Mix.fx-ch >= 0 && Mix.pag-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.tes-on: Text { text: "Tessuto"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.tes-on: HorizontalLayout {
                     spacing: 3px;

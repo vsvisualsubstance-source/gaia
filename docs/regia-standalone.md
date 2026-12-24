@@ -707,6 +707,9 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   palette A e B a cinque colori con Casuale, Mescola, Successiva, Scambia A e B e le 21 palette della
   pagina; preset pronti, salvati in `%LOCALAPPDATA%\RegiaStandalone\lava-preset.json` e importati dal
   file che la pagina esporta; i preset non toccano audio e simulazione);
+  **Tessuto Cellule** (24/12: 85 cursori della pagina v2, stessa sezione della Lava, `pagina.rs`; pulsanti Goccia,
+  Onda d'urto, Casuale tutto o della stessa forma, Forma successiva, Cambia inquadratura; 18 preset
+  pronti, i tuoi in `cellule-preset.json`; blur e mosh entrano nel casuale solo se sono accesi);
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il

@@ -45,7 +45,8 @@ La Regia nativa usa invece i generatori del motore, che per ora vengono dalle pa
 | Lava | v3 | v3 (`lava.rs`: il disegno è lo stesso della v2, la v3 aggiunge solo la cronologia dei casuali) |
 | Corde | "Tessuto Corde", nuova (i preset vecchi non passano) | da "Corde cinetiche" (`corde.rs`) |
 | Creste | "Tessuto Creste", **un altro strumento** | da "Creste Video V13" (`creste.rs`) |
-| Cellule, Linee, Rilievo, Testi, Veli | sì | non ancora |
+| Cellule | v2 | v2 (`cellule.rs`) |
+| Linee, Rilievo, Testi, Veli | sì | non ancora |
 
 I **generatori-pagina** (`PAGEGEN` nel codice) sono le pagine HTML di Nicola copiate senza modifiche in
 `plancia/regia/gen/`. La Regia le carica in un iframe fuori schermo a 1280×720 e a ogni fotogramma

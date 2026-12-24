@@ -1,18 +1,12 @@
 //! Lava (23/12/2026): il generatore "lava" del motore (video-engine/src/lava.rs, pagina "Tessuto
-//! Lava v3", che disegna come la v2). Cursori coi nomi e i limiti della pagina, le palette A e B a cinque colori, i preset
-//! della pagina e quelli dell'utente in %LOCALAPPDATA%\RegiaStandalone\lava-preset.json. Si importa
-//! anche il file che la pagina esporta (tessuto_lava_preset.json).
-//!
-//! I preset non toccano l'audio (bersagli e quantita') ne' la risoluzione della simulazione, come
-//! quelli del Tessuto: uno show con l'ingresso acceso non si mette a reagire da solo.
+//! Lava v3", che disegna come la v2). Qui la tabella, le palette e i preset della pagina; il resto
+//! e' comune a tutte (pagina.rs).
 
+use crate::pagina::{hsl, mono, r, Act, Pagina, Par};
 use serde_json::{json, Map, Value};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// chiave del motore, etichetta, minimo, massimo, valore iniziale, unita'
-pub const NLAVA: usize = 44;
-pub const LAVA: [(&str, &str, f64, f64, f64, &str); NLAVA] = [
+pub const LAVA: [Par; 44] = [
     ("vel", "Velocità", 0.0, 3.0, 1.0, ""),
     ("spinta", "Spinta delle bolle", 0.0, 8.0, 3.6, ""),
     ("deriva", "Deriva verticale", -3.0, 3.0, 0.5, ""),
@@ -65,89 +59,36 @@ pub const RES: [&str; 3] = ["540 (leggera)", "720", "1080 (dettaglio, pesante a 
 pub const COLS: [&str; 5] = ["Piano", "Alto", "Basso", "Destra", "Sinistra"];
 pub const COL_A: [&str; 5] = ["#7078ee", "#52ff78", "#a80078", "#ff5c78", "#00749c"];
 pub const COL_B: [&str; 5] = ["#1400a0", "#c8ff00", "#ff00a0", "#ff5a00", "#00c8b4"];
-/// pulsanti della sezione
-pub const ACT: [&str; 3] = ["Riparti", "Casuale", "Inverti colori"];
-/// scorrere i casuali (cronologia.rs)
-pub const HIST: [&str; 2] = ["‹ Precedente", "Successivo ›"];
-pub const PAL_ACT: [&str; 4] = ["Casuale", "Mescola", "Successiva", "Scambia A e B"];
 
-pub fn home() -> [f64; NLAVA] {
-    LAVA.map(|f| f.4)
-}
-pub fn is_int(k: usize) -> bool {
-    matches!(LAVA[k].5, "inv" | "tgt" | "res")
-}
-/// nei limiti, gli interi arrotondati, gli altri al millesimo (come li tiene il motore)
-pub fn clean(k: usize, v: f64) -> f64 {
-    let f = LAVA[k];
-    if is_int(k) { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 }
-}
-pub fn text(k: usize, v: f64) -> String {
-    let i = v.round().max(0.0) as usize;
-    match LAVA.get(k).map(|f| f.5).unwrap_or("") {
-        "inv" => INV[i.min(3)].into(),
-        "tgt" => TARGETS[i.min(14)].into(),
-        "res" => RES[i.min(2)].into(),
-        "°" => format!("{v:.0}°"),
-        "°/s" => format!("{v:.1}°/s"),
-        "s" => format!("{v:.1} s"),
-        _ => format!("{v:.2}"),
+fn scelte(u: &str) -> &'static [&'static str] {
+    match u {
+        "inv" => &INV,
+        "tgt" => &TARGETS,
+        "res" => &RES,
+        _ => &[],
     }
 }
-pub fn from(o: &Value) -> [f64; NLAVA] {
-    let mut v = home();
-    for (k, f) in LAVA.iter().enumerate() {
-        v[k] = o[f.0].as_f64().unwrap_or(f.4);
-    }
-    v
-}
-/// le due palette (A poi B) dallo stato del motore
-pub fn cols_from(o: &Value) -> [String; 10] {
-    std::array::from_fn(|i| {
-        let (k, d) = if i < 5 { ("col", COL_A[i]) } else { ("colB", COL_B[i - 5]) };
-        o[k][i % 5].as_str().and_then(crate::mixer::hex_norm).unwrap_or_else(|| d.to_string())
-    })
-}
-fn audio(k: &str) -> bool {
-    ["dbass", "abass", "dmid", "amid", "dhigh", "ahigh", "dkick", "akick"].contains(&k)
-}
-fn hex5(a: &Value, d: &[&str; 5]) -> Vec<String> {
-    (0..5).map(|i| a[i].as_str().and_then(crate::mixer::hex_norm).unwrap_or_else(|| d[i].to_string())).collect()
-}
-
-// ---------- numeri a caso (pulsanti Casuale) ----------
-static RND: AtomicU64 = AtomicU64::new(0);
-fn rnd() -> f64 {
-    let mut x = RND.load(Ordering::Relaxed);
-    if x == 0 {
-        x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) | 1;
-    }
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    RND.store(x, Ordering::Relaxed);
-    (x >> 11) as f64 / (1u64 << 53) as f64
-}
-pub fn r(a: f64, b: f64) -> f64 {
-    a + rnd() * (b - a)
-}
+pub static PAGINA: Pagina = Pagina {
+    key: "lava",
+    title: "Tessuto Lava",
+    note: "La materia la simula il motore. L'audio è quello scelto in Audio; i preset non toccano audio e simulazione.",
+    par: &LAVA,
+    scelte,
+    cols: COLS,
+    col_a: COL_A,
+    col_b: COL_B,
+    fissi: &[],
+    dis: "dis",
+    vecchi: &[],
+    act: &[("Riparti", Act::Cmd("restart")), ("Casuale", Act::Caso(|_| random_look())), ("Inverti colori", Act::Cmd("invert"))],
+    palettes,
+    pal_random,
+    builtin,
+    file: "lava-preset.json",
+    format: "Gaia-Lava-1",
+};
 
 // ---------- palette ----------
-fn hsl(h: f64, s: f64, l: f64) -> String {
-    let h = h.rem_euclid(360.0);
-    let f = |n: f64| {
-        let k = (n + h / 30.0) % 12.0;
-        (255.0 * (l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0))).round().clamp(0.0, 255.0) as u8
-    };
-    format!("#{:02x}{:02x}{:02x}", f(0.0), f(8.0), f(4.0))
-}
-fn scale(h: &str, k: f64) -> String {
-    let c = crate::mixer::hex_rgb(h).map(|x| ((x as f64 * k).round()).min(255.0) as u8);
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
-}
-fn mono(h: &str) -> [String; 5] {
-    [scale(h, 0.5), h.to_string(), scale(h, 0.06), scale(h, 0.78), scale(h, 0.2)]
-}
 /// le palette della pagina: nome, cinque colori
 pub fn palettes() -> Vec<(&'static str, [String; 5])> {
     let p = |a: [&str; 5]| a.map(String::from);
@@ -180,20 +121,6 @@ pub fn pal_random() -> [String; 5] {
     let h = r(0.0, 360.0);
     [hsl(h, 0.9, r(0.15, 0.6)), hsl(h + r(90.0, 170.0), 1.0, 0.52), hsl(h + r(40.0, 90.0), 1.0, r(0.15, 0.35)), hsl(h + r(180.0, 260.0), 1.0, 0.55), hsl(h - r(20.0, 60.0), 1.0, 0.3)]
 }
-pub fn pal_shuffle(c: &[String]) -> Vec<String> {
-    let mut c = c.to_vec();
-    for i in (1..c.len()).rev() {
-        let j = ((rnd() * (i + 1) as f64) as usize).min(i);
-        c.swap(i, j);
-    }
-    c
-}
-/// la palette dopo quella data (la prima se non e' nell'elenco)
-pub fn pal_next(c: &[String]) -> [String; 5] {
-    let all = palettes();
-    let i = all.iter().position(|p| p.1.as_slice() == c).map(|i| (i + 1) % all.len()).unwrap_or(0);
-    all[i].1.clone()
-}
 /// "Casuale" della pagina: muove i cursori della materia e cambia la palette A
 pub fn random_look() -> Value {
     let mut o = Map::new();
@@ -220,155 +147,20 @@ fn builtin() -> Vec<(&'static str, Value)> {
 }
 
 #[cfg(test)]
-thread_local! {
-    /// cartella dei test (LOCALAPPDATA e' di tutto il processo, i test girano insieme)
-    static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
-}
-
-fn file() -> PathBuf {
-    #[cfg(test)]
-    if let Some(d) = TEST_DIR.with(|d| d.borrow().clone()) {
-        return d.join("lava-preset.json");
-    }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    let d = base.join("RegiaStandalone");
-    let _ = std::fs::create_dir_all(&d);
-    d.join("lava-preset.json")
-}
-
-fn saved() -> Vec<(String, Value)> {
-    let txt = std::fs::read_to_string(file()).unwrap_or_default();
-    let v: Value = serde_json::from_str(&txt).unwrap_or(Value::Null);
-    v["presets"].as_array().map(|a| a.iter().filter_map(|p| Some((p["name"].as_str()?.to_string(), p["lava"].clone()))).collect()).unwrap_or_default()
-}
-
-fn store(list: &[(String, Value)]) -> Result<(), String> {
-    let v = json!({ "format": "Gaia-Lava-1", "presets": list.iter().map(|(n, c)| json!({ "name": n, "lava": c })).collect::<Vec<_>>() });
-    let tmp = file().with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, file()).map_err(|e| e.to_string())
-}
-
-/// solo le chiavi che il motore conosce (senza l'audio e la risoluzione), piu' le palette
-pub fn keep(o: &Value) -> Value {
-    let mut m = Map::new();
-    if let Some(src) = o.as_object() {
-        for f in LAVA.iter().filter(|f| !audio(f.0) && f.0 != "res") {
-            if let Some(x) = src.get(f.0).and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
-                m.insert(f.0.into(), json!(x));
-            }
-        }
-        for k in ["col", "colB"] {
-            if src.get(k).is_some_and(|a| a.is_array()) {
-                m.insert(k.into(), json!(hex5(&src[k], if k == "col" { &COL_A } else { &COL_B })));
-            }
-        }
-    }
-    Value::Object(m)
-}
-
-pub fn names() -> Vec<String> {
-    let mut v: Vec<String> = builtin().iter().map(|b| b.0.to_string()).collect();
-    for (n, _) in saved() {
-        if !v.contains(&n) {
-            v.push(n);
-        }
-    }
-    v
-}
-
-pub fn is_builtin(name: &str) -> bool {
-    builtin().iter().any(|b| b.0 == name)
-}
-
-/// come "applica" della pagina: i valori iniziali (palette comprese), poi quelli del preset.
-/// L'audio e la risoluzione non ci sono (restano quelli del canale); la dissolvenza solo se il
-/// preset la dice
-pub fn full(p: &Value) -> Value {
-    let mut o = Map::new();
-    for f in LAVA.iter().filter(|f| !audio(f.0) && f.0 != "res" && f.0 != "dis") {
-        o.insert(f.0.into(), json!(f.4));
-    }
-    o.insert("col".into(), json!(COL_A));
-    o.insert("colB".into(), json!(COL_B));
-    if let Value::Object(p) = keep(p) {
-        o.extend(p);
-    }
-    Value::Object(o)
-}
-
-pub fn get(name: &str) -> Option<Value> {
-    if let Some(b) = builtin().into_iter().find(|b| b.0 == name) {
-        return Some(full(&b.1));
-    }
-    saved().into_iter().find(|s| s.0 == name).map(|s| full(&s.1))
-}
-
-pub fn save(name: &str, lava: &Value) -> Result<(), String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("scrivi un nome per il preset".into());
-    }
-    if is_builtin(name) {
-        return Err(format!("«{name}» è un preset pronto: scegli un altro nome"));
-    }
-    let mut list = saved();
-    list.retain(|s| s.0 != name);
-    list.push((name.chars().take(64).collect(), keep(lava)));
-    store(&list)
-}
-
-pub fn delete(name: &str) -> Result<(), String> {
-    if is_builtin(name) {
-        return Err("i preset pronti non si eliminano".into());
-    }
-    let mut list = saved();
-    let n = list.len();
-    list.retain(|s| s.0 != name);
-    if list.len() == n {
-        return Err("preset non trovato".into());
-    }
-    store(&list)
-}
-
-/// importa il nostro formato o il file esportato dalla pagina (un oggetto: nome -> parametri)
-pub fn import(txt: &str) -> Result<usize, String> {
-    let v: Value = serde_json::from_str(txt).map_err(|_| "il file non è JSON".to_string())?;
-    let items: Vec<(String, Value)> = if v["format"].as_str() == Some("Gaia-Lava-1") {
-        v["presets"].as_array().map(|a| a.iter().filter_map(|p| Some((p["name"].as_str()?.to_string(), keep(&p["lava"])))).collect()).unwrap_or_default()
-    } else if let Some(o) = v.as_object().filter(|o| !o.contains_key("format")) {
-        o.iter().filter(|(n, p)| p.is_object() && !n.trim().is_empty()).map(|(n, p)| (n.trim().chars().take(64).collect(), keep(p))).collect()
-    } else {
-        return Err("formato sconosciuto (serve il file della pagina Tessuto Lava o Gaia-Lava-1)".into());
-    };
-    let items: Vec<(String, Value)> = items.into_iter().filter(|(_, p)| p.as_object().is_some_and(|o| !o.is_empty())).collect();
-    if items.is_empty() {
-        return Err("nessun preset nel file".into());
-    }
-    let mut list = saved();
-    for (n, c) in &items {
-        let n = if is_builtin(n) { format!("{n} (importato)") } else { n.clone() };
-        list.retain(|s| s.0 != n);
-        list.push((n, c.clone()));
-    }
-    store(&list)?;
-    Ok(items.len())
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pagina::{pal_shuffle, TEST_DIR};
 
     #[test]
     fn tabella_come_il_motore() {
-        assert_eq!(LAVA.len(), NLAVA);
+        let p = &PAGINA;
         let k = |key: &str| LAVA.iter().position(|f| f.0 == key).unwrap();
-        assert_eq!((clean(k("inv"), 1.6), clean(k("vel"), 9.0), clean(k("deriva"), -0.12345)), (2.0, 3.0, -0.123));
-        assert_eq!(text(k("dkick"), 7.0), "Bolla nuova");
-        assert_eq!(text(k("res"), 1.0), "720");
+        assert_eq!((p.clean(k("inv"), 1.6), p.clean(k("vel"), 9.0), p.clean(k("deriva"), -0.12345)), (2.0, 3.0, -0.123));
+        assert_eq!(p.text(k("dkick"), 7.0), "Bolla nuova");
+        assert_eq!(p.text(k("res"), 1.0), "720");
         assert_eq!(palettes().len(), 21);
         assert_eq!(palettes()[1].1, ["#800000", "#ff0000", "#0f0000", "#c70000", "#330000"].map(String::from));
-        assert_eq!(pal_next(&palettes()[20].1), palettes()[0].1);
+        assert_eq!(p.pal_next(&palettes()[20].1), palettes()[0].1);
         let p = pal_random();
         assert!(p.iter().all(|c| crate::mixer::hex_norm(c).as_deref() == Some(c.as_str())));
         let mut s = pal_shuffle(&p);
@@ -384,25 +176,26 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lava-preset-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         TEST_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
-        let m = get("Magma").unwrap();
+        let g = &PAGINA;
+        let m = g.get("Magma").unwrap();
         assert_eq!((m["vel"].as_f64(), m["spinta"].as_f64(), m["col"][1].as_str(), m["colB"][0].as_str()), (Some(0.7), Some(3.6), Some("#ff7a00"), Some(COL_B[0])));
         assert!(m.get("abass").is_none() && m.get("res").is_none() && m.get("dis").is_none());
         // file esportato dalla pagina: nome -> P (con audio e cose che il motore non ha)
         let page = json!({ "Mio": { "vel": 2, "col": ["#000000", "#111111", "#222222", "#333333", "#444444"], "abass": 0.9, "dbass": 7, "skick": 0.5, "rilievo": 3 },
                            "Corrente": { "spinta": 5 }, "Lava normale": { "grana": 1 } });
-        assert_eq!(import(&page.to_string()).unwrap(), 3);
-        let p = get("Mio").unwrap();
+        assert_eq!(g.import(&page.to_string()).unwrap(), 3);
+        let p = g.get("Mio").unwrap();
         assert_eq!((p["vel"].as_f64(), p["rilievo"].as_f64(), p["col"][4].as_str()), (Some(2.0), Some(3.0), Some("#444444")));
         assert!(p.get("abass").is_none() && p.get("skick").is_none());
-        assert_eq!(get("Lava normale (importato)").unwrap()["grana"].as_f64(), Some(1.0));
-        save("Altro", &json!({ "pquant": 0.5, "akick": 1, "colB": ["#ffffff"] })).unwrap();
-        let a = get("Altro").unwrap();
+        assert_eq!(g.get("Lava normale (importato)").unwrap()["grana"].as_f64(), Some(1.0));
+        g.save("Altro", &json!({ "pquant": 0.5, "akick": 1, "colB": ["#ffffff"] })).unwrap();
+        let a = g.get("Altro").unwrap();
         assert_eq!((a["pquant"].as_f64(), a["colB"][0].as_str(), a["colB"][1].as_str()), (Some(0.5), Some("#ffffff"), Some(COL_B[1])));
-        assert!(save("Magma", &json!({})).is_err());
-        assert!(delete("Magma").is_err());
-        delete("Mio").unwrap();
-        assert!(!names().contains(&"Mio".to_string()));
-        assert!(import(r#"{"format":"Creste-1"}"#).is_err());
+        assert!(g.save("Magma", &json!({})).is_err());
+        assert!(g.delete("Magma").is_err());
+        g.delete("Mio").unwrap();
+        assert!(!g.names().contains(&"Mio".to_string()));
+        assert!(g.import(r#"{"format":"Creste-1"}"#).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
