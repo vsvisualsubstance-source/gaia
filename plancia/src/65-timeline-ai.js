@@ -6,7 +6,7 @@ const AUDIT_CHANNELS_HEADS=['dimmer','strobe'];
 // d = {cues:[{t,name,sceneId,fade}], duration, bpm, scenes, chases, chaseCues, fx, fxCues, motions, motionCues, laserScenes, laserCues, videoCues, fixtures, groups, footprint}
 function auditTimeline(d){
   // fix (24/12): correzione decisa dal codice, la applica chi guarda col pulsante (tlFixApply).
-  // op: lightDel {t} | lightFade {t,fade} | docDel {doc,time,m} | fxDrop {time,id} | motionOff {time};
+  // op: lightDel {t} | lightFade {t,fade} | lightAdd {t,sceneId,name} | docDel {doc,time,m} | fxDrop {time,id} | motionOff {time};
   // doc: chase | fx | motion | laser | video; m = campi che la cue deve avere (stesso tempo, piu' cue)
   const out=[],add=(level,track,t,msg,fix)=>out.push(fix?{level,track,t,msg,fix}:{level,track,t,msg}),D=+d.duration||0,bpm=+d.bpm>0?+d.bpm:120;
   const del=(doc,c,m)=>({op:'docDel',doc,time:c.time,...(m?{m}:{}),label:'Togli la cue'}),lightDel=c=>({op:'lightDel',t:c.t,label:'Togli la cue'});
@@ -52,7 +52,10 @@ function auditTimeline(d){
     const lay=new Set(ch.steps.flatMap(s=>cats(s.scene))),over=cues.filter(q=>q.t>c.time&&q.t<end&&cats(q.sceneId).some(x=>lay.has(x)));
     // dopo "Fermo" resta acceso l'ultimo step finche' una cue luci non cambia quelle categorie
     if(l[i+1]?.chase==='off'){const nx=cues.find(q=>q.t>=end-.001&&cats(q.sceneId).some(x=>lay.has(x))),gap=(nx?nx.t:D)-end;
-      if(gap>5)add('attenzione','SEQUENZE',end,`"${ch.name}" si ferma ma resta acceso il suo ultimo step per ${Math.round(gap)} s, fino a ${nx?`"${nx.name}"`:'la fine'}: metti una cue luci dopo il Fermo.`)}
+      // correzione: dopo il Fermo torna la scena luci che c'era prima del chase (sugli stessi strati)
+      const prev=[...cues].reverse().find(q=>q.t<=c.time+.001&&q.sceneId&&cats(q.sceneId).some(x=>lay.has(x)));
+      if(gap>5)add('attenzione','SEQUENZE',end,`"${ch.name}" si ferma ma resta acceso il suo ultimo step per ${Math.round(gap)} s, fino a ${nx?`"${nx.name}"`:'la fine'}: metti una cue luci dopo il Fermo.`,
+        prev?{op:'lightAdd',t:end,sceneId:prev.sceneId,name:prev.name,label:`Rimetti "${prev.name}" dopo il Fermo`}:null)}
     if(over.length)add('attenzione','SEQUENZE',c.time,`"${ch.name}" e la traccia LUCI si sovrappongono: ${over.map(q=>`"${q.name}"`).join(', ')} durerà solo fino allo step dopo.`);
   });
   const total=(d.cues||[]).length+sorted(d.chaseCues).reduce((a,c,i,l)=>{const ch=(d.chases||[]).find(x=>x.id===c.chase);if(!ch)return a;const end=l[i+1]?.time??D;return a+Math.max(0,Math.ceil((end-c.time)/Math.max(.05,secs(ch.hold))))},0);
@@ -77,7 +80,10 @@ function auditTimeline(d){
     if(!sc){add('errore','TESTE MOV.',c.time,'Il movimento di questa cue non esiste più.',del('motion',c,{scene:c.scene}));return}
     if(!(d.fixtures||[]).some(f=>f.type==='mh'))add('attenzione','TESTE MOV.',c.time,`"${sc.name}": nel progetto non ci sono teste.`);
     const end=mo[i+1]?.time??D,over=cues.filter(q=>q.t>=c.time&&q.t<end&&isHeads(q.sceneId));
-    if(over.length)add('attenzione','TESTE MOV.',c.time,`"${sc.name}": mentre gira, il movimento vince su pan e tilt: ${over.map(q=>`"${q.name}"`).join(', ')} cambierà solo colore, gobo e dimmer.`);
+    // correzione: il movimento si ferma quando arriva la prima posizione (se non arriva insieme al movimento)
+    const stop=over.find(q=>q.t>c.time+.5);
+    if(over.length)add('attenzione','TESTE MOV.',c.time,`"${sc.name}": mentre gira, il movimento vince su pan e tilt: ${over.map(q=>`"${q.name}"`).join(', ')} cambierà solo colore, gobo e dimmer.`,
+      stop?{op:'motionOff',time:stop.t,label:`Ferma il movimento a "${stop.name}"`}:null);
   });
   if(mo.length&&mo[mo.length-1].scene!=='off')add('info','TESTE MOV.',mo[mo.length-1].time,'L\'ultimo movimento continua fino alla fine e, in loop, oltre: manca un Fermo.',
     D&&mo[mo.length-1].time<D-1?{op:'motionOff',time:Math.round((D-1)*2)/2,label:'Aggiungi un Fermo alla fine'}:null);
@@ -219,13 +225,14 @@ async function tlFixApply(w,item){
   // il controllo si rifà adesso: se il problema non c'e' piu' (gia' corretto, timeline cambiata) non si tocca niente
   if(!auditTimeline(timelineAuditData(w)).some(x=>tlFixKey(x)===tlFixKey(item))){showInfo('Già a posto: il problema non c\'è più nella timeline.');return false}
   const near=(a,b)=>Math.abs(+a-+b)<.01;
-  if(fix.op==='lightDel'||fix.op==='lightFade'){
+  if(fix.op==='lightDel'||fix.op==='lightFade'||fix.op==='lightAdd'){
     const doc=tdFollows(w)?tdTimelineDoc():null;
     const list=doc?timelineFromTD(doc):parseCues(w).map(c=>({t:c.t,name:c.name,targets:cueTargets(c)}));
-    const i=list.findIndex(c=>near(c.t,fix.t));
-    if(i<0){showError('Cue non trovata: riprova dopo che la timeline si è aggiornata.');return false}
+    const i=fix.op==='lightAdd'?-2:list.findIndex(c=>near(c.t,fix.t));
+    if(i===-1){showError('Cue non trovata: riprova dopo che la timeline si è aggiornata.');return false}
     TLFIX.undo={label:fix.label,cues:w.cues,duration:w.duration,bpm:w.bpm,td:!!doc};
     if(fix.op==='lightDel')list.splice(i,1);
+    else if(fix.op==='lightAdd'){let t=+(+fix.t).toFixed(2);while(list.some(c=>Math.abs(c.t-t)<.005))t=+(t+.01).toFixed(2);list.push({t,name:fix.name,targets:`@${fix.sceneId}`})}
     else{const parts=String(list[i].targets||'').split(';').map(s=>s.trim()).filter(s=>s&&!/^fade\s*=/i.test(s));parts.push(`fade=${fix.fade}`);list[i].targets=parts.join('; ')}
     w.cues=serializeCues(list.sort((a,b)=>a.t-b.t));
     if(doc){w.duration=Math.max(1,+doc.length||w.duration);if(+doc.bpm>0)w.bpm=+doc.bpm;w.tdBaseRev=doc.rev}

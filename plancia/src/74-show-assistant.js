@@ -17,7 +17,7 @@ function saInfo(){
 function saSetModel(v){SA.pick=v||'ollama|';localStorage.setItem('plancia.saModel',SA.pick);SA.v++;G.dirty=true}
 // 24/12: il controllo della timeline dello show va con la domanda (il modello lo cita come [n]); sotto
 // la risposta i pulsanti delle correzioni citate, o tutte se la domanda e' un controllo
-const SA_CHECK=/controll|verific|error|problem|sbagli|corregg|correzion|sistem|cosa non va|che non va/i;
+const SA_CHECK=/c+o+n+t+r+o+l+|ver+if+ic|er+or+|probl|sbagl|cor+eg|cor+ez+ion|sistem|non va/i; // anche con le lettere doppie sbagliate
 function saAudit(){
   const w=typeof tlShowWidget==='function'?tlShowWidget():null;if(!w)return{list:[],text:'',w:null};
   let list=[];try{list=auditTimeline(timelineAuditData(w))}catch(e){return{list:[],text:'',w:null}}

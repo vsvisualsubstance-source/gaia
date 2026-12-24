@@ -241,3 +241,18 @@ test('audit: the fixes are decided by the code, one per finding that has a safe 
   // niente correzione dove serve una scelta (sovrapposizioni, patch)
   assert.deepEqual(fx({ fixtures: [{ name: 'A', address: 1, universe: 1, model: 'x' }, { name: 'B', address: 2, universe: 1, model: 'x' }], footprint: () => 4 }), []);
 });
+
+test('audit: chase that stops puts back the scene from before; movement stops at the heads position', () => {
+  const fx = d => auditTimeline({ ...BASE, ...d }).filter(x => x.fix).map(x => x.fix);
+  const ch = { chases: [{ id: 'c', name: 'Colori', hold: { value: 1, unit: 's' }, steps: [{ scene: 'blu' }] }] };
+  assert.deepEqual(fx({ ...ch, cues: [{ t: 0, name: 'Rosso', sceneId: 'rosso' }], chaseCues: [{ time: 10, chase: 'c' }, { time: 20, chase: 'off' }] }),
+    [{ op: 'lightAdd', t: 20, sceneId: 'rosso', name: 'Rosso', label: 'Rimetti "Rosso" dopo il Fermo' }]);
+  // senza una scena prima del chase non si sa cosa rimettere: niente pulsante
+  assert.deepEqual(fx({ ...ch, cues: [], chaseCues: [{ time: 10, chase: 'c' }, { time: 20, chase: 'off' }] }), []);
+  // dopo la correzione il problema sparisce
+  assert.equal(auditTimeline({ ...BASE, ...ch, cues: [{ t: 0, name: 'Rosso', sceneId: 'rosso' }, { t: 20, name: 'Rosso', sceneId: 'rosso' }], chaseCues: [{ time: 10, chase: 'c' }, { time: 20, chase: 'off' }] }).filter(x => /si ferma/.test(x.msg)).length, 0);
+  const mv = { motions: [{ id: 'm', name: 'Cerchio' }], motionCues: [{ time: 10, scene: 'm' }, { time: 50, scene: 'off' }] };
+  assert.deepEqual(fx({ ...mv, cues: [{ t: 30, name: 'Pubblico', sceneId: 'pos' }] }), [{ op: 'motionOff', time: 30, label: 'Ferma il movimento a "Pubblico"' }]);
+  // posizione insieme al movimento: e' voluta, niente pulsante
+  assert.deepEqual(fx({ ...mv, cues: [{ t: 10, name: 'Pubblico', sceneId: 'pos' }] }), []);
+});
