@@ -71,8 +71,15 @@ function rgLaneHtml(w, D) {
   return tracks.map((x, i) => `<div class="tl-trk tl-rg"><div class="tl-vhead"><span class="k">REGIA · ${name(x)}</span>${i === 0 ? open : ''}</div><div class="tl-vlane tl-rglane"${tip}><div class="tl-cues">${rgBlocks(x, D)}</div>${ph}</div></div>`).join('');
 }
 function paintRegiaLane(el, w, D, t) {
+  // 24/12: il controllo dei 5 s si faceva solo ridisegnando la timeline (rgLaneHtml/rgCount): un
+  // montaggio salvato nella Regia non arrivava finche' qualcos'altro non la ridisegnava. Qui gira a
+  // ogni fotogramma (rgEnsure chiede al bridge al massimo ogni 5 s, e solo la data del file).
+  if (el.querySelector('.tl-rg')) rgEnsure();
   if (D > 0) el.querySelectorAll('.tl-rgph').forEach(p => { p.style.left = Math.max(0, Math.min(1, t / D)) * 100 + '%'; });
 }
+// tornando sulla Plancia (di solito dopo "Salva" nella Regia): subito, senza aspettare i 5 s
+addEventListener('focus', () => { if (L && L._projectId) rgEnsure(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && L && L._projectId) rgEnsure(true); });
 async function regiaConvert() {
   if (!await uiConfirm(`Creo il montaggio della Regia di "${L._projectName || 'progetto'}" dalla traccia VIDEO MOTORE?\nLe clip vanno su CH1 e CH2 alternati, con le stesse dissolvenze; la traccia AUDIO diventa l'audio della Regia. VIDEO MOTORE resta nel progetto, ma non si vede più: il video è quello del montaggio.`, { ok: 'CONVERTI' })) return;
   try {
