@@ -23,15 +23,15 @@ function saAudit(){
   if(!EVL.files)evLoadFiles();
   let list=[];try{list=showAuditList(w)}catch(e){return{list:[],text:'',w:null}}
   const D=timelineDuration(w),rows=list.slice(0,40).map((x,i)=>`[${i+1}] ${x.level} · ${x.track} · ${formatCueTime(x.t)} · ${x.msg}${x.fix?' · correzione: '+x.fix.label:''}`);
-  const text=`CONTROLLO DELLA TIMELINE E DEL MONTAGGIO DELLA REGIA (righe REGIA; progetto "${L._projectName||'senza nome'}", durata ${formatCueTime(D)}): ${list.length?list.length+' problemi'+(list.length>40?', qui i primi 40':''):'nessun problema'}.\n`+rows.join('\n');
+  const text=`CONTROLLO DELLO SHOW: timeline, montaggio della Regia (righe REGIA) e palco (righe PALCO, PATCH) (progetto "${L._projectName||'senza nome'}", durata ${formatCueTime(D)}): ${list.length?list.length+' problemi'+(list.length>40?', qui i primi 40':''):'nessun problema'}.\n`+rows.join('\n');
   return{list:list.slice(0,40),text,w};
 }
 function saCheckReply(ctl){
   const l=ctl.list,n=k=>l.filter(x=>x.level===k).length,fixable=l.filter(x=>x.fix).length;
-  if(!l.length)return`Ho controllato la timeline dello show e il montaggio della Regia: nessun problema.`;
+  if(!l.length)return`Ho controllato timeline, montaggio della Regia e palco: nessun problema.`;
   const row=(x,i)=>`- [${i+1}] ${x.track} ${formatCueTime(x.t)}: ${x.msg}`;
   const err=l.map((x,i)=>[x,i]).filter(([x])=>x.level==='errore'),rest=l.map((x,i)=>[x,i]).filter(([x])=>x.level!=='errore');
-  return`Ho controllato la timeline dello show${RGS.set&&RGS.id===L._projectId?' e il montaggio della Regia':''}: **${n('errore')} errori**, ${n('attenzione')} da guardare, ${n('info')} note.\n`
+  return`Ho controllato timeline${RGS.set&&RGS.id===L._projectId?', montaggio della Regia':''} e palco: **${n('errore')} errori**, ${n('attenzione')} da guardare, ${n('info')} note.\n`
     +[...err,...rest].slice(0,8).map(([x,i])=>row(x,i)).join('\n')+(l.length>8?`\n- …e altri ${l.length-8}: Controllo completo.`:'')
     +(fixable?`\n${fixable===1?'Uno si corregge':fixable+' si correggono'} col pulsante qui sotto; il resto va sistemato a mano.`:'\nNessuno si corregge da solo: vanno sistemati a mano.');
 }

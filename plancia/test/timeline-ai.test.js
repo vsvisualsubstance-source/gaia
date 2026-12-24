@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { checkPlan, checkTimeline, countsInText, timelineSchema } = require('../stage-ai');
-const { auditTimeline, auditRegia, expandTimelinePlan } = require('../src/65-timeline-ai');
+const { auditTimeline, auditRegia, auditStage, expandTimelinePlan } = require('../src/65-timeline-ai');
 const { expandStagePlan } = require('../src/65-stage-ai');
 
 test('counts in the text: words, digits, sums, "con schermo"', () => {
@@ -278,4 +278,27 @@ test('auditRegia: clips past the end, overlaps on a channel, fades, missing file
   assert.match(r([{ id: 6, type: 'clip', ch: 2, mute: true, items: [{ id: 1, t: 0, d: 5, src: 'lava' }] }])[0].msg, /muta/);
   assert.match(r([{ id: 1, type: 'clip', ch: 0, items: [{ id: 7, t: 70, d: 5, src: 'm:' + 'x'.repeat(60) + '.mp4' }] }])[0].msg, /^"x{30}…"/);
   assert.deepEqual(auditRegia(null), []);
+});
+
+test('auditStage: address, universe, groups, models, project vs DMX Master; only ⇪ TD has a button', () => {
+  const G2 = [{ group: 'front', label: 'Front' }, { group: 'back', label: 'Back' }];
+  const fp = f => ({ 'D+RGB 4CH': 4, 'Dimmer 1CH': 1 })[f.model] ?? null;
+  const s = (fixtures, patch = null) => auditStage({ fixtures, groups: G2, isDmx: f => f.type !== 'laser', footprint: fp, patch });
+  const P = (name, o) => ({ id: 'p-' + name, name, type: 'par', group: 'front', model: 'D+RGB 4CH', universe: 1, address: 1, ...o });
+  const all = s([P('A', { address: 0 }), P('B', { address: 510 }), P('C', { model: 'Boh' }), P('D', { group: '' }), P('E', { group: 'side' }), P('F', { enabled: false }), { id: 'l', name: 'L', type: 'laser' }]);
+  const m = all.map(x => x.level + ': ' + x.msg).join(' | ');
+  assert.match(m, /errore: Una luce è senza indirizzo DMX e non si accendono: A/);
+  assert.match(m, /errore: B \(510-513\) esce dall'universo 1/);
+  assert.match(m, /attenzione: C: il modello "Boh"/);
+  assert.match(m, /attenzione: D: senza gruppo/);
+  assert.match(m, /attenzione: Il gruppo "side" \(E\)/);
+  assert.match(m, /info: Gruppi senza luci: Back/);
+  assert.match(m, /info: Una luce è spenta nel progetto: F/);
+  assert.match(m, /DMX Master non è collegato/);
+  assert.doesNotMatch(m, /\bL\b:/);                    // il laser non e' DMX
+  assert.ok(all.every(x => !x.fix && x.track === 'PALCO'));
+  // contro DMX Master: mancanti e cambiate -> ⇪ TD; quelle solo in TD restano una nota
+  const p = s([P('A'), P('B', { group: 'back', address: 5 })], { missing: ['A'], changed: ['B'], noRig: [], extra: ['p-x'] });
+  assert.deepEqual(p.map(x => [x.level, x.fix ? x.fix.op : '']), [['errore', 'patchSend'], ['errore', 'patchSend'], ['info', '']]);
+  assert.equal(s([P('A'), P('B', { group: 'back', address: 5 })], { missing: [], changed: [], noRig: [], extra: [] }).length, 0);
 });

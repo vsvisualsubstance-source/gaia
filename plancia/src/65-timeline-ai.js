@@ -132,6 +132,37 @@ function auditRegia(set,{duration=0,files=null}={}){
   const rank={errore:0,attenzione:1,info:2};
   return out.sort((a,b)=>rank[a.level]-rank[b.level]||a.t-b.t);
 }
+// palco (24/12): le luci del progetto e la patch di DMX Master, stesse righe (level, track 'PALCO', t 0, msg, fix).
+// d = {fixtures, groups:[{group,label}], isDmx(f), footprint(f) -> canali o null (modello sconosciuto),
+//      patch: {missing,extra,changed,noRig} (projectPatchIssues) o null se DMX Master non e' collegato}
+// fix: patchSend = ⇪ TD della Pianta (syncAllFixtures: aggiunge e aggiorna, non toglie niente). Indirizzi,
+// gruppi e modelli no: l'indirizzo deve essere quello della luce vera, gruppo e modello sono una scelta.
+function auditStage(d){
+  const out=[],add=(level,msg,fix)=>out.push(fix?{level,track:'PALCO',t:0,msg,fix}:{level,track:'PALCO',t:0,msg});
+  const nm=f=>f.name||f.id||'luce',few=a=>a.slice(0,6).join(', ')+(a.length>6?` e altre ${a.length-6}`:''),isDmx=d.isDmx||(()=>true);
+  const all=(d.fixtures||[]).filter(f=>f&&isDmx(f)),on=all.filter(f=>f.enabled!==false),groups=d.groups||[];
+  const noAddr=on.filter(f=>!(+f.address>0));
+  if(noAddr.length)add('errore',`${noAddr.length===1?'Una luce è':noAddr.length+' luci sono'} senza indirizzo DMX e non si accendono: ${few(noAddr.map(nm))}. L'indirizzo si mette nella Pianta, uguale a quello della luce vera.`);
+  on.filter(f=>+f.address>0).forEach(f=>{const fp=d.footprint?d.footprint(f):null;
+    if(fp==null)add('attenzione',`${nm(f)}: il modello "${f.model||'?'}" non c'è né in DMX Master né nel progetto, non so quanti canali usa.`);
+    else if(+f.address+fp-1>512)add('errore',`${nm(f)} (${f.address}-${+f.address+fp-1}) esce dall'universo ${f.universe||1}: i canali oltre il 512 non esistono.`)});
+  const known=new Set(groups.map(g=>g.group)),noGroup=on.filter(f=>!f.group),badGroup=on.filter(f=>f.group&&groups.length&&!known.has(f.group));
+  if(noGroup.length)add('attenzione',`${few(noGroup.map(nm))}: senza gruppo, scene ed effetti per gruppo non ${noGroup.length>1?'le':'la'} toccano.`);
+  [...new Set(badGroup.map(f=>f.group))].forEach(g=>add('attenzione',`Il gruppo "${g}" (${few(badGroup.filter(f=>f.group===g).map(nm))}) non è tra i gruppi del progetto.`));
+  const empty=groups.filter(g=>!on.some(f=>f.group===g.group)).map(g=>g.label||g.group);
+  if(empty.length&&on.length)add('info',`Gruppi senza luci: ${few(empty)}. Le scene su ${empty.length>1?'questi gruppi':'questo gruppo'} non si vedono.`);
+  const off=all.filter(f=>f.enabled===false);
+  if(off.length)add('info',`${off.length===1?'Una luce è spenta':off.length+' luci sono spente'} nel progetto: ${few(off.map(nm))}.`);
+  const p=d.patch;
+  if(p===null&&all.length)add('info','DMX Master non è collegato: la patch non è confrontata con quella vera.');
+  if(p){const send={op:'patchSend',label:'Manda la Pianta a DMX Master (⇪ TD)'};
+    if(p.missing.length)add('errore',`${p.missing.length===1?'Una luce del progetto non è':p.missing.length+' luci del progetto non sono'} in DMX Master e non si accendono: ${few(p.missing)}.`,send);
+    if(p.changed.length)add('errore',`${few(p.changed)}: indirizzo o gruppo diverso in DMX Master, le scene vanno sui canali sbagliati.`,send);
+    if(p.noRig.length)add('attenzione',`${few(p.noRig)}: in DMX Master senza rig, le scene per rig non ${p.noRig.length>1?'le':'la'} toccano.`);
+    if(p.extra.length)add('info',`${p.extra.length===1?'Una luce c\'è':p.extra.length+' luci ci sono'} solo in DMX Master (forse di un altro show): ⇪ TD non le toglie, ⇩ TD le importa nel progetto.`)}
+  const rank={errore:0,attenzione:1,info:2};
+  return out.sort((a,b)=>rank[a.level]-rank[b.level]);
+}
 // piano a sezioni -> cue. Una traccia riceve una cue solo quando cambia qualcosa.
 function expandTimelinePlan(plan,{duration=null,videoOut=false}={}){
   const warnings=[],secs=(Array.isArray(plan?.sections)?plan.sections:[]).filter(s=>+s?.seconds>0);
@@ -214,7 +245,7 @@ function planAudio(outline,tracks,{bpm=0,prompt='',duration=0,rnd=0,seed=1}={}){
   if(B&&+bpm>0&&picks.some(p=>Math.min(...[1,.5,2].map(m=>Math.abs(p.bpm*m-bpm)/bpm))>.06))warnings.push(`musica: qualche brano lontano da ${bpm} BPM (più del 6%), non c'era di meglio in libreria.`);
   return{cues,picks,warnings};
 }
-if(typeof module==='object'&&module.exports)module.exports={auditTimeline,auditRegia,expandTimelinePlan,planAudio,tlTrackEnergy,tlCamelotOk};
+if(typeof module==='object'&&module.exports)module.exports={auditTimeline,auditRegia,auditStage,expandTimelinePlan,planAudio,tlTrackEnergy,tlCamelotOk};
 // ---- UI (solo nel browser)
 function timelineAuditData(w){
   const scenes=tdScenes(),cues=L.tlTdDirty||w.cues?parseCues(w):timelineCues(w); // quello che partirebbe con ⇪ TD
@@ -223,17 +254,24 @@ function timelineAuditData(w){
 }
 // timeline + montaggio della Regia del progetto (corsie REGIA), in un elenco solo
 const rgAuditOpts=w=>({duration:timelineDuration(w),files:EVL.files&&EVL.files.length?EVL.files:null});
+// palco: luci del progetto e patch vera di DMX Master (se collegato da meno di 2 minuti)
+function stageAuditData(){
+  const isDmx=f=>!!FIX_TYPES[f.type]?.ch,d=G.devices[dmxId()],td=d?.params?.dmx_fixtures,local=(L.fixtures||[]).filter(isDmx);
+  const live=Array.isArray(td)&&devAge(d)<120000;
+  return{fixtures:L.fixtures||[],groups:groupsOf(),isDmx,footprint:f=>modelFootprint(f.model||typeDefaultModel(f.type)),
+    patch:live?projectPatchIssues(local,td,DMX_LAYOUT.fixtures,g=>normGroupName(g,groupsOf())):null};
+}
 function showAuditList(w){
-  const tl=auditTimeline(timelineAuditData(w)),rg=RGS.set&&RGS.id===L._projectId?auditRegia(RGS.set,rgAuditOpts(w)):[];
+  const tl=auditTimeline(timelineAuditData(w)),rg=RGS.set&&RGS.id===L._projectId?auditRegia(RGS.set,rgAuditOpts(w)):[],st=auditStage(stageAuditData());
   const rank={errore:0,attenzione:1,info:2};
-  return[...tl,...rg].sort((a,b)=>rank[a.level]-rank[b.level]||a.t-b.t);
+  return[...tl,...rg,...st].sort((a,b)=>rank[a.level]-rank[b.level]||a.t-b.t);
 }
 function openTimelineAudit(w){
   if(!EVL.files)evLoadFiles();
   const list=showAuditList(w),s=$('#scrim');s.hidden=false;
   const n=l=>list.filter(x=>x.level===l).length,dirty=L.tlTdDirty&&isShowTimeline(w)&&showClock.authority;
   s.innerHTML=`<div class="sheet" role="dialog" aria-label="Controllo timeline">
-    <div class="top"><h3>✓ Controllo della timeline</h3><button class="btn ghost" id="auClose">Chiudi</button></div>
+    <div class="top"><h3>✓ Controllo dello show</h3><button class="btn ghost" id="auClose">Chiudi</button></div>
     <p class="hint"><b>${n('errore')} errori</b> · ${n('attenzione')} da guardare · ${n('info')} note. Il controllo non cambia niente.${dirty?' <b class="pr-dirty">Ci sono modifiche non ancora mandate a DMX Master (⇪ TD).</b>':''}</p>
     ${TLFIX.undo?`<div class="row"><button class="btn sm" id="auUndo">↶ Annulla: ${esc(TLFIX.undo.label)}</button></div>`:''}
     <div class="tla-list">${list.map((x,i)=>`<div class="tla-row ${x.level}"><i>${x.level}</i><b>${esc(x.track)}</b><span>${formatCueTime(x.t)}</span><p>${esc(x.msg)}${x.fix?` <button class="btn sm tla-fix" data-aufix="${i}">${esc(x.fix.label)}</button>`:''}</p></div>`).join('')||'<p class="hint">Nessun problema trovato.</p>'}</div>
@@ -261,6 +299,14 @@ async function tlFixApply(w,item){
   const why=tlFixBlocked(w);if(why){showError('Correzione non fatta: '+why+'.');return false}
   // il controllo si rifà adesso: se il problema non c'e' piu' (gia' corretto, timeline cambiata) non si tocca niente
   if(/^rg/.test(fix.op))return rgFixApply(w,item);
+  if(fix.op==='patchSend'){
+    // ⇪ TD della Pianta, come il pulsante del Palco: aggiunge e aggiorna le luci in DMX Master, non ne toglie
+    if(!auditStage(stageAuditData()).some(x=>tlFixKey(x)===tlFixKey(item))){showInfo('Già a posto: progetto e DMX Master coincidono.');return false}
+    const n=(L.fixtures||[]).filter(f=>FIX_TYPES[f.type]?.ch).length;
+    if(!await uiConfirm(`Mando a DMX Master le ${n} luci della Pianta (indirizzi, gruppi, modelli)? Le luci che ci sono solo in DMX Master restano. Non si annulla da qui: ⇩ TD riporta nel progetto la patch di DMX Master.`,{ok:'⇪ TD'}))return false;
+    await syncAllFixtures();TLFIX.v++;G.dirty=true;
+    return true;
+  }
   if(!auditTimeline(timelineAuditData(w)).some(x=>tlFixKey(x)===tlFixKey(item))){showInfo('Già a posto: il problema non c\'è più nella timeline.');return false}
   const near=(a,b)=>Math.abs(+a-+b)<.01;
   if(fix.op==='lightDel'||fix.op==='lightFade'||fix.op==='lightAdd'){
