@@ -77,6 +77,8 @@ if (embed) {
     if (e.data.gaiaVolto === 'stato') arriva(e.data.stato || {});
     else if (e.data.gaiaVolto === 'modo') v.modo(e.data.modo);
     else if (e.data.gaiaVolto === 'parla') v.parla(String(e.data.testo || ''));
+    // la Plancia suona la voce: livello 0..1 del suono, la bocca lo segue (24/12)
+    else if (e.data.gaiaVolto === 'livello') v.stato({ livello: +e.data.livello || 0 });
   });
   parent.postMessage({ gaiaVolto: 'pronto' }, location.origin);
   // quanto viso c'e' (0..1): la Plancia ci abbassa la sua orbe

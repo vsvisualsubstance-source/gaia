@@ -47,7 +47,8 @@ function voltoTts(){
   const c=[];
   const nr=G.nr?.tts;if(nr?.text)c.push({text:nr.text,ts:+nr.ts||0});
   const cv=G.canvas;if(cv&&typeof cv.tts==='string'&&cv.tts)c.push({text:cv.tts,ts:+cv.ttsTs||0});
-  for(let i=G.chat.length-1;i>=0;i--)if(G.chat[i].who==='gaia'){c.push({text:G.chat[i].text,ts:G.chat[i].ts});break}
+  // voce: true = la dice la Plancia (gvSpeak), la bocca segue il suono e non il testo
+  for(let i=G.chat.length-1;i>=0;i--)if(G.chat[i].who==='gaia'){if(!G.chat[i].voce)c.push({text:G.chat[i].text,ts:G.chat[i].ts});break}
   const ms=t=>t<1e12?t*1000:t;
   return c.sort((a,b)=>ms(b.ts)-ms(a.ts))[0]||null;
 }
@@ -67,3 +68,48 @@ registerWidget('volto',{oscAddress:false,size:[8,8],label:'Volto di Gaia',showsV
   },
   help:()=>['Volto di Gaia','Le particelle della sfera dell’anima diventano il viso di Gaia quando ascolta o parla, e tornano sfera quando tace. Il colore è il suo mood, l’espressione segue stress, calma, socialità e curiosità; la bocca segue le frasi che dice. Tocca il volto per passare da automatico a volto sempre visibile a sola sfera. Modello: GNM Head v4 di Google (Apache 2.0).']});
 TPL.volto={name:'Volto di Gaia',desc:'Il volto di particelle di Gaia: emerge dalla sfera dell’anima quando parla.',pages:()=>[{id:uid(),name:'Volto',widgets:[W('volto',0,0,8,8,{label:'Volto di Gaia'})]}]};
+/* ---------- voce di Gaia nella Plancia (24/12/2026) ---------- */
+// Le risposte della chat di Gaia si sentono da questo PC: il bridge le dice con Piper, la stessa voce
+// del Core (gaia-voice.js), e la Plancia le suona. La bocca del volto segue il suono vero (livello
+// della voce, ~30 volte al secondo), non piu' il testo. Dove parla lo sceglie il widget Gaia, ed e'
+// di questo browser (localStorage): Plancia, casse del Core, o tutte e due. La scelta va anche al
+// Node-RED (/gaia/chat voce=...), che sulle casse del Core tace se gli si dice "plancia".
+// Senza Piper, o se la frase non arriva, la bocca segue il testo come prima.
+const GV={mode:['core','plancia','entrambe'].includes(localStorage.getItem('plancia.gaiaVoce'))?localStorage.getItem('plancia.gaiaVoce'):'plancia',
+  ctx:null,src:null,an:null,buf:null,raf:0,lv:0,sent:0,err:'',info:null,n:0};
+const gvHere=()=>GV.mode!=='core';
+function gvSetMode(m){GV.mode=['core','plancia','entrambe'].includes(m)?m:'plancia';localStorage.setItem('plancia.gaiaVoce',GV.mode);if(gvHere())gvWarm();G.dirty=true}
+// il contesto audio nasce da un gesto (l'Invia della chat): poi la voce puo' partire da sola
+function gvUnlock(){if(!gvHere())return;try{GV.ctx=GV.ctx||new (window.AudioContext||window.webkitAudioContext)();if(GV.ctx.state==='suspended')GV.ctx.resume()}catch{}}
+function gvWarm(){if(GV.info)return;fetch('/api/gaia/tts',{cache:'no-store'}).then(r=>r.json()).then(j=>{GV.info=j;GV.err=j.available?'':'Piper non trovato sul PC della Plancia'}).catch(e=>{GV.err=e.message})}
+function gvFrames(m){for(const v of Object.values(VOLTO.frames))voltoPost(v,m)}
+function gvStop(){if(GV.src){try{GV.src.onended=null;GV.src.stop()}catch{}GV.src=null}cancelAnimationFrame(GV.raf);GV.raf=0;GV.lv=0;gvFrames({gaiaVolto:'livello',livello:0})}
+// frase di Gaia: la voce da qui (se scelto), altrimenti o se non va la bocca segue il testo
+async function gvSpeak(text){
+  const n=++GV.n,fallback=()=>{if(n===GV.n)gvFrames({gaiaVolto:'parla',testo:text})};
+  if(!gvHere()){fallback();return}
+  gvUnlock();
+  try{
+    const r=await fetch('/api/gaia/tts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text})});
+    if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||'HTTP '+r.status)}
+    const data=await r.arrayBuffer();if(n!==GV.n)return;
+    const ctx=GV.ctx||(GV.ctx=new AudioContext()),buf=await ctx.decodeAudioData(data);if(n!==GV.n)return;
+    gvStop();
+    const src=ctx.createBufferSource(),an=ctx.createAnalyser();an.fftSize=1024;src.buffer=buf;src.connect(an);an.connect(ctx.destination);
+    GV.src=src;GV.an=an;GV.buf=new Float32Array(an.fftSize);GV.err='';
+    src.onended=()=>{if(GV.src===src)gvStop()};
+    src.start();gvLoop();
+  }catch(e){GV.err='voce: '+e.message;fallback();G.dirty=true}
+}
+// livello della voce -> bocca del volto: RMS del suono, salita svelta e discesa morbida
+function gvLoop(){
+  GV.raf=requestAnimationFrame(gvLoop);
+  if(!GV.an)return;GV.an.getFloatTimeDomainData(GV.buf);
+  let s=0;for(const x of GV.buf)s+=x*x;const rms=Math.sqrt(s/GV.buf.length),target=Math.min(1,rms*3.2);
+  GV.lv+=(target-GV.lv)*(target>GV.lv?.6:.25);
+  const t=performance.now();if(t-GV.sent<33)return;GV.sent=t;
+  gvFrames({gaiaVolto:'livello',livello:+GV.lv.toFixed(3)});
+}
+document.addEventListener('change',e=>{if(e.target.matches('.ga-voce'))gvSetMode(e.target.value)});
+document.addEventListener('submit',e=>{if(e.target.closest('.ga-in'))gvUnlock()},true);
+if(gvHere())gvWarm();

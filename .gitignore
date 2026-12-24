@@ -121,3 +121,7 @@ video-gateway-wheels/
 # Rust: workspace Cargo (Cargo.toml), una sola cartella target
 /target/
 /target-build.log
+
+# Piper (voce di Gaia nella Plancia): programma e voce si scaricano, non vanno nel repo
+tools/piper/
+tools/piper-dl/

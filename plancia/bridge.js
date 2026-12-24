@@ -18,6 +18,7 @@ const net = require('net');
 const { WebSocketServer } = require('ws');
 const stageAI = require('./stage-ai');
 const showAssistant = require('./show-assistant');
+const gaiaVoice = new (require('./gaia-voice').Voice)();
 let showMcp = null; // gaia-mcp per l'assistente dello show, avviato alla prima domanda
 const { createLibrary } = require('./fixture-lib');
 
@@ -688,6 +689,24 @@ const server = http.createServer((req, res) => {
       showAssistant.ask(showMcp, { messages: j.messages, model: typeof j.model === 'string' ? j.model : '', provider, inScena: !!showRun, context: typeof j.context === 'string' ? j.context : '' })
         .then(out => reply(200, { ok: true, ...out }), err => reply(502, { ok: false, error: err.message }));
     });
+  } else if (req.url.split('?')[0] === '/api/gaia/tts') {
+    // 24/12: la voce di Gaia nella Plancia (gaia-voice.js: Piper su questo PC, voce del Core).
+    // GET -> {available}: e intanto accende Piper, cosi' la prima frase non aspetta il caricamento.
+    // POST {text} -> audio/wav
+    const reply = (code, obj) => { if (res.headersSent) return; res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'GET') {
+      const info = gaiaVoice.info();
+      if (info.available) try { gaiaVoice.start(); } catch { /* lo dira' la prima frase */ }
+      return reply(200, { ok: true, ...info });
+    }
+    if (req.method !== 'POST') return reply(405, { ok: false, error: 'GET o POST' });
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 16384) req.destroy(); });
+    req.on('end', () => {
+      let j = {}; try { j = JSON.parse(body); } catch { /* sotto */ }
+      gaiaVoice.say(j.text).then(wav => { res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'content-length': wav.length }); res.end(wav); },
+        e => reply(e.message === 'niente da dire' ? 400 : 503, { ok: false, error: e.message }));
+    });
   } else if (req.url.split('?')[0] === '/api/gaia/chat' && req.method === 'POST') {
     // 24/12: la chat di Gaia nella Plancia parla con la conversazione vera di Gaia (POST /gaia/chat
     // del Node-RED, tab Chat: Ollama, contesto, azioni, voce), non piu' con i comandi vocali. Il
@@ -701,7 +720,9 @@ const server = http.createServer((req, res) => {
       const host = String(j.host || ''), port = +j.port, text = String(j.text || '').trim().slice(0, 2000);
       if (!/^[A-Za-z0-9.-]{1,253}$/.test(host) || ![1880, 1881].includes(port)) return reply(400, { ok: false, error: 'Node-RED di Gaia non valido (⋯ → Gaia).' });
       if (!text) return reply(400, { ok: false, error: 'Messaggio vuoto.' });
-      const out = JSON.stringify({ text, stanza: String(j.stanza || '').slice(0, 40) || undefined });
+      // voce: dove parla Gaia ('core' | 'plancia' | 'entrambe'): al Node-RED, che (se lo sa) tace sulle casse del Core
+      const voce = ['core', 'plancia', 'entrambe'].includes(j.voce) ? j.voce : undefined;
+      const out = JSON.stringify({ text, stanza: String(j.stanza || '').slice(0, 40) || undefined, voce });
       const r = http.request({ host, port, path: '/gaia/chat', method: 'POST', timeout: 90000, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) } }, nr => {
         let d = ''; nr.setEncoding('utf8'); nr.on('data', c => { d += c; if (d.length > 262144) nr.destroy(); });
         nr.on('end', () => {

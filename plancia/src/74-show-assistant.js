@@ -92,6 +92,7 @@ function saPaintBar(el){
   el.querySelectorAll('[data-gwho]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.gwho===SA.who)));
   const inp=el.querySelector('.ga-in input');
   if(inp){const ph=SA.who==='show'?'Chiedi allo show…':'Scrivi a Gaia…';if(inp.placeholder!==ph){inp.placeholder=ph;inp.setAttribute('aria-label',SA.who==='show'?'Domanda per l\'assistente dello show':'Messaggio per Gaia')}}
+  const vs=el.querySelector('.ga-voce');if(vs){vs.hidden=SA.who!=='gaia';if(typeof GV==='object'&&vs.value!==GV.mode)vs.value=GV.mode;const tt=GV.err?'Voce di Gaia: '+GV.err:'Dove si sente la voce di Gaia';if(vs.title!==tt)vs.title=tt}
   const sel=el.querySelector('.ga-model');if(!sel)return;
   sel.hidden=SA.who!=='show';
   const list=SA.models||[],sig=list.join('|')+'#'+SA.pick+'#'+SA.def+'#'+SA.err+'#'+SA.claude+'#'+SA.inScena;

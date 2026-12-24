@@ -276,9 +276,9 @@ function gSay(text){
     return;
   }
   G.lastSent={text,ts:Date.now()};G.chat.push({who:'tu',text,room:GC.stanza,ts:Date.now()});G.chatV++;G.gaiaBusy=(G.gaiaBusy||0)+1;G.dirty=true;
-  fetch('/api/gaia/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({host:n.nodered,port:+n.noderedPort||1880,text,stanza:GC.stanza})})
+  fetch('/api/gaia/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({host:n.nodered,port:+n.noderedPort||1880,text,stanza:GC.stanza,voce:typeof GV==='object'?GV.mode:undefined})})
     .then(r=>r.json().catch(()=>({ok:false,error:'risposta non valida'})))
-    .then(o=>{if(o.ok)gChat('gaia',o.message,GC.stanza);else gChat('gaia','('+(o.error||'Gaia non risponde')+')',GC.stanza)},
+    .then(o=>{if(o.ok){gChat('gaia',o.message,GC.stanza);const m=G.chat[G.chat.length-1];if(m&&m.who==='gaia'&&typeof gvSpeak==='function'){m.voce=true;gvSpeak(o.message)}}else gChat('gaia','('+(o.error||'Gaia non risponde')+')',GC.stanza)},
       e=>gChat('gaia','(Plancia: il bridge non risponde, '+e.message+')',GC.stanza))
     .finally(()=>{G.gaiaBusy=Math.max(0,(G.gaiaBusy||1)-1);G.dirty=true});
 }

@@ -182,7 +182,7 @@ export async function creaVolto(canvas, { url = new URL('./gnm-head.bin', import
       const ts = +tts.ts, eta = Number.isFinite(ts) ? Date.now() - (ts < 1e12 ? ts * 1000 : ts) : 0;
       if (vecchio !== null || eta < 15000) parla(tts.text);
     }
-    if (d.livello != null) S.livello = +d.livello;
+    if (d.livello != null) { S.livello = +d.livello; if (S.livello > 0.01) S.tieni = Math.max(S.tieni, 3); }
   }
   function parla(testo) { const t = volto.parlaTesto(testo); S.tieni = Math.max(S.tieni, t + 6); return t; }
 
