@@ -18,6 +18,8 @@
 //!                 "local" o "local:SCHEDA" (default con --standalone): il motore suona lui, con
 //!                 l'audio dei video, i cue audio e le tracce audio della timeline
 //! Esc chiude solo in finestra o nella prova: a schermo intero durante lo show una tastiera non lo ferma.
+// lo stato di un canale (engine.rs) ha piu' voci di quante ne regga json! col limite normale
+#![recursion_limit = "256"]
 
 // Scritte che non fanno mai cadere il motore (come gaia-audio): riavviato l'agent, il motore resta
 // acceso (adottato) ma il suo stdout e' la pipe del vecchio agent, che non c'e' piu'. Con i println!
@@ -43,6 +45,7 @@ mod pagina;
 mod cellule;
 mod lettere;
 mod testi;
+mod veli;
 mod check;
 mod clock;
 mod engine;
@@ -755,13 +758,15 @@ impl App {
                 rq = Some(comp::RecReq { src: r.src.clone(), w: r.w, h: r.h, pts: now_i.duration_since(r.started).as_secs_f64() });
             }
         }
-        // Cellule e Testi: lo spettro "nelle celle" e "nei caratteri", solo se un canale lo usa
+        // Cellule, Testi e Veli: lo spettro "nelle celle", "nei caratteri", "nel velo", solo se un canale lo usa
         if let Some(c) = self.comp.as_mut() {
             let usa = scene.chans.iter().any(|d| d.gk == engine::GK_CELLULE && d.cel.punta(cellule::SPE));
             let usat = scene.chans.iter().any(|d| d.gk == engine::GK_TESTI && d.tst.p.punta(testi::SPE));
-            let x = if usa || usat { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
+            let usav = scene.chans.iter().any(|d| d.gk == engine::GK_VELI && d.vel.punta(veli::SPE));
+            let x = if usa || usat || usav { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
             c.cel.spettro = x;
             c.tst.spettro = x;
+            c.vel.spettro = x;
         }
         let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv, rq.as_ref()), None => false };
         if let (Some(c), Some(r)) = (self.comp.as_mut(), &self.recorder) {

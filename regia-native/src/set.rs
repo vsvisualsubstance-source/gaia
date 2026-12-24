@@ -746,6 +746,7 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "lava": if c["lava"].is_object() { c["lava"].clone() } else { old["lava"].clone() },
                         "cellule": if c["cellule"].is_object() { c["cellule"].clone() } else { old["cellule"].clone() },
                         "testi": if c["testi"].is_object() { c["testi"].clone() } else { old["testi"].clone() },
+                        "veli": if c["veli"].is_object() { c["veli"].clone() } else { old["veli"].clone() },
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });

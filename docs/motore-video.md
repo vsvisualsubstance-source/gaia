@@ -522,6 +522,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Tessuto Lava** (23/12): la pagina `tessuto_lava_v2.html` (Tessuto Lava v2) | `lava.rs` (generatore 16, sorgente `lava`): la simulazione della pagina passo per passo in WGSL (semina, tre sfocature separabili, velocità con turbolenza, aggiornamento dell'altezza, luce a cinque colori, particelle 256×256 a istanze), stesse coordinate della pagina (solo il disegno finale capovolge la y). Altezza e sfocature a 32 bit filtrabili se la scheda ha `FLOAT32_FILTERABLE` (il motore lo chiede), se no a 16 come la pagina senza `OES_texture_float_linear`. Audio dalle bande del motore (bassi, medi, alti, kick: lo snare il motore non lo ha), quantità a zero di partenza | `ch.set {lava:{...}}` con i nomi e i limiti della pagina: `vel` `spinta` `deriva` `derivax` `turb` `respiro`, `rilievo` `scala` `allunga` `gonfia` `pieghe` `focolai` `grinze` `passo` `morbido`, `grana` `granadim` `fibra` `pelle`, `inv` 0-3 `invq` `sat` `contr` `lum` `tinta` `giro` `luce` `solchi` `lucido`, `pquant` `pdim` `pvel` `pint`, `mix` `dis` (s), `col`/`colB` (5 colori: piano, alto, basso, destra, sinistra), audio `dbass`/`dmid`/`dhigh`/`dkick` (bersaglio 0-14 della pagina, 7 = bolla nuova a ogni kick) e `abass`/`amid`/`ahigh`/`akick`, `res` 0 540 / 1 720 / 2 1080 righe; comandi `restart`, `swap`, `invert`, `"reset"`. Sul 780M 60/s senza ritardi a 720 con tutte le particelle e a 1080 senza; 1080 più tutte le particelle grandi è troppo |
 | **Tessuto Cellule** (24/12): la pagina Tessuto Cellule v2 | `cellule.rs` (generatore 17, sorgente `cellule`, parametri nell'oggetto `cellule`): flusso con stato sulla GPU, sette forme, gocce e onde, tessuto a cellule, volume, blur, mosh, scia, RGB, bagliore. Base comune delle pagine in `pagina.rs` (parametri, palette, passaggi). Comandi: `restart`, `goccia`, `onda`, `taglio`, `swap`, `invert`. Non portati: mouse, SVG, snare, comandi a colpi, preset audio |
 | **Tessuto Testi** (24/12): la pagina Tessuto Testi v2 | `testi.rs` (generatore 18, sorgente `testi`, parametri nell'oggetto `testi`, più le stringhe `frasi`, `parole` e `file`): fino a 800 righe di lettere nello spazio in nove forme, un rettangolo per lettera; tagli, riquadri specchiati, datamosh lungo il moto vero, scia, bagliore. Righe e atlante dei caratteri in `lettere.rs`, in un thread a parte. Comandi: `restart`, `nuovi` (testi nuovi), `pulisci` (datamosh), `taglio`, `swap`, `invert`. Non portati: mouse, SVG, snare, comandi a colpi, preset audio, libreria dei testi salvati |
+| **Tessuto Veli** (24/12): la pagina Tessuto Veli v3 | `veli.rs` (generatore 19, sorgente `veli`, parametri nell'oggetto `veli`): fino a tre milioni di punti in uno o più veli, otto forme di partenza piegate dal rumore, con strappi, nodi e buchi; si vedono come punti, fili o trama; scia, mosh, bagliore. Comandi: `restart`, `swap`, `invert`, `taglio` |
 | **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
 | **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
 | **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
@@ -588,6 +589,20 @@ numeri (20 casi: i 14 preset e sei di effetti, 40 passi, 1280x720): differenza m
 Le lettere costano poco, quindi il disegno arriva a 1080, 1440 o 2160 righe (leggera, normale, alta).
 Generatore a 4K sulla 780M: normale 5-9 ms, leggera 3, alta 10; 800 righe con tutti gli effetti 15.
 Misure e immagini: `misura_testi`, `foto_testi`.
+
+**Tessuto Veli nel motore (24/12).** Confrontato con la pagina con gli stessi numeri (24 casi: i 14 preset e
+dieci di effetti, 40 passi, 1280x720): differenza media 0,4-1,8 su 255; "Datamosh" 17, uguale a occhio (i
+blocchi trascinano la grana dei punti, e ogni piccola differenza cresce). Rispetto alla pagina:
+- colore e luce di ogni punto si calcolano una volta, in un passaggio loro; un punto è un triangolo solo;
+- i punti si sommano in un formato a 4 byte per pixel (`Rg11b10Ufloat`, se la scheda lo sa fare) e si
+  disegnano a quadretti di 16x16: il costo era tutto scrittura in memoria, ora è circa la metà;
+- il moto del mosh si stima una volta per blocco, non per ogni pixel;
+- un filo che entra in un buco o passa dietro la camera si spegne dov'è (nella pagina tira una riga verso
+  l'angolo).
+
+Qualità: disegno a 720, 1080, 1440 o 2160 righe (leggera, normale, alta, 4K pieno). Generatore a 4K sulla
+780M, a scheda libera: normale 4-7 ms (fili 2-3), leggera 4, alta 10, 4K pieno 18 (da solo in onda); tre
+milioni di punti 16. Misure e immagini: `misura_veli`, `foto_veli`.
 
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.

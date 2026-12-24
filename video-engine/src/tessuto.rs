@@ -1240,7 +1240,7 @@ pub mod misure {
         let inst = wgpu::Instance::new(d);
         let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).unwrap();
         eprintln!("{}", ad.get_info().name);
-        pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & wgpu::Features::FLOAT32_FILTERABLE, ..Default::default() })).unwrap()
+        pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & (wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::RG11B10UFLOAT_RENDERABLE), ..Default::default() })).unwrap()
     }
 
     #[test]

@@ -627,7 +627,8 @@ montaggio della Regia non si vede nella Plancia.
 4. **Traccia REGIA nello show** (fatto, 12/12):
    - **Pacchetto:** "Esporta show" mette nel layout del pacchetto `regiaSet` (il montaggio del
      progetto da `data/regia`, senza `gaia.engine`); con la copia dei file anche i file usati dalle
-     clip del montaggio (media `r:<percorso>`, `show-package.js` `regiaFiles`). Caricando lo show,
+     clip del montaggio e il carattere da file di Tessuto Testi (24/12, cartella `font/`) (media
+     `r:<percorso>`, `show-package.js` `regiaFiles`). Caricando lo show,
      se i file non ci sono, il montaggio si riscrive verso le copie (`remapRegia`) e diventa il set
      del progetto dello show (`data/regia/show-….regia.json`: corsie della Plancia, Regia).
    - **App Show:** traccia REGIA (gaia-link `timeline.rs`, solo se lo show ha `regiaSet`), interruttore LIVE / TIMELINE = `regiaTimeline.active`
@@ -718,6 +719,8 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   frasi" e "Parole per i testi generati", Frasi da .txt, Carica carattere; pulsanti Testi nuovi, Ripulisci
   il mosh, Casuale, Forma successiva, Taglio di camera; 14 preset pronti, i tuoi in `testi-preset.json`; le
   frasi si salvano nel set, non nei preset);
+  **Tessuto Veli** (24/12: 80 cursori della pagina v3, stessa sezione; pulsanti Casuale, Forma successiva,
+  Taglio di camera; 14 preset pronti, i tuoi in `veli-preset.json`; quattro qualità);
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il
