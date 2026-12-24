@@ -25,9 +25,9 @@ function gPaint(el,w){
     DIMS.forEach(([k,,mx])=>{const b=el.querySelector(`[data-bar="${k}"]`);if(b)b.style.width=clamp((+m.s[k]||0)/mx)*100+'%'});
     const th=G.canvas?.thought||G.canvas?.thoughts?.[0]?.text||G.nr?.thought||G.canvas?.lastMemory||'—',p=el.querySelector('.ga-th p');if(p.textContent!==th)p.textContent=th;
     saPaintBar(el);
-    const ch=el.querySelector('.ga-chat'),cv=SA.who==='show'?'s'+SA.v:'g'+G.chatV;
+    const ch=el.querySelector('.ga-chat'),cv=SA.who==='show'?'s'+SA.v:'g'+G.chatV+(G.gaiaBusy?'b':'');
     if(ch._v!==cv){ch._v=cv;
-      if(SA.who==='show')ch.innerHTML=saChatHtml();else ch.innerHTML=G.chat.slice(-14).map(c=>`<div class="msg ${c.who}"><em>${c.who==='gaia'?'GAIA':c.who==='tu'?'TU':'VOCE'}${c.room?' · '+esc(c.room):''} · ${new Date(c.ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</em>${esc(c.text)}</div>`).join('')||'<p class="dv-empty">Qui compaiono le frasi che dici a Gaia e quelle che lei pronuncia nelle stanze.</p>';
+      if(SA.who==='show')ch.innerHTML=saChatHtml();else ch.innerHTML=G.chat.slice(-14).map(c=>`<div class="msg ${c.who}"><em>${c.who==='gaia'?'GAIA':c.who==='tu'?'TU':'VOCE'}${c.room?' · '+esc(c.room):''} · ${new Date(c.ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</em>${esc(c.text)}</div>`).join('')+(G.gaiaBusy?'<div class="msg gaia"><em>GAIA</em>sta pensando…</div>':'')||'<p class="dv-empty">Qui compaiono le frasi che dici a Gaia e quelle che lei pronuncia nelle stanze.</p>';
       ch.scrollTop=ch.scrollHeight}
     return;
   }

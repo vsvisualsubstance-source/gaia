@@ -262,11 +262,25 @@ function nudge(dim,d){
   if(G.ok||G.sim)gPub('gaia/touchdesigner/mood/'+dim,d);   // = /gaia/td/mood/<dim> via osc_bridge sul Core
   else emit({type:'osc',address:'/gaia/td/mood/'+dim,args:[d]});   // senza broker: OSC dal bridge di Plancia verso la 9008 di Gaia
 }
+// 24/12: la chat parla con la conversazione vera di Gaia (Node-RED POST /gaia/chat, via il bridge:
+// Ollama col contesto della casa, azioni, voce dalle casse del Core). Prima andava sui comandi vocali
+// (gaia/voice/command), che capiscono solo parole chiave: "ciao" -> "Non ho capito".
+// In simulazione, o senza Node-RED nel profilo, resta il comando vocale di prima.
 function gSay(text){
   text=text.trim();if(!text)return;
-  const o={text,stanza:GC.stanza,ts:Date.now()};
-  if(!gPub(`gaia/voice/command/${GC.stanza}`,o)){gChat('gaia','Non sono collegata: imposta il broker di Gaia in ⋯ → Gaia.');return}
-  G.lastSent={text,ts:Date.now()};G.chat.push({who:'tu',text,room:GC.stanza,ts:Date.now()});G.chatV++;
+  const n=net();
+  if(G.sim||!n.nodered){
+    const o={text,stanza:GC.stanza,ts:Date.now()};
+    if(!gPub(`gaia/voice/command/${GC.stanza}`,o)){gChat('gaia','Non sono collegata: imposta il broker di Gaia in ⋯ → Gaia.');return}
+    G.lastSent={text,ts:Date.now()};G.chat.push({who:'tu',text,room:GC.stanza,ts:Date.now()});G.chatV++;
+    return;
+  }
+  G.lastSent={text,ts:Date.now()};G.chat.push({who:'tu',text,room:GC.stanza,ts:Date.now()});G.chatV++;G.gaiaBusy=(G.gaiaBusy||0)+1;G.dirty=true;
+  fetch('/api/gaia/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({host:n.nodered,port:+n.noderedPort||1880,text,stanza:GC.stanza})})
+    .then(r=>r.json().catch(()=>({ok:false,error:'risposta non valida'})))
+    .then(o=>{if(o.ok)gChat('gaia',o.message,GC.stanza);else gChat('gaia','('+(o.error||'Gaia non risponde')+')',GC.stanza)},
+      e=>gChat('gaia','(Plancia: il bridge non risponde, '+e.message+')',GC.stanza))
+    .finally(()=>{G.gaiaBusy=Math.max(0,(G.gaiaBusy||1)-1);G.dirty=true});
 }
 
 /* parametri di un device: matrice reale se c'è (fx_params PatchDeck, dmx_matrix piatta o multi-rig), altrimenti i valori in status */
