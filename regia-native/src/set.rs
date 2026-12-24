@@ -65,7 +65,6 @@ pub fn project_mode() -> bool {
     PROJECT_MODE.load(Ordering::Relaxed)
 }
 
-const GENS: [&str; 19] = ["spectra", "plasma", "tessuto", "corde", "creste", "lava", "cellule", "testi", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 const IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
 
 fn settings_file() -> PathBuf {
@@ -612,20 +611,8 @@ fn mkch(src: &str, hue: f64, ab: &str, fader: f64, blend: &str) -> Value {
             "fx": { "zoom": 1, "rot": 0, "fhue": 0, "hspin": 0, "inv": 0, "blur": 0, "bri": 100, "con": 100, "sat": 100, "noise": 0, "deform": 0, "dfreq": 4 } })
 }
 
-/// sorgente del motore per un canale della v8
-pub(crate) fn engine_src(c: &Value) -> String {
-    let src = c["src"].as_str().unwrap_or("");
-    if let Some(f) = c["file"].as_str().filter(|f| !f.is_empty()) {
-        return format!("m:{f}");
-    }
-    match src {
-        s if GENS.contains(&s) => s.into(),
-        "webcam" => format!("cam:{}", c["dev"].as_str().unwrap_or("")),
-        s if s.starts_with("ndi:") || s.starts_with("cam:") || s.starts_with("m:") => s.into(),
-        // file della v8 senza percorso: il canale resta vuoto (si ricarica il file)
-        _ => String::new(),
-    }
-}
+/// sorgente del motore per un canale della v8 (in gaia-link: la stessa dell'app Show)
+pub(crate) use gaia_link::regia::chan_src as engine_src;
 
 /// i campi della v8 diventano comandi al motore. Con `with_outs` anche le cose della macchina: uscite
 /// del set (chiuse se il set non dice il monitor), uscita audio, risoluzione e ingresso audio
@@ -634,45 +621,7 @@ fn apply(v: &Value, with_outs: bool) {
         let n = chs.len().min(16);
         engine::send(json!({ "cmd": "ch.count", "n": n }));
         for (i, c) in chs.iter().take(n).enumerate() {
-            let mut m = json!({ "cmd": "ch.set", "ch": i, "src": engine_src(c), "fader": c["fader"].as_f64().unwrap_or(0.0), "fade": 0,
-                                "bus": c["ab"].as_str().unwrap_or("T"), "fit": c["fit"].as_str().unwrap_or("cover"),
-                                "speed": c["speed"].as_f64().unwrap_or(1.0), "hue": c["hue"].as_f64().unwrap_or(0.0),
-                                "blend": c["blend"].as_str().unwrap_or("source-over") });
-            if let Some(l) = c["loop"].as_bool() {
-                m["loop"] = json!(l);
-            }
-            if c["fx"].is_object() {
-                m["fx"] = c["fx"].clone();
-            }
-            if c["aud"].is_object() {
-                m["aud"] = c["aud"].clone();
-            }
-            if c["txt"].is_object() {
-                m["txt"] = c["txt"].clone();
-            }
-            if c["tes"].is_object() {
-                m["tes"] = c["tes"].clone();
-            }
-            if c["spx"].is_object() {
-                m["spx"] = c["spx"].clone();
-            }
-            if c["cde"].is_object() {
-                m["cde"] = c["cde"].clone();
-            }
-            if c["crs"].is_object() {
-                m["crs"] = c["crs"].clone();
-            }
-            for p in crate::pagina::PAGINE {
-                if c[p.key].is_object() {
-                    m[p.key] = c[p.key].clone();
-                }
-            }
-            m["vol"] = json!(c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0));
-            m["amute"] = json!(c["amute"].as_bool().unwrap_or(false));
-            m["up"] = json!(c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
-            // ritaglio (19/12): un set senza ritaglio lo azzera, non eredita quello di prima
-            m["crop"] = if c["crop"].is_object() { c["crop"].clone() } else { json!("reset") };
-            engine::send(m);
+            engine::send(gaia_link::regia::channel_cmd(i, c));
         }
     }
     if let Some(x) = v["xf"].as_f64() {

@@ -8,7 +8,11 @@
 
 use serde_json::{Value, json};
 
-const GENS: [&str; 12] = ["plasma", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+/// generatori che un canale puo' avere come sorgente: lista unica per l'app Show e la Regia nativa
+pub const GENS: [&str; 19] = ["spectra", "plasma", "tessuto", "corde", "creste", "lava", "cellule", "testi", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+/// parti di un canale che vanno al motore cosi' come sono: effetti, audio, testo e i parametri dei
+/// generatori. Un generatore nuovo si aggiunge qui e in GENS
+pub const CH_PARTS: [&str; 10] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi"];
 
 fn base(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)
@@ -20,7 +24,7 @@ fn is_abs(p: &str) -> bool {
 }
 
 /// sorgente del motore per un canale della v8
-fn chan_src(c: &Value) -> String {
+pub fn chan_src(c: &Value) -> String {
     if let Some(f) = c["file"].as_str().filter(|f| !f.is_empty()) {
         return format!("m:{f}");
     }
@@ -92,6 +96,27 @@ pub fn engine_tl(set: &Value) -> Value {
     tl
 }
 
+/// comando `ch.set` di un canale del set: lo usano l'app Show e la Regia nativa quando apre un set
+pub fn channel_cmd(i: usize, c: &Value) -> Value {
+    let mut m = json!({ "cmd": "ch.set", "ch": i, "src": chan_src(c), "fader": c["fader"].as_f64().unwrap_or(0.0), "fade": 0,
+                        "bus": c["ab"].as_str().unwrap_or("T"), "fit": c["fit"].as_str().unwrap_or("cover"),
+                        "speed": c["speed"].as_f64().unwrap_or(1.0), "hue": c["hue"].as_f64().unwrap_or(0.0),
+                        "blend": c["blend"].as_str().unwrap_or("source-over"),
+                        "vol": c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0), "amute": c["amute"].as_bool().unwrap_or(false),
+                        "up": c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0),
+                        // un set senza ritaglio lo azzera, non eredita quello di prima
+                        "crop": if c["crop"].is_object() { c["crop"].clone() } else { json!("reset") } });
+    if let Some(l) = c["loop"].as_bool() {
+        m["loop"] = json!(l);
+    }
+    for k in CH_PARTS {
+        if c[k].is_object() {
+            m[k] = c[k].clone();
+        }
+    }
+    m
+}
+
 /// i comandi per il motore, in ordine: canali, mix, transizione, scene, timeline
 pub fn engine_commands(set: &Value) -> Vec<Value> {
     let mut out = Vec::new();
@@ -99,21 +124,7 @@ pub fn engine_commands(set: &Value) -> Vec<Value> {
         let n = chs.len().min(16);
         out.push(json!({ "cmd": "ch.count", "n": n }));
         for (i, c) in chs.iter().take(n).enumerate() {
-            let mut m = json!({ "cmd": "ch.set", "ch": i, "src": chan_src(c), "fader": c["fader"].as_f64().unwrap_or(0.0), "fade": 0,
-                                "bus": c["ab"].as_str().unwrap_or("T"), "fit": c["fit"].as_str().unwrap_or("cover"),
-                                "speed": c["speed"].as_f64().unwrap_or(1.0), "hue": c["hue"].as_f64().unwrap_or(0.0),
-                                "blend": c["blend"].as_str().unwrap_or("source-over"),
-                                "vol": c["vol"].as_f64().unwrap_or(1.0).clamp(0.0, 2.0), "amute": c["amute"].as_bool().unwrap_or(false),
-                                "up": c["up"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) });
-            if let Some(l) = c["loop"].as_bool() {
-                m["loop"] = json!(l);
-            }
-            for k in ["fx", "aud", "txt"] {
-                if c[k].is_object() {
-                    m[k] = c[k].clone();
-                }
-            }
-            out.push(m);
+            out.push(channel_cmd(i, c));
         }
     }
     if let Some(x) = set["xf"].as_f64() {
@@ -204,6 +215,20 @@ mod tests {
         let rm = c.iter().find(|m| m["cmd"] == "regia.model").unwrap();
         assert!(rm["outputs"].is_null() && rm["res"].is_null());
         assert_eq!(*cmds.last().unwrap(), "vtl.set");
+    }
+
+    #[test]
+    fn generatori_con_i_loro_parametri() {
+        // prima l'app Show lasciava vuoti i canali coi generatori nuovi e perdeva parametri e ritaglio
+        for g in GENS {
+            assert_eq!(channel_cmd(0, &json!({ "src": g }))["src"], g);
+        }
+        for k in CH_PARTS {
+            assert_eq!(channel_cmd(0, &json!({ "src": "lava", k: { "x": 1 } }))[k]["x"], 1, "{k}");
+        }
+        assert_eq!(channel_cmd(2, &json!({ "src": "lava", "crop": { "l": 0.1 } }))["crop"]["l"], 0.1);
+        assert_eq!(channel_cmd(2, &json!({ "src": "lava" }))["crop"], "reset");
+        assert_eq!(channel_cmd(2, &json!({ "src": "sconosciuto" }))["src"], "");
     }
 
     #[test]

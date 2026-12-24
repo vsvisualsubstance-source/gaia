@@ -639,6 +639,10 @@ montaggio della Regia non si vede nella Plancia.
      canali. Riga dei motori: "REGIA: montaggio caricato (N comandi) · segue lo show / LIVE", e
      se un GO o uno STOP nella Regia ha tolto il collegamento: "TIMELINE, ma nel motore è al banco"
      (si riprende con LIVE → TIMELINE). Senza montaggio l'app non manda niente alla Regia.
+     Dal 24/12 il comando di un canale è uno solo per l'app Show e per la Regia nativa (`regia.rs`
+     `channel_cmd`, con le liste `GENS` e `CH_PARTS`): prima l'app Show mandava vuoti i canali con i
+     generatori nuovi (Tessuto, Corde, Creste, Lava, Cellule, Testi, Spectra) e perdeva i loro
+     parametri e il ritaglio. Un generatore nuovo si aggiunge a quelle due liste.
    - **Converti:** nella Plancia, corsia REGIA senza montaggio e con cue VIDEO MOTORE: pulsante
      **CONVERTI** (`POST /api/show/regia-convert`, codice di `regia-export.js`): crea il montaggio
      del progetto, mai sopra uno che c'è già. VIDEO MOTORE resta nel progetto ma il motore non la

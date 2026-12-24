@@ -313,6 +313,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generatori_nella_lista_dell_app_show() {
+        // un generatore nuovo della Regia va aggiunto anche in gaia-link, se no lo Show manda un canale vuoto
+        use gaia_link::regia::{CH_PARTS, GENS};
+        for p in PAGINE {
+            assert!(GENS.contains(&p.key) && CH_PARTS.contains(&p.key), "{}", p.key);
+        }
+        for g in crate::mixer::GENS.iter().chain(crate::show::GENS.iter()) {
+            assert!(GENS.contains(&g.0), "{}", g.0);
+        }
+    }
+
+    #[test]
     fn pagine_in_ordine() {
         for p in PAGINE {
             // i cursori hanno chiavi diverse e valori iniziali nei limiti; ogni scelta ha il suo nome

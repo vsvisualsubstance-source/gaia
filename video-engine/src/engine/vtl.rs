@@ -647,4 +647,52 @@ mod tests {
         e.handle(&json!({ "cmd": "vtl.follow", "on": false })).unwrap();
         assert!(!e.vtl.armed && e.chans[0].tl_a.is_none());
     }
+
+    /// il canale com'e' nel motore (il testo e' nello stato solo se la sorgente e' un testo: dal modello)
+    fn canale(e: &Engine) -> Value {
+        let mut c = e.state()["ch"][0].clone();
+        c["txt"] = e.model()["channels"][0]["txt"].clone();
+        c
+    }
+
+    /// ogni numero un po' spostato (il motore lo tiene nei suoi limiti)
+    fn sposta(v: &mut Value) {
+        match v {
+            Value::Object(o) => o.values_mut().for_each(sposta),
+            Value::Number(n) => { let x = n.as_f64().unwrap_or(0.0); *v = json!(x * 0.5 + 0.25); }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn parametri_dei_generatori_dall_app_show() {
+        // il set arriva al motore dall'app Show uguale a come lo tiene la Regia: sorgente, parametri, ritaglio
+        for src in gaia_link::regia::GENS {
+            let mut a = Engine::new(std::path::PathBuf::from("."), 1);
+            let home = canale(&a);
+            let mut c = json!({ "src": src, "crop": { "l": 0.1, "t": 0.2, "r": 0.0, "b": 0.05 } });
+            for k in gaia_link::regia::CH_PARTS {
+                assert!(home[k].is_object(), "{k} non e' nello stato del motore");
+                let mut p = home[k].clone();
+                sposta(&mut p);
+                c[k] = p;
+            }
+            let mut m = c.clone();
+            m["cmd"] = json!("ch.set");
+            m["ch"] = json!(0);
+            a.handle(&m).unwrap();
+            let want = canale(&a);
+            let mut b = Engine::new(std::path::PathBuf::from("."), 1);
+            for cmd in gaia_link::regia::engine_commands(&json!({ "ch": [c] })) {
+                b.handle(&cmd).unwrap_or_else(|err| panic!("comando rifiutato {cmd}: {err}"));
+            }
+            let got = canale(&b);
+            assert_eq!(got["src"], src);
+            assert_eq!(got["crop"], want["crop"], "{src}");
+            for k in gaia_link::regia::CH_PARTS {
+                assert_ne!(got[k], home[k], "{src}: {k} e' rimasto ai valori iniziali");
+                assert_eq!(got[k], want[k], "{src}: {k}");
+            }
+        }
+    }
 }
