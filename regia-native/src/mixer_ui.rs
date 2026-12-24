@@ -953,6 +953,14 @@ pub fn wire(ui: &AppWindow, bridge: String) {
             }
         }
     });
+    g.on_tes_act({
+        let w = w.clone();
+        move |i, a| {
+            let mut say = String::new();
+            mix_act(&w, |m| { let (v, s) = m.tes_act(i.max(0) as usize, a.max(0) as usize); say = s; v });
+            if let Some(ui) = w.upgrade().filter(|_| !say.is_empty()) { crate::common::info(&ui, say) }
+        }
+    });
     g.on_tes_preset({
         let w = w.clone();
         move |i, p| mix_act(&w, |m| m.tes_preset(i.max(0) as usize, p.max(0) as usize))

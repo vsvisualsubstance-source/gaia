@@ -515,7 +515,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Ritaglio per canale** (22/12, 0.8.5) | `engine.rs` `apply_crop`, prima del riempimento | `ch.set {crop:{l,t,r,b}}`, fino al 45% per lato |
 | **Profondità** (22/12): finta, dalla luminanza | `comp.rs` `SH_DEPTH`, passaggio dopo il blur | `fx.depth` 0..1, `fx.dsty` 0 Kinect, 1 Linee, 2 Punti |
 | **Stereo** (22/12) | stesso passaggio | `fx.stereo` 0..1, `fx.smode` 0 anaglifo, 1 affiancato |
-| **Tessuto** (22/12): la pagina `tessuto_v5` di Nicola portata in WGSL | `tessuto.rs` (generatore 13) | `ch.set {tes:{...}}`, stessi nomi e limiti della pagina; colori dalla tinta del canale; audio dalle bande del motore |
+| **Tessuto** (22/12): la pagina `tessuto_v5` di Nicola portata in WGSL, dal 24/12 la **v8** (granuli `gran`/`gsize`, bersagli dell'audio `dbass`… e kick `akick`) | `tessuto.rs` (generatore 13) | `ch.set {tes:{...}}`, stessi nomi e limiti della pagina; colori dalla tinta del canale; audio dalle bande del motore |
 | **Spectra** (22/12): analisi audio, 11 viste + griglie | `spectra.rs`, CPU con tiny-skia in un thread a 30 fps, arriva come `Kind::Canvas` | sorgente `spectra`, `ch.set {spx:{view,pal,log,gain,speed,labels}}`; audio da `audio_in.rs` |
 | **Corde cinetiche** (23/12): la pagina `gen/corde.html` (string art, 6 figure che si trasformano, 22 movimenti) | `corde.rs` (generatore 14): i segmenti si calcolano sulla CPU a ogni frame (0,03 ms di base, 0,2 ms con 2160 linee), la GPU li disegna come quadrilateri con antialias, in ordine | `ch.set {cde:{...}}` con i nomi della pagina (`speed`, `lines`, `fans`, `pal` 0-11, `round`, `lock`, i 22 movimenti, `akick`/`abass`/`amid`/`ahigh`); `cde:{mix:"proiezione"\|"live"\|"libero"\|"caso"\|"zero"}` = combinazione pronta. Audio: bande del motore se l'audio è acceso (al posto del microfono). Tolti: segui il mouse, colori personalizzati, export. Prima su CPU: 40 ms a frame di base, fino a 2 s |
 | **Creste** fase 1 (23/12): la pagina `gen/creste.html` (Creste Video V13) | `creste.rs` (generatore 15): il campo di ogni seed si calcola in Rust su un thread (0,15-1 s, stessi numeri della pagina: stesso seed = stessa immagine), sale sulla GPU in 6 strisce (niente scatti) e lo shader lo anima con l'onda della pagina; le 13 tavole SU/P sono in `video-engine/data/creste_tavole.bin` (dalla riga `pages` della pagina). L'onda di colore è anche un effetto su ogni canale (`p_crs`, dopo il canale e prima del blur) | `ch.set {crs:{...}}`: effetto `fx` 0/1, `mix`, `con`, `bri`, `period` (s), `amp`, `phase`, `duo`, `dark`/`light` (#rrggbb), `mode:"classic"\|"duo"` (valori di partenza dei due pulsanti), `swap:true`; generatore `shape` 0-8 (6 Casuale, 7 SU/P, 8 Nuvole), `seed`, `plate` (0 dal seed, 1-13), `relief`, `fog`, `power`, nuvole `cover`/`size`/`detail`/`sun`/`wind`/`dir`, `loop` (s), `seq` 0 fisso / 1 temporizzato / 2 a ogni loop, `every` (s). La sequenza è deterministica (stessi seed su ogni macchina) e il campo del passo dopo si prepara prima. **Fase 2** (23/12): particelle della pagina su ogni sorgente (`creste::Px`, dopo l'onda e prima del blur; stessi numeri a caso della pagina, istanze sulla GPU): `px` 0 spente / 1 sulla superficie / 2 solo particelle, `pxsrc` 0 superficie / 1 contorni / 2 luci / 3 ombre, `pxcol` 0 dalla superficie / 1 `tint`, `count` 1-100 (x 1700), `psize`, `pmove`, `opac`, `gate`, `base`. Sul 780M: densità 44 senza ritardi, 100 con raggio 6 qualche frame perso |
@@ -535,11 +535,13 @@ Note:
   libreria VJ su E:) il nostro GStreamer non lo decodifica: "missing a plug-in". HAP e ProRes sì.
 - **WGSL**: `naga` è una dipendenza di sviluppo che valida gli shader nei test (`cargo test`); una
   parola riservata (per esempio `of`) altrimenti rompe solo a runtime.
-- **Tessuto sull'AMD 780M** della touring: valori di base 60 fps; con `parts=1` e dimensione grande circa
-  24 fps.
-
-## Aperto
-
+- **Tessuto e Lava sull'AMD 780M** (24/12, tempi di GPU per fotogramma, misurati col motore vero acceso
+  accanto: valgono i confronti). La luce si disegna al massimo a 1080 righe (1440 con la qualità alta;
+  Lava: 1080, 1440 o piena secondo "Simulazione") e il canale la ingrandisce: a 4K il Tessuto passa da
+  21,8 a 9,9 ms, la Lava da 10,5 a 6,6. Sotto le 1080 righe non cambia niente. I conti delle particelle
+  del Tessuto si fanno una volta per particella (`SH_PREP`). Con tutte le particelle (`parts=1`) il
+  Tessuto resta sui 24 ms: sulla 780M sotto i 60 fps. Per misurare:
+  `cargo test --release -p gaia-video misura_ -- --ignored --nocapture --test-threads=1`
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.
 - Mac: `vtdec` e Metal, mai provato.

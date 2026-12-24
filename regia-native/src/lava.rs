@@ -60,7 +60,7 @@ pub const LAVA: [(&str, &str, f64, f64, f64, &str); NLAVA] = [
 ];
 pub const TARGETS: [&str; 15] = ["Nessuno", "Spinta", "Altezza rilievo", "Gonfiore", "Pieghe a strati", "Grinze", "Grana e pelle", "Bolla nuova", "Particelle", "Luminosità", "Rotazione tinta", "Rotazione luce", "Inversione colore", "Mix palette A / B", "Velocità"];
 pub const INV: [&str; 4] = ["Nessuna", "Negativo", "Tinta complementare", "Solo luce"];
-pub const RES: [&str; 3] = ["540 (leggera)", "720", "1080 (dettaglio)"];
+pub const RES: [&str; 3] = ["540 (leggera)", "720", "1080 (dettaglio, pesante a 4K)"];
 /// i cinque colori di una palette
 pub const COLS: [&str; 5] = ["Piano", "Alto", "Basso", "Destra", "Sinistra"];
 pub const COL_A: [&str; 5] = ["#7078ee", "#52ff78", "#a80078", "#ff5c78", "#00749c"];
@@ -128,7 +128,7 @@ fn rnd() -> f64 {
     RND.store(x, Ordering::Relaxed);
     (x >> 11) as f64 / (1u64 << 53) as f64
 }
-fn r(a: f64, b: f64) -> f64 {
+pub fn r(a: f64, b: f64) -> f64 {
     a + rnd() * (b - a)
 }
 

@@ -245,6 +245,7 @@ export global Mix {
     callback crs-color(int, string, string);
     callback crs-hsv(int, string, float, float, float);
     callback tes-preset(int, int);
+    callback tes-act(int, int);
     callback set-lava(int, int, float);
     callback lava-act(int, int);
     callback lava-hist(int, int);
@@ -868,6 +869,10 @@ export component FxPanel inherits Rectangle {
                 if Mix.fx-ch >= 0 && Mix.tes-on: HorizontalLayout {
                     spacing: 3px;
                     for p[k] in Mix.tes-presets: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.tes-preset(Mix.fx-ch, k); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.tes-on: HorizontalLayout {
+                    spacing: 3px;
+                    for p[k] in ["Casuale", "‹ Precedente", "Successivo ›"]: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.tes-act(Mix.fx-ch, k); } }
                 }
                 if Mix.fx-ch >= 0 && Mix.tes-on: VerticalLayout {
                     spacing: 2px;

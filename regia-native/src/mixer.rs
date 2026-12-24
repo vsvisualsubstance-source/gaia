@@ -53,8 +53,8 @@ pub const FX: [(&str, &str, f64, f64, f64, &str); NFX] = [
 ];
 
 /// generatore "tessuto" (22/12, video-engine/src/tessuto.rs): chiave del motore, etichetta, limiti,
-/// valore iniziale, unita'. Stessi nomi e limiti della pagina Tessuto v5
-pub const NTES: usize = 32;
+/// valore iniziale, unita'. Stessi nomi e limiti della pagina Tessuto v8
+pub const NTES: usize = 39;
 pub const TES: [(&str, &str, f64, f64, f64, &str); NTES] = [
     ("speed", "Velocità", 0.0, 3.0, 1.0, ""),
     ("zoom", "Zoom", -1.0, 1.0, 0.35, ""),
@@ -85,10 +85,37 @@ pub const TES: [(&str, &str, f64, f64, f64, &str); NTES] = [
     ("tsc", "Finezza texture", 0.4, 5.0, 1.6, ""),
     ("tso", "Texture solo sulle zone lisce", 0.0, 1.0, 0.5, ""),
     ("tfl", "Texture segue la materia", 0.0, 1.0, 1.0, ""),
-    ("abass", "Audio bassi: spinta", 0.0, 1.0, 0.0, ""),
-    ("amid", "Audio medi: rilievo", 0.0, 1.0, 0.0, ""),
-    ("ahigh", "Audio alti: grana e particelle", 0.0, 1.0, 0.0, ""),
+    ("gran", "Granulosità", 0.0, 1.0, 0.0, ""),
+    ("gsize", "Dimensione granuli", 0.0, 1.0, 0.25, ""),
+    ("dbass", "Audio bassi · Agisce su", 0.0, 9.0, 1.0, "tgt"),
+    ("abass", "Audio bassi · Quantità", 0.0, 1.0, 0.0, ""),
+    ("dmid", "Audio medi · Agisce su", 0.0, 9.0, 2.0, "tgt"),
+    ("amid", "Audio medi · Quantità", 0.0, 1.0, 0.0, ""),
+    ("dhigh", "Audio alti · Agisce su", 0.0, 9.0, 4.0, "tgt"),
+    ("ahigh", "Audio alti · Quantità", 0.0, 1.0, 0.0, ""),
+    ("dkick", "Audio kick · Agisce su", 0.0, 9.0, 1.0, "tgt"),
+    ("akick", "Audio kick · Quantità", 0.0, 1.0, 0.0, ""),
 ];
+/// bersagli dell'audio (tessuto::TARGETS del motore)
+pub const TES_TGT: [&str; 10] = ["Nessuno", "Spinta", "Altezza rilievo", "Contrasto rilievo", "Granuli", "Particelle", "Texture", "Rotazione", "Luminosità", "Mix colori"];
+/// i granuli dei preset che non li dicono: il valore iniziale della pagina (nel motore e' 0, per i
+/// set salvati prima della v8)
+const TES_GRAN: f64 = 0.4;
+/// audio e qualita': i preset e i casuali non li toccano
+fn tes_fisso(k: &str) -> bool {
+    matches!(k, "res" | "abass" | "amid" | "ahigh" | "akick" | "dbass" | "dmid" | "dhigh" | "dkick")
+}
+/// "Casuale" della pagina: forma, movimento, granuli, texture, particelle e luce (non i colori)
+fn tes_random() -> Vec<(&'static str, f64)> {
+    let r = |a: f64, b: f64| (crate::lava::r(a, b) * 100.0).round() / 100.0;
+    vec![
+        ("speed", r(0.4, 1.4)), ("zoom", r(-0.5, 0.8)), ("rot", r(0.0, 0.9)), ("drift", r(0.2, 1.0)), ("flow", r(0.0, 1.0)),
+        ("min", r(0.0, 2.5)), ("max", r(4.0, 6.8)), ("bal", r(0.2, 0.8)), ("relief", r(0.35, 0.65)), ("height", r(0.1, 1.1)),
+        ("gran", r(0.0, 0.9)), ("gsize", r(0.0, 0.7)), ("tex", r(0.0, 7.99).floor()), ("txa", r(0.2, 0.9)), ("txd", r(0.1, 0.7)),
+        ("tsc", r(0.7, 3.5)), ("tso", r(0.0, 1.0)), ("parts", r(0.0, 1.0)), ("psize", r(0.05, 0.5)), ("dep", r(0.0, 0.8)),
+        ("pag", r(0.1, 0.8)), ("angle", r(0.0, 360.0).round()),
+    ]
+}
 /// tipi di texture della materia (come la pagina, senza "Immagine tua")
 pub const TES_TEX: [&str; 8] = ["Nessuna", "Pietra", "Carta", "Tela", "Crepe", "Pori", "Fibre", "Metallo spazzolato"];
 /// preset della pagina (le chiavi che il motore non ha ancora, texture e particelle, restano fuori)
@@ -97,7 +124,7 @@ pub const TES_PRE: [(&str, &[(&str, f64)]); 6] = [
     ("Cellule", &[("min", 2.2), ("max", 4.6), ("bal", 0.45), ("zoom", 0.2), ("flow", 0.2), ("relief", 0.6), ("tex", 2.0)]),
     ("Pelle", &[("min", 0.0), ("max", 6.5), ("bal", 0.75), ("zoom", 0.12), ("speed", 0.5), ("relief", 0.38), ("flow", 0.5), ("tex", 5.0), ("tsc", 2.0)]),
     ("Lava", &[("min", 1.4), ("max", 6.0), ("bal", 0.6), ("zoom", 0.6), ("flow", 0.9), ("relief", 0.62), ("speed", 0.8), ("height", 1.0), ("tex", 4.0), ("txd", 0.6)]),
-    ("Polvere", &[("min", 0.0), ("max", 3.6), ("bal", 0.25), ("zoom", 0.5), ("relief", 0.55), ("flow", 0.4), ("tex", 1.0), ("tsc", 3.0), ("parts", 1.0), ("psize", 0.2), ("pag", 0.7)]),
+    ("Polvere", &[("min", 0.0), ("max", 3.6), ("bal", 0.25), ("zoom", 0.5), ("relief", 0.55), ("flow", 0.4), ("tex", 1.0), ("tsc", 3.0), ("parts", 1.0), ("psize", 0.2), ("pag", 0.7), ("gran", 0.8), ("gsize", 0.15)]),
     ("Risucchio", &[("zoom", -0.6), ("rot", 0.8), ("flow", 0.3)]),
 ];
 /// generatore "spectra" (22/12, video-engine/src/spectra.rs, Spectra della Regia v15): chiave,
@@ -356,6 +383,7 @@ pub fn tes_home() -> [f64; NTES] {
 pub fn tes_text(k: usize, v: f64) -> String {
     match TES.get(k).map(|f| f.5).unwrap_or("") {
         "res" => if v > 0.5 { "720 righe".into() } else { "540 righe (leggera)".into() },
+        "tgt" => TES_TGT[(v.round().max(0.0) as usize).min(TES_TGT.len() - 1)].into(),
         "tex" => TES_TEX[(v.round().max(0.0) as usize).min(TES_TEX.len() - 1)].into(),
         "°" => format!("{v:.0}°"),
         _ => format!("{v:.2}"),
@@ -578,6 +606,8 @@ pub struct Mixer {
     touch_fx: Vec<Option<Instant>>,
     /// i casuali della Lava usciti su ogni canale (non si salvano)
     lava_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
+    /// i casuali del Tessuto
+    tes_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
     touch_xf: Option<Instant>,
     touch_master: Option<Instant>,
     touch_trans: Option<Instant>,
@@ -616,6 +646,7 @@ impl Default for Mixer {
             touch_ch: Vec::new(),
             touch_fx: Vec::new(),
             lava_hist: Default::default(),
+            tes_hist: Default::default(),
             touch_xf: None,
             touch_master: None,
             touch_trans: None,
@@ -924,7 +955,7 @@ impl Mixer {
     pub fn set_tes(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
         let f = TES.get(k)?;
         let c = self.chans.get_mut(i)?;
-        let v = if matches!(f.5, "res" | "tex") { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
+        let v = if matches!(f.5, "res" | "tex" | "tgt") { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 };
         c.tes[k] = v;
         if let Some(t) = self.touch_fx.get_mut(i) {
             *t = Some(Instant::now());
@@ -1184,24 +1215,53 @@ impl Mixer {
     /// audio restano come sono)
     pub fn tes_preset(&mut self, i: usize, p: usize) -> Option<Value> {
         let pre = TES_PRE.get(p)?;
-        let c = self.chans.get_mut(i)?;
-        let mut v = tes_home();
-        for (j, f) in TES.iter().enumerate() {
-            if matches!(f.0, "res" | "abass" | "amid" | "ahigh") {
-                v[j] = c.tes[j];
-            }
-        }
+        let ora = self.tes_look(i)?;
+        self.tes_hist.entry(i).or_default().esci(ora);
+        let mut o: serde_json::Map<String, Value> = TES.iter().filter(|f| !tes_fisso(f.0)).map(|f| (f.0.to_string(), json!(f.4))).collect();
+        o.insert("gran".into(), json!(TES_GRAN));
         for (k, x) in pre.1 {
-            if let Some(j) = TES.iter().position(|f| f.0 == *k) {
-                v[j] = *x;
+            o.insert(k.to_string(), json!(x));
+        }
+        self.tes_put(i, Value::Object(o))
+    }
+    /// l'aspetto del Tessuto del canale: tutto tranne audio e qualita'
+    fn tes_look(&self, i: usize) -> Option<Value> {
+        let c = self.chans.get(i)?;
+        Some(Value::Object(TES.iter().zip(c.tes).filter(|(f, _)| !tes_fisso(f.0)).map(|(f, x)| (f.0.to_string(), json!(x))).collect()))
+    }
+    /// mette i parametri sul canale e, subito, sui cursori (come lava_put)
+    fn tes_put(&mut self, i: usize, o: Value) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        for (j, f) in TES.iter().enumerate() {
+            if let Some(v) = o[f.0].as_f64() {
+                c.tes[j] = v;
             }
         }
-        c.tes = v;
         if let Some(t) = self.touch_fx.get_mut(i) {
             *t = Some(Instant::now());
         }
-        let o: serde_json::Map<String, Value> = TES.iter().zip(v).map(|(f, x)| (f.0.to_string(), json!(x))).collect();
         Some(json!({ "cmd": "ch.set", "ch": i, "tes": o }))
+    }
+    fn tes_casuale(&mut self, i: usize) -> Option<Value> {
+        let ora = self.tes_look(i)?;
+        let o: serde_json::Map<String, Value> = tes_random().into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+        let msg = self.tes_put(i, Value::Object(o));
+        let new = self.tes_look(i)?;
+        self.tes_hist.entry(i).or_default().nuovo(ora, new);
+        msg
+    }
+    /// pulsanti del Tessuto: 0 casuale, 1 ‹ precedente, 2 successivo ›; il comando e cosa dire
+    pub fn tes_act(&mut self, i: usize, a: usize) -> (Option<Value>, String) {
+        use crate::cronologia::Passo;
+        if a == 0 {
+            return (self.tes_casuale(i), String::new());
+        }
+        let Some(ora) = self.tes_look(i) else { return (None, String::new()) };
+        match self.tes_hist.entry(i).or_default().scorri(a == 2, ora) {
+            Passo::Fermo(m) => (None, m.into()),
+            Passo::Casuale => (self.tes_casuale(i), "Casuale nuovo".into()),
+            Passo::Vai(o, n, tot) => (self.tes_put(i, o), format!("Casuale {n} di {tot}")),
+        }
     }
 
     /// tutti gli effetti del canale ai valori iniziali
@@ -1522,6 +1582,21 @@ mod tests {
         // qualita' e audio restano, il resto torna ai valori iniziali piu' il preset
         assert_eq!((m.chans[0].tes[k("abass")], m.chans[0].tes[k("res")], m.chans[0].tes[k("tri")]), (0.8, 1.0, 0.0));
         assert_eq!(tes_text(k("tex"), 4.0), "Crepe");
+        // granuli: accesi dai preset, 0 per i set di prima; i bersagli dell'audio restano
+        assert_eq!((m.chans[0].tes[k("gran")], tes_home()[k("gran")]), (0.4, 0.0));
+        m.set_tes(0, k("dkick"), 8.3).unwrap();
+        assert_eq!(tes_text(k("dkick"), m.chans[0].tes[k("dkick")]), "Luminosità");
+        let lava = m.tes_look(0).unwrap();
+        let cmd = m.tes_act(0, 0).0.unwrap();
+        assert!(cmd["tes"].get("abass").is_none() && cmd["tes"].get("tri").is_none());
+        for (key, v) in cmd["tes"].as_object().unwrap() {
+            let f = TES[k(key)];
+            assert!((f.2..=f.3).contains(&v.as_f64().unwrap()), "{key} {v}");
+        }
+        assert!(m.tes_look(0).unwrap() != lava);
+        assert_eq!(m.tes_act(0, 1).1, "Casuale 1 di 2");
+        assert_eq!(m.tes_look(0).unwrap(), lava);
+        assert_eq!((m.chans[0].tes[k("abass")], m.chans[0].tes[k("dkick")]), (0.8, 8.0));
     }
 
     #[test]

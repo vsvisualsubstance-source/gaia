@@ -694,7 +694,8 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   si annulla: dopo GO, scene, play/stop della timeline la fotografia successiva è il nuovo punto di
   partenza; con la timeline in play non si fotografa.
 - **Segui la scaletta** (`show.follow`, come la v15).
-- **Generatori Spectra e Tessuto** nel motore, con i loro cursori nel pannello effetti (Spectra per
+- **Generatori Spectra e Tessuto** (v8 dal 24/12: granuli, bersagli dell'audio, Casuale con ‹ Precedente e
+  Successivo ›) nel motore, con i loro cursori nel pannello effetti (Spectra per
   primo fra i generatori); dal 23/12 anche **Corde cinetiche** (35 cursori con i nomi della pagina e
   le combinazioni Proiezione, Live, Libero, A caso, Azzera) e **Creste** (forma, seed, tavola SU/P,
   rilievo, foschia, luce, sequenza, nuvole, onda di colore; pulsanti Creste, Duotone, Scambia colori,

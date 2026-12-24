@@ -733,6 +733,8 @@ impl Gpu {
     /// prepara il frame del canale nella sua texture di uscita (risoluzione di uscita)
     #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, p: &Lava, ear: &Ear, t: f32, out_res: (u32, u32)) {
+        // luce: 1080 righe con la simulazione leggera, 1440 con la 720, piena con la 1080
+        let out_res = crate::tessuto::light_res(out_res, [1080, 1440, 2160][(p.g("res") as usize).min(2)]);
         let (ow, oh) = out_res;
         let ris = [540.0f32, 720.0, 1080.0][(p.g("res") as usize).min(2)];
         let asp = ow.max(1) as f32 / oh.max(1) as f32;
@@ -910,6 +912,42 @@ mod tests {
             let src = format!("{COMMON}{src}");
             let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+    }
+}
+
+/// misure sulla scheda vera, senza finestra: `cargo test --release misura_lava -- --ignored --nocapture`
+#[cfg(test)]
+mod misure {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore]
+    fn misura_lava() {
+        let (dev, q) = crate::tessuto::misure::device();
+        let mut g = Gpu::new(&dev);
+        for res in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+            for (name, v) in [("iniziale", json!({})), ("con particelle", json!({ "pquant": 1 }))] {
+                let mut p = Lava::default();
+                p.apply(&v);
+                let mut t = 1.0f32;
+                let mut serie = |n: u32| {
+                    let t0 = Instant::now();
+                    for _ in 0..n {
+                        g.begin();
+                        let mut enc = dev.create_command_encoder(&Default::default());
+                        g.frame(&dev, &q, &mut enc, 0, &p, &[0.0; 4], t, res);
+                        q.submit([enc.finish()]);
+                        t += 1.0 / 60.0;
+                    }
+                    dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+                };
+                serie(12);
+                let best = (0..3).map(|_| serie(30)).fold(f64::MAX, f64::min);
+                eprintln!("lava {name:20} {}x{}  {best:6.2} ms", res.0, res.1);
+            }
         }
     }
 }

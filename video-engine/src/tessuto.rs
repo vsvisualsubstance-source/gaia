@@ -5,6 +5,11 @@
 //! procedurali, trasportate dalla materia), particelle 512x512 con l'ombra, audio dalle bande del motore.
 //! Manca solo "Immagine tua" fra le texture.
 //!
+//! Tessuto v8 (24/12/2026): granuli (gran, gsize), bersagli dell'audio a scelta per bassi, medi, alti
+//! e kick (lo snare il motore non lo ha). Piu' leggero della pagina: conti delle particelle una volta
+//! sola (SH_PREP) e luce al massimo a 1080 righe (1440 con la qualita' alta) anche se l'uscita e' 4K:
+//! la materia e' simulata a 540 o 720 righe.
+//!
 //! I parametri sono quelli della pagina, con gli stessi nomi e limiti; i colori vengono dalla tinta
 //! del canale (luce = tinta, luce 2 e 3 = tinta + 120 e + 240 per "Mix dei tre colori").
 
@@ -12,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// parametro: chiave, valore iniziale, minimo, massimo
-pub const PARAMS: [(&str, f32, f32, f32); 32] = [
+pub const PARAMS: [(&str, f32, f32, f32); 39] = [
     ("speed", 1.0, 0.0, 3.0),
     ("zoom", 0.35, -1.0, 1.0),
     ("rot", 0.3, 0.0, 1.0),
@@ -50,7 +55,21 @@ pub const PARAMS: [(&str, f32, f32, f32); 32] = [
     ("abass", 0.0, 0.0, 1.0),
     ("amid", 0.0, 0.0, 1.0),
     ("ahigh", 0.0, 0.0, 1.0),
+    ("akick", 0.0, 0.0, 1.0),
+    // su cosa agiscono: indice di TARGETS
+    ("dbass", 1.0, 0.0, 9.0),
+    ("dmid", 2.0, 0.0, 9.0),
+    ("dhigh", 4.0, 0.0, 9.0),
+    ("dkick", 1.0, 0.0, 9.0),
+    // v8: granuli. Nella pagina gran parte da 0.4; qui da 0, cosi' i set salvati prima non cambiano
+    // (i preset della Regia lo accendono)
+    ("gran", 0.0, 0.0, 1.0),
+    ("gsize", 0.25, 0.0, 1.0),
 ];
+/// bersagli dell'audio, nell'ordine della pagina
+#[allow(dead_code)]
+pub const TARGETS: [&str; 10] = ["Nessuno", "Spinta", "Altezza rilievo", "Contrasto rilievo", "Granuli", "Particelle", "Texture", "Rotazione", "Luminosita'", "Mix colori"];
+const INTS: [&str; 6] = ["res", "tex", "dbass", "dmid", "dhigh", "dkick"];
 pub const NP: usize = PARAMS.len();
 fn ix(k: &str) -> usize { PARAMS.iter().position(|p| p.0 == k).unwrap() }
 
@@ -70,7 +89,7 @@ impl Params {
             let (Some(i), Some(x)) = (PARAMS.iter().position(|p| p.0 == k), x.as_f64()) else { continue };
             let p = PARAMS[i];
             let x = (x as f32).clamp(p.2, p.3);
-            self.0[i] = if k == "res" || k == "tex" { x.round() } else { x };
+            self.0[i] = if INTS.contains(&p.0) { x.round() } else { x };
         }
     }
     pub fn json(&self) -> Value {
@@ -79,6 +98,15 @@ impl Params {
         Value::Object(m)
     }
     fn g(&self, k: &str) -> f32 { self.0[ix(k)] }
+    /// spinte dell'audio sui bersagli (la M della pagina), 0..2
+    fn mods(&self, ear: &Ear) -> [f32; 10] {
+        let mut m = [0f32; 10];
+        for (d, a, e) in [("dbass", "abass", ear[0]), ("dmid", "amid", ear[1]), ("dhigh", "ahigh", ear[2]), ("dkick", "akick", ear[3])] {
+            let (d, a) = (self.g(d) as usize, self.g(a));
+            if d > 0 && d < m.len() { m[d] += e * a * if a > 0.5 { 1.0 + (a - 0.5) } else { 1.0 }; }
+        }
+        m.map(|x| x.min(2.0))
+    }
 }
 
 /// livelli usati dalla simulazione, 0 = pieno dettaglio
@@ -196,6 +224,13 @@ fn vo(uv: vec2<f32>, N: f32, s: f32) -> vec3<f32> {
     let ty = u.a.x;
     var v = 0.5;
     let w = vec2<f32>(fb(uv, vec2<f32>(5.0), 20.0), fb(uv, vec2<f32>(5.0), 30.0)) - 0.5;
+    if (ty > 8.5) {
+        // granuli: r altezza, g tono del singolo granello
+        let a = vo(uv, 128.0, 1.0);
+        let r = 0.42 + 0.3 * a.z;
+        let k = sqrt(max(0.0, 1.0 - a.x * a.x / (r * r))) * (0.55 + 0.45 * th2(vec2<f32>(a.z * 991.0), 3.0));
+        return vec4<f32>(k, fract(a.z * 7.31), 0.0, 1.0);
+    }
     if (ty < 1.5) {
         let a = fb(uv + w * 0.12, vec2<f32>(5.0), 1.0);
         let b = 1.0 - abs(2.0 * fb(uv + w * 0.2, vec2<f32>(4.0), 9.0) - 1.0);
@@ -312,11 +347,13 @@ const SH_VIEW: &str = r#"
 @group(0) @binding(6) var smp: sampler;
 @group(0) @binding(7) var<uniform> u: U;
 @group(0) @binding(8) var smx: sampler;
+@group(0) @binding(9) var Y: texture_2d<f32>;
 // lt/l2/l3: i tre colori di luce | dk: ombra | a: aspetto xy, direzione della luce xy
 // b: rilievo, luminosita', caduta, grana | c: ht, mass, zn, tri | d: intensita'
+// gr: quantita' dei granuli, finezza, lod
 // tx: tso, txa (<0 = niente texture), txd, tfl | off: posizione delle due copie | tw: pesi, finezza, lod
 struct U { lt: vec4<f32>, l2: vec4<f32>, l3: vec4<f32>, dk: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>,
-           tx: vec4<f32>, off: vec4<f32>, tw: vec4<f32> };
+           tx: vec4<f32>, off: vec4<f32>, tw: vec4<f32>, gr: vec4<f32> };
 fn hf(uv: vec2<f32>) -> f32 {
     let a = textureSampleLevel(L2, smp, uv, 0.0);
     let b = textureSampleLevel(L4, smp, uv, 0.0);
@@ -341,6 +378,14 @@ fn th(uv: vec2<f32>) -> f32 {
     let a = vec2<f32>(asp.x / asp.y, 1.0) * u.tw.z;
     let x = textureSampleLevel(X, smx, (uv + d.xy) * a + u.off.xy, u.tw.w).r - 0.5;
     let y = textureSampleLevel(X, smx, (uv + d.zw) * a + u.off.zw, u.tw.w).r - 0.5;
+    return (x * u.tw.x + y * u.tw.y) / sqrt(u.tw.x * u.tw.x + u.tw.y * u.tw.y);
+}
+// granuli: x altezza, y tono
+fn gh(uv: vec2<f32>) -> vec2<f32> {
+    let d = textureSampleLevel(D0, smp, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+    let a = vec2<f32>(u.a.x / u.a.y, 1.0) * u.gr.y;
+    let x = textureSampleLevel(Y, smx, (uv + d.xy) * a + u.off.xy, u.gr.z).rg - 0.5;
+    let y = textureSampleLevel(Y, smx, (uv + d.zw) * a + u.off.zw, u.gr.z).rg - 0.5;
     return (x * u.tw.x + y * u.tw.y) / sqrt(u.tw.x * u.tw.x + u.tw.y * u.tw.y);
 }
 fn sh(uv: vec2<f32>) -> f32 {
@@ -382,6 +427,13 @@ fn sh(uv: vec2<f32>) -> f32 {
         let G = vec2<f32>(th(uv + vec2<f32>(x.x, 0.0)) - th(uv - vec2<f32>(x.x, 0.0)), th(uv + vec2<f32>(0.0, x.y)) - th(uv - vec2<f32>(0.0, x.y)));
         d -= dot(G, dir) * txa * k * 6.5;
         al = max(0.0, 1.0 + th(uv) * txd * 2.6 * k);
+    }
+    if (u.gr.x > 0.0) {
+        let x = vec2<f32>(0.8 / (720.0 * asp.x / asp.y), 0.8 / 720.0);
+        let G = vec2<f32>(gh(uv + vec2<f32>(x.x, 0.0)).x - gh(uv - vec2<f32>(x.x, 0.0)).x, gh(uv + vec2<f32>(0.0, x.y)).x - gh(uv - vec2<f32>(0.0, x.y)).x);
+        let t = gh(uv);
+        d -= dot(G, dir) * u.gr.x * 2.6;
+        al *= max(0.0, 1.0 + u.gr.x * (t.y * 1.1 + t.x * 0.7));
     }
     d += M;
     d = select(d * 1.15, 0.5 * d / (1.0 + d), d > 0.0);
@@ -470,8 +522,10 @@ struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
 }
 "#;
 
-/// disegno delle particelle: un quadratino per particella (istanze), prima l'ombra poi il punto
-const SH_DOTS: &str = r#"
+/// particelle, conti prima del disegno (24/12): posizione sullo schermo, alfa, tono e colore, una
+/// volta per particella. Prima li rifaceva ogni vertice (4 angoli per 2 passate) leggendo a caso
+/// quattro texture: da soli erano due terzi del fotogramma. L'immagine e' la stessa
+const SH_PREP: &str = r#"
 @group(0) @binding(0) var P: texture_2d<f32>;
 @group(0) @binding(1) var V: texture_2d<f32>;
 @group(0) @binding(2) var L2: texture_2d<f32>;
@@ -481,7 +535,6 @@ const SH_DOTS: &str = r#"
 // c: mass, zn, tri, intensita' | d: misura dell'uscita in px
 struct U { lt: vec4<f32>, l2: vec4<f32>, l3: vec4<f32>, dk: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 @group(0) @binding(5) var<uniform> u: U;
-struct DOut { @builtin(position) pos: vec4<f32>, @location(0) pc: vec2<f32>, @location(1) q: vec3<f32>, @location(2) al: f32, @location(3) v: f32 };
 fn hf(uv: vec2<f32>) -> f32 {
     let a = textureSampleLevel(L2, smp, uv, 0.0);
     let b = textureSampleLevel(L4, smp, uv, 0.0);
@@ -499,22 +552,43 @@ fn cc(ww: vec3<f32>) -> vec3<f32> {
     return w.x * u.lt.rgb + w.y * u.l2.rgb + w.z * u.l3.rgb;
 }
 fn tone(v: f32) -> f32 { return 1.0 - pow(1.0 - clamp(v, 0.0, 1.0), 1.0 + 2.4 * u.c.w); }
+struct POut { @location(0) a: vec4<f32>, @location(1) q: vec4<f32> };
+@fragment fn fs_prep(i: VOut) -> POut {
+    let px = vec2<i32>(i.pos.xy);
+    let a = textureLoad(P, px, 0);
+    let h = fract(f32(px.y * 512 + px.x) * 0.61803);
+    let uv = 0.5 + (a.xy - 0.5) * (1.0 + hf(a.xy) * u.b.w * 0.16);
+    let v = tone(textureSampleLevel(V, smp, uv, 0.0).a * 1.35 + 0.05 + 0.14 * h);
+    let al = smoothstep(0.0, 0.12, a.z) * (1.0 - smoothstep(0.9, 1.0, a.z)) * (0.55 + 0.45 * h);
+    var o: POut;
+    o.a = vec4<f32>(uv, al, v);
+    o.q = vec4<f32>(cc(cw(textureSampleLevel(L2, smp, a.xy, 0.0).ba)), 1.0);
+    return o;
+}
+"#;
+
+/// disegno delle particelle: un quadratino per particella (istanze), prima l'ombra poi il punto
+const SH_DOTS: &str = r#"
+@group(0) @binding(0) var A: texture_2d<f32>;
+@group(0) @binding(1) var Q: texture_2d<f32>;
+// come in SH_PREP
+struct U { lt: vec4<f32>, l2: vec4<f32>, l3: vec4<f32>, dk: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
+@group(0) @binding(2) var<uniform> u: U;
+struct DOut { @builtin(position) pos: vec4<f32>, @location(0) pc: vec2<f32>, @location(1) q: vec3<f32>, @location(2) al: f32, @location(3) v: f32 };
 @vertex fn vs_dot(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> DOut {
-    let a = textureLoad(P, vec2<i32>(i32(ii & 511u), i32(ii >> 9u)), 0);
+    let px = vec2<i32>(i32(ii & 511u), i32(ii >> 9u));
+    let a = textureLoad(A, px, 0);
     let fi = f32(ii);
     let h = fract(fi * 0.61803);
     let big = pow(fract(fi * 0.7548), 6.0);
-    let ht = u.b.w;
     let shd = u.b.y;
-    let dir = u.a.xy;
     let asp = u.a.zw;
-    var uv = 0.5 + (a.xy - 0.5) * (1.0 + hf(a.xy) * ht * 0.16);
+    var uv = a.xy;
+    if (shd > 0.5) { uv -= u.a.xy * (0.6 + 2.2 * big) * u.b.z * vec2<f32>(asp.y / asp.x, 1.0); }
     var o: DOut;
-    o.v = tone(textureSampleLevel(V, smp, uv, 0.0).a * 1.35 + 0.05 + 0.14 * h);
-    let l = (0.6 + 2.2 * big) * u.b.z;
-    if (shd > 0.5) { uv -= dir * l * vec2<f32>(asp.y / asp.x, 1.0); }
-    o.al = smoothstep(0.0, 0.12, a.z) * (1.0 - smoothstep(0.9, 1.0, a.z)) * (0.55 + 0.45 * h);
-    o.q = cc(cw(textureSampleLevel(L2, smp, a.xy, 0.0).ba));
+    o.v = a.w;
+    o.al = a.z;
+    o.q = textureLoad(Q, px, 0).rgb;
     let sz = max(1.0, u.b.x * (0.6 + 0.6 * h + 2.2 * big) + select(0.0, 0.6, shd > 0.5));
     // quadratino a striscia di triangoli: 4 vertici per particella
     let cn = vec2<f32>(f32(vi & 1u), f32(vi >> 1u));
@@ -583,6 +657,8 @@ struct Ch {
     ph: f64,
     off: [f32; 4],
     parts: Option<[Tx; 2]>,
+    /// particelle pronte da disegnare: posizione, alfa e tono; colore
+    prep: Option<[Tx; 2]>,
 }
 
 impl Ch {
@@ -621,6 +697,15 @@ fn layout(device: &wgpu::Device, spec: &[B], vis: wgpu::ShaderStages) -> wgpu::B
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("tessuto"), entries: &e })
 }
 
+/// misura a cui un generatore disegna la luce: quella dell'uscita, ma il lato corto non oltre `max`
+/// (il canale poi la ingrandisce). A 4K la luce per pixel dimezzava i fotogrammi sulla 780M
+pub fn light_res((w, h): (u32, u32), max: u32) -> (u32, u32) {
+    let s = w.min(h);
+    if s <= max { return (w, h); }
+    let k = max as f64 / s as f64;
+    ((w as f64 * k).round() as u32, (h as f64 * k).round() as u32)
+}
+
 fn wob(t: f64, k: f64) -> f64 { (t * 0.31 + k).sin() * 0.6 + (t * 0.173 + k * 2.3).sin() * 0.4 }
 
 fn hsl(h: f32, s: f32, l: f32) -> [f32; 3] {
@@ -655,8 +740,12 @@ pub struct Gpu {
     p_disp: wgpu::RenderPipeline,
     p_part: wgpu::RenderPipeline,
     p_dots: wgpu::RenderPipeline,
+    prep_bgl: wgpu::BindGroupLayout,
+    p_prep: wgpu::RenderPipeline,
     smp: wgpu::Sampler,
     smx: wgpu::Sampler,
+    /// texture dei granuli, una per tutti i canali
+    grains: Option<Tx>,
     ubufs: Vec<wgpu::Buffer>,
     upos: usize,
     chans: HashMap<usize, Ch>,
@@ -672,19 +761,20 @@ impl Gpu {
         let mut sim: Vec<B> = vec![B::T; N + 1];
         sim.extend([B::S, B::U]);
         let sim_bgl = layout(device, &sim, f);
-        let view_bgl = layout(device, &[B::T, B::T, B::T, B::T, B::T, B::T, B::S, B::U, B::S], f);
+        let view_bgl = layout(device, &[B::T, B::T, B::T, B::T, B::T, B::T, B::S, B::U, B::S, B::T], f);
         let disp_bgl = layout(device, &[B::T, B::T, B::S, B::U], f);
         let part_bgl = layout(device, &[B::Tn, B::T, B::T, B::S, B::U], f);
-        let dots_bgl = layout(device, &[B::Tn, B::T, B::T, B::T, B::S, B::U], wgpu::ShaderStages::VERTEX_FRAGMENT);
-        let pipe = |bgl: &wgpu::BindGroupLayout, src: &str, vs: &str, fs: &str, fmt: wgpu::TextureFormat, blend: bool| {
+        let prep_bgl = layout(device, &[B::Tn, B::T, B::T, B::T, B::S, B::U], f);
+        let dots_bgl = layout(device, &[B::Tn, B::Tn, B::U], wgpu::ShaderStages::VERTEX_FRAGMENT);
+        let pipe = |bgl: &wgpu::BindGroupLayout, src: &str, vs: &str, fs: &str, fmt: &[wgpu::TextureFormat], blend: bool| {
             let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(fs), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}{src}").into()) });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(bgl)], ..Default::default() });
-            let target = wgpu::ColorTargetState { format: fmt, blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL };
+            let targets: Vec<_> = fmt.iter().map(|f| Some(wgpu::ColorTargetState { format: *f, blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })).collect();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &m, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
-                fragment: Some(wgpu::FragmentState { module: &m, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(target)] }),
+                fragment: Some(wgpu::FragmentState { module: &m, entry_point: Some(fs), compilation_options: Default::default(), targets: &targets }),
                 primitive: wgpu::PrimitiveState { topology: if blend { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList }, ..Default::default() },
                 depth_stencil: None,
                 multisample: Default::default(),
@@ -694,25 +784,26 @@ impl Gpu {
         };
         let p32 = wgpu::TextureFormat::Rgba32Float;
         let o8 = wgpu::TextureFormat::Rgba8Unorm;
-        let p_seed = pipe(&base_bgl, SH_BASE, "vs_full", "fs_seed", FMT, false);
-        let p_down = pipe(&base_bgl, SH_BASE, "vs_full", "fs_down", FMT, false);
-        let p_copy16 = pipe(&base_bgl, SH_BASE, "vs_full", "fs_copy", FMT, false);
-        let p_copy8 = pipe(&base_bgl, SH_BASE, "vs_full", "fs_copy", out_fmt, false);
-        let p_tile = pipe(&base_bgl, SH_BASE, "vs_full", "fs_tile", FMT, false);
-        let p_pinit = pipe(&base_bgl, SH_BASE, "vs_full", "fs_pinit", p32, false);
-        let p_sim = pipe(&sim_bgl, &sh_sim(), "vs_full", "fs_sim", FMT, false);
-        let p_view = pipe(&view_bgl, SH_VIEW, "vs_full", "fs_view", o8, false);
-        let p_disp = pipe(&disp_bgl, SH_DISP, "vs_full", "fs_disp", FMT, false);
-        let p_part = pipe(&part_bgl, SH_PART, "vs_full", "fs_part", p32, false);
-        let p_dots = pipe(&dots_bgl, SH_DOTS, "vs_dot", "fs_dot", out_fmt, true);
+        let p_seed = pipe(&base_bgl, SH_BASE, "vs_full", "fs_seed", &[FMT], false);
+        let p_down = pipe(&base_bgl, SH_BASE, "vs_full", "fs_down", &[FMT], false);
+        let p_copy16 = pipe(&base_bgl, SH_BASE, "vs_full", "fs_copy", &[FMT], false);
+        let p_copy8 = pipe(&base_bgl, SH_BASE, "vs_full", "fs_copy", &[out_fmt], false);
+        let p_tile = pipe(&base_bgl, SH_BASE, "vs_full", "fs_tile", &[FMT], false);
+        let p_pinit = pipe(&base_bgl, SH_BASE, "vs_full", "fs_pinit", &[p32], false);
+        let p_sim = pipe(&sim_bgl, &sh_sim(), "vs_full", "fs_sim", &[FMT], false);
+        let p_view = pipe(&view_bgl, SH_VIEW, "vs_full", "fs_view", &[o8], false);
+        let p_disp = pipe(&disp_bgl, SH_DISP, "vs_full", "fs_disp", &[FMT], false);
+        let p_part = pipe(&part_bgl, SH_PART, "vs_full", "fs_part", &[p32], false);
+        let p_prep = pipe(&prep_bgl, SH_PREP, "vs_full", "fs_prep", &[p32, FMT], false);
+        let p_dots = pipe(&dots_bgl, SH_DOTS, "vs_dot", "fs_dot", &[out_fmt], true);
         let mr = wgpu::AddressMode::MirrorRepeat;
         let lin = wgpu::FilterMode::Linear;
         let smp = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: mr, address_mode_v: mr, mag_filter: lin, min_filter: lin, ..Default::default() });
         let rp = wgpu::AddressMode::Repeat;
         let smx = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: rp, address_mode_v: rp, mag_filter: lin, min_filter: lin, mipmap_filter: wgpu::MipmapFilterMode::Linear, ..Default::default() });
         Self {
-            base_bgl, sim_bgl, view_bgl, disp_bgl, part_bgl, dots_bgl, p_seed, p_down, p_copy16, p_copy8, p_tile, p_pinit, p_sim, p_view, p_disp, p_part, p_dots,
-            smp, smx, ubufs: Vec::new(), upos: 0, chans: HashMap::new(),
+            base_bgl, sim_bgl, view_bgl, disp_bgl, part_bgl, dots_bgl, p_seed, p_down, p_copy16, p_copy8, p_tile, p_pinit, p_sim, p_view, p_disp, p_part, p_dots, prep_bgl, p_prep,
+            smp, smx, grains: None, ubufs: Vec::new(), upos: 0, chans: HashMap::new(),
         }
     }
 
@@ -783,16 +874,11 @@ impl Gpu {
         }
     }
 
-    /// texture della materia del tipo dato, con le mipmap (solo quando il tipo cambia)
-    fn tile(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, ty: f32) {
-        if self.chans[&ch].tx.is_none() {
-            self.chans.get_mut(&ch).unwrap().tx = Some(mk_mip(device, TXS, TXS, FMT, TXMIPS));
-        }
+    /// texture ripetibile del tipo dato (9 = granuli), con le mipmap; `any`: una texture qualsiasi
+    fn tile(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, tx: &Tx, any: &wgpu::TextureView, ty: f32) {
         let u = self.ubuf(device, queue, &[ty, 0.0, 0.0, 0.0]);
-        let c = &self.chans[&ch];
-        let tx = c.tx.as_ref().unwrap();
         let m0 = tx.mip(0);
-        let bg = self.bind(device, &self.base_bgl, &[R::V(&c.pyr[0].view), R::S(&self.smp), R::U(u)]);
+        let bg = self.bind(device, &self.base_bgl, &[R::V(any), R::S(&self.smp), R::U(u)]);
         Self::pass(enc, &m0, &self.p_tile, &bg);
         let mut prev = m0;
         for k in 1..TXMIPS {
@@ -801,15 +887,13 @@ impl Gpu {
             Self::pass(enc, &m, &self.p_copy16, &bg);
             prev = m;
         }
-        self.chans.get_mut(&ch).unwrap().ty = ty;
     }
 
     /// un passo della simulazione (dt in frame a 60 al secondo, come la pagina)
     #[allow(clippy::too_many_arguments)]
     fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, p: &Params, ear: &Ear, dt: f32) {
-        let [eb, _em, eh, ek] = *ear;
-        let (abass, ahigh) = (p.g("abass"), p.g("ahigh"));
-        let kick = 1.0 + ek * abass * 3.0;
+        let md = p.mods(ear);
+        let kick = 1.0 + md[1] * 2.6;
         let c = self.chans.get_mut(&ch).unwrap();
         c.t += dt as f64 / 60.0;
         let t = c.t;
@@ -826,18 +910,18 @@ impl Gpu {
             let l = i as f32 - bias;
             let on = (l - lo + 1.0).clamp(0.0, 1.0) * (mx - l + 0.5).clamp(0.0, 1.0);
             let mut a = 0.012 + 0.0085 * l.max(0.0) * (0.3 + 1.4 * bal) + 0.02 * (1.0 - bal) * if l < 2.5 { 1.0 } else { 0.0 };
-            if l < 2.0 { a *= 1.0 + eh * ahigh * 2.5; }
+            if l < 2.0 { a *= 1.0 + md[4] * 1.6; }
             *wi = on * a;
         }
         let z = (p.g("zoom") * 0.02 * dt * kick).exp();
-        let rr = wob(t * 0.7, 9.0) as f32 * p.g("rot") * 0.014 * dt * kick;
+        let rr = wob(t * 0.7, 9.0) as f32 * p.g("rot") * 0.014 * dt * kick + md[7] * 0.03 * dt;
         let fl = p.g("flow") * 0.012 * dt * kick;
         let ctr = c.ctr;
         let data = [
             ctr[0], ctr[1], asp[0], asp[1],
-            z, rr, fl, dt * (1.0 + eb * abass * 0.6),
+            z, rr, fl, dt * (1.0 + md[1] * 0.5),
             (t * 0.35) as f32, p.g("zone"), lo, mx,
-            bal, -bias, 0.012, p.g("grain") * 0.24 * (1.0 + eh * ahigh * 2.0),
+            bal, -bias, 0.012, p.g("grain") * 0.24 * (1.0 + md[4] * 1.4),
             wv[0], wv[1], wv[2], wv[3], wv[4], wv[5], wv[6], wv[7],
         ];
         let u = self.ubuf(device, queue, &data);
@@ -855,7 +939,7 @@ impl Gpu {
         self.pyramid(device, queue, enc, ch);
         // texture della materia: lo spostamento accumulato delle due copie (ognuna riparte da zero
         // a turno, quando il suo peso e' a zero)
-        if p.g("tex") >= 0.5 {
+        if p.g("tex") >= 0.5 || p.g("gran") > 0.0 {
             let c = self.chans.get_mut(&ch).unwrap();
             if c.disp.is_none() {
                 let (dw, dh) = ((c.sim.0 >> 2).max(1), (c.sim.1 >> 2).max(1));
@@ -888,7 +972,7 @@ impl Gpu {
                 Self::pass(enc, &pp[0].view, &self.p_pinit, &bg);
                 self.chans.get_mut(&ch).unwrap().parts = Some(pp);
             }
-            let ag = p.g("pag") * (1.0 + ek * abass * 3.0 + eh * ahigh * 2.0);
+            let ag = p.g("pag") * (1.0 + md[5] * 7.0) + md[5] * 0.5;
             let u = self.ubuf(device, queue, &[ctr[0], ctr[1], asp[0], asp[1], z, rr, fl, dt, (t % 500.0) as f32, ag, p.g("dep"), 0.0]);
             let c = &self.chans[&ch];
             let pp = c.parts.as_ref().unwrap();
@@ -901,6 +985,7 @@ impl Gpu {
     /// prepara il frame del canale nella sua texture di uscita (risoluzione di uscita)
     #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, p: &Params, ear: &Ear, t: f32, hue: f32, out_res: (u32, u32)) {
+        let out_res = light_res(out_res, if p.g("res") > 0.5 { 1440 } else { 1080 });
         let (ow, oh) = out_res;
         let q = if p.g("res") > 0.5 { 720.0 } else { 540.0 };
         let s = q / ow.min(oh) as f32;
@@ -935,6 +1020,7 @@ impl Gpu {
                 ph: 0.0,
                 off: [0.1, 0.7, 0.4, 0.2],
                 parts: None,
+                prep: None,
             };
             c.t = c.rnd() as f64 * 1000.0;
             let seed = c.rnd();
@@ -953,9 +1039,22 @@ impl Gpu {
             c.out_res = out_res;
         }
         let ty = p.g("tex");
-        if ty >= 0.5 && self.chans[&ch].ty != ty { self.tile(device, queue, enc, ch, ty); }
-        if ty < 0.5 { self.chans.get_mut(&ch).unwrap().disp = None; }
-        if p.g("parts") <= 0.0 { self.chans.get_mut(&ch).unwrap().parts = None; }
+        let any = self.chans[&ch].pyr[0].view.clone();
+        // solo quando il tipo cambia
+        if ty >= 0.5 && self.chans[&ch].ty != ty {
+            let tx = self.chans.get_mut(&ch).unwrap().tx.take().unwrap_or_else(|| mk_mip(device, TXS, TXS, FMT, TXMIPS));
+            self.tile(device, queue, enc, &tx, &any, ty);
+            let c = self.chans.get_mut(&ch).unwrap();
+            c.tx = Some(tx);
+            c.ty = ty;
+        }
+        if p.g("gran") > 0.0 && self.grains.is_none() {
+            let tx = mk_mip(device, TXS, TXS, FMT, TXMIPS);
+            self.tile(device, queue, enc, &tx, &any, 9.0);
+            self.grains = Some(tx);
+        }
+        if ty < 0.5 && p.g("gran") <= 0.0 { self.chans.get_mut(&ch).unwrap().disp = None; }
+        if p.g("parts") <= 0.0 { self.chans.get_mut(&ch).unwrap().parts = None; self.chans.get_mut(&ch).unwrap().prep = None; }
         // tempo del canale in frame a 60 al secondo; i primi frame fanno la semina (120 passi da 1.5,
         // come la pagina) in pezzi da 20 per non bloccare l'uscita
         let c = self.chans.get_mut(&ch).unwrap();
@@ -976,12 +1075,11 @@ impl Gpu {
 
     #[allow(clippy::too_many_arguments)]
     fn view(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, p: &Params, ear: &Ear, hue: f32) {
-        let [_eb, em, eh, _ek] = *ear;
-        let amid = p.g("amid");
+        let md = p.mods(ear);
         let (ow, oh) = self.chans[&ch].out_res;
         let a = p.g("angle").to_radians();
         let (lt, l2, l3) = (hsl(hue, 1.0, 0.5), hsl(hue + 120.0, 1.0, 0.5), hsl(hue + 240.0, 1.0, 0.5));
-        let ht = p.g("height") * (1.0 + em * amid * 0.5);
+        let ht = p.g("height") * (1.0 + md[2]) + md[2] * 0.35;
         let c = &self.chans[&ch];
         let tex_on = p.g("tex") >= 0.5 && c.disp.is_some() && c.tx.is_some();
         let ph = c.ph;
@@ -989,6 +1087,9 @@ impl Gpu {
         let tsc = p.g("tsc");
         let lod = (TXS as f32 * tsc / oh as f32).log2().max(0.0);
         let off = c.off;
+        let tri = (p.g("tri") + md[9]).min(1.0);
+        let grn = if c.disp.is_some() && self.grains.is_some() { p.g("gran") * (1.0 + md[4] * 1.6) } else { 0.0 };
+        let gsc = 720.0 / (128.0 * (1.8 + p.g("gsize") * p.g("gsize") * 14.0));
         let n = if c.parts.is_some() { (p.g("parts") * p.g("parts") * (NPART * NPART) as f32).round() as u32 } else { 0 };
         let data = [
             lt[0], lt[1], lt[2], 0.0,
@@ -996,12 +1097,13 @@ impl Gpu {
             l3[0], l3[1], l3[2], 0.0,
             0.0, 0.0, 0.0, 0.0,
             ow as f32 / oh as f32, 1.0, a.cos(), a.sin(),
-            p.g("relief") * 5.4 * (1.0 + em * amid * 1.2), 0.1 + p.g("lum") * 0.8, p.g("vig"), 0.8 + eh * p.g("ahigh") * 1.5,
-            ht, p.g("mass") * 15.0, p.g("zone"), p.g("tri"),
+            p.g("relief") * 5.4 * (1.0 + md[3] * 1.4), (0.1 + p.g("lum") * 0.8) * (1.0 + md[8] * 0.7), p.g("vig"), 0.8 + md[4] * 1.2,
+            ht, p.g("mass") * 15.0, p.g("zone"), tri,
             p.g("inten"), 0.0, 0.0, 0.0,
-            p.g("tso"), if tex_on { p.g("txa") } else { -1.0 }, p.g("txd"), if tex_on { p.g("tfl") } else { 0.0 },
+            p.g("tso"), if tex_on { p.g("txa") * (1.0 + md[6] * 2.2) } else { -1.0 }, (p.g("txd") * (1.0 + md[6] * 1.5)).min(1.4), if tex_on { p.g("tfl") } else { 0.0 },
             off[0], off[1], off[2], off[3],
             tw[0], tw[1], tsc, lod,
+            grn, gsc, (TXS as f32 * gsc / oh as f32).log2().max(0.0), 0.0,
         ];
         let u = self.ubuf(device, queue, &data);
         if n > 0 && self.chans[&ch].vt.is_none() {
@@ -1010,7 +1112,8 @@ impl Gpu {
         let c = &self.chans[&ch];
         let d0 = c.disp.as_ref().map(|d| &d[0].view).unwrap_or(&c.pyr[0].view);
         let x = c.tx.as_ref().map(|t| &t.view).unwrap_or(&c.pyr[0].view);
-        let bg = self.bind(device, &self.view_bgl, &[R::V(&c.pyr[0].view), R::V(&c.pyr[1].view), R::V(&c.pyr[2].view), R::V(&c.pyr[4].view), R::V(d0), R::V(x), R::S(&self.smp), R::U(u), R::S(&self.smx)]);
+        let y = self.grains.as_ref().map(|t| &t.view).unwrap_or(&c.pyr[0].view);
+        let bg = self.bind(device, &self.view_bgl, &[R::V(&c.pyr[0].view), R::V(&c.pyr[1].view), R::V(&c.pyr[2].view), R::V(&c.pyr[4].view), R::V(d0), R::V(x), R::S(&self.smp), R::U(u), R::S(&self.smx), R::V(y)]);
         if n == 0 {
             Self::pass(enc, &c.out.view, &self.p_view, &bg);
             return;
@@ -1018,7 +1121,7 @@ impl Gpu {
         Self::pass(enc, &c.vt.as_ref().unwrap().view, &self.p_view, &bg);
         let u0 = self.ubuf(device, queue, &[0.0; 4]);
         // particelle: l'ombra poi il punto, sopra la luce copiata nell'uscita
-        let sz = (0.6 + p.g("psize") * 3.4) * ow.min(oh) as f32 / 720.0;
+        let sz = (0.6 + p.g("psize") * 3.4) * (1.0 + md[5] * 0.7) * ow.min(oh) as f32 / 720.0;
         let lift = (0.0012 + 0.0035 * p.g("psize")) * (0.6 + p.g("height"));
         let mut us = [0usize; 2];
         for (k, shd) in [1.0f32, 0.0].into_iter().enumerate() {
@@ -1029,16 +1132,30 @@ impl Gpu {
                 0.0, 0.0, 0.0, 0.0,
                 a.cos(), a.sin(), ow as f32 / oh as f32, 1.0,
                 sz, shd, lift, ht,
-                p.g("mass") * 15.0, p.g("zone"), p.g("tri"), p.g("inten"),
+                p.g("mass") * 15.0, p.g("zone"), tri, p.g("inten"),
                 ow as f32, oh as f32, 0.0, 0.0,
             ]);
+        }
+        if self.chans[&ch].prep.is_none() {
+            self.chans.get_mut(&ch).unwrap().prep = Some([mk(device, NPART, NPART, wgpu::TextureFormat::Rgba32Float), mk(device, NPART, NPART, FMT)]);
         }
         let c = &self.chans[&ch];
         let vt = c.vt.as_ref().unwrap();
         let bgc = self.bind(device, &self.base_bgl, &[R::V(&vt.view), R::S(&self.smp), R::U(u0)]);
         Self::pass(enc, &c.out.view, &self.p_copy8, &bgc);
         let pp = c.parts.as_ref().unwrap();
-        let bgs: Vec<wgpu::BindGroup> = us.iter().map(|u| self.bind(device, &self.dots_bgl, &[R::V(&pp[0].view), R::V(&vt.view), R::V(&c.pyr[2].view), R::V(&c.pyr[4].view), R::S(&self.smp), R::U(*u)])).collect();
+        let pr = c.prep.as_ref().unwrap();
+        let bgp = self.bind(device, &self.prep_bgl, &[R::V(&pp[0].view), R::V(&vt.view), R::V(&c.pyr[2].view), R::V(&c.pyr[4].view), R::S(&self.smp), R::U(us[1])]);
+        {
+            let at = |v| Some(wgpu::RenderPassColorAttachment { view: v, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } });
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("tessuto conti"), color_attachments: &[at(&pr[0].view), at(&pr[1].view)], ..Default::default() });
+            rp.set_pipeline(&self.p_prep);
+            rp.set_bind_group(0, &bgp, &[]);
+            // solo le righe delle particelle che si disegnano
+            rp.set_scissor_rect(0, 0, NPART, n.div_ceil(NPART).clamp(1, NPART));
+            rp.draw(0..3, 0..1);
+        }
+        let bgs: Vec<wgpu::BindGroup> = us.iter().map(|u| self.bind(device, &self.dots_bgl, &[R::V(&pr[0].view), R::V(&pr[1].view), R::U(*u)])).collect();
         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tessuto punti"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1076,6 +1193,25 @@ mod tests {
     }
 
     #[test]
+    fn audio_sui_bersagli() {
+        let mut p = Params::default();
+        assert_eq!(p.mods(&[1.0; 4]), [0.0; 10]); // quantita' a zero: niente si muove
+        p.apply(&json!({ "abass": 0.5, "akick": 1, "dkick": 1, "dmid": 8.2, "amid": 0.4, "dhigh": 0, "ahigh": 1 }));
+        let m = p.mods(&[0.5, 0.5, 1.0, 1.0]);
+        assert_eq!((m[1], m[8], m[0]), (1.75, 0.2, 0.0));
+        p.apply(&json!({ "abass": 1 }));
+        assert_eq!(p.mods(&[1.0; 4])[1], 2.0);
+    }
+
+    #[test]
+    fn luce_al_massimo_a_1080() {
+        assert_eq!(light_res((1280, 720), 1080), (1280, 720));
+        assert_eq!(light_res((1920, 1080), 1080), (1920, 1080));
+        assert_eq!(light_res((3840, 2160), 1080), (1920, 1080));
+        assert_eq!(light_res((2160, 3840), 1440), (1440, 2560));
+    }
+
+    #[test]
     fn shader_validi() {
         for (name, src) in [
             ("base", format!("{COMMON}{SH_BASE}")),
@@ -1083,10 +1219,67 @@ mod tests {
             ("view", format!("{COMMON}{SH_VIEW}")),
             ("disp", format!("{COMMON}{SH_DISP}")),
             ("part", format!("{COMMON}{SH_PART}")),
+            ("conti", format!("{COMMON}{SH_PREP}")),
             ("dots", format!("{COMMON}{SH_DOTS}")),
         ] {
             let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+    }
+}
+
+/// misure sulla scheda vera, senza finestra: `cargo test --release misura_tessuto -- --ignored --nocapture`
+#[cfg(test)]
+pub mod misure {
+    use super::*;
+    use std::time::Instant;
+
+    pub fn device() -> (wgpu::Device, wgpu::Queue) {
+        let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+        d.backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY };
+        let inst = wgpu::Instance::new(d);
+        let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).unwrap();
+        eprintln!("{}", ad.get_info().name);
+        pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & wgpu::Features::FLOAT32_FILTERABLE, ..Default::default() })).unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn misura_tessuto() {
+        let (dev, q) = device();
+        let t0 = Instant::now();
+        let mut g = Gpu::new(&dev, wgpu::TextureFormat::Rgba8Unorm);
+        eprintln!("shader pronti in {} ms", t0.elapsed().as_millis());
+        let mut run = |name: &str, res: (u32, u32), v: Value| {
+            let mut p = Params::default();
+            p.apply(&v);
+            g.chans.clear();
+            let mut t = 1.0f32;
+            let mut frame = |g: &mut Gpu| {
+                g.begin();
+                let mut enc = dev.create_command_encoder(&Default::default());
+                g.frame(&dev, &q, &mut enc, 0, &p, &[0.0; 4], t, 0.0, res);
+                q.submit([enc.finish()]);
+                t += 1.0 / 60.0;
+            };
+            let wait = || { dev.poll(wgpu::PollType::wait_indefinitely()).unwrap(); };
+            for _ in 0..12 { frame(&mut g); }
+            wait();
+            // tre serie, la migliore: gli altri programmi usano la stessa scheda
+            let mut best = f64::MAX;
+            for _ in 0..3 {
+                let t0 = Instant::now();
+                for _ in 0..30 { frame(&mut g); }
+                wait();
+                best = best.min(t0.elapsed().as_secs_f64() * 1000.0 / 30.0);
+            }
+            eprintln!("{name:34} {}x{}  {best:6.2} ms", res.0, res.1);
+        };
+        for res in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+            run("iniziale", res, json!({}));
+            run("senza particelle", res, json!({ "parts": 0 }));
+            run("polvere (tutte le particelle)", res, json!({ "parts": 1, "psize": 0.2 }));
+            run("v8 coi granuli", res, json!({ "gran": 0.4 }));
         }
     }
 }

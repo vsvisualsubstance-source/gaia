@@ -842,7 +842,7 @@ function spxPanel(i){const p=`ch.${i}.spx`;return `<div class="sect">CH${i+1} ·
   <label class="chk"><input type="checkbox" data-path="${p}.labels"> Etichette e scale</label></div>`}
 
 /* ---------- TESSUTO (22/12, generatore del motore: video-engine/src/tessuto.rs) ----------
-   La materia che cresce di Tessuto v5 la simula il motore sulla GPU: qui i parametri (stessi nomi e
+   La materia che cresce di Tessuto v8 la simula il motore sulla GPU: qui i parametri (stessi nomi e
    limiti della Regia nativa, regia-native/src/mixer.rs TES), mandati al motore con ch.set "tes".
    Senza motore l'anteprima del canale e' solo un'idea del tessuto, disegnata qui. */
 const TES=[['Movimento',[['speed','Velocità',0,3,1],['zoom','Zoom',-1,1,.35],['rot','Rotazione',0,1,.3],['drift','Deriva del centro',0,1,.5],['flow','Flusso',0,1,.12]]],
@@ -851,18 +851,23 @@ const TES=[['Movimento',[['speed','Velocità',0,3,1],['zoom','Zoom',-1,1,.35],['
   ['Colore',[['inten','Intensità colore',0,1,.4],['tri','Mix dei tre colori',0,1,0]]],
   ['Particelle',[['parts','Quantità particelle',0,1,.55],['psize','Dimensione particelle',0,1,.15],['dep','Deposito nei solchi',0,1,.25],['pag','Agitazione particelle',0,1,.35]]],
   ['Texture',[['txa','Rilievo texture',0,1,.5],['txd','Chiaroscuro texture',0,1,.35],['tsc','Finezza texture',.4,5,1.6],['tso','Texture solo sulle zone lisce',0,1,.5],['tfl','Texture segue la materia',0,1,1]]],
-  ['Audio',[['abass','Audio bassi: spinta',0,1,0],['amid','Audio medi: rilievo',0,1,0],['ahigh','Audio alti: grana e particelle',0,1,0]]]];
+  ['Granuli',[['gran','Granulosità',0,1,0],['gsize','Dimensione granuli',0,1,.25]]],
+  ['Audio',[['abass','Bassi: quantità',0,1,0],['amid','Medi: quantità',0,1,0],['ahigh','Alti: quantità',0,1,0],['akick','Kick: quantità',0,1,0]]]];
+// bersagli dell'audio (dbass...), nell'ordine del motore; valori iniziali della pagina
+const TES_TGT=['Nessuno','Spinta','Altezza rilievo','Contrasto rilievo','Granuli','Particelle','Texture','Rotazione','Luminosità','Mix colori'];
+const TES_AUD=[['dbass','Bassi',1],['dmid','Medi',2],['dhigh','Alti',4],['dkick','Kick',1]];
 const TES_TEX=['Nessuna','Pietra','Carta','Tela','Crepe','Pori','Fibre','Metallo spazzolato'];
 const TES_PRE=[['Base',{}],['Cellule',{min:2.2,max:4.6,bal:.45,zoom:.2,flow:.2,relief:.6,tex:2}],['Pelle',{min:0,max:6.5,bal:.75,zoom:.12,speed:.5,relief:.38,flow:.5,tex:5,tsc:2}],
-  ['Lava',{min:1.4,max:6,bal:.6,zoom:.6,flow:.9,relief:.62,speed:.8,height:1,tex:4,txd:.6}],['Polvere',{min:0,max:3.6,bal:.25,zoom:.5,relief:.55,flow:.4,tex:1,tsc:3,parts:1,psize:.2,pag:.7}],['Risucchio',{zoom:-.6,rot:.8,flow:.3}]];
-function defTes(){const o={res:0,tex:1};for(const[,l]of TES)for(const[k,,,,d]of l)o[k]=d;return o}
+  ['Lava',{min:1.4,max:6,bal:.6,zoom:.6,flow:.9,relief:.62,speed:.8,height:1,tex:4,txd:.6}],['Polvere',{min:0,max:3.6,bal:.25,zoom:.5,relief:.55,flow:.4,tex:1,tsc:3,parts:1,psize:.2,pag:.7,gran:.8,gsize:.15}],['Risucchio',{zoom:-.6,rot:.8,flow:.3}]];
+function defTes(){const o={res:0,tex:1};for(const[k,,d]of TES_AUD)o[k]=d;for(const[,l]of TES)for(const[k,,,,d]of l)o[k]=d;return o}
 // un preset: tutto ai valori iniziali, poi quelli del preset; qualita' e audio restano come sono
-function tesPreset(i,k){const c=S.ch[i],old=c.tes||defTes();c.tes={...defTes(),...TES_PRE[k][1],res:old.res,abass:old.abass,amid:old.amid,ahigh:old.ahigh};dirty();buildInsp()}
+function tesPreset(i,k){const c=S.ch[i],old=c.tes||defTes();c.tes={...defTes(),gran:.4,...TES_PRE[k][1]};for(const q of['res','abass','amid','ahigh','akick',...TES_AUD.map(x=>x[0])])if(old[q]!=null)c.tes[q]=old[q];dirty();buildInsp()}
 function tesPanel(i){const p=`ch.${i}.tes`,eng=!!(S.eng.on&&ENG.st);
   return `<div class="sect">CH${i+1} · Tessuto <span class="hint">${eng?'lo simula il motore sulla GPU; colori dalla tinta del canale (Mix dei tre colori: tinta, +120°, +240°)':'lo simula il motore: accendi "Uscite dal motore" per vederlo vero, qui c\'è solo un\'idea'}</span></div>
   <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px">${TES_PRE.map(([n],k)=>`<button class="btn sm" data-act="tespre" data-ch="${i}" data-k="${k}">${n}</button>`).join('')}</div>
   <div class="tfields" style="margin-bottom:6px"><label>Texture della materia<select data-path="${p}.tex" data-num>${TES_TEX.map((n,k)=>`<option value="${k}">${n}</option>`).join('')}</select></label>
   <label>Qualità<select data-path="${p}.res" data-num><option value="0">540 righe (leggera)</option><option value="1">720 righe</option></select></label></div>
+  <div class="tfields" style="margin-bottom:6px">${TES_AUD.map(([k,n])=>`<label>Audio ${n.toLowerCase()}: agisce su<select data-path="${p}.${k}" data-num>${TES_TGT.map((x,j)=>`<option value="${j}">${x}</option>`).join('')}</select></label>`).join('')}</div>
   ${TES.map(([g,l])=>`<div class="hint" style="margin:6px 0 2px">${g}</div><div class="pgrid">${l.map(([k,n,mn,mx,d])=>`<label class="prow"><span>${n}</span><input type="range" min="${mn}" max="${mx}" step="${k==='angle'?1:(mx-mn)/200}" data-path="${p}.${k}" data-def="${d}"><output data-out="${p}.${k}" data-fmt="${k==='angle'?'deg':'f2'}"></output></label>`).join('')}</div>`).join('')}`}
 
 /* ---------- generatori ---------- */
@@ -1620,7 +1625,7 @@ function txtPanel(i){const p=`ch.${i}.txt`;
   </div></div>`}
 function buildInsp(){const i=S.sel,r=RT[i],c=S.ch[i],vid=r.mtype==='video'&&r.media;
   const bin=r.bin.map((cl,k)=>`<div class="clip${r.media===cl.el?' on':''}"><button class="clipb" data-act="clip" data-ch="${i}" data-k="${k}" title="${esc(cl.name+' · '+(cl.info||''))}"><span>${cl.type==='video'?'▶':'▣'}</span><span>${esc(cl.name)}</span></button><button class="clipx" data-act="clipdel" data-ch="${i}" data-k="${k}" aria-label="Rimuovi ${esc(cl.name)}">×</button></div>`).join('');
-  if(!c.spx)c.spx=defSpx();if(c.src==='tessuto'&&!c.tes)c.tes=defTes();$('#insp').innerHTML=(c.src==='text'?txtPanel(i):'')+(c.src==='spectra'?spxPanel(i):'')+(c.src==='tessuto'&&S.eng.on&&ENG.st?tesPanel(i):PAGEGEN[c.src]?pgPanel(i):'')+`
+  if(!c.spx)c.spx=defSpx();if(c.src==='tessuto')c.tes={...defTes(),...(c.tes||{})};$('#insp').innerHTML=(c.src==='text'?txtPanel(i):'')+(c.src==='spectra'?spxPanel(i):'')+(c.src==='tessuto'&&S.eng.on&&ENG.st?tesPanel(i):PAGEGEN[c.src]?pgPanel(i):'')+`
   <div class="sect">CH${i+1} · effetti <span class="hint">doppio click su un cursore = valore iniziale</span><button class="btn sm" data-act="fxreset" data-ch="${i}">Reset FX</button></div>
   <div class="pgrid">${PARAMS.map(([k,l,mn,mx,st,f,d])=>`<label class="prow"><span>${l}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-path="ch.${i}.${k}" data-def="${d}"><output data-out="ch.${i}.${k}" data-fmt="${f}"></output></label>`).join('')}</div>
   <div class="sect">CH${i+1} · audioreattività <span class="hint">banda e quantità per ogni effetto; si somma al valore del cursore${S.audio.react?'':' · <b style="color:var(--pgm)">SPENTA in generale</b>: accendila col pulsante Audioreattività in alto'}</span></div>
