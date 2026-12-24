@@ -19,6 +19,7 @@ mod bins;
 mod bridge;
 mod clipaud;
 mod common;
+mod cronologia;
 mod crs_preset;
 mod lava;
 mod engine;

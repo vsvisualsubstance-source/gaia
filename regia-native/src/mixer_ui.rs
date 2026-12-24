@@ -586,6 +586,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_lava_rows(LAVA_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_lava_cols(LAVA_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_lava_acts(ModelRc::new(VecModel::from(crate::lava::ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
+    g.set_lava_hists(ModelRc::new(VecModel::from(crate::lava::HIST.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
     g.set_lava_pal_acts(ModelRc::new(VecModel::from(crate::lava::PAL_ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
     g.set_lava_pals(ModelRc::new(VecModel::from(crate::lava::palettes().into_iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
     g.set_lava_presets(ModelRc::new(VecModel::from(crate::lava::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
@@ -880,6 +881,14 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_lava_act({
         let w = w.clone();
         move |i, a| mix_act(&w, |m| m.lava_act(i.max(0) as usize, a.max(0) as usize))
+    });
+    g.on_lava_hist({
+        let w = w.clone();
+        move |i, d| {
+            let mut say = String::new();
+            mix_act(&w, |m| { let (v, s) = m.lava_scorri(i.max(0) as usize, d > 0); say = s; v });
+            if let Some(ui) = w.upgrade() { crate::common::info(&ui, say) }
+        }
     });
     g.on_lava_pal({
         let w = w.clone();

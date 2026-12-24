@@ -186,6 +186,7 @@ export global Mix {
     in property <bool> lava-on;
     in property <[FxRow]> lava-rows;
     in property <[string]> lava-acts;
+    in property <[string]> lava-hists;
     in property <[string]> lava-pal-acts;
     in property <[string]> lava-presets;
     in-out property <int> lava-preset-index;
@@ -246,6 +247,7 @@ export global Mix {
     callback tes-preset(int, int);
     callback set-lava(int, int, float);
     callback lava-act(int, int);
+    callback lava-hist(int, int);
     callback lava-preset(int, int, int, string);
     callback lava-pal(int, int, int, int);
     callback lava-color(int, string, string);
@@ -813,6 +815,10 @@ export component FxPanel inherits Rectangle {
                 if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
                     spacing: 3px;
                     for p[k] in Mix.lava-acts: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.lava-act(Mix.fx-ch, k); } }
+                }
+                if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
+                    spacing: 3px;
+                    for p[k] in Mix.lava-hists: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.lava-hist(Mix.fx-ch, k); } }
                 }
                 if Mix.fx-ch >= 0 && Mix.lava-on: HorizontalLayout {
                     spacing: 3px;

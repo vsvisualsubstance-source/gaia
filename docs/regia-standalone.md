@@ -701,7 +701,8 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   Nuovo seed), **particelle** e **preset** (pronti, salvati in `%LOCALAPPDATA%\RegiaStandalone\creste-preset.json`,
   importati dal JSON esportato dalla pagina Creste), **colori** (Ombre e Luci col Duotone, tinta delle
   particelle: campione, esadecimale, tavolozza rapida, tinta/saturazione/luminosità); l'**Onda Creste** e le particelle ci sono anche fra gli effetti di ogni canale;
-  **Tessuto Lava** (44 cursori della pagina Tessuto Lava v2, pulsanti Riparti, Casuale, Inverti colori;
+  **Tessuto Lava** (44 cursori della pagina Tessuto Lava v3, pulsanti Riparti, Casuale, Inverti colori,
+  dal 24/12 ‹ Precedente e Successivo › fra i casuali usciti, coi ritocchi (`cronologia.rs`);
   palette A e B a cinque colori con Casuale, Mescola, Successiva, Scambia A e B e le 21 palette della
   pagina; preset pronti, salvati in `%LOCALAPPDATA%\RegiaStandalone\lava-preset.json` e importati dal
   file che la pagina esporta; i preset non toccano audio e simulazione);

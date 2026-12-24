@@ -576,6 +576,8 @@ pub struct Mixer {
     pub scene_clear: bool,
     touch_ch: Vec<Option<Instant>>,
     touch_fx: Vec<Option<Instant>>,
+    /// i casuali della Lava usciti su ogni canale (non si salvano)
+    lava_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
     touch_xf: Option<Instant>,
     touch_master: Option<Instant>,
     touch_trans: Option<Instant>,
@@ -613,6 +615,7 @@ impl Default for Mixer {
             scene_clear: false,
             touch_ch: Vec::new(),
             touch_fx: Vec::new(),
+            lava_hist: Default::default(),
             touch_xf: None,
             touch_master: None,
             touch_trans: None,
@@ -1045,7 +1048,7 @@ impl Mixer {
         self.chans.get(i)?;
         let o = match a {
             0 => json!({ "restart": true }),
-            1 => crate::lava::random_look(),
+            1 => return self.lava_random(i),
             2 => json!({ "invert": true }),
             _ => return None,
         };
@@ -1055,13 +1058,54 @@ impl Mixer {
         Some(json!({ "cmd": "ch.set", "ch": i, "lava": o }))
     }
 
+    /// l'aspetto della Lava del canale: tutto tranne audio e simulazione
+    fn lava_look(&self, i: usize) -> Option<Value> {
+        self.lava_snapshot(i).map(|s| crate::lava::keep(&s))
+    }
+    /// mette un aspetto sul canale. Anche i cursori, subito: due clic di fila non devono ricordare
+    /// i valori vecchi mentre lo stato torna dal motore
+    fn lava_put(&mut self, i: usize, o: Value) -> Option<Value> {
+        let c = self.chans.get_mut(i)?;
+        for (k, f) in crate::lava::LAVA.iter().enumerate() {
+            if let Some(v) = o[f.0].as_f64() {
+                c.lava[k] = crate::lava::clean(k, v);
+            }
+        }
+        for (key, b) in [("col", 0), ("colB", 5)] {
+            for n in 0..5 {
+                if let Some(h) = o[key][n].as_str().and_then(hex_norm) {
+                    c.lava_cols[b + n] = h;
+                }
+            }
+        }
+        if let Some(t) = self.touch_fx.get_mut(i) {
+            *t = Some(Instant::now());
+        }
+        Some(json!({ "cmd": "ch.set", "ch": i, "lava": o }))
+    }
+    fn lava_random(&mut self, i: usize) -> Option<Value> {
+        let ora = self.lava_look(i)?;
+        let msg = self.lava_put(i, crate::lava::random_look());
+        let new = self.lava_look(i)?;
+        self.lava_hist.entry(i).or_default().nuovo(ora, new);
+        msg
+    }
+    /// ‹ Precedente / Successivo › fra i casuali: il comando per il motore e cosa dire
+    pub fn lava_scorri(&mut self, i: usize, avanti: bool) -> (Option<Value>, String) {
+        use crate::cronologia::Passo;
+        let Some(ora) = self.lava_look(i) else { return (None, String::new()) };
+        match self.lava_hist.entry(i).or_default().scorri(avanti, ora) {
+            Passo::Fermo(m) => (None, m.into()),
+            Passo::Casuale => (self.lava_random(i), "Casuale nuovo".into()),
+            Passo::Vai(o, n, tot) => (self.lava_put(i, o), format!("Casuale {n} di {tot}")),
+        }
+    }
+
     /// richiama un preset della Lava (lava::get: tutti i parametri tranne audio e simulazione)
     pub fn lava_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
-        self.chans.get(i)?;
-        if let Some(t) = self.touch_fx.get_mut(i) {
-            *t = None;
-        }
-        Some(json!({ "cmd": "ch.set", "ch": i, "lava": p }))
+        let ora = self.lava_look(i)?;
+        self.lava_hist.entry(i).or_default().esci(ora);
+        self.lava_put(i, p.clone())
     }
 
     /// i parametri Creste del canale per un preset (colori compresi, i cursori appena mossi sopra)
@@ -1269,6 +1313,33 @@ fn mmss(s: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lava_casuali_avanti_e_indietro() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { lava: crate::lava::home(), lava_cols: crate::lava::cols_from(&Value::Null), ..Default::default() });
+        m.touch_fx.push(None);
+        let k = |key: &str| crate::lava::LAVA.iter().position(|f| f.0 == key).unwrap();
+        m.set_lava(0, k("abass"), 0.4);
+        assert_eq!(m.lava_scorri(0, false).0, None);
+        let start = m.lava_look(0).unwrap();
+        m.lava_act(0, 1).unwrap();
+        m.set_lava(0, k("lucido"), 0.7); // ritocco sul primo casuale
+        let first = m.lava_look(0).unwrap();
+        assert!(start != first);
+        m.lava_act(0, 1).unwrap();
+        // senza aspettare il motore: torna il ritocco, poi la partenza; l'audio non si tocca
+        let (msg, say) = m.lava_scorri(0, false);
+        assert_eq!((msg.unwrap()["lava"].clone(), say.as_str()), (first.clone(), "Casuale 2 di 3"));
+        assert!(first.get("abass").is_none());
+        m.lava_scorri(0, false);
+        assert_eq!(m.lava_look(0).unwrap(), start);
+        assert_eq!(m.chans[0].lava[k("abass")], 0.4);
+        // un preset in mezzo, poi indietro
+        m.lava_preset(0, &crate::lava::get("Magma").unwrap()).unwrap();
+        assert_eq!(m.chans[0].lava[k("vel")], 0.7);
+        assert_eq!(m.lava_scorri(0, false).1, "Casuale 1 di 4");
+    }
 
     #[test]
     fn scene() {

@@ -1,5 +1,5 @@
 //! Lava (23/12/2026): il generatore "lava" del motore (video-engine/src/lava.rs, pagina "Tessuto
-//! Lava v2"). Cursori coi nomi e i limiti della pagina, le palette A e B a cinque colori, i preset
+//! Lava v3", che disegna come la v2). Cursori coi nomi e i limiti della pagina, le palette A e B a cinque colori, i preset
 //! della pagina e quelli dell'utente in %LOCALAPPDATA%\RegiaStandalone\lava-preset.json. Si importa
 //! anche il file che la pagina esporta (tessuto_lava_preset.json).
 //!
@@ -67,6 +67,8 @@ pub const COL_A: [&str; 5] = ["#7078ee", "#52ff78", "#a80078", "#ff5c78", "#0074
 pub const COL_B: [&str; 5] = ["#1400a0", "#c8ff00", "#ff00a0", "#ff5a00", "#00c8b4"];
 /// pulsanti della sezione
 pub const ACT: [&str; 3] = ["Riparti", "Casuale", "Inverti colori"];
+/// scorrere i casuali (cronologia.rs)
+pub const HIST: [&str; 2] = ["‹ Precedente", "Successivo ›"];
 pub const PAL_ACT: [&str; 4] = ["Casuale", "Mescola", "Successiva", "Scambia A e B"];
 
 pub fn home() -> [f64; NLAVA] {
@@ -248,7 +250,7 @@ fn store(list: &[(String, Value)]) -> Result<(), String> {
 }
 
 /// solo le chiavi che il motore conosce (senza l'audio e la risoluzione), piu' le palette
-fn keep(o: &Value) -> Value {
+pub fn keep(o: &Value) -> Value {
     let mut m = Map::new();
     if let Some(src) = o.as_object() {
         for f in LAVA.iter().filter(|f| !audio(f.0) && f.0 != "res") {

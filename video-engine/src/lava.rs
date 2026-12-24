@@ -1,4 +1,4 @@
-//! Lava (23/12/2026): "Tessuto Lava v2" (pagina WebGL2 dell'utente) portata nel motore come
+//! Lava (23/12/2026): "Tessuto Lava v2" (pagina WebGL2 dell'utente; la v3 disegna uguale) portata nel motore come
 //! generatore "lava". La materia e' un'altezza che scorre: sfocature a tre scale (bande, bolle,
 //! fondo), una velocita' dai gradienti piu' una turbolenza, l'aggiornamento con grinze, gonfiore,
 //! grana e focolai; poi la luce a cinque colori (piano, alto, basso, destra, sinistra) con pieghe,
