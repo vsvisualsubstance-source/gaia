@@ -224,3 +224,20 @@ test('musica: niente brano nuovo negli ultimi 45 s, il brano in onda sfuma', () 
     assert.deepEqual(plan.sections.map(s => s.video), ['plasma', 'm:x.mp4', '', '']);
   });
 }
+
+test('audit: the fixes are decided by the code, one per finding that has a safe correction', () => {
+  const fx = d => auditTimeline({ ...BASE, ...d }).filter(x => x.fix).map(x => x.fix);
+  // cue oltre la fine e scena che non c'e': si toglie la cue (riconosciuta dal tempo)
+  assert.deepEqual(fx({ cues: [{ t: 70, name: 'Tardi', sceneId: 'rosso' }] }), [{ op: 'lightDel', t: 70, label: 'Togli la cue' }]);
+  assert.deepEqual(fx({ cues: [{ t: 5, name: 'X', sceneId: 'manca' }] }).map(f => f.op), ['lightDel']);
+  // fade che non finisce: si accorcia a quanto c'e' prima della cue dopo
+  assert.deepEqual(fx({ cues: [{ t: 0, name: 'A', sceneId: 'rosso', fade: 5 }, { t: 2.35, name: 'B', sceneId: 'blu', fade: 1 }] }), [{ op: 'lightFade', t: 0, fade: 2.3, label: 'Fade a 2.3 s' }]);
+  // chase sparito: si toglie quella cue (stesso tempo + stesso chase); effetto sparito: solo l'effetto
+  assert.deepEqual(fx({ chases: [], chaseCues: [{ time: 4, chase: 'vecchio' }] }), [{ op: 'docDel', doc: 'chase', time: 4, m: { chase: 'vecchio' }, label: 'Togli la cue' }]);
+  assert.deepEqual(fx({ fx: [], fxCues: [{ time: 8, effects: ['via'] }] }), [{ op: 'fxDrop', time: 8, id: 'via', label: "Togli l'effetto" }]);
+  // movimento senza Fermo: Fermo un secondo prima della fine; laser oltre la fine
+  assert.deepEqual(fx({ motions: [{ id: 'm', name: 'Cerchio' }], motionCues: [{ time: 10, scene: 'm' }] }), [{ op: 'motionOff', time: 59, label: 'Aggiungi un Fermo alla fine' }]);
+  assert.deepEqual(fx({ laserScenes: [{ id: 'z' }], laserCues: [{ time: 61, scene: 'z' }] }).map(f => [f.op, f.doc]), [['docDel', 'laser']]);
+  // niente correzione dove serve una scelta (sovrapposizioni, patch)
+  assert.deepEqual(fx({ fixtures: [{ name: 'A', address: 1, universe: 1, model: 'x' }, { name: 'B', address: 2, universe: 1, model: 'x' }], footprint: () => 4 }), []);
+});

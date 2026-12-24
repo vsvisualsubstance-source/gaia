@@ -15,15 +15,49 @@ function saInfo(){
     .catch(e=>{SA.models=[];SA.err=e.message}).finally(()=>{SA.v++;G.dirty=true});
 }
 function saSetModel(v){SA.pick=v||'ollama|';localStorage.setItem('plancia.saModel',SA.pick);SA.v++;G.dirty=true}
+// 24/12: il controllo della timeline dello show va con la domanda (il modello lo cita come [n]); sotto
+// la risposta i pulsanti delle correzioni citate, o tutte se la domanda e' un controllo
+const SA_CHECK=/controll|verific|error|problem|sbagli|corregg|correzion|sistem|cosa non va|che non va/i;
+function saAudit(){
+  const w=typeof tlShowWidget==='function'?tlShowWidget():null;if(!w)return{list:[],text:'',w:null};
+  let list=[];try{list=auditTimeline(timelineAuditData(w))}catch(e){return{list:[],text:'',w:null}}
+  const D=timelineDuration(w),rows=list.slice(0,40).map((x,i)=>`[${i+1}] ${x.level} · ${x.track} · ${formatCueTime(x.t)} · ${x.msg}${x.fix?' · correzione: '+x.fix.label:''}`);
+  const text=`CONTROLLO DELLA TIMELINE (progetto "${L._projectName||'senza nome'}", durata ${formatCueTime(D)}): ${list.length?list.length+' problemi'+(list.length>40?', qui i primi 40':''):'nessun problema'}.\n`+rows.join('\n');
+  return{list:list.slice(0,40),text,w};
+}
+function saCheckReply(ctl){
+  const l=ctl.list,n=k=>l.filter(x=>x.level===k).length,fixable=l.filter(x=>x.fix).length;
+  if(!l.length)return`Ho controllato la timeline dello show: nessun problema.`;
+  const row=(x,i)=>`- [${i+1}] ${x.track} ${formatCueTime(x.t)}: ${x.msg}`;
+  const err=l.map((x,i)=>[x,i]).filter(([x])=>x.level==='errore'),rest=l.map((x,i)=>[x,i]).filter(([x])=>x.level!=='errore');
+  return`Ho controllato la timeline dello show: **${n('errore')} errori**, ${n('attenzione')} da guardare, ${n('info')} note.\n`
+    +[...err,...rest].slice(0,8).map(([x,i])=>row(x,i)).join('\n')+(l.length>8?`\n- …e altri ${l.length-8}: Controllo completo.`:'')
+    +(fixable?`\n${fixable===1?'Uno si corregge':fixable+' si correggono'} col pulsante qui sotto; il resto va sistemato a mano.`:'\nNessuno si corregge da solo: vanno sistemati a mano.');
+}
+function saFixesFor(list,reply,check){
+  const cited=new Set([...String(reply||'').matchAll(/\[(\d{1,2})\]/g)].map(m=>+m[1]));
+  return list.map((x,i)=>({n:i+1,item:x})).filter(f=>f.item.fix&&(cited.has(f.n)||check)).slice(0,8);
+}
+async function saFix(mi,n){
+  const m=SA.msgs[mi],f=m&&(m.fixes||[]).find(f=>f.n===n),w=tlShowWidget();
+  if(!f||!w){showError('Timeline dello show non trovata.');return}
+  if(await tlFixApply(w,f.item))m.done.push(n);
+  SA.v++;G.dirty=true;
+}
 async function saAsk(text){
   text=String(text||'').trim();if(!text||SA.busy)return;
   SA.msgs.push({who:'tu',text,ts:Date.now()});SA.busy=true;SA.t0=Date.now();SA.v++;G.dirty=true;
   const tick=setInterval(()=>{SA.v++;G.dirty=true},1000);
   const hist=SA.msgs.filter(m=>m.who==='tu'||m.who==='show').map(m=>({role:m.who==='tu'?'user':'assistant',content:m.text}));
+  const ctl=saAudit(),check=SA_CHECK.test(text);
+  // domanda di controllo: risponde il codice, subito e senza modello (il 3B di touring ricopia l'elenco
+  // e basta); le domande libere vanno al modello, col controllo nel contesto
+  if(check&&ctl.w){SA.msgs.push({who:'show',text:saCheckReply(ctl),steps:[],model:'controllo della Plancia',sec:0,ts:Date.now(),fixes:saFixesFor(ctl.list,'',true),done:[]});
+    clearInterval(tick);SA.busy=false;SA.v++;G.dirty=true;return}
   try{
-    const r=await fetch('/api/assistant/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages:hist,provider:SA.pick.split('|')[0],model:SA.pick.split('|').slice(1).join('|')})});
+    const r=await fetch('/api/assistant/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages:hist,provider:SA.pick.split('|')[0],model:SA.pick.split('|').slice(1).join('|'),context:ctl.text})});
     const j=await r.json();
-    if(j.ok)SA.msgs.push({who:'show',text:j.reply,steps:j.steps||[],model:j.model,sec:j.seconds,fallback:j.fallback||'',ts:Date.now()});
+    if(j.ok)SA.msgs.push({who:'show',text:j.reply,steps:j.steps||[],model:j.model,sec:j.seconds,fallback:j.fallback||'',ts:Date.now(),fixes:saFixesFor(ctl.list,j.reply,check),done:[]});
     else SA.msgs.push({who:'err',text:j.error||'errore',ts:Date.now()});
   }catch(e){SA.msgs.push({who:'err',text:'Bridge non raggiungibile: '+e.message,ts:Date.now()})}
   clearInterval(tick);SA.busy=false;
@@ -40,9 +74,11 @@ function saChatHtml(){
     if(m.who==='err')return `<div class="msg show err"><em>SHOW · errore</em>${esc(m.text)}</div>`;
     const steps=m.steps&&m.steps.length?`<small class="sa-steps">guardato: ${m.steps.map(s=>esc(SA_TOOL[s.tool]||s.tool)+(s.args&&s.args.action?' '+esc(s.args.action):'')+(s.error?' ✗':'')).join(' · ')}</small>`:'';
     const fb=m.fallback?`<small class="sa-steps" title="${esc(m.fallback)}">Ollama non disponibile: ha risposto Claude</small>`:'';
-    return `<div class="msg show"><em>SHOW · ${hm(m.ts)}${m.model?' · '+esc(m.model):''}${m.sec!=null?' · '+m.sec+' s':''}</em>${saFmt(m.text)}${steps}${fb}</div>`;
+    const mi=SA.msgs.indexOf(m),fx=(m.fixes||[]).length?`<div class="sa-fixes">${m.fixes.map(f=>m.done.includes(f.n)?`<span class="sa-done">✓ [${f.n}] ${esc(f.item.fix.label)}</span>`:`<button class="btn sm" data-safix="${mi}:${f.n}" title="${esc(f.item.track+' '+formatCueTime(f.item.t)+': '+f.item.msg)}">[${f.n}] ${esc(f.item.fix.label)}</button>`).join('')}<button class="btn sm ghost" data-sactl="1">✓ Controllo completo</button></div>`:'';
+    return `<div class="msg show"><em>SHOW · ${hm(m.ts)}${m.model?' · '+esc(m.model):''}${m.sec!=null?' · '+m.sec+' s':''}</em>${saFmt(m.text)}${fx}${steps}${fb}</div>`;
   });
   if(SA.busy)rows.push(`<div class="msg show"><em>SHOW</em>sto guardando… ${Math.round((Date.now()-SA.t0)/1000)} s</div>`);
+  if(TLFIX.undo&&SA.msgs.some(m=>(m.done||[]).length))rows.push(`<div class="sa-fixes"><button class="btn sm" data-saundo="1">↶ Annulla: ${esc(TLFIX.undo.label)}</button></div>`);
   return rows.join('')||'<p class="dv-empty">Chiedi allo show: stato dei motori, progetti, cue, montaggio della Regia. Risponde guardando lo stato vero, in sola lettura.</p>';
 }
 /* barra Gaia | Show + modello, aggiornata da gPaint */
@@ -64,5 +100,11 @@ function saPaintBar(el){
   }
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-gwho]');if(!b)return;saSetWho(b.dataset.gwho)});
+document.addEventListener('click',async e=>{
+  const f=e.target.closest('[data-safix]'),u=e.target.closest('[data-saundo]'),c=e.target.closest('[data-sactl]');
+  if(f){const[mi,n]=f.dataset.safix.split(':').map(Number);f.disabled=true;await saFix(mi,n)}
+  else if(u){await tlFixUndo();SA.v++;G.dirty=true}
+  else if(c){const w=tlShowWidget();if(w)openTimelineAudit(w)}
+});
 document.addEventListener('change',e=>{if(e.target.matches('.ga-model'))saSetModel(e.target.value)});
 if(SA.who==='show')saInfo();

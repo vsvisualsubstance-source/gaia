@@ -673,7 +673,7 @@ const server = http.createServer((req, res) => {
       if (!showMcp) showMcp = new showAssistant.Mcp();
       // in scena (show caricato qui, o modalita' show dell'agente): niente cloud, lo decide ask()
       const provider = ['ollama', 'claude', 'auto'].includes(j.provider) ? j.provider : 'ollama';
-      showAssistant.ask(showMcp, { messages: j.messages, model: typeof j.model === 'string' ? j.model : '', provider, inScena: !!showRun })
+      showAssistant.ask(showMcp, { messages: j.messages, model: typeof j.model === 'string' ? j.model : '', provider, inScena: !!showRun, context: typeof j.context === 'string' ? j.context : '' })
         .then(out => reply(200, { ok: true, ...out }), err => reply(502, { ok: false, error: err.message }));
     });
   } else if (req.url.split('?')[0] === '/api/gaia/chat' && req.method === 'POST') {

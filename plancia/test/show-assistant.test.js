@@ -124,3 +124,15 @@ test('ask: claude risponde, ma mai in scena; auto ripiega su Claude se Ollama no
   assert.match(fb.fallback, /ECONNREFUSED/);
   delete process.env.GAIA_AGENT_CONFIG;
 });
+
+test('systemWith: il controllo della timeline va nel prompt, con le regole per citarlo', () => {
+  assert.equal(sa.systemWith(''), sa.SYSTEM);
+  assert.equal(sa.systemWith(undefined), sa.SYSTEM);
+  const s = sa.systemWith('CONTROLLO DELLA TIMELINE: 1 problemi.\n[1] errore · LUCI · 1:10 · oltre la fine · correzione: Togli la cue');
+  assert.ok(s.startsWith(sa.SYSTEM));
+  assert.match(s, /\[1\] errore · LUCI/);
+  assert.match(s, /parentesi quadre/);
+  assert.match(s, /Non dire mai che l'hai corretto tu/);
+  assert.ok(sa.systemWith('x'.repeat(20000)).length < sa.SYSTEM.length + 9000);
+  assert.match(sa.claudeArgs('', 'CONTROLLO X').join(' '), /CONTROLLO X/);
+});

@@ -5,23 +5,28 @@
 const AUDIT_CHANNELS_HEADS=['dimmer','strobe'];
 // d = {cues:[{t,name,sceneId,fade}], duration, bpm, scenes, chases, chaseCues, fx, fxCues, motions, motionCues, laserScenes, laserCues, videoCues, fixtures, groups, footprint}
 function auditTimeline(d){
-  const out=[],add=(level,track,t,msg)=>out.push({level,track,t,msg}),D=+d.duration||0,bpm=+d.bpm>0?+d.bpm:120;
+  // fix (24/12): correzione decisa dal codice, la applica chi guarda col pulsante (tlFixApply).
+  // op: lightDel {t} | lightFade {t,fade} | docDel {doc,time,m} | fxDrop {time,id} | motionOff {time};
+  // doc: chase | fx | motion | laser | video; m = campi che la cue deve avere (stesso tempo, piu' cue)
+  const out=[],add=(level,track,t,msg,fix)=>out.push(fix?{level,track,t,msg,fix}:{level,track,t,msg}),D=+d.duration||0,bpm=+d.bpm>0?+d.bpm:120;
+  const del=(doc,c,m)=>({op:'docDel',doc,time:c.time,...(m?{m}:{}),label:'Togli la cue'}),lightDel=c=>({op:'lightDel',t:c.t,label:'Togli la cue'});
   const has=(list,id)=>(list||[]).some(x=>x.id===id),scene=id=>(d.scenes||[]).find(s=>s.id===id);
   const cats=id=>scene(id)?.categories||[],isHeads=id=>{const c=cats(id);return c.length>0&&c.every(x=>x==='heads'||x==='heads_color')};
   const secs=h=>h?.unit==='s'?+h.value||0:(+h?.value||0)*60/bpm;
   const sorted=l=>[...(l||[])].filter(c=>Number.isFinite(+c.time)).sort((a,b)=>a.time-b.time);
-  const past=(track,list)=>sorted(list).forEach(c=>{if(D&&c.time>=D)add('errore',track,c.time,`Cue oltre la fine della timeline (${D} s): non partirà mai.`)});
+  const past=(track,list,doc)=>sorted(list).forEach(c=>{if(D&&c.time>=D)add('errore',track,c.time,`Cue oltre la fine della timeline (${D} s): non partirà mai.`,del(doc,c))});
   // LUCI e TESTE POS.
   const cues=[...(d.cues||[])].sort((a,b)=>a.t-b.t);
   cues.forEach((c,i)=>{
     const track=isHeads(c.sceneId)?'TESTE POS.':'LUCI';
-    if(D&&c.t>=D)add('errore',track,c.t,`"${c.name}": oltre la fine della timeline (${D} s), non partirà mai.`);
-    if(c.sceneId&&(d.scenes||[]).length&&!scene(c.sceneId))add('errore',track,c.t,`"${c.name}": la scena "${c.sceneId}" non esiste in DMX Master.`);
+    if(D&&c.t>=D)add('errore',track,c.t,`"${c.name}": oltre la fine della timeline (${D} s), non partirà mai.`,lightDel(c));
+    if(c.sceneId&&(d.scenes||[]).length&&!scene(c.sceneId))add('errore',track,c.t,`"${c.name}": la scena "${c.sceneId}" non esiste in DMX Master.`,lightDel(c));
     if(!c.sceneId&&c.scene==null&&!(c.params||[]).length)add('info',track,c.t,`"${c.name}": cue senza scena (solo un segnaposto).`);
     // stesso strato: una cue che tocca le stesse categorie interrompe il fade
     const cc=cats(c.sceneId),next=cues.slice(i+1).find(n=>cats(n.sceneId).some(x=>cc.includes(x)));
     const fade=c.fade!=null?+c.fade:2;
-    if(next&&cc.length&&fade>next.t-c.t+.001)add('attenzione',track,c.t,`"${c.name}": il fade di ${fade} s non finisce, "${next.name}" arriva dopo ${(next.t-c.t).toFixed(1)} s.`);
+    if(next&&cc.length&&fade>next.t-c.t+.001)add('attenzione',track,c.t,`"${c.name}": il fade di ${fade} s non finisce, "${next.name}" arriva dopo ${(next.t-c.t).toFixed(1)} s.`,
+      {op:'lightFade',t:c.t,fade:Math.max(0,Math.floor((next.t-c.t)*10)/10),label:`Fade a ${Math.max(0,Math.floor((next.t-c.t)*10)/10)} s`});
   });
   // scena colore che sulle luci in patch e' uguale alla precedente (2026-11-04: pal_* salvate
   // solo per rig_a, e il progetto ha luci solo su rig_b e ledbar: "sempre azzurre")
@@ -33,9 +38,9 @@ function auditTimeline(d){
     prevCol={sig,id:c.sceneId,name:c.name}});
   if(cues.length&&cues[0].t>0.5)add('info','LUCI',0,`Prima della prima cue (${cues[0].t} s) le luci restano come sono.`);
   // SEQUENZE
-  past('SEQUENZE',d.chaseCues);
+  past('SEQUENZE',d.chaseCues,'chase');
   sorted(d.chaseCues).forEach((c,i,l)=>{if(c.chase==='off')return;const ch=(d.chases||[]).find(x=>x.id===c.chase);
-    if(!ch){add('errore','SEQUENZE',c.time,'Il chase di questa cue non esiste più.');return}
+    if(!ch){add('errore','SEQUENZE',c.time,'Il chase di questa cue non esiste più.',del('chase',c,{chase:c.chase}));return}
     const bad=ch.steps.filter(s=>s.scene&&(d.scenes||[]).length&&!scene(s.scene)).map(s=>s.scene);
     if(bad.length)add('errore','SEQUENZE',c.time,`"${ch.name}": scene che non esistono: ${[...new Set(bad)].join(', ')}.`);
     if(!ch.steps.some(s=>s.scene))add('errore','SEQUENZE',c.time,`"${ch.name}": nessuna scena negli step.`);
@@ -53,10 +58,10 @@ function auditTimeline(d){
   const total=(d.cues||[]).length+sorted(d.chaseCues).reduce((a,c,i,l)=>{const ch=(d.chases||[]).find(x=>x.id===c.chase);if(!ch)return a;const end=l[i+1]?.time??D;return a+Math.max(0,Math.ceil((end-c.time)/Math.max(.05,secs(ch.hold))))},0);
   if(total>200&&!d.chasesInTd)add('attenzione','SEQUENZE',0,`Circa ${total} cue in DMX Master, quasi tutte dai chase: lista lunga, GO e BACK diventano scomodi.`);
   // EFFETTI
-  past('EFFETTI',d.fxCues);
+  past('EFFETTI',d.fxCues,'fx');
   const lightsOf=g=>(d.fixtures||[]).filter(f=>f.group===g&&(+f.address>0));
   sorted(d.fxCues).forEach(c=>(c.effects||[]).forEach(id=>{const f=(d.fx||[]).find(x=>x.id===id);
-    if(!f){add('errore','EFFETTI',c.time,'Un effetto di questa cue non esiste più.');return}
+    if(!f){add('errore','EFFETTI',c.time,'Un effetto di questa cue non esiste più.',{op:'fxDrop',time:c.time,id,label:'Togli l\'effetto'});return}
     const g=f.target?.group;if(!g)return;
     const kind=(d.groups||[]).find(x=>x.group===g)?.kind;
     if(!(d.groups||[]).some(x=>x.group===g))add('errore','EFFETTI',c.time,`"${f.name}": il gruppo "${g}" non è in questo progetto.`);
@@ -66,18 +71,19 @@ function auditTimeline(d){
     if(f.channel==='color'&&!f.palette&&!(f.colors||[]).length)add('errore','EFFETTI',c.time,`"${f.name}": effetto colore senza colori.`);
   }));
   // TESTE MOV.
-  past('TESTE MOV.',d.motionCues);
+  past('TESTE MOV.',d.motionCues,'motion');
   const mo=sorted(d.motionCues);
   mo.forEach((c,i)=>{if(c.scene==='off')return;const sc=(d.motions||[]).find(x=>x.id===c.scene);
-    if(!sc){add('errore','TESTE MOV.',c.time,'Il movimento di questa cue non esiste più.');return}
+    if(!sc){add('errore','TESTE MOV.',c.time,'Il movimento di questa cue non esiste più.',del('motion',c,{scene:c.scene}));return}
     if(!(d.fixtures||[]).some(f=>f.type==='mh'))add('attenzione','TESTE MOV.',c.time,`"${sc.name}": nel progetto non ci sono teste.`);
     const end=mo[i+1]?.time??D,over=cues.filter(q=>q.t>=c.time&&q.t<end&&isHeads(q.sceneId));
     if(over.length)add('attenzione','TESTE MOV.',c.time,`"${sc.name}": mentre gira, il movimento vince su pan e tilt: ${over.map(q=>`"${q.name}"`).join(', ')} cambierà solo colore, gobo e dimmer.`);
   });
-  if(mo.length&&mo[mo.length-1].scene!=='off')add('info','TESTE MOV.',mo[mo.length-1].time,'L\'ultimo movimento continua fino alla fine e, in loop, oltre: manca un Fermo.');
+  if(mo.length&&mo[mo.length-1].scene!=='off')add('info','TESTE MOV.',mo[mo.length-1].time,'L\'ultimo movimento continua fino alla fine e, in loop, oltre: manca un Fermo.',
+    D&&mo[mo.length-1].time<D-1?{op:'motionOff',time:Math.round((D-1)*2)/2,label:'Aggiungi un Fermo alla fine'}:null);
   // LASER e VIDEO
-  past('LASER',d.laserCues);past('PATCHDECK',d.videoCues);
-  sorted(d.laserCues).forEach(c=>{if(c.scene&&!has(d.laserScenes,c.scene))add('errore','LASER',c.time,'La scena laser di questa cue non esiste più.');
+  past('LASER',d.laserCues,'laser');past('PATCHDECK',d.videoCues,'video');
+  sorted(d.laserCues).forEach(c=>{if(c.scene&&!has(d.laserScenes,c.scene))add('errore','LASER',c.time,'La scena laser di questa cue non esiste più.',del('laser',c,{scene:c.scene}));
     if(!c.mode&&!c.scene)add('errore','LASER',c.time,'Cue laser senza sorgente né scena.')});
   sorted(d.videoCues).forEach(c=>{if(!c.deck&&!c.show&&c.show!=='')add('info','PATCHDECK',c.time,'Cue PatchDeck senza deck né uscita.')});
   // patch: palette fissata sulla singola luce, vince su quella del rig e le scene non la cambiano
@@ -186,9 +192,71 @@ function openTimelineAudit(w){
   s.innerHTML=`<div class="sheet" role="dialog" aria-label="Controllo timeline">
     <div class="top"><h3>✓ Controllo della timeline</h3><button class="btn ghost" id="auClose">Chiudi</button></div>
     <p class="hint"><b>${n('errore')} errori</b> · ${n('attenzione')} da guardare · ${n('info')} note. Il controllo non cambia niente.${dirty?' <b class="pr-dirty">Ci sono modifiche non ancora mandate a DMX Master (⇪ TD).</b>':''}</p>
-    <div class="tla-list">${list.map(x=>`<div class="tla-row ${x.level}"><i>${x.level}</i><b>${esc(x.track)}</b><span>${formatCueTime(x.t)}</span><p>${esc(x.msg)}</p></div>`).join('')||'<p class="hint">Nessun problema trovato.</p>'}</div>
+    ${TLFIX.undo?`<div class="row"><button class="btn sm" id="auUndo">↶ Annulla: ${esc(TLFIX.undo.label)}</button></div>`:''}
+    <div class="tla-list">${list.map((x,i)=>`<div class="tla-row ${x.level}"><i>${x.level}</i><b>${esc(x.track)}</b><span>${formatCueTime(x.t)}</span><p>${esc(x.msg)}${x.fix?` <button class="btn sm tla-fix" data-aufix="${i}">${esc(x.fix.label)}</button>`:''}</p></div>`).join('')||'<p class="hint">Nessun problema trovato.</p>'}</div>
   </div>`;
   s.querySelector('#auClose').onclick=closeSheet;
+  s.querySelectorAll('[data-aufix]').forEach(b=>b.onclick=async()=>{await tlFixApply(w,list[+b.dataset.aufix]);openTimelineAudit(w)});
+  if(s.querySelector('#auUndo'))s.querySelector('#auUndo').onclick=async()=>{await tlFixUndo();openTimelineAudit(w)};
+}
+/* ---------- correzioni del controllo (24/12): le decide il codice (fix di auditTimeline), le applica
+   chi guarda col pulsante, dal controllo o dalla chat dello show. Una alla volta, con Annulla.
+   Mai in scena o con la timeline che va. ---------- */
+const TLFIX={undo:null,v:0};
+const TLFIX_DOCS={chase:'chaseTimeline',fx:'fxTimeline',motion:'headTimeline',laser:'laserTimeline',video:'videoTimeline'};
+const tlFixKey=x=>x&&x.fix?JSON.stringify([x.track,x.msg,x.fix]):'';
+// la timeline dello show, anche se non e' nella pagina aperta (la chat sta nella pagina Gaia)
+function tlShowWidget(){for(const p of L.pages||[])for(const o of p.widgets||[])if(o.type==='timeline'&&isShowTimeline(o))return o;return null}
+function tlFixBlocked(w){
+  if(typeof SA==='object'&&SA.inScena)return'in scena (show caricato o modalità show): niente correzioni';
+  if(G.showRun)return`show in corso ("${G.showRun.name}"): niente correzioni`;
+  if(rt(w).playing)return'la timeline sta andando: fermala prima di correggere';
+  return'';
+}
+async function tlFixApply(w,item){
+  const fix=item&&item.fix;if(!w||!fix)return false;
+  const why=tlFixBlocked(w);if(why){showError('Correzione non fatta: '+why+'.');return false}
+  // il controllo si rifà adesso: se il problema non c'e' piu' (gia' corretto, timeline cambiata) non si tocca niente
+  if(!auditTimeline(timelineAuditData(w)).some(x=>tlFixKey(x)===tlFixKey(item))){showInfo('Già a posto: il problema non c\'è più nella timeline.');return false}
+  const near=(a,b)=>Math.abs(+a-+b)<.01;
+  if(fix.op==='lightDel'||fix.op==='lightFade'){
+    const doc=tdFollows(w)?tdTimelineDoc():null;
+    const list=doc?timelineFromTD(doc):parseCues(w).map(c=>({t:c.t,name:c.name,targets:cueTargets(c)}));
+    const i=list.findIndex(c=>near(c.t,fix.t));
+    if(i<0){showError('Cue non trovata: riprova dopo che la timeline si è aggiornata.');return false}
+    TLFIX.undo={label:fix.label,cues:w.cues,duration:w.duration,bpm:w.bpm,td:!!doc};
+    if(fix.op==='lightDel')list.splice(i,1);
+    else{const parts=String(list[i].targets||'').split(';').map(s=>s.trim()).filter(s=>s&&!/^fade\s*=/i.test(s));parts.push(`fade=${fix.fade}`);list[i].targets=parts.join('; ')}
+    w.cues=serializeCues(list.sort((a,b)=>a.t-b.t));
+    if(doc){w.duration=Math.max(1,+doc.length||w.duration);if(+doc.bpm>0)w.bpm=+doc.bpm;w.tdBaseRev=doc.rev}
+    syncShowWidgets(w);save();refreshShowTimelines();TLFIX.v++;G.dirty=true;
+    if(doc){await sendTimelineToTD(w);return true}
+  }else{
+    const doc=fix.op==='fxDrop'?'fx':fix.op==='motionOff'?'motion':fix.doc,key=TLFIX_DOCS[doc];
+    if(!key){showError('Correzione sconosciuta.');return false}
+    const cur=L[key]&&Array.isArray(L[key].cues)?L[key]:{cues:[]},cues=cur.cues.map(c=>({...c}));
+    const hit=c=>near(c.time,fix.time)&&Object.entries(fix.m||{}).every(([k,v])=>c[k]===v);
+    if(fix.op==='docDel'){const i=cues.findIndex(hit);if(i<0){showError('Cue non trovata.');return false}cues.splice(i,1)}
+    else if(fix.op==='fxDrop'){const c=cues.find(c=>near(c.time,fix.time)&&(c.effects||[]).includes(fix.id));if(!c){showError('Cue non trovata.');return false}c.effects=c.effects.filter(id=>id!==fix.id)}
+    else if(fix.op==='motionOff')cues.push({time:fix.time,label:'',scene:'off'});
+    TLFIX.undo={label:fix.label,key,doc:L[key]};
+    L[key]={...cur,cues:cues.sort((a,b)=>a.time-b.time)};
+    save();refreshShowTimelines();TLFIX.v++;G.dirty=true;
+  }
+  if(clockFollow(w))tlMarkTd();
+  showInfo(`Fatto: ${fix.label.toLowerCase()} (${item.track} ${formatCueTime(item.t)}).${clockFollow(w)?' ⇪ TD per mandarla a DMX Master.':''}`);
+  return true;
+}
+async function tlFixUndo(){
+  const u=TLFIX.undo,w=tlShowWidget();if(!u||!w)return;
+  const why=tlFixBlocked(w);if(why){showError('Annulla non fatto: '+why+'.');return}
+  TLFIX.undo=null;
+  if(u.key){if(u.doc===undefined)delete L[u.key];else L[u.key]=u.doc}
+  else{w.cues=u.cues;w.duration=u.duration;w.bpm=u.bpm;syncShowWidgets(w)}
+  save();refreshShowTimelines();TLFIX.v++;G.dirty=true;
+  if(u.td){await sendTimelineToTD(w);return}
+  if(clockFollow(w))tlMarkTd();
+  showInfo(`Annullato: ${u.label.toLowerCase()}.`);
 }
 // Ollama e' spento di solito: si offre di accenderlo dall'agent che lo gestisce
 async function aiRequest(path,body){

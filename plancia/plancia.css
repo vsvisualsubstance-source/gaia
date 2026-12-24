@@ -332,6 +332,7 @@ button{cursor:pointer}
 .msg.show{align-self:flex-start;border-color:color-mix(in srgb,var(--accent) 45%,var(--line));white-space:pre-wrap}
 .msg.show.err{border-color:#b54;color:#e99}
 .sa-steps{display:block;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.sa-fixes{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;white-space:normal}.sa-fixes .btn{font-size:11px;padding:3px 8px}.sa-done{font:11px var(--mono);color:var(--ok,#6c6)}
 .ga-in input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:9px 11px;font-size:14px;user-select:text;-webkit-user-select:text}
 .ga-in button{background:var(--mc);border:0;border-radius:6px;padding:0 16px;font-weight:600;color:#14110c}
 .pill.sim i{background:var(--accent)}
@@ -800,7 +801,7 @@ button{cursor:pointer}
 /* controllo della timeline */
 .tla-list{display:grid;gap:6px}
 .tla-row{display:grid;grid-template-columns:82px 92px 52px 1fr;gap:8px;align-items:baseline;padding:6px 8px;border:1px solid var(--line);border-left-width:4px;border-radius:6px;font-size:13px}
-.tla-row i{font:600 10px var(--mono);font-style:normal;text-transform:uppercase}.tla-row b{font:600 11px var(--mono)}.tla-row span{font:11px var(--mono);color:var(--dim)}.tla-row p{margin:0}
+.tla-row i{font:600 10px var(--mono);font-style:normal;text-transform:uppercase}.tla-row b{font:600 11px var(--mono)}.tla-row span{font:11px var(--mono);color:var(--dim)}.tla-row p{margin:0}.tla-fix{margin-left:6px;font-size:11px;padding:2px 8px}
 .tla-row.errore{border-left-color:var(--bad)}.tla-row.errore i{color:var(--bad)}
 .tla-row.attenzione{border-left-color:var(--accent)}.tla-row.attenzione i{color:var(--accent)}
 .tla-row.info i{color:var(--dim)}

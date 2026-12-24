@@ -48,6 +48,19 @@ const SYSTEM = [
   'Se uno strumento risponde con un errore o non hai il dato, dillo chiaramente: non inventare mai id, nomi o numeri. Gli id dei progetti sono come proj-jd4jqcm.',
 ].join('\n');
 
+// 24/12: il controllo della timeline fatto dal codice nella Plancia (auditTimeline), mandato con la
+// domanda. Le correzioni le applica chi chiede, coi pulsanti sotto la risposta: il modello le cita col numero.
+const CONTEXT_MAX = 8000;
+function systemWith(context) {
+  const c = typeof context === 'string' ? context.trim().slice(0, CONTEXT_MAX) : '';
+  if (!c) return SYSTEM;
+  return SYSTEM + '\n\n' + [
+    'Qui sotto c\'e\' il controllo della timeline dello show appena fatto dal codice della Plancia: e\' affidabile, usalo per domande su errori, problemi, cosa correggere.',
+    'Non ricopiare le righe del controllo. Per ogni problema importante scrivi una riga col trattino: il numero tra parentesi quadre, per esempio [2], poi con parole tue cosa succede nello show e cosa fare. Prima gli errori, poi il resto in breve.',
+    'Dove c\'e\' "correzione:" la Plancia mostra un pulsante sotto la tua risposta: di\' che si puo\' correggere col pulsante. Non dire mai che l\'hai corretto tu. Dove non c\'e\', spiega dove si corregge a mano.',
+    '', c].join('\n');
+}
+
 /* ---------- client MCP verso gaia-mcp (stdio, una riga per messaggio) ---------- */
 class Mcp {
   constructor(exe = MCP_EXE) { this.exe = exe; this.proc = null; this.next = 1; this.pending = new Map(); this.buf = ''; this.tools = null; this.ready = null; }
@@ -171,7 +184,7 @@ function cleanHistory(messages) {
  * Una domanda: messages = conversazione [{role:'user'|'assistant', content}], l'ultima e' la domanda.
  * -> { reply, steps:[{tool, args, error}], model, seconds }
  */
-async function askOllama(mcp, { messages, model }, chat = ollama) {
+async function askOllama(mcp, { messages, model, context }, chat = ollama) {
   const hist = cleanHistory(messages);
   if (!hist.length || hist[hist.length - 1].role !== 'user') throw new Error('Manca la domanda.');
   const tools = toOllamaTools(await mcp.listTools());
@@ -180,7 +193,7 @@ async function askOllama(mcp, { messages, model }, chat = ollama) {
     model = pickModel(names);
     if (!model) throw new Error('Nessun modello in Ollama: ollama pull qwen2.5:7b');
   }
-  const msgs = [{ role: 'system', content: SYSTEM }, ...hist];
+  const msgs = [{ role: 'system', content: systemWith(context) }, ...hist];
   const steps = [], t0 = Date.now();
   for (let i = 0; i < MAX_STEPS; i++) {
     let d;
@@ -221,7 +234,7 @@ function transcript(hist) {
   return `Conversazione finora:\n\n${prev}\n\nNuova domanda dell'utente:\n${q}`;
 }
 
-function claudeArgs(model) {
+function claudeArgs(model, context) {
   const mcp = { mcpServers: { gaia: { type: 'stdio', command: MCP_EXE, args: [] } } };
   const a = ['-p', '--output-format', 'stream-json', '--verbose',
     '--tools', '',                       // nessuno strumento di Claude Code (file, comandi, web)
@@ -229,7 +242,7 @@ function claudeArgs(model) {
     '--allowedTools', 'mcp__gaia',       // solo gli strumenti di gaia-mcp
     '--permission-prompts', 'none',      // tutto il resto si rifiuta da solo
     '--no-session-persistence',
-    '--system-prompt', SYSTEM];
+    '--system-prompt', systemWith(context)];
   if (model) a.push('--model', model);
   return a;
 }
@@ -257,11 +270,11 @@ function parseClaudeStream(text) {
   return { reply, steps, error, model };
 }
 
-function askClaude({ messages, model }, run = runClaude) {
+function askClaude({ messages, model, context }, run = runClaude) {
   const hist = cleanHistory(messages);
   if (!hist.length || hist[hist.length - 1].role !== 'user') return Promise.reject(new Error('Manca la domanda.'));
   const t0 = Date.now();
-  return run(claudeArgs(model), transcript(hist)).then(out => {
+  return run(claudeArgs(model, context), transcript(hist)).then(out => {
     const r = parseClaudeStream(out);
     if (r.error) throw new Error('Claude: ' + r.error);
     if (!r.reply) throw new Error('Claude non ha risposto (è collegato a Claude Code su questo PC?)');
@@ -303,20 +316,20 @@ function runClaude(args, prompt) {
  * provider: 'ollama' (default) | 'claude' | 'auto'. inScena: show caricato o modalita' show (allora
  * niente cloud). -> { reply, steps, model, provider, seconds, fallback? }
  */
-async function ask(mcp, { messages, model, provider = 'ollama', inScena = false }, chat = ollama, run = runClaude) {
+async function ask(mcp, { messages, model, provider = 'ollama', inScena = false, context = '' }, chat = ollama, run = runClaude) {
   const scena = inScena || liveshowOn();
   if (provider === 'claude') {
     if (scena) throw new Error('In scena (show caricato o modalità show) il cloud è spento: usa Ollama.');
-    return askClaude({ messages, model }, run);
+    return askClaude({ messages, model, context }, run);
   }
   if (provider === 'auto') {
-    try { return await askOllama(mcp, { messages, model: '' }, chat); } catch (e) {
+    try { return await askOllama(mcp, { messages, model: '', context }, chat); } catch (e) {
       if (scena || /Manca la domanda/.test(e.message)) throw e;
-      const r = await askClaude({ messages }, run);
+      const r = await askClaude({ messages, context }, run);
       return { ...r, fallback: 'Ollama: ' + e.message };
     }
   }
-  return askOllama(mcp, { messages, model }, chat);
+  return askOllama(mcp, { messages, model, context }, chat);
 }
 
-module.exports = { Mcp, ask, askOllama, askClaude, info, pickModel, cleanHistory, toOllamaTools, transcript, claudeArgs, parseClaudeStream, claudeExe, SYSTEM, MCP_EXE };
+module.exports = { Mcp, ask, askOllama, askClaude, info, pickModel, cleanHistory, toOllamaTools, transcript, claudeArgs, parseClaudeStream, claudeExe, SYSTEM, MCP_EXE, systemWith };

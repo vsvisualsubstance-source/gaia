@@ -78,8 +78,10 @@ function paintRegiaLane(el, w, D, t) {
   if (D > 0) el.querySelectorAll('.tl-rgph').forEach(p => { p.style.left = Math.max(0, Math.min(1, t / D)) * 100 + '%'; });
 }
 // tornando sulla Plancia (di solito dopo "Salva" nella Regia): subito, senza aspettare i 5 s
-addEventListener('focus', () => { if (L && L._projectId) rgEnsure(true); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && L && L._projectId) rgEnsure(true); });
+if (typeof addEventListener === 'function') { // nei test (vm) non c'e' window
+  addEventListener('focus', () => { if (L && L._projectId) rgEnsure(true); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && L && L._projectId) rgEnsure(true); });
+}
 async function regiaConvert() {
   if (!await uiConfirm(`Creo il montaggio della Regia di "${L._projectName || 'progetto'}" dalla traccia VIDEO MOTORE?\nLe clip vanno su CH1 e CH2 alternati, con le stesse dissolvenze; la traccia AUDIO diventa l'audio della Regia. VIDEO MOTORE resta nel progetto, ma non si vede più: il video è quello del montaggio.`, { ok: 'CONVERTI' })) return;
   try {
