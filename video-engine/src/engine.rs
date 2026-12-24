@@ -194,7 +194,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, lava: c.cfg.lava })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, lava: c.cfg.lava, pv: false })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -392,6 +392,8 @@ pub struct ChanDraw {
     pub crs: crate::creste::Crs,
     /// Lava (Tessuto Lava v2); l'audio e' in `ear`
     pub lava: crate::lava::Lava,
+    /// si vede solo in un'anteprima: disegnato piccolo (Scene::lighten)
+    pub pv: bool,
 }
 
 /// tutto quello che il compositore deve disegnare
@@ -403,6 +405,56 @@ pub struct Scene {
     pub master: f32,
     pub blackout: bool,
     pub res: (u32, u32),
+    /// bus A e B che si vedono solo nelle anteprime: composti piccoli
+    pub small: [bool; 2],
+}
+
+/// chi ha bisogno dell'immagine piena in questo frame, oltre al programma: uscite e registrazione
+#[derive(Clone, Default, Debug)]
+pub struct Need {
+    pub ch: Vec<usize>,
+    pub bus: [bool; 2],
+}
+impl Need {
+    pub fn add(&mut self, src: &str) {
+        match src {
+            "A" => self.bus[0] = true,
+            "B" => self.bus[1] = true,
+            s => if let Some(n) = s.strip_prefix('c').and_then(|n| n.parse().ok()) { self.ch.push(n) },
+        }
+    }
+}
+
+impl Scene {
+    /// il bus arriva al pubblico (crossfader, uscite, registrazione)
+    fn bus_seen(&self, b: usize, need: &Need) -> bool { need.bus[b] || if b == 0 { self.xf < 1.0 } else { self.xf > 0.0 } }
+
+    fn seen(&self, d: &ChanDraw, need: &Need) -> bool {
+        need.ch.contains(&d.ch) || (d.a > 0.0005 && match d.bus { b @ (0 | 1) => self.bus_seen(b as usize, need), _ => true })
+    }
+
+    /// un'anteprima che costa: chiede di disegnare qualcosa che il pubblico non vede
+    pub fn costs(&self, key: &str, need: &Need) -> bool {
+        match key {
+            "A" | "B" => { let b = (key == "B") as usize; !self.bus_seen(b, need) && self.chans.iter().any(|d| d.bus as usize == b && d.a > 0.0005 && !self.seen(d, need)) }
+            k => k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()).and_then(|n| self.chans.iter().find(|d| d.ch == n)).is_some_and(|d| !self.seen(d, need)),
+        }
+    }
+
+    /// toglie i canali che non si vedono; quelli che servono alle anteprime di questo frame (`due`)
+    /// restano ma si disegnano piccoli
+    pub fn lighten(&mut self, need: &Need, due: &[(String, u32)]) {
+        let has = |k: &str| due.iter().any(|d| d.0 == k);
+        let bus = [has("A"), has("B")];
+        self.small = [!self.bus_seen(0, need), !self.bus_seen(1, need)];
+        let mut v = std::mem::take(&mut self.chans);
+        v.retain_mut(|d| {
+            if self.seen(d, need) { return true; }
+            d.pv = has(&format!("c{}", d.ch)) || (d.a > 0.0005 && d.bus < 2 && bus[d.bus as usize]);
+            d.pv
+        });
+        self.chans = v;
+    }
 }
 
 pub fn hsl(h: f64, s: f64, l: f64) -> [f32; 3] {
@@ -1257,7 +1309,7 @@ impl Engine {
                 chans.push(d);
             }
         }
-        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: (self.master * (1.0 - self.vtl.black)) as f32, blackout: self.blackout, res: self.res }
+        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: (self.master * (1.0 - self.vtl.black)) as f32, blackout: self.blackout, res: self.res, small: [false; 2] }
     }
 
     /// foto del mixer come snap() della Regia web: crossfader, master, transizione e per ogni canale
@@ -2034,5 +2086,37 @@ mod tests {
         e.handle(&json!({ "cmd": "panic", "t": 0 })).unwrap();
         assert!(e.live.is_none());
         assert!(e.scene(&[]).chans.is_empty());
+    }
+
+    #[test]
+    fn anteprime_leggere() {
+        let mut e = eng();
+        for (ch, bus, fader) in [(0, "A", 1.0), (1, "B", 1.0), (2, "A", 0.0), (3, "T", 1.0)] {
+            e.handle(&json!({ "cmd": "ch.set", "ch": ch, "src": "plasma", "bus": bus, "fader": fader })).unwrap();
+        }
+        let want = |ks: &[&str]| ks.iter().map(|k| (k.to_string(), 320)).collect::<Vec<_>>();
+        let run = |e: &Engine, need: &Need, due: &[&str]| {
+            let mut s = e.scene(&[0, 1, 2, 3]);
+            s.lighten(need, &want(due));
+            (s.chans.iter().map(|d| (d.ch, d.pv)).collect::<Vec<_>>(), s.small)
+        };
+        e.handle(&json!({ "cmd": "xf", "v": 0 })).unwrap();
+        let no = Need::default();
+        // crossfader su A: B nascosto e canale 2 a fader giu' non si disegnano
+        assert_eq!(run(&e, &no, &["pgm", "A"]), (vec![(0, false), (3, false)], [false, true]));
+        // la loro anteprima: piccoli
+        assert_eq!(run(&e, &no, &["B"]).0, vec![(0, false), (1, true), (3, false)]);
+        assert_eq!(run(&e, &no, &["c2"]).0, vec![(0, false), (2, true), (3, false)]);
+        // un'uscita li mostra: pieni
+        let mut n = Need::default();
+        n.add("B"); n.add("c2"); n.add("pgm");
+        assert_eq!(run(&e, &n, &["B", "c2"]), (vec![(0, false), (1, false), (2, false), (3, false)], [false, false]));
+        // a meta' dissolvenza A e B pieni
+        e.handle(&json!({ "cmd": "xf", "v": 0.5 })).unwrap();
+        assert_eq!(run(&e, &no, &[]), (vec![(0, false), (1, false), (3, false)], [false, false]));
+        // quali anteprime costano
+        e.handle(&json!({ "cmd": "xf", "v": 1 })).unwrap();
+        let s = e.scene(&[0, 1, 2, 3]);
+        assert_eq!(["pgm", "A", "B", "c0", "c1", "c2", "c3", "c9"].map(|k| s.costs(k, &no)), [false, true, false, true, false, true, false, false]);
     }
 }

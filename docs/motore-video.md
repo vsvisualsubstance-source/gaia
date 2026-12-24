@@ -542,6 +542,21 @@ Note:
   del Tessuto si fanno una volta per particella (`SH_PREP`). Con tutte le particelle (`parts=1`) il
   Tessuto resta sui 24 ms: sulla 780M sotto i 60 fps. Per misurare:
   `cargo test --release -p gaia-video misura_ -- --ignored --nocapture --test-threads=1`
+
+**Mix a 4K piu' leggero (24/12).** Il compositore salta i passaggi che copiano soltanto (`comp.rs`):
+- un generatore senza effetti va dritto al mix, senza passare dalla texture del canale;
+- un canale pieno, opaco e in blend normale copre quello che ha sotto: si parte da li'. Bus vuoti e
+  crossfader tutto da una parte non costano niente; blend normale e dissolvenza hanno uno shader loro;
+- canali e bus che si vedono solo nelle anteprime (fader giu', bus nascosto dal crossfader) si disegnano
+  piccoli (640x360 a 4K) e solo quando l'anteprima e' scaduta, al massimo una per frame
+  (`Scene::lighten`). Uscite e registrazione che mostrano un canale o un bus lo tengono pieno.
+
+Sulla 780M, set vero a 4K con la Lava in onda (motore dal vivo acceso accanto): da 26,6 a 12,6 ms per
+frame; con le anteprime di tutti i canali da 91-97 a 17 ms. L'immagine e' identica: 13 casi confrontati
+pixel per pixel con `cargo test --release -p gaia-video scorciatoie -- --ignored --nocapture`.
+La riga del log (`refresh ...`) ora dice anche i ms della scheda video per tappa:
+`GPU 12.6 ms (generatori canali mix anteprime uscite)`.
+
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.
 - Mac: `vtdec` e Metal, mai provato.

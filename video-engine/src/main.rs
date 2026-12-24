@@ -216,8 +216,11 @@ impl App {
                 chs += &format!(" | CH{} decodificati {decoded} seek {seeks} loop {loops} coda {q}", i + 1);
             }
         }
+        // tempo della scheda video per frame, per tappa (comp.rs, Timer)
+        let gpu = self.comp.as_mut().and_then(|c| c.take_gpu_ms()).map(|g| format!(" | GPU {:.1} ms (generatori {:.1} canali {:.1} mix {:.1} anteprime {:.1} uscite {:.1})",
+            g.iter().sum::<f64>(), g[0], g[1], g[2], g[3], g[4])).unwrap_or_default();
         let s = format!(
-            "{}{:>7.1}s | orologio {} {:.2}s {} | refresh {:.1}/s ritardi {} (max {:.1} ms) | frame nuovi {:.1}/s saltati {}{err}{chs} | client {}",
+            "{}{:>7.1}s | orologio {} {:.2}s {} | refresh {:.1}/s ritardi {} (max {:.1} ms) | frame nuovi {:.1}/s saltati {}{err}{chs}{gpu} | client {}",
             if final_ { "RIEPILOGO " } else { "" },
             self.started.elapsed().as_secs_f64(), src, pos, if playing { "play" } else { "fermo" },
             st.redraws as f64 / secs, st.late_redraws, st.gap_max * 1000.0,
@@ -704,15 +707,6 @@ impl App {
             let srcs = self.sources.lock().unwrap().ndi.clone();
             for l in self.ndi_pv.sync(&ndi_want, &srcs) { self.line(&l); }
         }
-        if now_i < self.pv_until {
-            for (k, (fps, pw)) in &self.pv_want {
-                if k.starts_with(ndi_preview::PREFIX) { continue; }
-                if self.pv_last.get(k).is_none_or(|t| now_i.duration_since(*t).as_secs_f64() >= 1.0 / fps) {
-                    self.pv_last.insert(k.clone(), now_i);
-                    pv.push((k.clone(), *pw));
-                }
-            }
-        }
         // canali che servono anche a fader giu': uscite che mostrano un canale, anteprime dei canali
         let mut used: Vec<usize> = self.engine.outputs.iter().filter_map(|o| o.src.strip_prefix('c').and_then(|n| n.parse().ok())).collect();
         if now_i < self.pv_until { used.extend(self.pv_want.keys().filter_map(|k| k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()))); }
@@ -725,7 +719,28 @@ impl App {
         self.win.skipped += skipped;
         self.win.new_frames += new_frames;
         self.sec.skipped += skipped;
-        let scene = self.engine.scene(&used);
+        let mut scene = self.engine.scene(&used);
+        let mut need = engine::Need::default();
+        for o in &self.engine.outputs { need.add(&o.src); }
+        if let Some(r) = &self.recorder {
+            need.add(&r.src);
+            // la registrazione di un'uscita: la sua sorgente e' gia' fra quelle delle uscite
+        }
+        // anteprime scadute. Quelle di canali e bus che il pubblico non vede fanno lavorare la scheda
+        // video apposta: al massimo una per frame, la piu' vecchia, cosi' non fanno scatti sull'uscita
+        if now_i < self.pv_until {
+            let mut heavy: Option<(Option<Instant>, String, u32)> = None;
+            for (k, (fps, pw)) in &self.pv_want {
+                if k.starts_with(ndi_preview::PREFIX) { continue; }
+                let last = self.pv_last.get(k).copied();
+                if !last.is_none_or(|t| now_i.duration_since(t).as_secs_f64() >= 1.0 / fps) { continue; }
+                if !scene.costs(k, &need) { pv.push((k.clone(), *pw)); }
+                else if heavy.as_ref().is_none_or(|h| last < h.0) { heavy = Some((last, k.clone(), *pw)); }
+            }
+            if let Some((_, k, pw)) = heavy { pv.push((k, pw)); }
+            for (k, _) in &pv { self.pv_last.insert(k.clone(), now_i); }
+        }
+        scene.lighten(&need, &pv);
         // registrazione: un frame ogni 1/fps; se il giro e' rimasto indietro si riparte da adesso
         let mut rq = None;
         if let (Some(r), false) = (&self.recorder, self.rec_stopping) {

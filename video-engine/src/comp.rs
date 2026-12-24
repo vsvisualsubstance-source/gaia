@@ -533,18 +533,36 @@ fn dots(q: vec2<f32>) -> vec3<f32> {
 "#;
 
 const SH_BL: &str = r#"
-// a: blend mode, opacita'
+// a: blend mode, opacita', 1 = la sorgente e' opaca (la sua alfa non conta)
 struct U { a: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
 @fragment fn fs_bl(i: VOut) -> @location(0) vec4<f32> {
     let b = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
     let s = textureSampleLevel(t1, smp, i.uv, 0.0);
-    let a = u.a.y * s.a;
+    let a = u.a.y * max(s.a, u.a.z);
     let m = i32(u.a.x + 0.5);
     if (m == 1) { return vec4<f32>(min(b + s.rgb * a, vec3<f32>(1.0)), 1.0); } // lighter
     return vec4<f32>(mix(b, blendf(m, b, s.rgb), a), 1.0);
 }
 "#;
+
+// il blend normale da solo: quello generico, con i 17 modi, costa molto di piu' a 4K
+const SH_BL0: &str = r#"
+struct U { a: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+@fragment fn fs_bl0(i: VOut) -> @location(0) vec4<f32> {
+    let b = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
+    let s = textureSampleLevel(t1, smp, i.uv, 0.0);
+    return vec4<f32>(mix(b, s.rgb, u.a.y * max(s.a, u.a.z)), 1.0);
+}
+@fragment fn fs_tr0(i: VOut) -> @location(0) vec4<f32> {
+    let A = textureSampleLevel(t0, smp, i.uv, 0.0).rgb;
+    let B = textureSampleLevel(t1, smp, i.uv, 0.0).rgb;
+    return vec4<f32>(mix(A, B, u.a.x), 1.0);
+}
+"#;
+/// la sorgente nello shader dei canali; quello leggero (SH_CH con questa riga cambiata) legge solo una texture
+const CH_SRC: &str = "    if (u.a.x < 0.5) { return video(q); }\n    return gen(q);";
 
 const SH_TR: &str = r#"
 // a: crossfader, transizione, blend della transizione, aspetto
@@ -647,6 +665,26 @@ struct Pv {
     state: Arc<AtomicU8>,
 }
 
+/// texture piccole per canali e bus che si vedono solo nelle anteprime
+#[derive(Default)]
+struct Small {
+    res: (u32, u32),
+    chan: Vec<Option<Tex>>,
+    bus: Vec<Tex>,
+    scratch: Vec<Tex>,
+}
+
+/// misura delle anteprime: la risoluzione divisa per un intero che la divide esattamente (stesse
+/// proporzioni, quindi i generatori non rifanno la simulazione), larga almeno 640 se si puo'
+fn small_res(w: u32, h: u32) -> (u32, u32) {
+    let k = (1..=(w / 640).max(1)).rev().find(|k| w % k == 0 && h % k == 0).unwrap_or(1);
+    (w / k, h / k)
+}
+
+/// da dove si legge un'immagine del mix
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Src { Nero, Bus(usize), Small(usize), Chan(usize) }
+
 struct Tex {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -689,7 +727,48 @@ impl Win {
     pub fn size(&self) -> (u32, u32) { (self.config.width, self.config.height) }
 }
 
+/// tempi della scheda video per tappa di un frame (generatori, canali, mix, anteprime, uscite)
+struct Timer {
+    qs: wgpu::QuerySet,
+    res: wgpu::Buffer,
+    rd: Vec<(wgpu::Buffer, Arc<AtomicU8>)>, // 0 libero, 1 in lettura, 2 pronto
+    period: f64,                            // ns per scatto
+    sum: [f64; TAPPE],
+    n: u32,
+}
+const TAPPE: usize = 5;
+
+impl Timer {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
+        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) { return None; }
+        let k = TAPPE as u32 + 1;
+        let size = k as u64 * 8;
+        Some(Self {
+            qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("tempi"), ty: wgpu::QueryType::Timestamp, count: k }),
+            res: device.create_buffer(&wgpu::BufferDescriptor { label: Some("tempi"), size, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
+            rd: (0..3).map(|_| (device.create_buffer(&wgpu::BufferDescriptor { label: Some("tempi"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), Arc::new(AtomicU8::new(0)))).collect(),
+            period: queue.get_timestamp_period() as f64,
+            sum: [0.0; TAPPE],
+            n: 0,
+        })
+    }
+
+    fn collect(&mut self) {
+        for (buf, st) in &self.rd {
+            if st.load(Ordering::Acquire) != 2 { continue; }
+            if let Ok(v) = buf.get_mapped_range(..) {
+                let t: Vec<u64> = v.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
+                for i in 0..TAPPE { self.sum[i] += t[i + 1].saturating_sub(t[i]) as f64 * self.period / 1e6; }
+                self.n += 1;
+            }
+            buf.unmap();
+            st.store(0, Ordering::Release);
+        }
+    }
+}
+
 pub struct Comp {
+    timer: Option<Timer>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -698,7 +777,10 @@ pub struct Comp {
     pl: wgpu::PipelineLayout,
     smp: wgpu::Sampler,
     p_ch: wgpu::RenderPipeline,
+    p_tx: wgpu::RenderPipeline,  // canale da una texture (generatori con la loro, testo, particelle)
     p_bl: wgpu::RenderPipeline,
+    p_bl0: wgpu::RenderPipeline, // blend normale
+    p_tr0: wgpu::RenderPipeline, // dissolvenza
     p_tr: wgpu::RenderPipeline,
     p_blur: wgpu::RenderPipeline,
     p_depth: wgpu::RenderPipeline,
@@ -735,6 +817,12 @@ pub struct Comp {
     nv12: Vec<Option<(Tex, Tex, u32, u32)>>,
     chan: Vec<Option<Tex>>,
     bus: Vec<Tex>, // A0 A1 B0 B1 P0 P1
+    small: Small,
+    alias: Vec<Option<wgpu::TextureView>>, // canale senza passaggi in mezzo: e' la texture del generatore
+    opaque: Vec<bool>,                     // il canale copre tutto il quadro (la sua alfa non conta)
+    pv_drawn: Vec<bool>,                   // l'ultimo disegno del canale e' quello piccolo, per l'anteprima
+    /// prove: niente scorciatoie, tutti i passaggi (per confrontare le immagini)
+    pub full_path: bool,
     res: (u32, u32),
     ubufs: Vec<wgpu::Buffer>,
     upos: usize,
@@ -777,13 +865,19 @@ impl Comp {
             force_fallback_adapter: false,
             apply_limit_buckets: false,
         }))?;
-        let adapter_name = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             // la Lava filtra le texture a 32 bit come la pagina (se no usa quelle a 16)
-            required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
+            required_features: adapter.features() & (wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
             ..Default::default()
         }))?;
-        let dev_ms = t_dev.elapsed().as_millis();
+        let mut c = Self::build(instance, adapter, device, queue, t_dev.elapsed().as_millis());
+        c.add_surface(window, surface, id, mon);
+        Ok(c)
+    }
+
+    /// shader, pipeline e texture fisse, senza finestre (le prove lo usano cosi')
+    fn build(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue, dev_ms: u128) -> Self {
+        let adapter_name = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
         let t_pipe = std::time::Instant::now();
 
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -817,6 +911,11 @@ impl Comp {
         let p_ch = full(&module("canale", SH_CH), "fs_ch");
         let p_bl = full(&module("blend", SH_BL), "fs_bl");
         let p_tr = full(&module("transizione", SH_TR), "fs_tr");
+        debug_assert!(SH_CH.contains(CH_SRC));
+        let p_tx = full(&module("canale-texture", &SH_CH.replace(CH_SRC, "    return textureSampleLevel(t0, smp, q, 0.0).rgb;")), "fs_ch");
+        let m_bl0 = module("blend-normale", SH_BL0);
+        let p_bl0 = full(&m_bl0, "fs_bl0");
+        let p_tr0 = full(&m_bl0, "fs_tr0");
         let p_blur = full(&module("blur", SH_BLUR), "fs_blur");
         let m_depth = module("profondita", SH_DEPTH);
         let p_depth = full(&m_depth, "fs_depth");
@@ -880,12 +979,11 @@ impl Comp {
         let cpx = crate::creste::Px::new(&device, FMT);
         let m_crs = module("creste", &format!("{}{}", crate::creste::LUT_WGSL, crate::creste::FX_WGSL));
         let p_crs = full(&m_crs, "fs_crs");
-        let mut c = Self {
-            instance, adapter, device, queue, layout, pl, smp, p_ch, p_bl, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+        let timer = Timer::new(&device, &queue);
+        Self {
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
-        };
-        c.add_surface(window, surface, id, mon);
-        Ok(c)
+        }
     }
 
     fn add_surface(&mut self, window: Arc<Window>, surface: wgpu::Surface<'static>, id: i64, mon: &str) {
@@ -985,7 +1083,7 @@ impl Comp {
         for cd in &sc.chans {
             // solo video e dal vivo: sulle immagini ferme NVIDIA appiattisce il dettaglio (misurato
             // l'11/12/2026, docs/regia-standalone.md), resta lo shader
-            if cd.gk != 0 || cd.up <= 0.0 || cd.still { continue; }
+            if cd.gk != 0 || cd.up <= 0.0 || cd.still || cd.pv { continue; }
             let Some((vw, vh)) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)) else { continue };
             let s = fit_scale(ao, vw, vh, cd.fit, cd.crop);
             // l'upscaler ingrandisce il frame intero: con il ritaglio, quanto serve perche' la parte rimasta riempia
@@ -1188,6 +1286,15 @@ impl Comp {
     /// disegna la scena in tutte le finestre e le presenta al prossimo refresh.
     /// `outs`: uscite della Regia (vuoto = una sola uscita col programma, senza mapping)
     /// anteprime rilette dalla GPU dall'ultima chiamata: (chiave, larghezza, altezza, RGBA)
+    /// ms medi della scheda video per tappa dall'ultima richiesta: generatori, canali, mix, anteprime, uscite
+    pub fn take_gpu_ms(&mut self) -> Option<[f64; TAPPE]> {
+        let t = self.timer.as_mut()?;
+        if t.n == 0 { return None; }
+        let r = t.sum.map(|x| x / t.n as f64);
+        (t.sum, t.n) = ([0.0; TAPPE], 0);
+        Some(r)
+    }
+
     pub fn take_previews(&mut self) -> Vec<(String, u32, u32, Vec<u8>)> { std::mem::take(&mut self.pv_ready) }
 
     /// frame registrati riletti dalla GPU: (NV12 w*h*3/2, pts), in ordine di tempo
@@ -1197,19 +1304,20 @@ impl Comp {
         v
     }
 
-    /// texture di una sorgente: pgm, A, B, c<n> (canale), altrimenti nero
-    fn src_view(&self, src: &str, a_fin: usize, b_fin: usize, p_fin: usize) -> &wgpu::TextureView {
+    /// una sorgente per nome: pgm, A, B, c<n> (canale), altrimenti il programma
+    fn src_of(src: &str, a_fin: Src, b_fin: Src, p_fin: Src) -> Src {
         match src {
-            "A" => &self.bus[a_fin].view,
-            "B" => &self.bus[b_fin].view,
-            s if s.starts_with('c') => s[1..].parse::<usize>().ok().and_then(|n| self.chan.get(n)).and_then(|t| t.as_ref()).map(|t| &t.view).unwrap_or(&self.black.view),
-            _ => &self.bus[p_fin].view,
+            "A" => a_fin,
+            "B" => b_fin,
+            s if s.starts_with('c') => s[1..].parse::<usize>().map(Src::Chan).unwrap_or(Src::Nero),
+            _ => p_fin,
         }
     }
 
     /// raccoglie le anteprime gia' copiate (lettura asincrona: non aspetta mai la GPU)
     fn collect_previews(&mut self) {
         let _ = self.device.poll(wgpu::PollType::Poll);
+        if let Some(t) = self.timer.as_mut() { t.collect(); }
         for (k, pv) in self.previews.iter() {
             if pv.state.load(Ordering::Acquire) != 2 { continue; }
             if let Ok(view) = pv.buf.get_mapped_range(..) {
@@ -1250,26 +1358,66 @@ impl Comp {
             self.res = (w, h);
             self.bus = (0..6).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
             self.chan.clear();
+            self.alias.clear();
+            self.opaque.clear();
+            self.pv_drawn.clear();
+            self.small = Small { res: small_res(w, h), ..Default::default() };
             self.scratch = (0..5).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
         }
         let ao = w as f32 / h.max(1) as f32;
         let rtx_on = self.rtx_prepass(sc, w, h, ao);
         let mut enc = self.device.create_command_encoder(&Default::default());
 
+        // tempi della scheda video: solo se c'e' un buffer libero da leggere
+        let tslot = self.timer.as_ref().and_then(|t| t.rd.iter().position(|r| r.1.load(Ordering::Acquire) == 0));
+        macro_rules! tappa { ($k:expr) => { if let (Some(_), Some(t)) = (tslot, &self.timer) { enc.write_timestamp(&t.qs, $k); } } }
+        tappa!(0);
+
+        // generatori: ognuno nella sua texture
+        for cd in &sc.chans {
+            // solo per l'anteprima: piccolo (le Creste no: a misura nuova rifanno il calcolo del campo)
+            let (gw, gh) = if cd.pv { self.small.res } else { (w, h) };
+            if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
+            if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (gw, gh)); }
+            if cd.gk == crate::engine::GK_CORDE { self.cde.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cde, cd.cear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_LAVA { self.lava.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lava, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_CRESTE { self.crs.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.crs, cd.t, (w, h)); }
+        }
+        tappa!(1);
+
         // canali
         for cd in &sc.chans {
-            if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
-            if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (w, h)); }
-            if cd.gk == crate::engine::GK_CORDE { self.cde.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cde, cd.cear, cd.t, (w, h)); }
-            if cd.gk == crate::engine::GK_LAVA { self.lava.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lava, &cd.ear, cd.t, (w, h)); }
-            if cd.gk == crate::engine::GK_CRESTE { self.crs.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.crs, cd.t, (w, h)); }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
-            if self.chan[cd.ch].is_none() { self.chan[cd.ch] = Some(mk_tex(&self.device, w, h, FMT, true)); }
+            while self.small.chan.len() <= cd.ch { self.small.chan.push(None); }
+            while self.alias.len() <= cd.ch { self.alias.push(None); self.opaque.push(false); self.pv_drawn.push(false); }
+            let fx = cd.fx;
+            let own = match cd.gk {
+                crate::engine::GK_TESSUTO => self.tes.out(cd.ch),
+                crate::engine::GK_CORDE => self.cde.out(cd.ch),
+                crate::engine::GK_LAVA => self.lava.out(cd.ch),
+                crate::engine::GK_CRESTE => self.crs.out(cd.ch),
+                _ => None,
+            }.cloned();
+            let crest = cd.crs.fx > 0.5 && cd.gk != crate::engine::GK_CRESTE;
+            let parts = cd.crs.px > 0.5;
+            let passes = crest || parts || fx.blur > 0.01 || fx.depth > 0.002 || fx.stereo > 0.002;
+            // copre tutto il quadro: nessun bordo trasparente (zoom, rotazione, strappi) e nessuna alfa propria
+            let covers = fx.zoom >= 1.0 && fx.rot == 0.0 && fx.deform < 0.002 && fx.noise < 0.002 && cd.gk != 12 && !passes;
+            let plain = covers && fx.zoom == 1.0 && fx.fhue.abs() <= 0.01 && fx.inv == 0.0 && fx.bri == 100.0 && fx.con == 100.0 && fx.sat == 100.0;
+            self.opaque[cd.ch] = covers && !self.full_path;
+            self.pv_drawn[cd.ch] = cd.pv;
+            self.alias[cd.ch] = if plain && !self.full_path { own.clone() } else { None };
+            if self.alias[cd.ch].is_some() { continue; }
+            let (w, h) = if cd.pv { self.small.res } else { (w, h) };
+            {
+                let t = if cd.pv { &mut self.small.chan[cd.ch] } else { &mut self.chan[cd.ch] };
+                if t.is_none() { *t = Some(mk_tex(&self.device, w, h, FMT, true)); }
+            }
+            if cd.pv && self.small.scratch.is_empty() { self.small.scratch = (0..5).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect(); }
             let (vw, vh) = self.nv12.get(cd.ch).and_then(|x| x.as_ref()).map(|x| (x.2, x.3)).unwrap_or((w, h));
             let scale = fit_scale(ao, vw, vh, cd.fit, cd.crop);
             let (cw, chh) = crop_wh(cd.crop);
-            let rtx = cd.gk == 0 && rtx_on.get(cd.ch).copied().unwrap_or(false);
-            let fx = cd.fx;
+            let rtx = cd.gk == 0 && !cd.pv && rtx_on.get(cd.ch).copied().unwrap_or(false);
             let data = [
                 cd.gk as f32, cd.t, cd.hue, ao,
                 scale[0], scale[1], fx.zoom, fx.rot.to_radians(),
@@ -1284,10 +1432,7 @@ impl Comp {
                 (0, Some(_)) if rtx => (&self.rtx[cd.ch].as_ref().unwrap().rview, &self.dummy.1.view),
                 (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
                 (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
-                (crate::engine::GK_TESSUTO, _) => (self.tes.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
-                (crate::engine::GK_CORDE, _) => (self.cde.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
-                (crate::engine::GK_LAVA, _) => (self.lava.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
-                (crate::engine::GK_CRESTE, _) => (self.crs.out(cd.ch).unwrap_or(&self.black.view), &self.dummy.1.view),
+                (13..=16, _) => (own.as_ref().unwrap_or(&self.black.view), &self.dummy.1.view),
                 (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {
                     Some((t, ..)) => (&t.view, &self.dummy.1.view),
                     None => (&self.black.view, &self.dummy.1.view),
@@ -1297,8 +1442,6 @@ impl Comp {
             let bg = self.bind(a, b, u);
             // passaggi in fila: canale -> creste -> particelle -> blur -> profondita' -> stereo; ognuno scrive in una
             // texture d'appoggio (0, 1, 2, 0), l'ultimo in quella del canale
-            let crest = cd.crs.fx > 0.5 && cd.gk != crate::engine::GK_CRESTE;
-            let parts = cd.crs.px > 0.5;
             if parts {
                 let seed = if cd.gk == crate::engine::GK_CRESTE { self.crs.seed_now(cd.ch).unwrap_or(cd.crs.seed) } else { cd.crs.seed };
                 self.cpx.prepare(&self.device, &self.queue, cd.ch, &cd.crs, seed, cd.t, (w, h));
@@ -1312,10 +1455,10 @@ impl Comp {
             let ub_d = if depth || stereo { Some(self.ubuf(&ud)) } else { None };
             let ub_c = if crest { Some(self.ubuf(&cd.crs.fx_uniform(cd.t))) } else { None };
             let s = &*self;
-            let view = |t: Option<usize>| match t { Some(k) => &s.scratch[k].view, None => &s.chan[cd.ch].as_ref().unwrap().view };
+            let view = |t: Option<usize>| match t { Some(k) => if cd.pv { &s.small.scratch[k].view } else { &s.scratch[k].view }, None => if cd.pv { &s.small.chan[cd.ch].as_ref().unwrap().view } else { &s.chan[cd.ch].as_ref().unwrap().view } };
             let mut k = 0;
             let mut cur = out(0);
-            Self::pass(&mut enc, view(cur), &s.p_ch, Some(&bg));
+            Self::pass(&mut enc, view(cur), if cd.gk >= 11 && !s.full_path { &s.p_tx } else { &s.p_ch }, Some(&bg));
             if let Some(ub) = ub_c {
                 k += 1;
                 let bgb = s.bind(view(cur), &s.dummy.1.view, ub);
@@ -1350,32 +1493,37 @@ impl Comp {
             debug_assert!(cur.is_none());
         }
 
+        tappa!(2);
         // bus A e B, poi programma
-        let a_fin = self.compose(&mut enc, sc, 0, 0, true);
-        let b_fin = self.compose(&mut enc, sc, 1, 2, true);
-        let u = self.ubuf(&[sc.xf, sc.trans as f32, sc.tblend as f32, ao]);
-        let bg = self.bind(&self.bus[a_fin].view, &self.bus[b_fin].view, u);
-        Self::pass(&mut enc, &self.bus[4].view, &self.p_tr, Some(&bg));
-        let mut p_fin = self.compose(&mut enc, sc, 2, 4, false);
+        if (sc.small[0] || sc.small[1]) && self.small.bus.is_empty() {
+            let (sw, sh) = self.small.res;
+            self.small.bus = (0..4).map(|_| mk_tex(&self.device, sw, sh, FMT, true)).collect();
+        }
+        let a_fin = self.compose(&mut enc, sc, 0, if sc.small[0] { Src::Small(0) } else { Src::Bus(0) }, Src::Nero);
+        let b_fin = self.compose(&mut enc, sc, 1, if sc.small[1] { Src::Small(2) } else { Src::Bus(2) }, Src::Nero);
+        // crossfader tutto da una parte: il programma e' quel bus, senza passaggi
+        let p0 = if sc.xf <= 0.0 && !self.full_path { a_fin } else if sc.xf >= 1.0 && !self.full_path { b_fin } else {
+            let u = self.ubuf(&[sc.xf, sc.trans as f32, sc.tblend as f32, ao]);
+            let bg = self.bind(self.view(a_fin), self.view(b_fin), u);
+            Self::pass(&mut enc, &self.bus[4].view, if sc.trans == 0 && !self.full_path { &self.p_tr0 } else { &self.p_tr }, Some(&bg));
+            Src::Bus(4)
+        };
+        let mut p_fin = self.compose(&mut enc, sc, 2, Src::Bus(4), p0);
         if sc.master < 0.999 {
             let u = self.ubuf(&[0.0, 1.0 - sc.master, 0.0, 0.0]);
-            let bg = self.bind(&self.bus[p_fin].view, &self.black.view, u);
-            let dst = if p_fin == 4 { 5 } else { 4 };
-            Self::pass(&mut enc, &self.bus[dst].view, &self.p_bl, Some(&bg));
-            p_fin = dst;
+            let bg = self.bind(self.view(p_fin), &self.black.view, u);
+            let dst = if p_fin == Src::Bus(4) { 5 } else { 4 };
+            Self::pass(&mut enc, &self.bus[dst].view, &self.p_bl0, Some(&bg));
+            p_fin = Src::Bus(dst);
         }
 
+        tappa!(3);
         // anteprime: ridotte sulla GPU e copiate in un buffer, rilette ai frame dopo
         let mut copied = Vec::new();
         for (key, pw) in pv_want {
-            let src = match key.as_str() {
-                "pgm" => Some(p_fin),
-                "A" => Some(a_fin),
-                "B" => Some(b_fin),
-                _ => None,
-            };
             let chan = key.strip_prefix('c').and_then(|n| n.parse::<usize>().ok());
-            if src.is_none() && chan.and_then(|n| self.chan.get(n)).and_then(|t| t.as_ref()).is_none() { continue; }
+            let src = match key.as_str() { "pgm" | "A" | "B" => Self::src_of(key, a_fin, b_fin, p_fin), _ => Src::Chan(chan.unwrap_or(usize::MAX)) };
+            if let Src::Chan(n) = src { if self.chan_view(n).is_none() { continue; } }
             let pw = (*pw).clamp(64, 1280);
             let ph = ((pw as f32 * h as f32 / w.max(1) as f32).round() as u32).max(2) & !1;
             if self.previews.get(key).is_none_or(|p| p.w != pw || p.h != ph) {
@@ -1396,13 +1544,8 @@ impl Comp {
                 self.previews.insert(key.clone(), Pv { tex: Tex { tex, view }, buf, w: pw, h: ph, bpr, state: Arc::new(AtomicU8::new(0)) });
             }
             if self.previews[key].state.load(Ordering::Acquire) != 0 { continue; } // la lettura di prima non e' finita
-            let u = self.ubuf(&[0.0, 1.0, 0.0, 0.0]);
-            let sv = match (src, chan) {
-                (Some(i), _) => &self.bus[i].view,
-                (None, Some(n)) => &self.chan[n].as_ref().unwrap().view,
-                _ => continue,
-            };
-            let bg = self.bind(&self.black.view, sv, u);
+            let u = self.ubuf(&[0.0, 1.0, self.solid(src), 0.0]);
+            let bg = self.bind(&self.black.view, self.view(src), u);
             let pv = &self.previews[key];
             Self::pass(&mut enc, &pv.tex.view, &self.p_bl, Some(&bg));
             enc.copy_texture_to_buffer(pv.tex.tex.as_image_copy(),
@@ -1454,7 +1597,7 @@ impl Comp {
                         self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&v));
                         let u = self.ubuf(&[o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
                                             if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0]); // la registrazione non ha la griglia
-                        let bg = self.bind(self.src_view(&o.src, a_fin, b_fin, p_fin), &self.dummy.1.view, u);
+                        let bg = self.bind(self.view(Self::src_of(&o.src, a_fin, b_fin, p_fin)), &self.dummy.1.view, u);
                         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: None,
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1469,8 +1612,9 @@ impl Comp {
                         p.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
                         p.draw_indexed(0..self.icount, 0, 0..1);
                     } else {
-                        let u = self.ubuf(&[0.0, 1.0, 0.0, 0.0]);
-                        let bg = self.bind(&self.black.view, self.src_view(&rq.src, a_fin, b_fin, p_fin), u);
+                        let sv = Self::src_of(&rq.src, a_fin, b_fin, p_fin);
+                        let u = self.ubuf(&[0.0, 1.0, self.solid(sv), 0.0]);
+                        let bg = self.bind(&self.black.view, self.view(sv), u);
                         Self::pass(&mut enc, &self.rec.as_ref().unwrap().src.view, &self.p_bl, Some(&bg));
                     }
                     let u = self.ubuf(&[0.0; 4]);
@@ -1491,6 +1635,7 @@ impl Comp {
             }
         }
 
+        tappa!(4);
         // uscite
         let mut frames = Vec::new();
         for k in 0..self.wins.len() {
@@ -1530,7 +1675,7 @@ impl Comp {
                 Some((vb, (inst.len() / 3) as u32, hu))
             } else { None };
             let hbg = hnd.as_ref().map(|h| self.bind(&self.dummy.0.view, &self.dummy.1.view, h.2));
-            let bg = self.bind(self.src_view(&o.src, a_fin, b_fin, p_fin), &self.dummy.1.view, u);
+            let bg = self.bind(self.view(Self::src_of(&o.src, a_fin, b_fin, p_fin)), &self.dummy.1.view, u);
             let view = frame.texture.create_view(&Default::default());
             {
                 let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1557,7 +1702,18 @@ impl Comp {
             }
             frames.push((k, frame));
         }
+        tappa!(5);
+        if let (Some(k), Some(t)) = (tslot, &self.timer) {
+            enc.resolve_query_set(&t.qs, 0..TAPPE as u32 + 1, &t.res, 0);
+            enc.copy_buffer_to_buffer(&t.res, 0, &t.rd[k].0, 0, (TAPPE as u64 + 1) * 8);
+        }
         self.queue.submit([enc.finish()]);
+        if let (Some(k), Some(t)) = (tslot, &self.timer) {
+            let (buf, st) = &t.rd[k];
+            st.store(1, Ordering::Release);
+            let st = st.clone();
+            buf.map_async(wgpu::MapMode::Read, .., move |r| st.store(if r.is_ok() { 2 } else { 0 }, Ordering::Release));
+        }
         for k in copied {
             let pv = &self.previews[&k];
             pv.state.store(1, Ordering::Release);
@@ -1578,18 +1734,41 @@ impl Comp {
         drawn
     }
 
-    /// i canali di un bus uno sopra l'altro (composeBus); `base`: prima delle due texture del bus.
-    /// `clear`: parte dal nero (A e B), altrimenti da quello che c'e' (T sopra al programma)
-    fn compose(&mut self, enc: &mut wgpu::CommandEncoder, sc: &Scene, bus: u8, base: usize, clear: bool) -> usize {
-        if clear { Self::pass(enc, &self.bus[base].view, &self.p_bl, None); }
-        let mut cur = base;
-        for cd in sc.chans.iter().filter(|c| c.bus == bus && c.a > 0.0005) {
-            if self.chan.get(cd.ch).and_then(|t| t.as_ref()).is_none() { continue; }
-            let u = self.ubuf(&[cd.blend as f32, cd.a, 0.0, 0.0]);
-            let src = self.chan[cd.ch].as_ref().unwrap();
-            let bg = self.bind(&self.bus[cur].view, &src.view, u);
-            let dst = if cur == base { base + 1 } else { base };
-            Self::pass(enc, &self.bus[dst].view, &self.p_bl, Some(&bg));
+    fn view(&self, s: Src) -> &wgpu::TextureView {
+        match s {
+            Src::Nero => &self.black.view,
+            Src::Bus(k) => &self.bus[k].view,
+            Src::Small(k) => &self.small.bus[k].view,
+            Src::Chan(n) => self.chan_view(n).unwrap_or(&self.black.view),
+        }
+    }
+
+    /// 1 se dell'alfa della sorgente non si tiene conto (bus e canali che coprono il quadro)
+    fn solid(&self, s: Src) -> f32 {
+        match s { Src::Chan(n) => if self.opaque.get(n).copied().unwrap_or(false) { 1.0 } else { 0.0 }, _ => 1.0 }
+    }
+
+    /// l'immagine di un canale com'e' stata disegnata l'ultima volta
+    fn chan_view(&self, n: usize) -> Option<&wgpu::TextureView> {
+        if let Some(v) = self.alias.get(n)?.as_ref() { return Some(v); }
+        let set = if self.pv_drawn[n] { &self.small.chan } else { &self.chan };
+        set.get(n).and_then(|t| t.as_ref()).map(|t| &t.view)
+    }
+
+    /// i canali di un bus uno sopra l'altro (composeBus), partendo da `from`; `base`: prima delle
+    /// due texture del bus. Un canale pieno, opaco e in blend normale copre quello che ha sotto:
+    /// si parte da li' senza nessun passaggio
+    fn compose(&mut self, enc: &mut wgpu::CommandEncoder, sc: &Scene, bus: u8, base: Src, from: Src) -> Src {
+        let on: Vec<&ChanDraw> = sc.chans.iter().filter(|c| c.bus == bus && c.a > 0.0005 && self.chan_view(c.ch).is_some()).collect();
+        let cover = on.iter().rposition(|c| c.blend == 0 && c.a >= 0.9995 && self.opaque[c.ch]);
+        let mut cur = cover.map_or(from, |k| Src::Chan(on[k].ch));
+        let other = match base { Src::Small(k) => Src::Small(k + 1), Src::Bus(k) => Src::Bus(k + 1), s => s };
+        for cd in on.iter().skip(cover.map_or(0, |k| k + 1)) {
+            let src = Src::Chan(cd.ch);
+            let u = self.ubuf(&[cd.blend as f32, cd.a, self.solid(src), 0.0]);
+            let bg = self.bind(self.view(cur), self.view(src), u);
+            let dst = if cur == base { other } else { base };
+            Self::pass(enc, self.view(dst), if cd.blend == 0 && !self.full_path { &self.p_bl0 } else { &self.p_bl }, Some(&bg));
             cur = dst;
         }
         cur
@@ -1614,5 +1793,121 @@ mod tests {
         assert_eq!(fit_scale(16.0 / 9.0, 1920, 1080, 2, crop), [1.0, 1.0]);
         let (cw, chh) = crop_wh(crop);
         assert!((cw - 0.8).abs() < 1e-6 && chh == 1.0);
+    }
+
+    #[test]
+    fn misura_delle_anteprime() {
+        assert_eq!(small_res(3840, 2160), (640, 360));
+        assert_eq!(small_res(1920, 1080), (640, 360));
+        assert_eq!(small_res(1366, 768), (683, 384));
+        assert_eq!(small_res(500, 300), (500, 300));
+    }
+
+    fn comp() -> Comp {
+        let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+        d.backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY };
+        let inst = wgpu::Instance::new(d);
+        let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).unwrap();
+        let f = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & f, ..Default::default() })).unwrap();
+        Comp::build(inst, ad, dev, q, 0)
+    }
+
+    fn casi() -> Vec<(&'static str, serde_json::Value)> {
+        use serde_json::json;
+        let lava = json!({ "ch": 0, "src": "lava", "bus": "A", "fader": 1 });
+        let tes = |bus: &str, blend: &str, f: f64| json!({ "ch": 1, "src": "tessuto", "bus": bus, "blend": blend, "fader": f });
+        vec![
+            ("lava da sola", json!({ "ch": [lava] })),
+            ("lava e tessuto coperto", json!({ "ch": [json!({ "ch": 0, "src": "plasma", "bus": "A", "fader": 1 }), tes("A", "source-over", 1.0)] })),
+            ("tessuto overlay al 60%", json!({ "ch": [lava, tes("A", "overlay", 0.6)] })),
+            ("tessuto normale al 40%", json!({ "ch": [lava, tes("A", "source-over", 0.4)] })),
+            ("corde in somma", json!({ "ch": [lava, json!({ "ch": 1, "src": "corde", "bus": "A", "blend": "lighter", "fader": 1 })] })),
+            ("dissolvenza a meta'", json!({ "xf": 0.3, "ch": [lava, tes("B", "source-over", 1.0)] })),
+            ("tutto su B", json!({ "xf": 1, "ch": [lava, tes("B", "source-over", 1.0)] })),
+            ("canale T", json!({ "ch": [lava, tes("T", "screen", 0.7)] })),
+            ("master a meta'", json!({ "master": 0.5, "ch": [lava] })),
+            ("zoom 0,5", json!({ "ch": [lava, json!({ "ch": 1, "src": "plasma", "bus": "A", "fader": 1, "fx": { "zoom": 0.5 } })] })),
+            ("tinta e contrasto", json!({ "ch": [json!({ "ch": 0, "src": "lava", "bus": "A", "fader": 1, "fx": { "fhue": 80, "con": 150 } })] })),
+            ("blur", json!({ "ch": [json!({ "ch": 0, "src": "tessuto", "bus": "A", "fader": 1, "fx": { "blur": 8 } })] })),
+            ("niente", json!({ "ch": [json!({ "ch": 0, "src": "plasma", "bus": "A", "fader": 0 })] })),
+        ]
+    }
+
+    fn eng(c: &serde_json::Value, res: (u32, u32)) -> crate::engine::Engine {
+        use serde_json::json;
+        let mut e = crate::engine::Engine::new(std::path::PathBuf::from("C:/video"), 2);
+        e.handle(&json!({ "cmd": "regia.model", "res": { "w": res.0, "h": res.1 } })).unwrap();
+        for x in c["ch"].as_array().unwrap() { let mut m = x.clone(); m["cmd"] = json!("ch.set"); e.handle(&m).unwrap(); }
+        e.handle(&json!({ "cmd": "xf", "v": c["xf"].as_f64().unwrap_or(0.0) })).unwrap();
+        if let Some(m) = c["master"].as_f64() { e.handle(&json!({ "cmd": "master", "v": m })).unwrap(); }
+        e
+    }
+
+    /// con la scheda video vera: le scorciatoie danno la stessa immagine di tutti i passaggi
+    /// cargo test --release -p gaia-video scorciatoie -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn scorciatoie_stessa_immagine() {
+        let mut c = comp();
+        let mut bad = Vec::new();
+        for (name, v) in casi() {
+            let mut shot = |full: bool| {
+                c.full_path = full;
+                c.res = (0, 0);
+                c.tes = crate::tessuto::Gpu::new(&c.device, FMT);
+                c.lava = crate::lava::Gpu::new(&c.device);
+                c.cde = crate::corde::Gpu::new(&c.device, FMT);
+                c.previews.clear();
+                let mut e = eng(&v, (1280, 720));
+                let mut out = Vec::new();
+                for k in 0..14 {
+                    e.tick(10.0 + k as f64 / 60.0, 1.0 / 60.0, (0.0, false));
+                    let mut sc = e.scene(&[]);
+                    if !full { sc.lighten(&Default::default(), &[("pgm".into(), 1280)]); }
+                    let pv: Vec<(String, u32)> = if k == 13 { vec![("pgm".into(), 1280)] } else { vec![] };
+                    c.render(&sc, &[], &pv, None);
+                }
+                let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                c.collect_previews();
+                for p in c.take_previews() { out = p.3; }
+                out
+            };
+            let (a, b) = (shot(true), shot(false));
+            assert_eq!(a.len(), 1280 * 720 * 4);
+            let d: Vec<u8> = a.chunks(4).zip(b.chunks(4)).map(|(x, y)| (0..3).map(|i| x[i].abs_diff(y[i])).max().unwrap()).collect();
+            let (max, med) = (*d.iter().max().unwrap(), d.iter().map(|x| *x as f64).sum::<f64>() / d.len() as f64);
+            let lum = a.chunks(4).map(|x| x[0] as f64 + x[1] as f64 + x[2] as f64).sum::<f64>() / d.len() as f64 / 3.0;
+            eprintln!("{name:26} differenza max {max} media {med:.4} (luminosita' media {lum:.1})");
+            if max > 2 { bad.push(name); }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    /// tempi a 4K, prima e dopo: cargo test --release -p gaia-video misura_mix -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn misura_mix() {
+        let mut c = comp();
+        for (name, v) in casi() {
+            for full in [true, false] {
+                c.full_path = full;
+                let mut e = eng(&v, (3840, 2160));
+                let mut best = [f64::MAX; 6];
+                for k in 0..48 {
+                    e.tick(10.0 + k as f64 / 60.0, 1.0 / 60.0, (0.0, false));
+                    let mut sc = e.scene(&[]);
+                    if !full { sc.lighten(&Default::default(), &[]); }
+                    c.render(&sc, &[], &[], None);
+                    let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                    c.collect_previews();
+                    if let (Some(g), true) = (c.take_gpu_ms(), k > 12) {
+                        let t = g.iter().sum::<f64>();
+                        if t < best[5] { best = [g[0], g[1], g[2], g[3], g[4], t]; }
+                    }
+                }
+                eprintln!("{name:26} {} {:5.1} ms (generatori {:.1} canali {:.1} mix {:.1})", if full { "prima" } else { "dopo " }, best[5], best[0], best[1], best[2]);
+            }
+        }
     }
 }
