@@ -40,6 +40,7 @@ mod show;
 mod tl;
 mod undo;
 mod veli;
+mod corde2;
 mod single;
 mod sources;
 mod standalone;

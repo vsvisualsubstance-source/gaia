@@ -13,7 +13,7 @@ pub const MAXP: usize = 104;
 /// quanti bersagli dell'audio al massimo
 pub const MAXT: usize = 32;
 /// quanti colori al massimo ha una palette
-pub const MAXC: usize = 6;
+pub const MAXC: usize = 9;
 
 /// com'e' fatta una pagina
 pub trait Def: Copy + Clone + PartialEq + std::fmt::Debug + 'static {
@@ -22,6 +22,8 @@ pub trait Def: Copy + Clone + PartialEq + std::fmt::Debug + 'static {
     const COL_B: &'static [&'static str];
     /// comandi che il canale esegue una volta sola ("goccia", ...)
     const CMD: &'static [&'static str];
+    /// ritocco dopo i valori arrivati (`o` il messaggio, `v` i valori gia' nei limiti)
+    fn dopo(_o: &Map<String, Value>, _v: &mut [f32]) {}
 }
 
 pub fn hex(s: &str) -> Option<[f32; 3]> {
@@ -73,6 +75,7 @@ impl<D: Def> Pag<D> {
             let x = (x as f32).clamp(p.2, p.3);
             self.v[i] = if p.4 { x.round() } else { x };
         }
+        D::dopo(o, &mut self.v);
         if self.g("inv") > 0.0 { self.last_inv = self.g("inv"); }
         for (k, dst) in [("col", &mut self.col), ("colB", &mut self.colb)] {
             let Some(a) = o.get(k).and_then(|a| a.as_array()) else { continue };

@@ -276,7 +276,7 @@ fn gen(q: vec2<f32>) -> vec3<f32> {
             c = v * (0.45 + hsl(hue, 0.7, 0.6) * 0.55);
         }
         case 10: { c = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(floor(t * 12.0) * 0.5) < 0.25); }
-        case 11, 12, 13, 14, 15, 16, 17, 18, 19: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
+        case 11, 12, 13, 14, 15, 16, 17, 18, 19, 20: { c = textureSampleLevel(t0, smp, q, 0.0).rgb; }
         default: { c = vec3<f32>(0.0); }
     }
     return c;
@@ -806,6 +806,7 @@ pub struct Comp {
     pub cel: crate::cellule::Gpu,
     pub tst: crate::testi::Gpu,
     pub vel: crate::veli::Gpu,
+    pub cd2: crate::corde2::Gpu,
     cpx: crate::creste::Px,
     p_crs: wgpu::RenderPipeline,
     canvas: Vec<Option<(Tex, u32, u32)>>,
@@ -982,12 +983,13 @@ impl Comp {
         let cel = crate::cellule::Gpu::new(&device);
         let tst = crate::testi::Gpu::new(&device);
         let vel = crate::veli::Gpu::new(&device);
+        let cd2 = crate::corde2::Gpu::new(&device);
         let cpx = crate::creste::Px::new(&device, FMT);
         let m_crs = module("creste", &format!("{}{}", crate::creste::LUT_WGSL, crate::creste::FX_WGSL));
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1361,6 +1363,7 @@ impl Comp {
         self.cel.begin();
         self.tst.begin();
         self.vel.begin();
+        self.cd2.begin();
         self.frame_no += 1;
         let (w, h) = sc.res;
         if self.res != (w, h) {
@@ -1392,6 +1395,7 @@ impl Comp {
             if cd.gk == crate::engine::GK_LAVA { self.lava.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lava, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_TESTI { self.tst.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tst, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_VELI { self.vel.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.vel, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_CORDE2 { self.cd2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cd2, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CELLULE { self.cel.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cel, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CRESTE { self.crs.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.crs, cd.t, (w, h)); }
         }
@@ -1410,6 +1414,7 @@ impl Comp {
                 crate::engine::GK_CELLULE => self.cel.out(cd.ch),
                 crate::engine::GK_TESTI => self.tst.out(cd.ch),
                 crate::engine::GK_VELI => self.vel.out(cd.ch),
+                crate::engine::GK_CORDE2 => self.cd2.out(cd.ch),
                 crate::engine::GK_CRESTE => self.crs.out(cd.ch),
                 _ => None,
             }.cloned();

@@ -43,7 +43,7 @@ La Regia nativa usa invece i generatori del motore, che per ora vengono dalle pa
 |---|---|---|
 | Tessuto | v8 | v8 (`tessuto.rs`), senza lo snare e senza i comandi a tempo |
 | Lava | v3 | v3 (`lava.rs`: il disegno è lo stesso della v2, la v3 aggiunge solo la cronologia dei casuali) |
-| Corde | "Tessuto Corde", nuova (i preset vecchi non passano) | da "Corde cinetiche" (`corde.rs`) |
+| Corde | "Tessuto Corde", nuova (i preset vecchi non passano) | "Tessuto Corde" (`corde2.rs`, sorgente `corde2`) e, a parte, le "Corde cinetiche" di prima (`corde.rs`, sorgente `corde`) |
 | Creste | "Tessuto Creste", **un altro strumento** | da "Creste Video V13" (`creste.rs`) |
 | Cellule | v2 | v2 (`cellule.rs`) |
 | Testi | v2 | v2 (`testi.rs`, `lettere.rs`) |

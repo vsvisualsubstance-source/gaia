@@ -39,6 +39,7 @@ mod text;
 mod tessuto;
 mod spectra;
 mod corde;
+mod corde2;
 mod creste;
 mod lava;
 mod pagina;
@@ -763,10 +764,12 @@ impl App {
             let usa = scene.chans.iter().any(|d| d.gk == engine::GK_CELLULE && d.cel.punta(cellule::SPE));
             let usat = scene.chans.iter().any(|d| d.gk == engine::GK_TESTI && d.tst.p.punta(testi::SPE));
             let usav = scene.chans.iter().any(|d| d.gk == engine::GK_VELI && d.vel.punta(veli::SPE));
-            let x = if usa || usat || usav { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
+            let usac = scene.chans.iter().any(|d| d.gk == engine::GK_CORDE2 && d.cd2.punta(corde2::SPE));
+            let x = if usa || usat || usav || usac { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
             c.cel.spettro = x;
             c.tst.spettro = x;
             c.vel.spettro = x;
+            c.cd2.spettro = x;
         }
         let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv, rq.as_ref()), None => false };
         if let (Some(c), Some(r)) = (self.comp.as_mut(), &self.recorder) {

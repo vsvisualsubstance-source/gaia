@@ -721,6 +721,9 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   frasi si salvano nel set, non nei preset);
   **Tessuto Veli** (24/12: 80 cursori della pagina v3, stessa sezione; pulsanti Casuale, Forma successiva,
   Taglio di camera; 14 preset pronti, i tuoi in `veli-preset.json`; quattro qualità);
+  **Tessuto Corde** (26/12: 85 cursori della pagina nuova, stessa sezione, nove colori; pulsanti Casuale,
+  Figura successiva, Taglio di camera, Onda d'urto; 14 preset pronti, i tuoi in `corde2-preset.json`;
+  accanto alle "Corde cinetiche", che restano);
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il

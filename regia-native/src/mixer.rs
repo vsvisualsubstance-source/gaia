@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 19] = [
+pub const GENS: [(&str, &str); 20] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
+    ("corde2", "Tessuto Corde"),
     ("corde", "Corde cinetiche"),
     ("creste", "Creste"),
     ("lava", "Tessuto Lava"),
@@ -1104,7 +1105,8 @@ impl Mixer {
             }
             Act::Caso(f) => {
                 let ora = self.pag_look(i)?;
-                let msg = self.pag_put(i, f(&ora));
+                // al casuale servono anche le spunte (blur, mosh), che nell'aspetto non ci sono
+                let msg = self.pag_put(i, f(&self.pag_snapshot(i)?));
                 let new = self.pag_look(i)?;
                 let h = self.pag_hist.entry((i, p)).or_default();
                 h.0.nuovo(ora, new);
@@ -1155,7 +1157,13 @@ impl Mixer {
         match h.0.scorri(avanti, ora) {
             Passo::Fermo(m) => (None, m.into()),
             Passo::Casuale => (self.pag_act(i, a), "Casuale nuovo".into()),
-            Passo::Vai(o, n, tot) => (self.pag_put(i, o), format!("Casuale {n} di {tot}")),
+            Passo::Vai(mut o, n, tot) => {
+                // le spunte restano come sono adesso (il motore le accenderebbe da solo)
+                if let (Some(m), Some(s)) = (o.as_object_mut(), self.pag_snapshot(i)) {
+                    m.extend(pg.fissi.iter().map(|k| (k.to_string(), s[*k].clone())));
+                }
+                (self.pag_put(i, o), format!("Casuale {n} di {tot}"))
+            }
         }
     }
     /// richiama un preset (Pagina::get: tutti i parametri tranne audio e qualita')
@@ -1446,6 +1454,30 @@ mod tests {
         assert_eq!(m.chans[0].pag[2].testi[0], "ciao\nmondo");
         assert_eq!(m.pag_act(0, act("Testi nuovi")).unwrap()["testi"], json!({ "nuovi": true }));
         assert_eq!(m.pag_font(0).unwrap()["testi"], json!({ "font": 6.0 }));
+    }
+
+    #[test]
+    fn corde_spunte_e_casuali() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { src: "corde2".into(), ..Default::default() });
+        m.touch_fx.push(None);
+        let act = |n: &str| crate::corde2::PAGINA.act.iter().position(|a| a.0 == n).unwrap();
+        let k = |key: &str| crate::corde2::CORDE.iter().position(|f| f.0 == key).unwrap();
+        let mos = |v: &Value| v["corde2"]["mos"].as_f64().unwrap();
+        // mosh spento: niente mosh a caso; acceso: si'
+        assert_eq!(mos(&m.pag_act(0, act("Casuale tutto")).unwrap()), 0.0);
+        m.set_pag(0, k("onm"), 1.0).unwrap();
+        let v = m.pag_act(0, act("Casuale tutto")).unwrap();
+        assert!(mos(&v) >= 0.2 && v["corde2"].get("onm").is_none());
+        // spento a mano, tornando fra i casuali resta spento
+        m.pag_act(0, act("Casuale tutto")).unwrap();
+        m.set_pag(0, k("onm"), 0.0).unwrap();
+        let v = m.pag_scorri(0, false).0.unwrap();
+        assert!(mos(&v) >= 0.2);
+        assert_eq!(v["corde2"]["onm"], json!(0.0));
+        // nove colori per palette
+        assert_eq!(m.pag_color(0, "b8", "#010203").unwrap()["corde2"]["colB"][8], json!("#010203"));
+        assert_eq!(m.pag_act(0, act("Onda d'urto")).unwrap()["corde2"], json!({ "onda": true }));
     }
 
     #[test]

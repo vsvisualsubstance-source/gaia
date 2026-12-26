@@ -523,6 +523,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Tessuto Cellule** (24/12): la pagina Tessuto Cellule v2 | `cellule.rs` (generatore 17, sorgente `cellule`, parametri nell'oggetto `cellule`): flusso con stato sulla GPU, sette forme, gocce e onde, tessuto a cellule, volume, blur, mosh, scia, RGB, bagliore. Base comune delle pagine in `pagina.rs` (parametri, palette, passaggi). Comandi: `restart`, `goccia`, `onda`, `taglio`, `swap`, `invert`. Non portati: mouse, SVG, snare, comandi a colpi, preset audio |
 | **Tessuto Testi** (24/12): la pagina Tessuto Testi v2 | `testi.rs` (generatore 18, sorgente `testi`, parametri nell'oggetto `testi`, più le stringhe `frasi`, `parole` e `file`): fino a 800 righe di lettere nello spazio in nove forme, un rettangolo per lettera; tagli, riquadri specchiati, datamosh lungo il moto vero, scia, bagliore. Righe e atlante dei caratteri in `lettere.rs`, in un thread a parte. Comandi: `restart`, `nuovi` (testi nuovi), `pulisci` (datamosh), `taglio`, `swap`, `invert`. Non portati: mouse, SVG, snare, comandi a colpi, preset audio, libreria dei testi salvati |
 | **Tessuto Veli** (24/12): la pagina Tessuto Veli v3 | `veli.rs` (generatore 19, sorgente `veli`, parametri nell'oggetto `veli`): fino a tre milioni di punti in uno o più veli, otto forme di partenza piegate dal rumore, con strappi, nodi e buchi; si vedono come punti, fili o trama; scia, mosh, bagliore. Comandi: `restart`, `swap`, `invert`, `taglio` |
+| **Tessuto Corde** (26/12): la pagina nuova `gen/corde.html` | `corde2.rs` (generatore 20, sorgente `corde2`, parametri nell'oggetto `corde2`): ventagli di corde tese, dieci figure che passano una nell'altra, corde con rilievo e trefoli, camera in 3D, specchio; blur, scia, mosh, separazione RGB, bagliore. Nove colori per palette (otto e il fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `onda`. Le "Corde cinetiche" (`corde`) restano com'erano |
 | **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
 | **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
 | **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
@@ -603,6 +604,26 @@ blocchi trascinano la grana dei punti, e ogni piccola differenza cresce). Rispet
 Qualità: disegno a 720, 1080, 1440 o 2160 righe (leggera, normale, alta, 4K pieno). Generatore a 4K sulla
 780M, a scheda libera: normale 4-7 ms (fili 2-3), leggera 4, alta 10, 4K pieno 18 (da solo in onda); tre
 milioni di punti 16. Misure e immagini: `misura_veli`, `foto_veli`.
+
+**Tessuto Corde nel motore (26/12).** Confrontato con la pagina con gli stessi numeri (34 casi: i 14 preset e
+venti di effetti e audio, 40 passi, 1280x720): differenza media sotto 2 su 255, quasi sempre sotto 1 (11 nella sfocatura
+di profondità, che qui è fatta diversamente: vedi sotto).
+Rispetto alla pagina:
+- la pagina ha un difetto: `usa()` manda allo shader l'elenco `pz` (48 numeri) come un numero solo. Così il
+  primo ventaglio non si vede mai, e "Corda pizzicata" e "Pizzica le corde" (il bersaglio di partenza del
+  kick) non fanno nulla. Nel motore funzionano; il confronto è fatto con la pagina corretta al volo;
+- la sfocatura di profondità cambia lungo la corda (nella pagina vale quella di un capo solo);
+- tutti gli strati (doppio strato, tunnel: fino a otto) stanno in un disegno solo; con lo specchio si
+  disegna solo la parte che si ripete; le corde si sommano in un formato a 4 byte per pixel, che quasi
+  dimezza il costo;
+- le spunte Blur e Mosh si accendono da sole quando un messaggio alza `blu`, `blud` o `mos` (o ci punta
+  l'audio), come nella pagina; se il messaggio dice anche `onb`/`onm` vale quello;
+- gravità e scatti seguono i colpi di kick (se il kick ha una quantità) finché ne arrivano, poi vanno da soli.
+
+Generatore a 4K sulla 780M, a scheda libera, qualità normale: i preset 1-4 ms ("Seta tesa",
+2200 linee sottili, 10), leggera 1, alta 2, 4K pieno 4; blur 6. Troppi per la scheda: 24 ventagli da 200
+linee (20 ms), 48 da 400 (67 ms).
+Le corde costano a numero: ventagli × linee × strati. Misure e immagini: `misura_corde2`, `foto_corde2`.
 
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.
