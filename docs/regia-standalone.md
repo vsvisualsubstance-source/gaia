@@ -727,6 +727,9 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   **Tessuto Creste** (26/12: 79 cursori della pagina nuova, stessa sezione, otto colori; pulsanti Casuale,
   Nuove creste, Taglio di inquadratura, Inquadratura dritta, Onda d'urto; 14 preset pronti, i tuoi in
   `creste2-preset.json`; accanto alle "Creste" di prima, che restano);
+  **Tessuto Rilievo** (26/12: 80 cursori della pagina nuova, stessa sezione, cinque colori; pulsanti Casuale tutto,
+  Casuale stessa forma, Forma successiva, Taglio di camera, Camera davanti, Onda d'urto; 14 preset pronti, i tuoi
+  in `rilievo-preset.json`);
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il

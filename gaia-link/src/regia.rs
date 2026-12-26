@@ -9,10 +9,10 @@
 use serde_json::{Value, json};
 
 /// generatori che un canale puo' avere come sorgente: lista unica per l'app Show e la Regia nativa
-pub const GENS: [&str; 22] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+pub const GENS: [&str; 23] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 /// parti di un canale che vanno al motore cosi' come sono: effetti, audio, testo e i parametri dei
 /// generatori. Un generatore nuovo si aggiunge qui e in GENS
-pub const CH_PARTS: [&str; 13] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2"];
+pub const CH_PARTS: [&str; 14] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo"];
 
 fn base(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)

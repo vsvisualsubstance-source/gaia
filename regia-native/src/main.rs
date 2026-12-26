@@ -42,6 +42,7 @@ mod undo;
 mod veli;
 mod corde2;
 mod creste2;
+mod rilievo;
 mod single;
 mod sources;
 mod standalone;

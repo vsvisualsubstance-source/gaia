@@ -1,6 +1,6 @@
-//! Catena finale comune a Tessuto Corde e Tessuto Creste (26/12/2026): specchio, blur, scia e mosh,
-//! separazione RGB, bagliore, colore. Nelle due pagine e' la stessa, riga per riga; qui sta una volta
-//! sola. In piu' le cose piccole che le due pagine hanno uguali: le spunte Blur e Mosh, i colpi di kick,
+//! Catena finale comune a Tessuto Corde, Creste e Rilievo (26/12/2026): specchio, blur, scia e mosh,
+//! separazione RGB, bagliore, colore. Nelle pagine e' la stessa (Rilievo non ha lo specchio e comprime i
+//! chiari da piu' in basso); qui sta una volta sola. In piu' le cose piccole che le pagine hanno uguali: le spunte Blur e Mosh, i colpi di kick,
 //! le onde d'urto. I parametri si cercano per nome: chi la usa li ha tutti (spec, blu, scia, sep, ...).
 
 use crate::pagina::{self, mk, Caso, Ctx, Def, Kit, Pag, Passo, Tx, MAXP};
@@ -118,7 +118,7 @@ fn n2(p: vec2<f32>) -> f32 {
 }
 "#;
 const SH_SHOW: &str = r#"
-struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, a: f32, b: f32, c: f32, fondo: vec4<f32> };
+struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, gin: f32, b: f32, c: f32, fondo: vec4<f32> };
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     // la pagina ha la y in su
     let uv = vec2<f32>(i.uv.x, 1.0 - i.uv.y);
@@ -126,7 +126,7 @@ struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f3
     if (u.bag > 0.0) { c += u.bag * (tx(B, smp, uv).rgb * 1.1 + tx(D, smp, uv).rgb * 1.3); }
     var m = max(c.r, max(c.g, c.b));
     var k = m;
-    if (m >= 0.88) { k = 0.88 + 0.12 * (1.0 - exp(-(m - 0.88) / 0.12)); }
+    if (m >= u.gin) { k = u.gin + (1.0 - u.gin) * (1.0 - exp(-(m - u.gin) / (1.0 - u.gin))); }
     if (m > 0.0) { c = c / m * k; }
     c = mix(c, vec3<f32>(k), u.nucleo * (1.0 - exp(-max(m - 1.0, 0.0) * 0.5)));
     c += u.fondo.rgb * (1.0 - k);
@@ -233,6 +233,8 @@ pub struct Dati {
     /// distanza a fuoco, se l'alfa del disegno e' una distanza
     pub fuoco: Option<f32>,
     pub fondo: [f32; 4],
+    /// da che luce in su i chiari si comprimono invece di bruciarsi
+    pub ginocchio: f32,
 }
 
 /// texture e memoria di un canale
@@ -268,7 +270,8 @@ impl Catena {
         let memoria = self.memoria;
         let mut di = |i: usize| self.di(device, d.dis, i, F16);
         let mut src = di(TS).0;
-        let spec = p.g("spec");
+        // chi non ha lo specchio non ha il parametro
+        let spec = if D::P.iter().any(|q| q.0 == "spec") { p.g("spec") } else { 0.0 };
         if spec > 0.0 {
             let b = di(TB).0;
             kit.pass(g, SPEC, &b, &[&src], &[spec, 0.0, 0.0, 0.0]);
@@ -329,7 +332,7 @@ impl Catena {
         }
         let (im, iq) = p.inversione(mm("inv"));
         let mut u = vec![
-            if bag > 0.01 { bag } else { 0.0 }, z("nucleo"), z("sat"), z("contr"), z("lum"), (p.g("tinta") + d.giro + mm("tinta") * 120.0).to_radians(), d.caso * 99.0, im, iq, 0.0, 0.0, 0.0,
+            if bag > 0.01 { bag } else { 0.0 }, z("nucleo"), z("sat"), z("contr"), z("lum"), (p.g("tinta") + d.giro + mm("tinta") * 120.0).to_radians(), d.caso * 99.0, im, iq, d.ginocchio, 0.0, 0.0,
         ];
         u.extend_from_slice(&d.fondo);
         kit.pass(g, SHOW, out, &[&src, &b1, &b2], &u);

@@ -1,4 +1,4 @@
-//! Base comune delle pagine Tessuto nella Regia nativa (24/12/2026): Lava, Cellule, Testi, Veli, Corde, Creste, poi le altre.
+//! Base comune delle pagine Tessuto nella Regia nativa (24/12/2026): Lava, Cellule, Testi, Veli, Corde, Creste, Rilievo, poi le altre.
 //! Una pagina e' una tabella di cursori (nomi e limiti del motore), due palette (da cinque a nove colori), i
 //! pulsanti, i preset pronti e quelli dell'utente in %LOCALAPPDATA%\\RegiaStandalone\\<file>. Si
 //! importa anche il file che la pagina esporta.
@@ -51,7 +51,7 @@ pub struct Pagina {
     pub format: &'static str,
 }
 
-pub static PAGINE: [&Pagina; 6] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA];
+pub static PAGINE: [&Pagina; 7] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA];
 pub const NPAG: usize = PAGINE.len();
 /// posizione della pagina di una sorgente
 pub fn di(src: &str) -> Option<usize> {

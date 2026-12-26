@@ -525,6 +525,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Tessuto Veli** (24/12): la pagina Tessuto Veli v3 | `veli.rs` (generatore 19, sorgente `veli`, parametri nell'oggetto `veli`): fino a tre milioni di punti in uno o più veli, otto forme di partenza piegate dal rumore, con strappi, nodi e buchi; si vedono come punti, fili o trama; scia, mosh, bagliore. Comandi: `restart`, `swap`, `invert`, `taglio` |
 | **Tessuto Corde** (26/12): la pagina nuova `gen/corde.html` | `corde2.rs` (generatore 20, sorgente `corde2`, parametri nell'oggetto `corde2`): ventagli di corde tese, dieci figure che passano una nell'altra, corde con rilievo e trefoli, camera in 3D, specchio; blur, scia, mosh, separazione RGB, bagliore. Nove colori per palette (otto e il fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `onda`. Le "Corde cinetiche" (`corde`) restano com'erano |
 | **Tessuto Creste** (26/12): la pagina nuova `gen/creste.html` | `creste2.rs` (generatore 21, sorgente `creste2`, parametri nell'oggetto `creste2`): file di creste dalla lontana alla vicina, col rumore di Creste V13; luce sui versanti, filo di luce, grana, linee, cammino fra le creste, specchio; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Otto colori per palette. Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda`. Le creste di prima (`creste`, anche effetto su ogni sorgente) restano com'erano |
+| **Tessuto Rilievo** (26/12): la pagina nuova `gen/rilievo.html` | `rilievo.rs` (generatore 22, sorgente `rilievo`, parametri nell'oggetto `rilievo`): paesaggio in controluce visto da una camera 3D; sette forme che si fondono e passano una nell'altra, ombre portate, quattro tipi di grana, scintille, seconda luce, nebbia, linee; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Cinque colori per palette (luce, conche, scintille, seconda luce, fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda` |
 | **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
 | **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
 | **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
@@ -643,6 +644,22 @@ profondità 5,5; 4K pieno 4,1, e 7,5 con 18 creste, ombra, luce, grana e filo in
 specchio, blur, scia e mosh, separazione RGB, bagliore, colore. Nel motore sta una volta sola in `catena.rs`,
 con i colpi di kick, le onde d'urto e le spunte Blur e Mosh. Le 34 immagini di Corde prima e dopo lo
 spostamento sono identiche, punto per punto.
+
+**Tessuto Rilievo nel motore (26/12).** Confrontato con la pagina con gli stessi numeri (40 casi: i 14 preset e
+ventisei di forme, grane, camera, luci, effetti e audio, 1280x720): differenza media fra 0,4 e 1,2 su 255. Quello
+che resta sono singole scintille più o meno accese. Rispetto alla pagina:
+- la grana si calcola una volta per tipo e la usano tutti i canali; sta in due byte per punto invece di otto,
+  perché leggerla era metà del lavoro: i preset costano circa un quarto in meno. Le pendenze più ripide sono
+  tagliate (`GMAX`, un limite per ogni tipo di grana);
+- gli shader si preparano in un filo a parte, circa 3 secondi all'avvio (nel browser 21); intanto il canale è nero;
+- usa la catena finale comune (`catena.rs`), senza specchio e coi chiari che si comprimono da più in basso (0,6);
+- non ci sono trascinamento col mouse, SVG e "comandi a colpi"; l'audio parte a zero.
+
+Generatore a 4K sulla 780M, a scheda libera, qualità normale: i preset da 5,8 a 8,4 ms, fuoco di profondità 8,8,
+vista dall'alto 10,9; "Leggera" 3,7. Dal vivo con la Regia aperta: 60 al secondo, 9 ms il generatore, 12 in tutto.
+"4K pieno" va da 12 a 20 ms, e dal vivo con un aspetto a caso 31 (29 al secondo): sulla 780M non usarlo. Due
+canali di Rilievo insieme non sono provati: dai conti stanno nei 60 solo in "Leggera". Misure e immagini:
+`misura_rilievo`, `foto_rilievo`.
 
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.
