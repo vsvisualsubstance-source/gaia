@@ -1,7 +1,19 @@
 # Brief: Gaia fa uno show da sola
 
-Bozza del 24/12/2026, da discutere prima di scrivere codice.
+Bozza del 24/12/2026, aggiornata il 26/12 con le prime decisioni (sezione 0).
 Segni: **[C]** verificato nel codice del repo · **[D]** solo da documenti o note · **[?]** non verificato.
+
+## 0. Decisioni del 26/12
+
+| Tema | Deciso | Cosa comporta |
+|---|---|---|
+| **Primo show vero** | **Tutto preparato** | Gaia scrive, una persona approva, l'app Show esegue. Niente scelte dal vivo: il Regista non serve per il primo show |
+| **Musica** | **La sceglie Gaia dalla libreria** | La fase Musica passa prima dello show. La scelta dei brani c'è già (`planAudio`); mancano la mappa delle sezioni e i passaggi sulle battute |
+| **Dove girano le scelte dal vivo** | **Programma nuovo sul PC dello show** (`gaia-regista`) | Si fa dopo il primo show preparato |
+| **Reparti autonomi** | **Regia, PatchDeck, luci e laser** | Laser: solo scene approvate, con una persona presente. Arma e strobo restano sempre umani |
+
+**Da confermare, laser nello show preparato.** Proposta: le scene laser si approvano una per una insieme alla timeline;
+in scena una persona arma il laser e può toglierlo in ogni momento. La conferma a ogni cambio vale per l'improvvisazione.
 
 ## 1. In breve
 
@@ -15,7 +27,7 @@ Segni: **[C]** verificato nel codice del repo · **[D]** solo da documenti o not
 
 Si arriva prima allo **show preparato** (Gaia scrive la timeline, una persona la approva), poi all'**improvvisazione**.
 
-**Primo passo.** Il catalogo delle azioni, e con quello migliorare la "Timeline da descrizione" che c'è già, così Gaia sceglie anche i generatori e i preset della Regia. Si prova senza palco.
+**Primo passo.** Il catalogo dei look e delle azioni, e con quello migliorare la "Timeline da descrizione" che c'è già, così Gaia sceglie anche i generatori e i preset della Regia. Si prova senza palco.
 
 ## 2. Cosa c'è oggi
 
@@ -33,6 +45,7 @@ Buona parte dei pezzi esiste. Manca chi li tiene insieme.
 | **Motore video** | PC dello show, WS 8791 | Canali, effetti, crossfader, scene, scaletta, timeline. Generatori con decine di parametri, limitati dal motore | [C] `video-engine/src/engine.rs` |
 | **App Show** | PC dello show | Esegue video PatchDeck, laser, teste, audio, montaggio Regia; se si chiude riprende il bridge entro 10 s | [C] `show-native/src/engines/` · [D] `docs/show-nativo.md` |
 | **Motore audio** | PC dello show, WS 8790 | Due deck, mixer, orologio dello show. Analisi: BPM, griglia, tonalità, volume | [C] `audio-engine/src/` |
+| **Musica da descrizione** | Plancia | Sceglie i brani dalla libreria analizzata per energia, BPM e tonalità, senza ripetere; cambia brano ai confini di sezione con 4 s di dissolvenza. **Lo decide il codice**, non l'LLM | [C] `planAudio` in `plancia/src/65-timeline-ai.js` |
 | **Autoplay** | Bridge | Suona una playlist o la libreria con dissolvenze, con un orologio **suo** | [C] `plancia/audio-auto.js` |
 | **Controller MIDI** | Bridge | Un elenco di funzioni con tipo e limiti che va già a luci, laser e video: **un piccolo catalogo** | [C] `plancia/control-map.js` |
 | **Voce** | Core; dal 24/12 anche il PC della Plancia | Piper, italiano | [C] `plancia/gaia-voice.js` |
@@ -41,9 +54,9 @@ Buona parte dei pezzi esiste. Manca chi li tiene insieme.
 ### I collegamenti che mancano o ingannano
 
 1. **La Regia è fuori dal giro di Gaia.** Gaia VJ non manda niente al motore video. [C]
-2. **La Timeline da descrizione propone solo 8 generatori semplici** (oltre alle clip). Mancano Tessuto, Lava, Creste, Corde, Cellule, Testi e Spectra (`EV_GENS` in `plancia/src/54-engine-video-timeline.js`). [C]
+2. **La Timeline da descrizione propone solo 8 generatori semplici** (oltre alle clip). Mancano Spectra e tutti i Tessuto (`EV_GENS` in `plancia/src/54-engine-video-timeline.js`), che dal 26/12 sono nel motore, tutti e nove. [C]
 3. **Una clip della timeline Regia non porta i parametri del generatore.** Valgono quelli del canale. Le automazioni coprono fader, velocità, tinta, effetti, crossfader e master (`video-engine/src/engine/vtl.rs`, `regia-native/src/tl.rs`). [C]
-4. **Dall'app Show i parametri dei generatori si perdono.** `gaia-link/src/regia.rs` manda effetti, audio e testo, ma non `tes`, `lava`, `crs`, `cde`, `cellule`, `spx`. La Regia invece li manda (`regia-native/src/set.rs`). Lo stesso montaggio può quindi apparire diverso. Letto nel codice, non provato a schermo. [C]
+4. ~~Dall'app Show i parametri dei generatori si perdono.~~ **Corretto il 24/12** (`CH_PARTS` in `gaia-link/src/regia.rs`). [C]
 5. **I preset stanno nella Regia, non nel motore** (`regia-native/src/crs_preset.rs`, `pagina.rs`). Nessun altro può dire "Lava, preset X". [C]
 6. **Le 8 scene del motore** non salvano né la sorgente né i parametri del generatore. [C]
 7. **La modalità show spegne Ollama e il Node-RED portatile** (`ops/agent/services.local.json`). In tour, senza Core, in quel momento Gaia perde LLM, VJ e l'esecuzione della sua traccia. [C]
@@ -169,28 +182,34 @@ Il tetto di 3 lampi al secondo è una soglia prudente di uso comune per l'epiles
 
 Ogni fase si prova senza palco, sul progetto "Demo completo (prova)" e con motori di prova su porte separate.
 
+Ordine rivisto il 26/12: prima lo show preparato con la musica scelta da Gaia, poi il Regista dal vivo.
+
 | Fase | Cosa si fa | Cosa vedi alla fine | Come si verifica |
 |---|---|---|---|
-| **1. Catalogo** | File unico con azioni, limiti, etichette. I preset della Regia diventano leggibili da tutti | Una pagina "Cosa può fare Gaia" | Test: ogni preset e parametro esiste nel motore; un'azione fuori limite viene rifiutata |
-| **2. Gaia scrive con la Regia** | Timeline da descrizione con tutti i generatori e i preset; correzione dei punti 3 e 4 della sezione 2 | Descrivi lo show e compare un montaggio con Tessuto, Lava… | Stesso montaggio da Regia e da app Show: immagini uguali |
-| **3. Regista in prova** | Il programma ascolta musica e orologio e decide, ma **non manda niente** | Un diario: "alle 1:32 avrei messo Lava fredda" | Stesso brano e stesso seme = stesse scelte; nessun limite superato |
-| **4. Solo Regia** | Livelli 1-2-3 sul motore video, "MANO MIA", PANIC completo | Gaia mixa il video su un brano | Tocco umano a metà dissolvenza; Regista chiuso di colpo; motore riavviato |
-| **5. PatchDeck e luci** | Le regole di Gaia VJ passano al Regista; una sola mano per reparto | Luci e video cambiano insieme | Broker di prova e device finti; nessun comando doppio |
-| **6. Musica** | Mappa delle sezioni del brano; dissolvenze sulle battute | Il cambio cade sul drop | Confronto con sezioni segnate a mano su alcuni brani |
+| **1. Catalogo** | File unico con look (generatore + preset), azioni, limiti, etichette: energia, colore, peso GPU. I preset della Regia diventano leggibili da tutti | Una pagina "Cosa può fare Gaia": guardi i look e approvi quelli che ti piacciono | Test: ogni preset e parametro esiste nel motore; un'azione fuori limite viene rifiutata |
+| **2. Gaia scrive con la Regia** | Le clip della timeline Regia portano il loro look (punto 3 della sezione 2); Timeline da descrizione con tutti i look approvati | Descrivi lo show e compare un montaggio con Tessuto, Lava… | Stesso montaggio da Regia e da app Show: immagini uguali |
+| **3. Musica** | Mappa dei brani (intro, break, drop); passaggi sulle battute; luci e video agganciati alle sezioni vere dei brani scelti | Il cambio cade sul drop | Confronto con sezioni segnate a mano su alcuni brani; passaggi ascoltati |
+| **4. Show preparato** | Un comando solo: musica, luci, laser, PatchDeck e Regia insieme; pagina di approvazione; "MANO MIA" e PANIC completo (anche video) | **Il primo show vero**, approvato da te, eseguito dall'app Show | Controllo dello show senza errori; prova intera con guasti provocati, poi con una persona al laser |
+| **5. Regista in prova** | `gaia-regista` ascolta musica e orologio e decide, ma **non manda niente** | Un diario: "alle 1:32 avrei messo Lava fredda" | Stesso brano e stesso seme = stesse scelte; nessun limite superato |
+| **6. Regista su Regia, PatchDeck e luci** | Livelli 1-2-3 per reparto; le regole di Gaia VJ passano al Regista; una sola mano per reparto | Video e luci cambiano insieme, dal vivo | Tocco umano a metà dissolvenza; Regista chiuso di colpo; broker di prova, nessun comando doppio |
 | **7. Voce, laser, memoria** | Voce nel mixer, scene laser approvate, registro e voto | Gaia racconta cosa ha fatto e cosa cambierebbe | Laser con gateway simulato, poi con una persona presente |
-| **8. Show intero** | Scaletta con sezioni libere | Uno show completo da sola, in studio | Prova lunga con guasti provocati, poi pubblico piccolo con operatore |
+| **8. Show con sezioni libere** | Scaletta scritta, con parti improvvisate | Uno show completo da sola, in studio | Prova lunga, poi pubblico piccolo con operatore |
+
+**Un cambio di metodo nella fase 3.** Oggi si scrivono prima le sezioni e poi si cercano brani che ci stiano. Meglio il
+contrario: dalla descrizione una curva di energia, da quella i brani, e dalle sezioni vere dei brani i punti dove
+cambiano luci e video.
 
 Dopo la fase 2 c'è già un risultato utile anche se ci si ferma lì.
 
-## 7. Domande aperte
+## 7. Domande
 
-| # | Domanda | Risposta suggerita |
+| # | Domanda | Stato |
 |---|---|---|
-| 1 | Il primo show vero è preparato o improvvisato? | **Preparato**, con una o due sezioni libere |
-| 2 | Chi sceglie la musica? | All'inizio **una persona o una playlist**; poi Gaia dalla libreria. Musica di un DJ esterno più avanti |
-| 3 | Dove gira l'LLM durante lo show? | **Da nessuna parte all'inizio**: si pianifica prima. Poi, se serve, sul msi, che ha la scheda NVIDIA |
-| 4 | Si può usare Claude per preparare? | **Sì, solo prima dello show**, come già fa la chat; in scena mai |
-| 5 | Quali reparti possono arrivare al livello 3? | **Regia, PatchDeck e luci.** Laser al massimo 2, strobo solo a comando umano |
-| 6 | Gaia deve avere un gusto suo? | **Sì, ma scelto da te**: approvi tu preset e palette, lei varia lì dentro |
-| 7 | Serve sempre un operatore? | **Sì**, finché non ci sono diverse prove intere pulite; col laser sempre |
-| 8 | Gaia VJ a casa resta com'è? | **Sì**, finché il Regista non fa le stesse cose; poi uno solo dei due alla volta |
+| 1 | Il primo show vero è preparato o improvvisato? | **Deciso: tutto preparato** |
+| 2 | Chi sceglie la musica? | **Deciso: Gaia dalla libreria** |
+| 3 | Dove gira l'LLM durante lo show? | Risolta per il primo show: **da nessuna parte**, si pianifica prima |
+| 4 | Si può usare Claude per preparare? | Aperta. Suggerito: **sì, solo prima dello show**, come già fa la chat; in scena mai |
+| 5 | Quali reparti possono arrivare all'autonomia? | **Deciso: Regia, PatchDeck, luci**; laser al massimo con conferma, strobo solo umano |
+| 6 | Gaia deve avere un gusto suo? | Aperta. Suggerito: **sì, ma scelto da te**: approvi tu look e palette, lei varia lì dentro |
+| 7 | Serve sempre un operatore? | Aperta. Suggerito: **sì**, finché non ci sono diverse prove intere pulite; col laser sempre |
+| 8 | Gaia VJ a casa resta com'è? | Aperta. Suggerito: **sì**, finché il Regista non fa le stesse cose; poi uno solo dei due alla volta |
