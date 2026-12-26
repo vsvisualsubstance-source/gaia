@@ -153,6 +153,9 @@ impl Tinte {
 pub struct Caso(u32);
 impl Caso {
     pub fn new(seed: u32) -> Self { Self(seed | 1) }
+    /// sempre zero (prove)
+    #[cfg(test)]
+    pub fn fermo() -> Self { Self(0) }
     pub fn n(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;

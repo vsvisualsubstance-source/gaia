@@ -37,7 +37,7 @@ timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
 | **Tessuto Corde, Creste, Lava, Cellule, Linee, Rilievo, Testi, Veli** | pagine `gen/<chiave>.html`; con il motore la pagina viene mandata come sorgente `canvas:` |
 
 Le pagine sono quelle consegnate da Mauro il 24/12 (TD4Gaia `docs/regia/`, spiegate in `docs/REGIA.md`).
-La Regia nativa usa invece i generatori del motore, che per ora vengono dalle pagine **precedenti**:
+La Regia nativa usa invece i generatori del motore, riscritti uno per uno dalle stesse pagine (finiti il 26/12):
 
 | Generatore | Pagina web | Motore (Regia nativa) |
 |---|---|---|
@@ -49,7 +49,7 @@ La Regia nativa usa invece i generatori del motore, che per ora vengono dalle pa
 | Cellule | v2 | v2 (`cellule.rs`) |
 | Testi | v2 | v2 (`testi.rs`, `lettere.rs`) |
 | Veli | v3 | v3 (`veli.rs`) |
-| Linee | sì | non ancora |
+| Linee | "Tessuto Linee" | "Tessuto Linee" (`linee.rs`, sorgente `linee`) |
 
 I **generatori-pagina** (`PAGEGEN` nel codice) sono le pagine HTML di Nicola copiate senza modifiche in
 `plancia/regia/gen/`. La Regia le carica in un iframe fuori schermo a 1280×720 e a ogni fotogramma

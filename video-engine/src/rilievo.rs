@@ -785,7 +785,7 @@ impl Gpu {
         }
 
         let fuoco = c.zg("bluf") * cam.eye.iter().map(|x| x * x).sum::<f64>().sqrt();
-        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: Some(fuoco as f32), fondo: std::array::from_fn(|i| col[16 + i]), ginocchio: 0.6 };
+        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: Some(fuoco as f32), fondo: std::array::from_fn(|i| col[16 + i]), ginocchio: 0.6, linee: false };
         c.cat.finale(kit, g, p, &c.z, &|k| m[ti(k)], &d, &c.out.view);
     }
 

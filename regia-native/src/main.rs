@@ -43,6 +43,7 @@ mod veli;
 mod corde2;
 mod creste2;
 mod rilievo;
+mod linee;
 mod single;
 mod sources;
 mod standalone;

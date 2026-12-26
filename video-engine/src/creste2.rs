@@ -591,7 +591,7 @@ impl Gpu {
             r.draw(0..3, 0..1);
         }
 
-        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: Some(1.0 + 2.0 * c.zg("bluf") as f32), fondo: [0.0; 4], ginocchio: 0.88 };
+        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: Some(1.0 + 2.0 * c.zg("bluf") as f32), fondo: [0.0; 4], ginocchio: 0.88, linee: false };
         c.cat.finale(kit, g, p, &c.z, &|k| m[ti(k)], &d, &c.out.view);
     }
 

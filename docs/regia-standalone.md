@@ -730,6 +730,9 @@ Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.
   **Tessuto Rilievo** (26/12: 80 cursori della pagina nuova, stessa sezione, cinque colori; pulsanti Casuale tutto,
   Casuale stessa forma, Forma successiva, Taglio di camera, Camera davanti, Onda d'urto; 14 preset pronti, i tuoi
   in `rilievo-preset.json`);
+  **Tessuto Linee** (26/12: 103 cursori della pagina v5, stessa sezione, cinque colori; pulsanti Riparti, Casuale
+  tutto, Casuale stessa forma, Forma successiva, Inverti colori, Taglio di camera, Camera davanti, Onda d'urto;
+  21 preset pronti, i tuoi in `linee-preset.json`);
   **profondità e stereo** fra gli effetti del canale. Dettagli in
   `docs/motore-video.md`, "Dicembre 2026".
 - **Standby nella scaletta**: STANDBY · PRONTO / APRO… / MANCA / ERRORE, il motore tiene aperto il

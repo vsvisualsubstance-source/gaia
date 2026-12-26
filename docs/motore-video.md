@@ -526,6 +526,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Tessuto Corde** (26/12): la pagina nuova `gen/corde.html` | `corde2.rs` (generatore 20, sorgente `corde2`, parametri nell'oggetto `corde2`): ventagli di corde tese, dieci figure che passano una nell'altra, corde con rilievo e trefoli, camera in 3D, specchio; blur, scia, mosh, separazione RGB, bagliore. Nove colori per palette (otto e il fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `onda`. Le "Corde cinetiche" (`corde`) restano com'erano |
 | **Tessuto Creste** (26/12): la pagina nuova `gen/creste.html` | `creste2.rs` (generatore 21, sorgente `creste2`, parametri nell'oggetto `creste2`): file di creste dalla lontana alla vicina, col rumore di Creste V13; luce sui versanti, filo di luce, grana, linee, cammino fra le creste, specchio; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Otto colori per palette. Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda`. Le creste di prima (`creste`, anche effetto su ogni sorgente) restano com'erano |
 | **Tessuto Rilievo** (26/12): la pagina nuova `gen/rilievo.html` | `rilievo.rs` (generatore 22, sorgente `rilievo`, parametri nell'oggetto `rilievo`): paesaggio in controluce visto da una camera 3D; sette forme che si fondono e passano una nell'altra, ombre portate, quattro tipi di grana, scintille, seconda luce, nebbia, linee; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Cinque colori per palette (luce, conche, scintille, seconda luce, fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda` |
+| **Tessuto Linee** (26/12): la pagina nuova `gen/linee.html` (v5) | `linee.rs` (generatore 23, sorgente `linee`, parametri nell'oggetto `linee`): fili di luce in 3D che nascono davanti e arretrano; sette forme (nastro, anelli, terreno, piani a griglia, globo, nodo, fibre) che si fondono e passano una nell'altra, parti nascoste, tratteggio, nodi, luce radente e scintille, scia, mosh, separazione RGB, bagliore. Cinque colori per palette (testa, coda, creste, tratto, fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda` |
 | **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
 | **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
 | **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
@@ -660,6 +661,24 @@ vista dall'alto 10,9; "Leggera" 3,7. Dal vivo con la Regia aperta: 60 al secondo
 "4K pieno" va da 12 a 20 ms, e dal vivo con un aspetto a caso 31 (29 al secondo): sulla 780M non usarlo. Due
 canali di Rilievo insieme non sono provati: dai conti stanno nei 60 solo in "Leggera". Misure e immagini:
 `misura_rilievo`, `foto_rilievo`.
+
+**Tessuto Linee nel motore (26/12).** È l'ultima delle nove pagine. Confrontato con la pagina con gli stessi
+numeri (56 casi: preset, forme, camera, luci, effetti e audio, 1280x720): differenza media 0,6 su 255. I casi più
+lontani sono il nodo mosso dallo spettro (2,7), la torsione (1,8) e i crateri (1,5): sono linee sottilissime spostate
+di meno di un punto, a occhio le immagini sono uguali. Rispetto alla pagina:
+- la posizione dei punti si calcola una volta per linea in una texture, poi si disegnano i segmenti. Nella pagina lo
+  shader delle posizioni contiene tutte le forme tre volte (adesso, prima, forma B) e il browser ci mette più di due
+  minuti e mezzo; qui c'è una volta sola in un ciclo, con le griglie a parte: circa 5 secondi all'avvio, in un filo
+  a parte. Intanto il canale è nero;
+- moduli, linee e facce delle griglie si contano con numeri interi, così non finiscono nel posto sbagliato;
+- usa la catena finale comune (`catena.rs`), col blur suo (`Dati.linee`);
+- non ci sono trascinamento col mouse, SVG e "comandi a colpi"; l'audio parte a zero e non c'è lo snare.
+
+Generatore a 4K sulla 780M, a scheda libera, qualità normale: i preset da 1,3 a 3,9 ms, "Leggera" 0,9; mille linee
+3,4, mille nastri in tre copie 10,2. "4K pieno" 5,0, le dune 8,9, le fibre 10,7. Dal vivo con la Regia aperta: 60 al
+secondo, 5,6 ms in tutto; in "4K pieno" da 9,7 a 13,5, sempre 60.
+Nelle anteprime piccole le linee molto sottili possono sembrare spezzate o a puntini: è la riduzione, non l'uscita.
+Misure e immagini: `misura_linee`, `foto_linee`.
 
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.

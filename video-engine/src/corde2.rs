@@ -749,7 +749,7 @@ impl Gpu {
             r.draw(0..2 * (ki + 1), 0..nl * (ns * quanti) as u32);
         }
 
-        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: None, fondo: std::array::from_fn(|i| col[32 + i]), ginocchio: 0.88 };
+        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: None, fondo: std::array::from_fn(|i| col[32 + i]), ginocchio: 0.88, linee: false };
         c.cat.finale(kit, g, p, &c.z, &|k| m[ti(k)], &d, &c.out.view);
     }
 

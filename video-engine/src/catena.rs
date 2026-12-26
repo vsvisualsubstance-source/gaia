@@ -1,6 +1,6 @@
-//! Catena finale comune a Tessuto Corde, Creste e Rilievo (26/12/2026): specchio, blur, scia e mosh,
+//! Catena finale comune a Tessuto Corde, Creste, Rilievo e Linee (26/12/2026): specchio, blur, scia e mosh,
 //! separazione RGB, bagliore, colore. Nelle pagine e' la stessa (Rilievo non ha lo specchio e comprime i
-//! chiari da piu' in basso); qui sta una volta sola. In piu' le cose piccole che le pagine hanno uguali: le spunte Blur e Mosh, i colpi di kick,
+//! chiari da piu' in basso, Linee anche, e ha il suo blur); qui sta una volta sola. In piu' le cose piccole che le pagine hanno uguali: le spunte Blur e Mosh, i colpi di kick,
 //! le onde d'urto. I parametri si cercano per nome: chi la usa li ha tutti (spec, blu, scia, sep, ...).
 
 use crate::pagina::{self, mk, Caso, Ctx, Def, Kit, Pag, Passo, Tx, MAXP};
@@ -140,6 +140,29 @@ struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f3
 }
 "#;
 
+/// il blur di Linee: le linee sottili sfocate si spengono, e il guadagno `gu` ne tiene viva la luce
+const SH_DIR: &str = r#"
+struct U { rx: f32, ry: f32, r: f32, tp: f32, an: f32, gu: f32, a: f32, b: f32 };
+@fragment fn fs_dir(i: VOut) -> @location(0) vec4<f32> {
+    let res = vec2<f32>(u.rx, u.ry);
+    var passo = vec2<f32>(cos(u.an), sin(u.an)) * u.r;
+    if (u.tp >= 1.5) { passo = (i.uv - 0.5) * 2.2 * u.r * res / min(res.x, res.y); }
+    var c = vec3<f32>(0.0);
+    var w = 0.0;
+    for (var n = 0; n < 48; n++) {
+        let t = (f32(n) - 23.5) / 23.5;
+        let k = 1.0 - 0.6 * t * t;
+        c += k * min(tx(A, smp, i.uv + passo * t / res).rgb, vec3<f32>(6.0));
+        w += k;
+    }
+    return vec4<f32>(c / w * u.gu, 1.0);
+}
+"#;
+const SH_COPIA: &str = r#"
+struct U { gu: f32 };
+@fragment fn fs_copia(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(tx(A, smp, i.uv).rgb * u.gu, 1.0); }
+"#;
+
 // passaggi, nell'ordine di `passi`
 const SPEC: usize = 0;
 const BLU: usize = 1;
@@ -149,6 +172,8 @@ const GIU: usize = 4;
 const BLUR: usize = 5;
 const SHOW: usize = 6;
 const BLUD: usize = 7;
+const DIR: usize = 8;
+const COPIA: usize = 9;
 pub const OUTF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const F16: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -158,6 +183,13 @@ pub fn passi() -> Vec<Passo> {
         p("fs_spe", &[SH_SPE], 1, F16), p("fs_blu", &[SH_BLU], 1, F16), p("fs_scia", &[SH_SCIA], 2, F16), p("fs_sep", &[SH_SEP], 1, F16),
         p("fs_giu", &[pagina::SH_GIU], 1, F16), p("fs_blur", &[pagina::SH_BLUR], 1, F16), p("fs_show", &[pagina::COLORE, SH_SHOW], 3, OUTF), p("fs_blud", &[SH_BLUD], 3, F16),
     ]
+}
+
+/// Linee: in piu' i due del suo blur
+pub fn passi_linee() -> Vec<Passo> {
+    let mut v = passi();
+    v.extend([pagina::passo("fs_dir", &[SH_DIR], 1, F16), pagina::passo("fs_copia", &[SH_COPIA], 1, F16)]);
+    v
 }
 
 // texture di disegno: a piena misura, a un quarto, a un sedicesimo
@@ -235,6 +267,8 @@ pub struct Dati {
     pub fondo: [f32; 4],
     /// da che luce in su i chiari si comprimono invece di bruciarsi
     pub ginocchio: f32,
+    /// il blur e' quello di Linee (serve `passi_linee`)
+    pub linee: bool,
 }
 
 /// texture e memoria di un canale
@@ -281,7 +315,29 @@ impl Catena {
         let onb = p.g("onb") > 0.0;
         let r0 = if onb { (z("blu") + mm("blu") * 28.0) * px } else { 0.0 };
         let rd = if onb && d.fuoco.is_some() { z("blud") * 22.0 * px } else { 0.0 };
-        if r0 + rd > 0.3 {
+        if d.linee && r0 > 0.3 {
+            let (b, e) = (di(TD).0, di(TE).0);
+            let gu = 1.0 + (r0 / px * 0.09).min(1.8);
+            let q = r0 / 6.6;
+            if p.g("blut") > 0.0 {
+                let u = |r: f32, gu: f32| [w, h, r, p.g("blut"), -z("blua").to_radians(), gu, 0.0, 0.0];
+                kit.pass(g, DIR, &b, &[&src], &u(r0, gu));
+                kit.pass(g, DIR, &e, &[&b], &u(r0 * 0.12, 1.0));
+            } else if r0 < 9.0 {
+                let c = di(TC).0;
+                kit.pass(g, BLUR, &b, &[&src], &[q / w, 0.0, 0.0, 0.0]);
+                kit.pass(g, BLUR, &c, &[&b], &[0.0, q / h, 0.0, 0.0]);
+                kit.pass(g, COPIA, &e, &[&c], &[gu, 0.0, 0.0, 0.0]);
+            } else {
+                // largo: a un quarto (le texture sono quelle del bagliore, che viene dopo)
+                let (a, a1) = (di(TG), di(TG1));
+                kit.pass(g, GIU, &a.0, &[&src], &[1.0 / w, 1.0 / h, 0.0, 0.0]);
+                kit.pass(g, BLUR, &a1.0, &[&a.0], &[q / 4.0 / a.1, 0.0, 0.0, 0.0]);
+                kit.pass(g, BLUR, &a.0, &[&a1.0], &[0.0, q / 4.0 / a.2, 0.0, 0.0]);
+                kit.pass(g, COPIA, &e, &[&a.0], &[gu, 0.0, 0.0, 0.0]);
+            }
+            src = e;
+        } else if r0 + rd > 0.3 {
             let (a, b) = (di(TD).0, di(TE).0);
             let an = -z("blua").to_radians();
             if rd > 0.0 {
@@ -347,7 +403,7 @@ mod tests {
 
     #[test]
     fn shader_validi() {
-        for p in passi() {
+        for p in passi_linee() {
             let m = naga::front::wgsl::parse_str(&p.src).unwrap_or_else(|e| panic!("{}: {}", p.fs, e.emit_to_string(&p.src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}: {}", p.fs, e.emit_to_string(&p.src)));
         }
