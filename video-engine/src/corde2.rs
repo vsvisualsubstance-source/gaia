@@ -15,7 +15,8 @@
 //! vale quello di un capo solo), e si vedono tutti i ventagli e le corde pizzicate: la pagina manda male
 //! l'elenco delle corde pizzicate allo shader, cosi' perde il primo ventaglio e "pizzica" non fa nulla.
 
-use crate::pagina::{self, mk, Caso, Ctx, Def, Kit, Pag, Par, Passo, Tinte, Tx, MAXP};
+use crate::catena::{self, Catena, Colpi, Dati, F16, OUTF};
+use crate::pagina::{self, mk, Caso, Ctx, Def, Kit, Pag, Par, Tinte, Tx, MAXP};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -71,15 +72,7 @@ impl Def for D {
     const COL_A: &'static [&'static str] = &["#ff0000", "#ff6a00", "#ffe600", "#22ff00", "#00ffa8", "#0000ff", "#aa00ff", "#ff00ff", "#000000"];
     const COL_B: &'static [&'static str] = &["#00ffff", "#00ccff", "#0099ff", "#5544ff", "#9944ff", "#dd33ff", "#ff00cc", "#ff0077", "#000000"];
     const CMD: &'static [&'static str] = &["taglio", "onda"];
-    /// come la pagina: chi alza il blur o il mosh (anche con un preset, o puntandoci l'audio) accende
-    /// la sua spunta. Se il messaggio dice gia' com'e' la spunta (stato salvato) vale quella
-    fn dopo(o: &Map<String, Value>, v: &mut [f32]) {
-        let x = |k: &str| o.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-        for (spunta, chiavi, t) in [("onb", &["blu", "blud"][..], "blu"), ("onm", &["mos"][..], "mos")] {
-            let audio = ["dbass", "dmid", "dhigh", "dkick"].iter().any(|k| x(k) as usize == ti(t));
-            if !o.contains_key(spunta) && (audio || chiavi.iter().any(|k| x(k) > 0.0)) { v[Corde2::ix(spunta)] = 1.0; }
-        }
-    }
+    fn dopo(o: &Map<String, Value>, v: &mut [f32]) { catena::spunte::<Self>(o, v, ti("blu"), ti("mos")); }
 }
 pub type Corde2 = Pag<D>;
 
@@ -315,119 +308,6 @@ fn fascia(c: i32, g: i32) -> f32 { return Q[g * 64 + c]; }
 }
 "#;
 
-/// specchio: si tiene la meta' (o il quarto) buona e la si ripete
-const SH_SPE: &str = r#"
-struct U { mo: f32, a: f32, b: f32, c: f32 };
-@fragment fn fs_spe(i: VOut) -> @location(0) vec4<f32> {
-    var v = i.uv;
-    if (u.mo != 2.0) { v.x = 0.5 + abs(v.x - 0.5); }
-    if (u.mo > 1.5) { v.y = 0.5 + abs(v.y - 0.5); }
-    return tx(A, smp, v);
-}
-"#;
-const SH_BLU: &str = r#"
-struct U { rx: f32, ry: f32, r: f32, tp: f32, an: f32, px: f32, gi: f32, z: f32 };
-@fragment fn fs_blu(i: VOut) -> @location(0) vec4<f32> {
-    let res = vec2<f32>(u.rx, u.ry);
-    let R = u.r;
-    let c = tx(A, smp, i.uv).rgb;
-    if (R < 0.4) { return vec4<f32>(c, 1.0); }
-    var s = min(c, vec3<f32>(6.0));
-    var w = 1.0;
-    let dir = vec2<f32>(cos(u.an), sin(u.an)) * R / res;
-    let zo = (i.uv - 0.5) * R * 0.0035 / u.px;
-    for (var n = 1; n <= 44; n++) {
-        let x = f32(n);
-        let t = sqrt(x / 44.0);
-        let a = x * 2.39996 + u.gi;
-        let l = (x - 22.5) / 22.0;
-        var q = zo * l;
-        var k = 1.0;
-        if (u.tp < 0.5) { q = vec2<f32>(cos(a), sin(a)) * t * R / res; k = ss(-1.0, 1.0, R * (1.35 - t)) + 0.02; }
-        else if (u.tp < 1.5) { q = dir * l; }
-        s += min(tx(A, smp, i.uv + q).rgb, vec3<f32>(6.0)) * k;
-        w += k;
-    }
-    return vec4<f32>(s / w, 1.0);
-}
-"#;
-const SH_SCIA: &str = r#"
-struct U { dec: f32, zo: f32, ro: f32, asp: f32, mos: f32, mosb: f32, sl: f32, z: f32 };
-@fragment fn fs_scia(i: VOut) -> @location(0) vec4<f32> {
-    let ax = vec2<f32>(u.asp, 1.0);
-    let p = mat2x2<f32>(cos(u.ro), sin(u.ro), -sin(u.ro), cos(u.ro)) * ((i.uv - 0.5) * ax) / u.zo / ax + 0.5;
-    var c = tx(A, smp, i.uv).rgb;
-    let q = tx(B, smp, p).rgb * step(abs(p.x - 0.5), 0.5) * step(abs(p.y - 0.5), 0.5);
-    if (u.mos > 0.0) {
-        let b = floor(i.pos.xy / u.mosb);
-        let z = floor(b / vec2<f32>(9.0, 4.0));
-        let s = floor(u.sl * 0.7 + h2(z) * 7.0);
-        if (0.75 * h2(z + s * 3.1) + 0.25 * h2(b + s) < u.mos * 0.8) {
-            let mv = vec2<f32>(h2(z + s + 5.0) - 0.5, (h2(z + s + 9.0) - 0.5) * 0.35);
-            c = max(mix(c, tx(B, smp, i.uv + mv * u.mosb * 0.35 / vec2<f32>(textureDimensions(B))).rgb, 0.955), c * 0.35);
-        }
-    }
-    return vec4<f32>(max(c, q * u.dec - 0.0008), 1.0);
-}
-"#;
-/// rosso da una parte, blu dall'altra: lo scarto cambia lungo l'immagine
-const SH_SEP: &str = r#"
-struct U { dx: f32, dy: f32, ir: f32, tt: f32, sf: f32, a: f32, b: f32, c: f32 };
-fn n2(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let q = p - i;
-    let f = q * q * (3.0 - 2.0 * q);
-    return mix(mix(h2(i), h2(i + vec2<f32>(1.0, 0.0)), f.x), mix(h2(i + vec2<f32>(0.0, 1.0)), h2(i + 1.0), f.x), f.y);
-}
-@fragment fn fs_sep(i: VOut) -> @location(0) vec4<f32> {
-    let e = vec2<f32>(u.dx, u.dy) * max(0.0, 1.0 + u.ir * (1.9 * pow(n2(i.uv * vec2<f32>(3.2, 4.0) + u.tt), 3.0) - 0.6));
-    var c = vec3<f32>(0.0);
-    // senza sbavatura le nove letture cadono tutte nello stesso posto
-    var n = 9;
-    if (u.sf <= 0.0) { n = 1; }
-    for (var k = 0; k < n; k++) {
-        let t = f32(k) / 8.0;
-        let l = mix(0.5, mix(0.15, 1.0, t), u.sf);
-        c.r += min(tx(A, smp, i.uv - e * l).r, 6.0);
-        c.g += min(tx(A, smp, i.uv - e * mix(0.05, mix(-0.45, 0.65, t), u.sf)).g, 6.0);
-        c.b += min(tx(A, smp, i.uv + e * l).b, 6.0);
-    }
-    return vec4<f32>(c / f32(n), 1.0);
-}
-"#;
-const SH_SHOW: &str = r#"
-struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, a: f32, b: f32, c: f32, fondo: vec4<f32> };
-@fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
-    // la pagina ha la y in su
-    let uv = vec2<f32>(i.uv.x, 1.0 - i.uv.y);
-    var c = tx(A, smp, uv).rgb;
-    if (u.bag > 0.0) { c += u.bag * (tx(B, smp, uv).rgb * 1.1 + tx(D, smp, uv).rgb * 1.3); }
-    var m = max(c.r, max(c.g, c.b));
-    var k = m;
-    if (m >= 0.88) { k = 0.88 + 0.12 * (1.0 - exp(-(m - 0.88) / 0.12)); }
-    if (m > 0.0) { c = c / m * k; }
-    c = mix(c, vec3<f32>(k), u.nucleo * (1.0 - exp(-max(m - 1.0, 0.0) * 0.5)));
-    c += u.fondo.rgb * (1.0 - k);
-    c = max(hue(c, u.tin), vec3<f32>(0.0));
-    c = max(mix(vec3<f32>(dot(c, vec3<f32>(0.3, 0.59, 0.11))), c, u.sat), vec3<f32>(0.0));
-    c = pow(c, vec3<f32>(u.con)) * u.lum;
-    c = inverti(c);
-    m = max(c.r, max(c.g, c.b));
-    if (m > 1.0) { c /= m; }
-    return vec4<f32>(c + (h1(dot(i.pos.xy, vec2<f32>(1.37, 113.7)) + u.sd) - 0.5) / 255.0, 1.0);
-}
-"#;
-
-// passaggi, nell'ordine di `passi`
-const SPEC: usize = 0;
-const BLU: usize = 1;
-const SCIA: usize = 2;
-const SEP: usize = 3;
-const GIU: usize = 4;
-const BLUR: usize = 5;
-const SHOW: usize = 6;
-const OUTF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const F16: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const F32: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 /// formato in cui si disegnano le corde: quattro byte per pixel invece di otto quasi dimezzano il
@@ -436,13 +316,6 @@ fn somma_fmt(device: &wgpu::Device) -> wgpu::TextureFormat {
     if device.features().contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE) { wgpu::TextureFormat::Rg11b10Ufloat } else { F16 }
 }
 
-fn passi() -> Vec<Passo> {
-    let p = pagina::passo;
-    vec![
-        p("fs_spe", &[SH_SPE], 1, F16), p("fs_blu", &[SH_BLU], 1, F16), p("fs_scia", &[SH_SCIA], 2, F16), p("fs_sep", &[SH_SEP], 1, F16),
-        p("fs_giu", &[pagina::SH_GIU], 1, F16), p("fs_blur", &[pagina::SH_BLUR], 1, F16), p("fs_show", &[pagina::COLORE, SH_SHOW], 3, OUTF),
-    ]
-}
 fn sorgente(src: &str) -> String {
     let mut s = String::from("struct U {\n");
     for c in CAMPI { s += &format!("    {c}: f32,\n"); }
@@ -488,19 +361,6 @@ impl Corda {
     }
 }
 
-// texture di disegno: a piena misura, a un quarto, a un sedicesimo
-const TS: usize = 0;
-const TA: usize = 1;
-const TB: usize = 2;
-const TC: usize = 3;
-const TD: usize = 4;
-const TE: usize = 5;
-const TG: usize = 6;
-const TG1: usize = 7;
-const TL: usize = 8;
-const TL1: usize = 9;
-const NT: usize = 10;
-
 /// una figura: A apertura del ventaglio, D passo dei nodi, r distanza dal centro, p1 e p2 fasi (gradi)
 #[derive(Clone, Copy)]
 struct Fig { a: f64, d: f64, r: f64, p1: f64, p2: f64 }
@@ -515,7 +375,7 @@ const RAD: f64 = std::f64::consts::PI / 180.0;
 fn mix(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
 
 struct Ch {
-    t: [Option<Tx>; NT],
+    cat: Catena,
     /// estremi delle corde
     est: [Tx; 2],
     ub: wgpu::Buffer,
@@ -549,13 +409,7 @@ struct Ch {
     gti: [f64; NSM],
     snap_t: f64,
     held: Vec<[f64; 2]>,
-    /// onde d'urto: centro, eta', forza
-    onde: Vec<[f32; 4]>,
-    /// kick di prima, orologio, ultimo colpo
-    pk: f32,
-    orol: f64,
-    ult: f64,
-    memoria: bool,
+    colpi: Colpi,
     tinte: Tinte,
     last: f32,
     seq: u32,
@@ -571,14 +425,8 @@ impl Ch {
         (self.i_f, self.da, self.scelta) = (0, None, p.g("forma"));
         (self.ph_rot, self.ph_dri, self.ph_hue, self.ph_tun) = (0.0, 0.0, 0.0, 0.0);
         self.held.clear();
-        self.onde.clear();
-        self.memoria = false;
-    }
-    fn onda(&mut self, forza: f32) {
-        let mut q = || (self.caso.n() - 0.5) * 2.4;
-        let o = [q(), q(), 0.0, forza];
-        self.onde.push(o);
-        if self.onde.len() > 8 { self.onde.remove(0); }
+        self.colpi.onde.clear();
+        self.cat.memoria = false;
     }
     fn meta(&self) -> Fig {
         match self.scelta as usize {
@@ -644,7 +492,7 @@ impl Gpu {
     pub fn new(device: &wgpu::Device) -> Self {
         let (tx, pronto) = mpsc::channel();
         let dev = device.clone();
-        let _ = std::thread::Builder::new().name("shader corde2".into()).spawn(move || { let _ = tx.send((Kit::new(&dev, &passi()), Corda::new(&dev))); });
+        let _ = std::thread::Builder::new().name("shader corde2".into()).spawn(move || { let _ = tx.send((Kit::new(&dev, &catena::passi()), Corda::new(&dev))); });
         Self { kit: None, pronto, chans: HashMap::new(), spettro: None, fasce: Default::default() }
     }
 
@@ -666,12 +514,12 @@ impl Gpu {
         let c = self.chans.entry(ch).or_insert_with(|| {
             let buf = |size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some("corde2"), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             let mut c = Ch {
-                t: Default::default(), est: std::array::from_fn(|_| mk(device, NJ, (NSM * COPIE) as u32, F32)),
+                cat: Default::default(), est: std::array::from_fn(|_| mk(device, NJ, (NSM * COPIE) as u32, F32)),
                 ub: buf(NU as u64 * 4, wgpu::BufferUsages::UNIFORM), nb: buf((COPIE * STRATO * 16) as u64, wgpu::BufferUsages::STORAGE), qb: buf((NS * SB * 4) as u64, wgpu::BufferUsages::STORAGE),
                 storia: vec![0.0; NS * SB], suona: 0, testa: 0, fr: 0.0, dis, out: mk(device, dis.0, dis.1, OUTF), z: p.v,
                 w: 0.0, tcam: 0.0, og: 0.0, gt: 0.0, ph_rot: 0.0, ph_dri: 0.0, ph_hue: 0.0, ph_tun: 0.0, i_f: 0, t_f: 0.0, da: None, scelta: 0.0, bump: 0.0,
                 gy: std::array::from_fn(|s| -0.6 + (s as f64 * 0.37) % 1.0 * 0.5), gv: [0.0; NSM], gti: std::array::from_fn(|s| 1.0 + (s as f64 * 0.45) % 6.0),
-                snap_t: 0.0, held: Vec::new(), onde: Vec::new(), pk: 0.0, orol: 0.0, ult: -99.0, memoria: false, tinte: Tinte::new(p), last: t, seq: p.seq, cmd: p.cmd,
+                snap_t: 0.0, held: Vec::new(), colpi: Default::default(), tinte: Tinte::new(p), last: t, seq: p.seq, cmd: p.cmd,
                 caso: Caso::new(0x7A3C_55E1 ^ (ch as u32 + 1).wrapping_mul(2_654_435_761) ^ t.to_bits()),
             };
             c.semina(p);
@@ -679,8 +527,7 @@ impl Gpu {
         });
         if c.dis != dis {
             c.dis = dis;
-            c.t = Default::default();
-            c.memoria = false;
+            c.cat = Default::default();
             c.out = mk(device, dis.0, dis.1, OUTF);
         }
         if c.seq != p.seq { c.seq = p.seq; c.semina(p); }
@@ -690,7 +537,7 @@ impl Gpu {
             for k in ["yaw", "pit", "zoom", "dist"] { let i = Corde2::ix(k); c.z[i] = p.v[i]; }
             c.og = 0.0;
         }
-        if c.cmd[1] != p.cmd[1] { c.onda(1.0); colpo = true; }
+        if c.cmd[1] != p.cmd[1] { c.colpi.onda(&mut c.caso, 1.0); colpo = true; }
         c.cmd = p.cmd;
 
         // --- tempo ---
@@ -707,15 +554,9 @@ impl Gpu {
             (c.scelta, c.t_f, c.bump) = (p.g("forma"), 0.0, 0.0);
         }
         // un colpo di kick (solo se il kick e' usato): onda d'urto, rimbalzi, scatti
-        c.orol += sec as f64;
-        if ear[3] > c.pk + 0.12 && p.g("akick") > 0.0 && c.orol - c.ult > 0.11 {
-            colpo = true;
-            c.ult = c.orol;
-            if p.g("dkick") as usize == ONDA { c.onda(ear[3] * p.g("akick") * 1.3); }
-        }
-        c.pk = ear[3];
+        colpo |= c.colpi.batte(&mut c.caso, ear[3], p.g("akick"), p.g("dkick") as usize == ONDA, sec);
         // finche' i colpi arrivano comandano loro; se tacciono da un po' si va a tempo proprio
-        let musica = c.orol - c.ult < 4.0;
+        let musica = c.colpi.musica();
         let s = reale * p.g("speed") as f64;
         let d = s * (1.0 + mm("vel") * 3.0);
         c.tcam += s;
@@ -757,8 +598,7 @@ impl Gpu {
         c.ph_tun = (c.ph_tun + d * c.zg("tunnel") * 0.35).rem_euclid(1.0);
         c.og = (c.og + c.zg("orb") * s) % 360.0;
         c.gt = (c.gt + p.g("giro") as f64 * s) % 360.0;
-        for o in &mut c.onde { o[2] += s as f32; }
-        c.onde.retain(|o| o[2] < 3.0);
+        c.colpi.passa(s as f32, 3.0);
         // storia dello spettro: entra dal primo ventaglio e scorre verso gli altri
         let (_, sp) = self.fasce.fasce(&self.spettro, m[SPE]);
         c.fr += s as f32 * 40.0;
@@ -776,9 +616,7 @@ impl Gpu {
         // --- numeri ---
         let (iw, ih) = dis;
         let (w, h) = (iw as f64, ih as f64);
-        let asp = w / h;
         let lato = w.min(h);
-        let px = lato / 1080.0;
         let v = c.posa(p);
         let col = c.tinte.mix((p.g("mix") as f64 + mm("mix")).min(1.0) as f32);
         // camera
@@ -837,7 +675,7 @@ impl Gpu {
         queue.write_buffer(&c.nb, 0, bytemuck::cast_slice(&strati));
 
         let spe = p.punta(SPE) && self.spettro.is_some();
-        let ki = if spe || !c.onde.is_empty() || pz.iter().any(|x| *x > 0.2) { SEG } else { 1 };
+        let ki = if spe || !c.colpi.onde.is_empty() || pz.iter().any(|x| *x > 0.2) { SEG } else { 1 };
         let onb = p.g("onb") > 0.0;
         let az = c.zg("laz") * RAD;
         let str_ = mm("str");
@@ -876,28 +714,19 @@ impl Gpu {
                 "inte" => c.zg("inte") * (1.0 + mm("inte") * 0.8),
                 "lx" => az.sin(),
                 "ly" => -az.cos(),
-                "nonde" => c.onde.len().min(4) as f64,
+                "nonde" => c.colpi.onde.len().min(4) as f64,
                 "z" => 0.0,
                 k => c.zg(k),
             }
         };
         let mut u: Vec<f32> = CAMPI.iter().map(|k| val(k) as f32).collect();
-        for i in 0..4 { u.extend(c.onde.iter().rev().nth(i).copied().unwrap_or([0.0; 4])); }
+        u.extend(c.colpi.ultime().as_flattened());
         u.extend_from_slice(&col[..36]);
         debug_assert_eq!(u.len(), NU);
         queue.write_buffer(&c.ub, 0, bytemuck::cast_slice(&u));
 
         // --- disegno ---
-        let mut tex = std::mem::take(&mut c.t);
-        // le texture nascono quando servono
-        let mut di = |i: usize| -> (wgpu::TextureView, f32, f32) {
-            let q = |n: u32| ((iw / n).max(4), (ih / n).max(4));
-            let (tw, th) = match i { TG | TG1 => q(4), TL | TL1 => q(16), _ => (iw, ih) };
-            let x = tex[i].get_or_insert_with(|| mk(device, tw, th, if i == TS { somma_fmt(device) } else { F16 }));
-            (x.view.clone(), x.w as f32, x.h as f32)
-        };
-        let spec = p.g("spec");
-        let ts = di(TS).0;
+        let ts = c.cat.tela(device, dis, somma_fmt(device));
         {
             let b = |binding, resource| wgpu::BindGroupEntry { binding, resource };
             let bg = |k: usize, e: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &corda.bgl[k], entries: e });
@@ -915,76 +744,13 @@ impl Gpu {
             let mut r = g.enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("corde2 disegno"), color_attachments: &[at(&ts)], ..Default::default() });
             r.set_pipeline(&corda.fun);
             r.set_bind_group(0, &bg1, &[]);
-            // con lo specchio serve solo la parte che si ripete
-            let x0 = if spec == 1.0 || spec == 3.0 { iw / 2 - 1 } else { 0 };
-            let y0 = if spec > 1.0 { ih / 2 - 1 } else { 0 };
-            r.set_scissor_rect(x0, y0, iw - x0, ih - y0);
+            let [x, y, lx, ly] = Catena::ritaglio(p.g("spec"), dis);
+            r.set_scissor_rect(x, y, lx, ly);
             r.draw(0..2 * (ki + 1), 0..nl * (ns * quanti) as u32);
         }
 
-        let z = |k: &str| c.z[Corde2::ix(k)];
-        let mm = |k: &str| m[ti(k)];
-        let (w, h, px, asp) = (w as f32, h as f32, px as f32, asp as f32);
-        let mut src = ts;
-        if spec > 0.0 {
-            let b = di(TB).0;
-            kit.pass(g, SPEC, &b, &[&src], &[spec, 0.0, 0.0, 0.0]);
-            src = b;
-        }
-        // --- blur ---
-        let r0 = if onb { (z("blu") + mm("blu") * 28.0) * px } else { 0.0 };
-        if r0 > 0.3 {
-            let (d, e) = (di(TD).0, di(TE).0);
-            let u = |r: f32, gi: f32| [w, h, r.min(90.0 * px), p.g("blut"), -z("blua").to_radians(), px, gi, 0.0];
-            kit.pass(g, BLU, &d, &[&src], &u(r0, 0.0));
-            kit.pass(g, BLU, &e, &[&d], &u(r0 * 0.4, 1.3));
-            src = e;
-        }
-        // --- scia e mosh ---
-        let sc = (z("scia") + mm("scia") * 0.6).min(0.985);
-        let mo = if p.g("onm") > 0.0 { (z("mos") + mm("mos")).min(1.0) } else { 0.0 };
-        let k = reale as f32 * 60.0;
-        let gira = sc > 0.01 || mo > 0.01;
-        if gira {
-            // la scia di prima sta in TA, la nuova in TC: TB puo' essere l'immagine specchiata
-            let (a, b) = (di(TA).0, di(TC).0);
-            let dec = if c.memoria && sc > 0.01 { sc.powf(k) } else { 0.0 };
-            let u = [dec, z("sciaz").powf(k), z("sciar").to_radians() * k, asp, if c.memoria { mo } else { 0.0 }, (z("mosb") * px).max(2.0), c.tcam as f32 * 2.0, 0.0];
-            kit.pass(g, SCIA, &b, &[&src, &a], &u);
-            src = b;
-        }
-        // --- separazione ---
-        let se = (z("sep") + mm("sep") * 28.0) * px;
-        if se > 0.05 {
-            let d = di(TD).0;
-            let a = z("sepa").to_radians();
-            kit.pass(g, SEP, &d, &[&src], &[a.cos() * se / w, a.sin() * se / h, z("sepv"), c.tcam as f32 * 0.11, if onb { z("sfu") } else { 0.0 }, 0.0, 0.0, 0.0]);
-            src = d;
-        }
-        // --- bagliore e colore ---
-        let bag = z("bag") + mm("bag");
-        let (mut b1, mut b2) = (src.clone(), src.clone());
-        if bag > 0.01 {
-            let (a, b, l, l1) = (di(TG), di(TG1), di(TL), di(TL1));
-            kit.pass(g, GIU, &a.0, &[&src], &[1.0 / w, 1.0 / h, 0.0, 0.0]);
-            kit.pass(g, BLUR, &b.0, &[&a.0], &[1.0 / a.1, 0.0, 0.0, 0.0]);
-            kit.pass(g, BLUR, &a.0, &[&b.0], &[0.0, 1.0 / a.2, 0.0, 0.0]);
-            kit.pass(g, GIU, &l.0, &[&a.0], &[1.0 / a.1, 1.0 / a.2, 0.0, 0.0]);
-            kit.pass(g, BLUR, &l1.0, &[&l.0], &[1.0 / l.1, 0.0, 0.0, 0.0]);
-            kit.pass(g, BLUR, &l.0, &[&l1.0], &[0.0, 1.0 / l.2, 0.0, 0.0]);
-            (b1, b2) = (a.0, l.0);
-        }
-        let (im, iq) = p.inversione(mm("inv"));
-        let sd = c.caso.n() * 99.0;
-        let z = |k: &str| c.z[Corde2::ix(k)];
-        let mut u = vec![
-            if bag > 0.01 { bag } else { 0.0 }, z("nucleo"), z("sat"), z("contr"), z("lum"), (p.g("tinta") + c.gt as f32 + mm("tinta") * 120.0).to_radians(), sd, im, iq, 0.0, 0.0, 0.0,
-        ];
-        u.extend_from_slice(&col[32..36]);
-        kit.pass(g, SHOW, &c.out.view, &[&src, &b1, &b2], &u);
-        if gira { tex.swap(TA, TC); }
-        c.memoria = gira;
-        c.t = tex;
+        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: None, fondo: std::array::from_fn(|i| col[32 + i]) };
+        c.cat.finale(kit, g, p, &c.z, &|k| m[ti(k)], &d, &c.out.view);
     }
 
     /// texture di uscita di un canale gia' preparato in questo frame
@@ -1020,7 +786,7 @@ mod tests {
 
     #[test]
     fn shader_validi() {
-        for (n, s) in passi().into_iter().map(|p| (p.fs, p.src)).chain([("cor", sorgente(SH_COR)), ("fun", sorgente(SH_FUN))]) {
+        for (n, s) in [("cor", sorgente(SH_COR)), ("fun", sorgente(SH_FUN))] {
             let m = naga::front::wgsl::parse_str(&s).unwrap_or_else(|e| panic!("{n}: {}", e.emit_to_string(&s)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{n}: {}", e.emit_to_string(&s)));
         }
@@ -1092,11 +858,11 @@ mod misure {
             g.chans.clear();
             giro(&mut g, &dev, &q, &p, &[0.0; 4], 0.0, (w, h));
             let c = g.chans.get_mut(&0).unwrap();
-            (c.w, c.tcam, c.pk, c.testa, c.fr, c.gti) = (37.3, 22.5, 1.0, 0, 0.0, [1e9; NSM]);
+            (c.w, c.tcam, c.colpi.pk, c.testa, c.fr, c.gti) = (37.3, 22.5, 1.0, 0, 0.0, [1e9; NSM]);
             (c.ph_rot, c.ph_dri, c.ph_hue, c.ph_tun) = (0.4, 3.2, 1.7, 0.3);
             if p.g("forma") == 0.0 { (c.i_f, c.t_f, c.da, c.bump) = (1, 9.0, Some(FIG[0]), BUMP[0]); }
-            if v["_onde"] == true { c.onde = vec![[0.3, -0.5, 0.1, 0.8], [-0.9, 0.6, 0.0, 1.0]]; }
-            (c.memoria, c.t) = (false, Default::default());
+            if v["_onde"] == true { c.colpi.onde = vec![[0.3, -0.5, 0.1, 0.8], [-0.9, 0.6, 0.0, 1.0]]; }
+            c.cat = Default::default();
             for i in 1..=40 { giro(&mut g, &dev, &q, &p, &ear, i as f32 / 40.0, (w, h)); }
             let out = g.chans[&0].out.view.texture().clone();
             let buf = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: (w * h * 4) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });

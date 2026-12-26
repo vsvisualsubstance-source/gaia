@@ -524,6 +524,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Tessuto Testi** (24/12): la pagina Tessuto Testi v2 | `testi.rs` (generatore 18, sorgente `testi`, parametri nell'oggetto `testi`, più le stringhe `frasi`, `parole` e `file`): fino a 800 righe di lettere nello spazio in nove forme, un rettangolo per lettera; tagli, riquadri specchiati, datamosh lungo il moto vero, scia, bagliore. Righe e atlante dei caratteri in `lettere.rs`, in un thread a parte. Comandi: `restart`, `nuovi` (testi nuovi), `pulisci` (datamosh), `taglio`, `swap`, `invert`. Non portati: mouse, SVG, snare, comandi a colpi, preset audio, libreria dei testi salvati |
 | **Tessuto Veli** (24/12): la pagina Tessuto Veli v3 | `veli.rs` (generatore 19, sorgente `veli`, parametri nell'oggetto `veli`): fino a tre milioni di punti in uno o più veli, otto forme di partenza piegate dal rumore, con strappi, nodi e buchi; si vedono come punti, fili o trama; scia, mosh, bagliore. Comandi: `restart`, `swap`, `invert`, `taglio` |
 | **Tessuto Corde** (26/12): la pagina nuova `gen/corde.html` | `corde2.rs` (generatore 20, sorgente `corde2`, parametri nell'oggetto `corde2`): ventagli di corde tese, dieci figure che passano una nell'altra, corde con rilievo e trefoli, camera in 3D, specchio; blur, scia, mosh, separazione RGB, bagliore. Nove colori per palette (otto e il fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `onda`. Le "Corde cinetiche" (`corde`) restano com'erano |
+| **Tessuto Creste** (26/12): la pagina nuova `gen/creste.html` | `creste2.rs` (generatore 21, sorgente `creste2`, parametri nell'oggetto `creste2`): file di creste dalla lontana alla vicina, col rumore di Creste V13; luce sui versanti, filo di luce, grana, linee, cammino fra le creste, specchio; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Otto colori per palette. Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda`. Le creste di prima (`creste`, anche effetto su ogni sorgente) restano com'erano |
 | **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
 | **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
 | **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
@@ -624,6 +625,24 @@ Generatore a 4K sulla 780M, a scheda libera, qualità normale: i preset 1-4 ms (
 2200 linee sottili, 10), leggera 1, alta 2, 4K pieno 4; blur 6. Troppi per la scheda: 24 ventagli da 200
 linee (20 ms), 48 da 400 (67 ms).
 Le corde costano a numero: ventagli × linee × strati. Misure e immagini: `misura_corde2`, `foto_corde2`.
+
+**Tessuto Creste nel motore (26/12).** Confrontato con la pagina con gli stessi numeri (36 casi: i 14 preset e
+ventidue di effetti, semi, cammino e audio, 40 passi, 1280x720): differenza media 0,33 su 255, cioè solo la
+grana antibanda dell'uscita. Rispetto alla pagina:
+- ogni punto parte dalla cresta più vicina e si ferma alla prima che lo copre del tutto; la pagina le passa
+  sempre tutte (fino a 24). L'immagine è la stessa;
+- la tabella del rumore tiene insieme i quattro vicini: una lettura invece di quattro;
+- con lo specchio si disegna solo la parte che si ripete;
+- non ci sono trascinamento col mouse, SVG e "comandi a colpi"; l'audio parte a zero.
+
+Generatore a 4K sulla 780M, a scheda libera, qualità normale: i preset da 1,2 a 3,8 ms, blur 4,5, fuoco di
+profondità 5,5; 4K pieno 4,1, e 7,5 con 18 creste, ombra, luce, grana e filo insieme. Misure e immagini:
+`misura_creste2`, `foto_creste2`.
+
+**Catena finale comune (26/12).** Tessuto Corde e Tessuto Creste finiscono allo stesso modo nelle due pagine:
+specchio, blur, scia e mosh, separazione RGB, bagliore, colore. Nel motore sta una volta sola in `catena.rs`,
+con i colpi di kick, le onde d'urto e le spunte Blur e Mosh. Le 34 immagini di Corde prima e dopo lo
+spostamento sono identiche, punto per punto.
 
 - Tessuto: manca "Immagine tua" fra le texture.
 - Profondità vera (modello AI sulla GPU NVIDIA) al posto di quella finta dalla luminanza: idea.
