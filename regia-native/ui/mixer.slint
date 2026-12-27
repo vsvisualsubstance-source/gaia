@@ -284,6 +284,12 @@ export global Mix {
     callback ao-set-vol(float);
     callback ao-mon-toggle();
     callback ao-scan();
+    // audio dei file verso la Console (Regia App)
+    in property <bool> con-on;
+    in property <bool> con-clips;
+    in property <bool> con-tracks;
+    in property <float> con-peak;
+    callback con-toggle(string);
     in property <bool> tp-audio;
     in property <float> tp-vol: 1;
     in property <bool> tp-amute;
@@ -599,6 +605,16 @@ export component AudBody inherits VerticalLayout {
         Rectangle { x: 0; width: parent.width * clamp(Mix.ao-peak, 0, 1); border-radius: 3px; background: Mix.ao-peak > 0.9 ? Theme.bad : Mix.ao-peak > 0.6 ? Theme.warn : Theme.ok; }
     }
     if Mix.ao-on: Text { text: Mix.ao-note; color: Mix.ao-ok ? Theme.dim : Theme.bad; font-size: 10px; wrap: word-wrap; }
+    if Mix.con-on: Section { text: "Audio verso la Console"; }
+    if Mix.con-on: Btn { text: Mix.con-clips ? "Audio dei video: SÌ" : "Audio dei video: NO"; min-height: 30px; font-size: 12px; on: Mix.con-clips; on-color: Theme.ok; clicked => { Mix.con-toggle("clips"); } }
+    if Mix.con-on: Btn { text: Mix.con-tracks ? "Cue e tracce audio: SÌ" : "Cue e tracce audio: NO"; min-height: 30px; font-size: 12px; on: Mix.con-tracks; on-color: Theme.ok; clicked => { Mix.con-toggle("tracks"); } }
+    if Mix.con-on: Rectangle {
+        height: 8px;
+        border-radius: 3px;
+        background: #0b0d10;
+        Rectangle { x: 0; width: parent.width * clamp(Mix.con-peak, 0, 1); border-radius: 3px; background: Mix.con-peak > 0.9 ? Theme.bad : Mix.con-peak > 0.6 ? Theme.warn : Theme.ok; }
+    }
+    if Mix.con-on: Text { text: Mix.con-tracks ? "Arriva alla striscia VIDEO della Console. Attenzione: un brano che è anche nella Console si sente due volte." : "Arriva alla striscia VIDEO della Console."; color: Mix.con-tracks ? Theme.warn : Theme.dim; font-size: 10px; wrap: word-wrap; }
     if !Mix.locked: Section { text: "Reattività audio"; }
     if !Mix.locked: ComboBox { height: 30px; model: Mix.aud-src-opts; current-index: Mix.aud-src-index; selected => { Mix.set-aud-src(self.current-index); } }
     if !Mix.locked && Mix.aud-src-index > 0: AudMeters { height: 46px; }

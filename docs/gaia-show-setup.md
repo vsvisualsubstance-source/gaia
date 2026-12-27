@@ -40,6 +40,8 @@ Dopo l'installazione, per una macchina diversa dal solito (scheda audio, niente 
    - `node-v24.*-win-x64.zip` da nodejs.org (SHASUMS256.txt);
    - `gstreamer-1.0-msvc-x86_64-<versione>.exe` da gstreamer.freedesktop.org (`.sha256sum`);
    - `vc_redist.x64.exe` da https://aka.ms/vs/17/release/vc_redist.x64.exe (firma Microsoft).
+   L'upscaler NVIDIA (`nvngx_vsr.dll`) lo mette `cargo build` accanto agli exe se c'è l'RTX Video SDK;
+   `stage.ps1` lo copia nel Setup, o avvisa se manca.
 3. Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 4. `powershell -NoProfile -ExecutionPolicy Bypass -File C:\gaia\installer\stage.ps1 -Setup`
    → `dist\stage` (i file dell'installazione: sorgenti tracciati da git di `plancia` e `host` senza

@@ -80,6 +80,11 @@ Copy-Item (Join-Path $repo 'show-native\ui\icon.ico') (Join-Path $ico 'show.ico'
 Copy-Item (Join-Path $PSScriptRoot 'visualsubstance.ico') (Join-Path $ico 'visualsubstance.ico')
 Copy-Item (Join-Path $repo 'video-engine\fonts') (Join-Path $stage 'video-engine\fonts') -Recurse
 
+# upscaler NVIDIA RTX (video-engine/src/rtx.rs): la DLL accanto al motore, come nel Setup della Regia
+# Standalone. Senza, il motore usa l'upscaler dello shader anche sulle schede NVIDIA
+$vsr = Join-Path $Bin 'nvngx_vsr.dll'
+if (Test-Path $vsr) { Copy-Item $vsr $rel } else { Write-Warning "manca nvngx_vsr.dll in $Bin`: Setup senza upscaler NVIDIA" }
+
 # versione: quella del workspace + data
 $ver = (Select-String -Path (Join-Path $repo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 $commit = (git -C $repo rev-parse --short HEAD).Trim()

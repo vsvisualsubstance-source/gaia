@@ -35,6 +35,19 @@ pub fn ndi_config(dir: &Path, ips: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// indirizzi scelti dalla Regia App (comando `ndi.ips`): file accanto alla configurazione, e da li' in
+/// poi vincono su `--ndi-ips`. None = mai scelti
+pub fn saved_ips(dir: &Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("regia-ips.json")).ok()?).ok()?;
+    v["ips"].as_str().map(String::from)
+}
+
+pub fn save_ips(dir: &Path, ips: &str) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("regia-ips.json"), serde_json::json!({ "ips": ips }).to_string())?;
+    Ok(())
+}
+
 pub fn start() -> Shared {
     let shared: Shared = Arc::new(Mutex::new(Sources::default()));
     let sh = shared.clone();

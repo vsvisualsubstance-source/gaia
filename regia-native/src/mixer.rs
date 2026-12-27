@@ -588,6 +588,10 @@ pub struct Mixer {
     pub fade_time: f64,
     /// uscita audio del motore (Standalone: scheda, volume, ascolto, livello); null = in show (VBAN)
     pub aout: Value,
+    /// audio dei file verso la Console (Regia App): {clips, tracks, peak}; null nella Standalone
+    pub acon: Value,
+    /// PC in cui il motore cerca le sorgenti NDI
+    pub ndi_ips: String,
     pub touch_ao: Option<Instant>,
     /// la Regia web manda i frame al motore (stato "regia"): comanda lei il mixer
     pub web: bool,
@@ -633,6 +637,8 @@ impl Default for Mixer {
             blackout: false,
             fade_time: 2.0,
             aout: Value::Null,
+            acon: Value::Null,
+            ndi_ips: String::new(),
             touch_ao: None,
             web: false,
             got_state: false,
@@ -805,6 +811,8 @@ impl Mixer {
             };
         }
         self.aout = v["au"]["out"].clone();
+        self.acon = v["au"]["con"].clone();
+        self.ndi_ips = v["sources"]["ndi_ips"].as_str().unwrap_or("").to_string();
         self.mics = v["sources"]["mics"].as_array().map(|m| m.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     }
 

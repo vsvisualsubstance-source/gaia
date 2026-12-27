@@ -416,6 +416,7 @@ pub fn open(ui: &AppWindow) {
 fn load(v: &Value) {
     crate::undo::reset();
     apply(v, !project_mode());
+    engine::send(gaia_link::regia::console_cmd(v));
     crate::layout::from_set(&v["ui"]);
     crate::bins::from_set(&v["ch"]);
     crate::abin::from_set(&v["abin"]);
@@ -788,7 +789,12 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
     au["release"] = a["release"].clone();
     au["beatTh"] = a["beat"].clone();
     out["audio"] = au;
-    if m["aout"].is_object() {
+    // audio dei file verso la Console (Regia App): scheda e volume della Standalone restano com'erano
+    if m["aout"]["con"].is_object() {
+        let mut ao = if base["ao"].is_object() { base["ao"].clone() } else { json!({ "sink": "" }) };
+        ao["con"] = m["aout"]["con"].clone();
+        out["ao"] = ao;
+    } else if m["aout"].is_object() {
         let mut ao = if base["ao"].is_object() { base["ao"].clone() } else { json!({ "sink": "" }) };
         ao["vol"] = m["aout"]["vol"].clone();
         ao["mon"] = m["aout"]["mon"].clone();
@@ -870,6 +876,18 @@ mod tests {
 
     /// un generatore nuovo deve stare nel set (file della Standalone, progetto e show) e in Annulla:
     /// se manca qui, le due app salvano o ritrovano cose diverse
+    #[test]
+    fn audio_verso_la_console_nel_set() {
+        // Regia App: nel set va solo cosa passa alla Console; scheda e volume della Standalone restano
+        let base = json!({ "ao": { "vol": 0.7, "mon": true, "dev": "MOTU" } });
+        let o = to_v8(&json!({ "aout": { "con": { "clips": true, "tracks": false } } }), &base, "x");
+        assert_eq!(o["ao"], json!({ "vol": 0.7, "mon": true, "dev": "MOTU", "con": { "clips": true, "tracks": false } }));
+        // Standalone: salva la sua uscita e non perde la scelta fatta nella Regia App
+        let s = to_v8(&json!({ "aout": { "device": "", "vol": 1.0, "mon": false } }), &o, "x");
+        assert_eq!((s["ao"]["vol"].as_f64(), &s["ao"]["con"]["clips"]), (Some(1.0), &json!(true)));
+        assert_eq!(gaia_link::regia::console_cmd(&s)["con"]["clips"], true);
+    }
+
     #[test]
     fn ogni_generatore_sta_nel_set_e_in_annulla() {
         for k in gaia_link::regia::CH_PARTS {

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 pub const PORT: u16 = 8792;
 /// versione della Regia Standalone (Informazioni e nome del setup: installer/stage-standalone.ps1 la legge da qui)
-pub const VERSION: &str = "0.9.0";
+pub const VERSION: &str = "0.9.1";
 
 /// NDI: indirizzi dei PC in cui cercare le sorgenti (come `--ndi-ips` del motore dello show: su una
 /// macchina con molte schede di rete la ricerca da sola puo' non vederli). Sono di questa macchina,
@@ -44,6 +44,19 @@ pub fn set_ndi_ips(ips: &str, url: String, done: impl FnOnce(String) + Send + 's
         std::thread::sleep(Duration::from_millis(300));
         done(ensure_engine(port, &args));
     });
+}
+
+/// riavvia il motore video dello show (Regia App): lo fa chi lo gestisce, l'agente (8796) o
+/// l'avviatore di Gaia Show (8797), quello che lo tiene acceso adesso
+pub fn restart_show_engine() -> bool {
+    ["127.0.0.1:8796", "127.0.0.1:8797"].iter().any(|h| {
+        let on = crate::bridge::http_get(h, "/status").is_some_and(|s| video_on(&s));
+        on && crate::bridge::http_req(h, "POST", "/service", Some(r#"{"action":"restart","name":"video"}"#)).is_some_and(|r| r["ok"].as_bool() != Some(false))
+    })
+}
+
+fn video_on(s: &serde_json::Value) -> bool {
+    s["services"].as_array().into_iter().flatten().any(|x| x["name"] == "video" && x["running"].as_bool() == Some(true))
 }
 
 /// aspetta che la porta del motore si chiuda (al massimo 5 s)

@@ -16,6 +16,8 @@ thread_local! {
     /// righe dei canali: modello fisso (le righe si cambiano, non si ricreano: un fader sotto il dito resta)
     static CH_MODEL: Rc<VecModel<ChanRow>> = Rc::new(VecModel::default());
     static THUMBS: RefCell<HashMap<usize, slint::Image>> = RefCell::new(HashMap::new());
+    /// indirizzi NDI gia' messi nel campo
+    static NDI_SEEN: RefCell<String> = const { RefCell::new(String::new()) };
     /// miniature dei canali come fermo immagine: sorgente chiesta e (sorgente, quando) dell'ultima arrivata
     static SNAPS: RefCell<HashMap<usize, (String, Instant)>> = RefCell::new(HashMap::new());
     static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
@@ -129,6 +131,16 @@ pub fn refresh(ui: &AppWindow) {
         // uscita audio del motore (Standalone)
         let ao = &m.aout;
         g.set_ao_on(ao.is_object());
+        // indirizzi NDI del motore dello show: nel campo solo quando cambiano (non mentre si scrive)
+        if m.acon.is_object() && NDI_SEEN.with(|n| *n.borrow() != m.ndi_ips) {
+            NDI_SEEN.with(|n| *n.borrow_mut() = m.ndi_ips.clone());
+            g.set_ndi_ips(m.ndi_ips.clone().into());
+        }
+        // audio dei file verso la Console (Regia App)
+        g.set_con_on(m.acon.is_object());
+        g.set_con_clips(m.acon["clips"].as_bool().unwrap_or(false));
+        g.set_con_tracks(m.acon["tracks"].as_bool().unwrap_or(false));
+        g.set_con_peak(m.acon["peak"].as_f64().unwrap_or(0.0) as f32);
         if ao.is_object() {
             let devs: Vec<String> = ao["devices"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|d| !d.starts_with("Default ")).map(String::from).collect();
             let cur = ao["device"].as_str().unwrap_or("");
@@ -740,6 +752,11 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_ao_mon_toggle(|| {
         let mon = with(|m| m.aout["mon"].as_bool()).unwrap_or(true);
         crate::engine::send(json!({ "cmd": "aout", "mon": !mon }));
+        crate::undo::mark();
+    });
+    g.on_con_toggle(|k| {
+        let on = with(|m| m.acon[k.as_str()].as_bool()).unwrap_or(false);
+        crate::engine::send(json!({ "cmd": "aout", "con": { k.as_str(): !on } }));
         crate::undo::mark();
     });
     g.on_ao_scan(|| {

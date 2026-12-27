@@ -253,6 +253,29 @@ Provato sulla touring con una sorgente NDI di prova con un tono a 440 Hz (0,3):
 - nella striscia arriva 0,3 e sul master 0,173 (0,3 × 0,8² × 0,9), senza pacchetti persi;
 - fader 0,5 → 0,043; blackout e fader 0 → silenzio.
 
+### Audio dei file verso la Console (27/12/2026)
+
+La stessa striscia porta anche l'audio dei file, se lo si accende nella Regia App (pannello Audio,
+**Audio verso la Console**). Due interruttori, spenti di base e salvati nel set (`ao.con`):
+
+| interruttore | cosa passa | segue |
+|---|---|---|
+| **Audio dei video** (`clips`) | il suono dentro i file video dei canali, della scaletta e della timeline | fader × bus × crossfader × master × volume del canale; muto del canale; "Audio del video: no" della clip |
+| **Cue e tracce audio** (`tracks`) | i cue audio della scaletta e le tracce audio della timeline | il loro volume e le loro dissolvenze × master |
+
+- Spenti: tutto come prima, alla Console non arriva niente e i file audio non si aprono.
+- **Doppio brano:** se una traccia audio della Regia è anche nella Console, con `tracks` acceso si sente
+  due volte. Il motore non lo può sapere: si sceglie chi la suona.
+- I file sono a legge lineare (come nella Standalone: un set suona uguale), l'NDI quadratica.
+- L'app Show manda gli interruttori del set insieme al montaggio: un set che non li ha li spegne.
+- Anticipo sull'immagine 60 ms (`LEAD_CON`), stimato dalle code: da controllare a orecchio.
+- Comando `{cmd:"aout", con:{clips, tracks}}`, stato `au.con` {clips, tracks, peak}.
+- Provato con un motore audio di prova: 0,5 nel file, 0,5 al meter della striscia, nessun pacchetto perso.
+
+**Ricerca NDI dalla Regia App (27/12).** `{cmd:"ndi.ips", ips:"a,b"}` salva gli indirizzi in
+`cache/ndi/regia-ips.json`; valgono dal riavvio del motore e da lì vincono su `--ndi-ips`
+(campo vuoto = solo la ricerca automatica). Stato: `sources.ndi_ips`.
+
 Ritardo aggiunto all'audio: circa 80 ms (due code da 40 ms), da controllare a occhio con una
 sorgente vera. Una ghost pad automatica agganciava l'ingresso della coda audio e l'audio NDI non si
 collegava ("Delayed linking failed"): ora c'è solo la ghost pad del video, creata a mano.

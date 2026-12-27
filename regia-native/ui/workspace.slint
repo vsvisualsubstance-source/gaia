@@ -160,7 +160,7 @@ component MediaBody inherits VerticalLayout {
     if Mix.tp-video: HorizontalLayout {
         spacing: 6px;
         height: 30px;
-        Text { text: Mix.tp-audio ? "Audio " + round(Mix.tp-vol * 100) + " %" : "Il file non ha audio"; color: Mix.tp-audio ? Theme.fg : Theme.dim; font-size: 11px; width: 120px; vertical-alignment: center; }
+        Text { text: Mix.tp-audio ? "Audio " + round(Mix.tp-vol * 100) + " %" : Mix.con-on && !Mix.con-clips ? "Audio dei video spento (pannello Audio)" : "Il file non ha audio"; color: Mix.tp-audio ? Theme.fg : Theme.dim; font-size: 11px; width: Mix.con-on && !Mix.tp-audio ? 250px : 120px; vertical-alignment: center; }
         if Mix.tp-audio: HFader { horizontal-stretch: 1; height: 28px; value: Mix.tp-vol; lo: 0; hi: 2; home: 1; centre-mark: false; changed(v) => { Mix.tp-set-vol(v); } }
         if Mix.tp-audio: Btn { text: "MUTO"; width: 60px; min-height: 28px; font-size: 12px; on: Mix.tp-amute; on-color: Theme.bad; clicked => { Mix.tp-amute-toggle(); } }
     }

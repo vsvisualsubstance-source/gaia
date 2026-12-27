@@ -1177,8 +1177,15 @@ impl Engine {
             "probe" => {
                 if let Some(p) = v["path"].as_str() { crate::aplayer::probe(p); }
             }
-            // uscita audio locale: {cmd:"aout", device?, vol?, mon?, scan?}
+            // uscita audio locale: {cmd:"aout", device?, vol?, mon?, scan?}; in show, audio dei file
+            // verso la Console: {cmd:"aout", con: {clips?, tracks?}}
             "aout" => {
+                if v["con"].is_object() {
+                    crate::audio::set_console(v["con"]["clips"].as_bool(), v["con"]["tracks"].as_bool());
+                    // tracce spente: i cue audio in onda se ne vanno (i file si chiudono)
+                    if v["con"]["tracks"].as_bool() == Some(false) && !crate::audio::tracks_on() { self.au_fade_all(0.0); }
+                    self.dirty = true;
+                }
                 crate::audio::set_local(v["device"].as_str(), v["vol"].as_f64(), v["mon"].as_bool());
                 if v["scan"].as_bool() == Some(true) { crate::audio::scan_devices(); }
                 if v["device"].is_string() || v["vol"].is_number() || v["mon"].is_boolean() { self.dirty = true; }
@@ -1664,7 +1671,7 @@ impl Engine {
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
-                "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up, "has_audio": p.is_some_and(|p| p.audio.as_ref().is_some_and(|a| a.is_timed())),
+                "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up, "has_audio": p.is_some_and(|p| p.audio.as_ref().is_some_and(|a| a.is_timed() && a.enabled())),
                 "decoder": p.map(|p| p.decoder.clone()), "skipped": c.skipped,
                 "clip": if c.is_clip() { json!({ "t": c.cfg.t, "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op }) } else { Value::Null },
             })
@@ -1723,7 +1730,7 @@ impl Engine {
             r
         }).collect();
         rf["ch"] = json!(rows);
-        json!({ "v": 1, "link": { "on": self.link.is_some() }, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
+        json!({ "v": 1, "link": { "on": self.link.is_some() }, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })).or_else(|| crate::audio::console_state().map(|a| json!({ "con": { "clips": a["clips"], "tracks": a["tracks"] } }))), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
                 "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf } })
     }
 
@@ -1758,6 +1765,7 @@ impl Engine {
         if m["link"]["on"].as_bool() == Some(true) && self.link.is_none() { self.link_cmd(&json!({ "on": true })); }
         if m["aout"].is_object() {
             crate::audio::set_local(m["aout"]["device"].as_str(), m["aout"]["vol"].as_f64(), m["aout"]["mon"].as_bool());
+            crate::audio::set_console(m["aout"]["con"]["clips"].as_bool(), m["aout"]["con"]["tracks"].as_bool());
         }
         if m["audio_in"].is_object() {
             let mut a = m["audio_in"].clone();

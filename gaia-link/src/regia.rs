@@ -117,6 +117,13 @@ pub fn channel_cmd(i: usize, c: &Value) -> Value {
     m
 }
 
+/// audio dei file verso la Console (`ao.con` del set, 27/12/2026): un set che non lo dice lo spegne,
+/// non eredita quello di prima. Il motore della Standalone lo ignora (suona lui)
+pub fn console_cmd(set: &Value) -> Value {
+    let on = |k: &str| set["ao"]["con"][k].as_bool().unwrap_or(false);
+    json!({ "cmd": "aout", "con": { "clips": on("clips"), "tracks": on("tracks") } })
+}
+
 /// i comandi per il motore, in ordine: canali, mix, transizione, scene, timeline
 pub fn engine_commands(set: &Value) -> Vec<Value> {
     let mut out = Vec::new();
@@ -142,6 +149,7 @@ pub fn engine_commands(set: &Value) -> Vec<Value> {
             out.push(json!({ "cmd": "scene.set", "k": k, "scene": s }));
         }
     }
+    out.push(console_cmd(set));
     out.push(json!({ "cmd": "vtl.set", "tl": engine_tl(set) }));
     out
 }
@@ -210,7 +218,11 @@ mod tests {
         assert_eq!(c[2]["loop"], false);
         assert_eq!(c[3]["src"], "cam:Cam 1");
         assert_eq!(cmds.iter().filter(|x| **x == "scene.set").count(), 8);
-        assert!(!cmds.contains(&"aout") && !cmds.contains(&"audio.in"));
+        assert!(!cmds.contains(&"audio.in"));
+        // dell'uscita audio solo cosa va alla Console, spento se il set non lo dice; mai scheda e volume
+        let ao: Vec<&Value> = c.iter().filter(|m| m["cmd"] == "aout").collect();
+        assert_eq!(ao, [&json!({ "cmd": "aout", "con": { "clips": false, "tracks": false } })]);
+        assert_eq!(console_cmd(&json!({ "ao": { "con": { "clips": true } } }))["con"], json!({ "clips": true, "tracks": false }));
         // niente uscite o risoluzione nel regia.model
         let rm = c.iter().find(|m| m["cmd"] == "regia.model").unwrap();
         assert!(rm["outputs"].is_null() && rm["res"].is_null());

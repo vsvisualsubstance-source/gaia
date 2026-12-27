@@ -206,9 +206,9 @@ impl Player {
         // decoder software (o un'immagine) passa i buffer cosi' come sono
         let dl = std::env::var("GAIA_VIDEO_DOWNLOAD").ok().filter(|e| gst::ElementFactory::find(e).is_some())
             .unwrap_or_else(|| if gst::ElementFactory::find("d3d12download").is_some() { "d3d12download".into() } else { "d3d11download".into() });
-        // audio del file (Regia Standalone, uscita locale): ramo a parte verso un feed a tempo. Sink che
+        // audio del file (sulla scheda nella Standalone, verso la Console in show): ramo a parte verso un feed a tempo. Sink che
         // non aspetta di prepararsi (async=false): un file senza audio non blocca l'apertura
-        let afeed = if image { None } else { crate::audio::new_timed_feed() };
+        let afeed = if image { None } else { crate::audio::new_clip_feed() };
         let abranch = if afeed.is_some() {
             format!(" dec. ! queue max-size-time=2000000000 ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate={},channels=2 ! appsink name=asink sync=false async=false", crate::audio::RATE)
         } else { String::new() };

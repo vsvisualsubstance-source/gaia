@@ -23,9 +23,9 @@ pub struct APlayer {
 }
 
 impl APlayer {
-    /// None se l'audio del motore e' spento (o in show)
+    /// None se l'audio del motore e' spento, o in show se le tracce verso la Console sono spente
     pub fn open(path: &str) -> Option<Self> {
-        let feed = audio::new_timed_feed()?;
+        let feed = audio::new_track_feed()?;
         let p = APlayer { feed: feed.clone(), path: path.to_string(), dur: Arc::new(AtomicU64::new(0f64.to_bits())), err: Arc::new(Mutex::new(None)), stop: Arc::new(AtomicBool::new(false)) };
         let (dur, err, stop, path) = (p.dur.clone(), p.err.clone(), p.stop.clone(), path.to_string());
         let w = Arc::downgrade(&feed);

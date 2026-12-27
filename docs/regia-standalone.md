@@ -702,9 +702,14 @@ cartella), scaletta, timeline, uscite, registrazione, player, formato dei set. D
 | Set | progetto della Plancia o show caricato | file |
 | Motore video | quello dello show: lo gestisce l'agente | suo: si accende e si spegne dalla barra |
 | SEGUI SHOW | sì | no: non c'è l'orologio dello show (c'è Ableton Link, in tutte e due) |
-| Audio di clip, cue audio e tracce audio | muto: la musica è della Console | sulla scheda, anche ASIO |
-| "NDI: cerca anche nei PC" | no: `--ndi-ips` nell'agente | nella scelta della sorgente |
-| Upscaler NVIDIA | solo se la DLL è accanto al motore: il Setup di Gaia Show non la mette | sì, nel Setup |
+| Audio di clip, cue audio e tracce audio | alla striscia VIDEO della Console, due interruttori spenti di base (vedi motore-video.md, "Audio dei file verso la Console") | sulla scheda, anche ASIO |
+| "NDI: cerca anche nei PC" | nella scelta della sorgente; li tiene il motore, che va riavviato (lo chiede) | nella scelta della sorgente |
+| Upscaler NVIDIA | sì, dal prossimo Setup di Gaia Show (`installer/stage.ps1`) | sì, nel Setup |
+
+**Intonazione dell'audio dei file (27/12, in tutte e due).** Alla partenza e dopo ogni salto l'audio
+recuperava lo scarto cambiando velocità fino al 4 %: per 2-3 secondi era crescente (456 Hz invece di
+440). Ora si aggancia al punto esatto e poi corregge al massimo dello 0,5 %; fra un campione e
+l'altro interpola. Entra nella Standalone con la **0.9.1**.
 
 Corretto il 27/12, in tutte e due: scegliere **Tessuto Testi** chiudeva il motore (dal 26/12: la palette
 comune era passata da 6 a 9 colori); il player non portava con sé il **carattere** di Tessuto Testi. Se il

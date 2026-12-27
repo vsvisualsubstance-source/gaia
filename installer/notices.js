@@ -113,12 +113,12 @@ Caratteri (testo del motore video e della Plancia/Regia)
   (https://openfontlicense.org). Ogni carattere resta dei suoi autori.`);
 
 // upscaler NVIDIA RTX: nvngx_vsr.dll dall'RTX Video SDK (video-engine/src/rtx.rs), nel Setup solo se
-// il motore e' compilato con l'SDK (stage-standalone.ps1). La licenza dell'SDK chiede di
+// il motore e' compilato con l'SDK (stage-standalone.ps1, stage.ps1). La licenza dell'SDK chiede di
 // ridistribuirlo con condizioni protettive almeno quanto le sue: sono qui sotto
-if (fs.existsSync(path.join(stage, 'nvngx_vsr.dll'))) parts.push(head('NVIDIA RTX (upscaler del motore video)') + `
+if ([stage, path.join(stage, 'target', 'release')].some(d => fs.existsSync(path.join(d, 'nvngx_vsr.dll')))) parts.push(head('NVIDIA RTX (upscaler del motore video)') + `
 NVIDIA RTX Video Super Resolution - © NVIDIA Corporation - https://developer.nvidia.com/rtx-video-sdk
-  Il motore video (gaia-video.exe) usa l'NVIDIA RTX Video SDK; nvngx_vsr.dll in questa
-  cartella e' un componente di NVIDIA, ridistribuito con la licenza dell'SDK. Funziona solo
+  Il motore video (gaia-video.exe) usa l'NVIDIA RTX Video SDK; nvngx_vsr.dll accanto
+  al motore e' un componente di NVIDIA, ridistribuito con la licenza dell'SDK. Funziona solo
   sulle schede NVIDIA RTX; sulle altre il motore usa il suo upscaler.
   NVIDIA, RTX e il logo NVIDIA sono marchi di NVIDIA Corporation. ${PRODUCT} non e'
   sponsorizzato ne' approvato da NVIDIA.

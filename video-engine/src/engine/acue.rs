@@ -6,7 +6,8 @@
 //! "sfuma gli altri" (`xo`) agisce sugli altri cue audio, "a nero" (mode black) porta giu' i canali;
 //! al termine: ripeti (tra inizio e fine), sfuma (in `fo`), segue il prossimo, ferma. Pausa della
 //! scaletta = pausa anche dell'audio. Sfuma tutto a nero e `audio.stop` li portano a zero.
-//! Senza uscita audio locale un cue audio non fa niente (avanza solo lo standby), come prima.
+//! In show i cue audio e le tracce vanno alla Console solo se accesi dalla Regia (`aout` con `con`);
+//! da spenti un cue audio non fa niente (avanza solo lo standby).
 
 use super::*;
 use crate::aplayer::APlayer;
@@ -151,7 +152,7 @@ impl Engine {
         let g = if self.blackout { 0.0 } else { self.master.clamp(0.0, 1.0) };
         let want: Vec<String> = self.vtl.audio_paths();
         // lettori dei file che non sono piu' nella timeline: via
-        self.au.tl.retain(|p| want.contains(&p.path));
+        self.au.tl.retain(|p| want.contains(&p.path) && crate::audio::tracks_on());
         for (path, tg, gain) in &act {
             if !self.au.tl.iter().any(|p| &p.path == path) {
                 if let Some(p) = APlayer::open(path) { self.au.tl.push(p); }
@@ -187,6 +188,7 @@ impl Engine {
             "aq": self.au.aq.iter().map(|v| json!({ "k": v.k, "name": if v.q.name.is_empty() { std::path::Path::new(&v.p.path).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { v.q.name.clone() }, "pos": (v.pos * 10.0).round() / 10.0, "dur": (v.p.duration() * 10.0).round() / 10.0,
                                                    "lv": (v.lv * 100.0).round() / 100.0, "err": v.p.error() })).collect::<Vec<_>>(),
             "out": crate::audio::local_state(),
+            "con": crate::audio::console_state(),
             "durs": crate::aplayer::probes(),
         })
     }

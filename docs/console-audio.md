@@ -255,6 +255,8 @@ suo stesso mix.
   `mix.set` con `values: {line, line_on}`.
 - Stato: `mix.line` {fader, on, meter} e `inputs[]` con `role: video_in`.
 - La Plancia mostra la striscia solo col motore vero che ha l'ingresso.
+- Dal 27/12 può portare anche l'audio dei video e delle tracce audio della Regia, se acceso nella Regia App
+  (docs/motore-video.md, "Audio dei file verso la Console").
 
 **Ingresso VBAN per le luci (13/11, nota OPS 62).** Quando l'audio master entra nel Controller (mixer del DJ sul
 PC .73), il Controller lo manda al motore in **VBAN al contrario** e la copia per le luci (VB-Cable -> DMX Master)

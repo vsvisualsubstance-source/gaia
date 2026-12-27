@@ -176,6 +176,7 @@ struct App {
     spx_tx: mpsc::SyncSender<(usize, spectra::Spx, Option<std::sync::Arc<audio_in::Spec>>, f32, u32, u32)>,
     spx_last: HashMap<usize, Instant>,
     text_last: HashMap<usize, (String, Instant)>,     // reattivita' audio: suono dal motore audio o da un ingresso
+    ndi_ips: String,                 // PC in cui si cercano le sorgenti NDI (oltre alla ricerca automatica)
     sources: devices::Shared,        // sorgenti NDI e webcam trovate           // WebP della Regia da decodificare
     canvas_rx: Receiver<(usize, u32, u32, Vec<u8>)>,          // decodificate: canale, larghezza, altezza, RGBA              // monitor delle uscite assente: finestre normali finche' non torna
     last_mon_check: Instant,
@@ -326,7 +327,7 @@ impl App {
         };
         {
             let src = self.sources.lock().unwrap();
-            s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams, "mics": src.mics });
+            s["sources"] = json!({ "ndi": src.ndi.iter().map(|(n, u)| json!({ "name": n, "url": u })).collect::<Vec<_>>(), "cams": src.cams, "mics": src.mics, "ndi_ips": self.ndi_ips });
         }
         // anteprime NDI (ndi_preview.rs): la Plancia le chiede al motore se c'e' questo campo
         s["ndi_previews"] = self.ndi_pv.status();
@@ -421,6 +422,18 @@ impl App {
             if let Some(p) = v["path"].as_str() {
                 let r = m.reply.clone();
                 crate::aplayer::peaks(p, move |s| { let _ = r.send(s); });
+            }
+            return;
+        }
+        // {cmd:"ndi.ips", ips:"a,b"}: PC in cui cercare le sorgenti NDI, dal prossimo avvio del motore
+        // (la libreria NDI legge la configurazione una volta sola)
+        if cmd == "ndi.ips" {
+            let ips = v["ips"].as_str().unwrap_or("");
+            let ok = ips.len() < 500 && ips.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ',' | ':'));
+            let r = if ok { devices::save_ips(&ndi_dir(&self.o), ips).map_err(|e| e.to_string()) } else { Err("indirizzi IP non validi".into()) };
+            match r {
+                Ok(()) => { self.ndi_ips = ips.to_string(); self.line(&format!("NDI: dal prossimo avvio cerco anche in {ips:?}")); }
+                Err(e) => self.line(&format!("NDI: indirizzi non salvati: {e}")),
             }
             return;
         }
@@ -1096,14 +1109,20 @@ fn mqtt_publisher(id: &str) -> rumqttc::Client {
     client
 }
 
+/// configurazione NDI di questo motore: accanto al suo modello
+fn ndi_dir(o: &Opts) -> PathBuf { o.state.parent().map(|p| p.join("ndi")).unwrap_or_else(|| PathBuf::from("ndi")) }
+
 fn main() -> anyhow::Result<()> {
     let o = opts()?;
     // --curtain: solo il sipario nero sotto le uscite (curtain.rs), nient'altro
     if std::env::args().any(|a| a == "--curtain") { return curtain::run(&o.monitor); }
     // NDI: indirizzi in cui cercare le sorgenti (--ndi-ips o GAIA_NDI_IPS), prima di ogni thread
     let ndi_ips = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--ndi-ips").map(|w| w[1].clone()).or_else(|| std::env::var("GAIA_NDI_IPS").ok());
+    // quelli scelti dalla Regia App (ndi.ips) vincono; la Standalone li passa lei con --ndi-ips
+    let ndi_dir = ndi_dir(&o);
+    let ndi_ips = devices::saved_ips(&ndi_dir).filter(|_| !o.standalone).or(ndi_ips).filter(|s| !s.is_empty());
     if let Some(ips) = &ndi_ips {
-        let dir = o.state.parent().map(|p| p.join("ndi")).unwrap_or_else(|| PathBuf::from("ndi"));
+        let dir = ndi_dir;
         if let Err(e) = devices::ndi_config(&dir, ips) { eprintln!("configurazione NDI: {e}"); }
     }
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&o.log)?;
@@ -1198,7 +1217,7 @@ fn main() -> anyhow::Result<()> {
     let now = Instant::now();
     let mut app = App {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
-        recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, sources: devices::start(),
+        recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, ndi_ips: ndi_ips.clone().unwrap_or_default(), sources: devices::start(),
         text_tx, text_last: HashMap::new(), spx_tx, spx_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),

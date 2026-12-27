@@ -4,7 +4,10 @@
 //! - **VBAN** (Gaia Show, docs/motore-video.md "Audio NDI"): il motore non suona niente; l'audio dei
 //!   canali NDI si mescola qui e parte come flusso VBAN (default "Video" su 127.0.0.1:6981) verso
 //!   gaia-audio, che lo mette nella Console come striscia VIDEO. Fader a legge quadratica, come le
-//!   strisce della Console. L'audio dei file video qui NON entra (in show passa dalla Console).
+//!   strisce della Console. Dal 27/12/2026 ci entra anche l'audio dei file, se lo si accende dalla Regia
+//!   (`aout` con `con`): **clip** (audio dei video, come nella Standalone) e **tracks** (cue audio e
+//!   tracce audio della timeline). Spenti di base: la musica la suona di solito la Console, e lo
+//!   stesso brano si sentirebbe due volte.
 //! - **Locale** (Regia Standalone, 10/12/2026, docs/regia-standalone.md): il motore suona lui sulla
 //!   scheda scelta (WASAPI): audio dei video (segue fader, bus, crossfader, master, volume e muto del
 //!   canale, come la v8: legge lineare), cue audio e tracce audio della timeline (aplayer.rs), NDI.
@@ -33,6 +36,20 @@ const MAX: usize = RATE as usize / 4;
 const TMAX: f64 = 4.0;
 /// feed a tempo: anticipo sull'immagine (l'uscita audio ha il suo ritardo)
 const LEAD: f64 = 0.03;
+/// lo stesso verso la Console: la coda della striscia VIDEO nel motore audio (~40 ms) piu' la scheda
+const LEAD_CON: f64 = 0.06;
+
+/// verso la Console (VBAN): audio dei video e audio di cue e tracce, accesi dalla Regia
+static CON_CLIPS: AtomicBool = AtomicBool::new(false);
+static CON_TRACKS: AtomicBool = AtomicBool::new(false);
+
+/// da dove viene un feed: dal vivo (NDI), audio di un video, cue audio o traccia audio
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum From {
+    Live,
+    Clip,
+    Track,
+}
 
 #[derive(Default)]
 struct Tm {
@@ -50,15 +67,17 @@ pub struct Feed {
     primed: AtomicBool,
     peak: AtomicU32,
     timed: Option<Mutex<Tm>>,
+    from: From,
+    lead: f64,
 }
 
 impl Feed {
     fn new() -> Self {
-        Feed { ring: Mutex::new(VecDeque::with_capacity(MAX * 2)), gain: AtomicU32::new(0f32.to_bits()), primed: AtomicBool::new(false), peak: AtomicU32::new(0), timed: None }
+        Feed { ring: Mutex::new(VecDeque::with_capacity(MAX * 2)), gain: AtomicU32::new(0f32.to_bits()), primed: AtomicBool::new(false), peak: AtomicU32::new(0), timed: None, from: From::Live, lead: LEAD }
     }
 
-    fn new_timed() -> Self {
-        Feed { timed: Some(Mutex::new(Tm::default())), ..Self::new() }
+    fn new_timed(from: From, lead: f64) -> Self {
+        Feed { timed: Some(Mutex::new(Tm::default())), from, lead, ..Self::new() }
     }
 
     /// campioni stereo interleaved a 48 kHz (dal thread di GStreamer)
@@ -107,7 +126,8 @@ impl Feed {
     pub fn timing(&self) -> (Option<f64>, f64, f64, bool) {
         let Some(tm) = &self.timed else { return (None, 0.0, 0.0, true) };
         let (Ok(r), Ok(tm)) = (self.ring.lock(), tm.lock()) else { return (None, 0.0, 0.0, true) };
-        let want = tm.clock.map(|(t, at, sp, p)| if p { t } else { t + at.elapsed().as_secs_f64() * sp });
+        // con l'anticipo dell'uscita: senza, chi riempie la coda la vedeva avanti e rifaceva il seek
+        let want = tm.clock.map(|(t, at, sp, p)| if p { t } else { t + (at.elapsed().as_secs_f64() + self.lead) * sp });
         (want, tm.head, tm.head + (r.len() / 2) as f64 / RATE as f64, r.is_empty())
     }
 
@@ -122,6 +142,15 @@ impl Feed {
     pub fn set_gain(&self, g: f32) { self.gain.store(g.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed); }
     pub fn gain(&self) -> f32 { f32::from_bits(self.gain.load(Ordering::Relaxed)) }
     pub fn is_timed(&self) -> bool { self.timed.is_some() }
+    /// si sente: sempre sulla scheda (Standalone) e dal vivo; i file verso la Console solo se accesi
+    pub fn enabled(&self) -> bool { is_local() || self.con_on() }
+    fn con_on(&self) -> bool {
+        match self.from {
+            From::Live => true,
+            From::Clip => CON_CLIPS.load(Ordering::Relaxed),
+            From::Track => CON_TRACKS.load(Ordering::Relaxed),
+        }
+    }
 
     /// picco dall'ultima lettura (prima del guadagno)
     pub fn take_peak(&self) -> f32 { f32::from_bits(self.peak.swap(0, Ordering::Relaxed)) }
@@ -161,37 +190,45 @@ impl Feed {
     fn take_timed(&self, out: &mut [f32]) {
         let Some(tm) = &self.timed else { return };
         let (Ok(mut r), Ok(mut tm)) = (self.ring.lock(), tm.lock()) else { return };
+        let was = self.primed.swap(false, Ordering::Relaxed);
         let Some((t, at, speed, paused)) = tm.clock else { return };
         // tempo fermo da piu' di mezzo secondo (canale tolto, motore bloccato): silenzio
         if paused || at.elapsed().as_secs_f64() > 0.5 || speed <= 0.0 { return; }
-        let want = t + (at.elapsed().as_secs_f64() + LEAD) * speed;
+        let want = t + (at.elapsed().as_secs_f64() + self.lead) * speed;
         if r.is_empty() { return; }
-        let d = tm.head - want;
-        if d > 0.08 { return; } // i campioni sono avanti: si aspetta
-        if d < -0.08 {
-            // indietro: si salta al punto giusto
-            let n = (((-d) * RATE as f64) as usize).min(r.len() / 2);
+        let mut d = tm.head - want;
+        // in corsa e quasi a posto: si continua. Se no ci si aggancia al punto esatto (i campioni
+        // avanti si aspettano, quelli indietro si saltano) e si rientra in rampa. Prima si recuperava
+        // tutto cambiando velocita', fino al 4 %: ogni partenza era calante o crescente per 3 secondi
+        let run = was && d.abs() <= 0.05;
+        if !run {
+            if d > 0.004 { return; }
+            let n = (((-d).max(0.0) * RATE as f64) as usize).min(r.len() / 2);
             r.drain(..n * 2);
             tm.head += n as f64 / RATE as f64;
             tm.frac = 0.0;
             if r.len() / 2 < FRAMES { return; }
+            d = 0.0;
         }
-        // piccola deriva: si legge un po' piu' piano o piu' in fretta finche' non si riallinea
-        let d = tm.head - want;
-        let step = speed * (1.0 - d.clamp(-0.08, 0.08) * 0.5);
+        // deriva fra gli orologi: al massimo lo 0,5 %, non si sente
+        let step = speed * (1.0 - (d * 0.2).clamp(-0.005, 0.005));
         let have = r.len() / 2;
         let mut pk = 0f32;
         let mut pos = tm.frac;
         for i in 0..FRAMES {
             let j = pos as usize;
-            if j >= have { break; }
+            if j + 1 >= have { break; }
+            // fra un campione e l'altro si interpola: saltarne o ripeterne uno gratta
+            let x = (pos - j as f64) as f32;
+            let k = if run { 1.0 } else { (i + 1) as f32 / FRAMES as f32 };
             for c in 0..2 {
-                let v = r[j * 2 + c];
+                let v = (r[j * 2 + c] + (r[j * 2 + 2 + c] - r[j * 2 + c]) * x) * k;
                 pk = pk.max(v.abs());
                 out[i * 2 + c] = v;
             }
             pos += step;
         }
+        self.primed.store(true, Ordering::Relaxed);
         let used = (pos as usize).min(have);
         r.drain(..used * 2);
         tm.head += used as f64 / RATE as f64;
@@ -246,11 +283,34 @@ pub fn new_feed() -> Option<Arc<Feed>> {
     register(Arc::new(Feed::new()))
 }
 
-/// un feed a tempo per un file (video o audio): solo con l'uscita locale (Regia Standalone). In show
-/// l'audio dei file non va al motore audio: la Console ha i suoi lettori
-pub fn new_timed_feed() -> Option<Arc<Feed>> {
-    if !is_local() { return None; }
-    register(Arc::new(Feed::new_timed()))
+/// un feed a tempo per l'audio di un video. Verso la Console c'e' sempre, anche da spento: cosi'
+/// accenderlo si sente subito, senza riaprire il video
+pub fn new_clip_feed() -> Option<Arc<Feed>> {
+    MIXER.get()?;
+    register(Arc::new(Feed::new_timed(From::Clip, if is_local() { LEAD } else { LEAD_CON })))
+}
+
+/// un feed a tempo per un cue audio o una traccia audio (None = spenti verso la Console: il file non si apre)
+pub fn new_track_feed() -> Option<Arc<Feed>> {
+    MIXER.get()?;
+    if !tracks_on() { return None; }
+    register(Arc::new(Feed::new_timed(From::Track, if is_local() { LEAD } else { LEAD_CON })))
+}
+
+/// cue audio e tracce audio si sentono
+pub fn tracks_on() -> bool { is_local() || CON_TRACKS.load(Ordering::Relaxed) }
+
+/// audio dei file verso la Console: cosa passa
+pub fn set_console(clips: Option<bool>, tracks: Option<bool>) {
+    if let Some(b) = clips { CON_CLIPS.store(b, Ordering::Relaxed); }
+    if let Some(b) = tracks { CON_TRACKS.store(b, Ordering::Relaxed); }
+}
+
+/// audio dei file verso la Console: stato per la Regia (None = il motore suona lui, o audio spento)
+pub fn console_state() -> Option<serde_json::Value> {
+    let m = MIXER.get().filter(|m| matches!(m.out, Out::Vban { .. }))?;
+    let pk = f32::from_bits(m.peak_out.load(Ordering::Relaxed));
+    Some(serde_json::json!({ "clips": CON_CLIPS.load(Ordering::Relaxed), "tracks": CON_TRACKS.load(Ordering::Relaxed), "peak": (pk * 1000.0).round() / 1000.0 }))
 }
 
 /// il motore suona lui (uscita locale)
@@ -346,15 +406,20 @@ pub fn packet(name: &str, counter: u32, s: &[f32]) -> Vec<u8> {
     p
 }
 
-/// mescola un pacchetto: somma dei feed col guadagno in rampa dal pacchetto prima (`sq`: legge
-/// quadratica, come le strisce della Console). None = nessun feed vivo
-fn mix(feeds: &mut Vec<(Weak<Feed>, f32)>, out: &mut [f32], tmp: &mut [f32], sq: bool) -> Option<()> {
+/// mescola un pacchetto: somma dei feed col guadagno in rampa dal pacchetto prima. `con` = verso la
+/// Console: NDI a legge quadratica come le sue strisce, i file lineari (un set suona uguale nella
+/// Standalone) e solo se accesi. None = niente da mandare
+fn mix(feeds: &mut Vec<(Weak<Feed>, f32)>, out: &mut [f32], tmp: &mut [f32], con: bool) -> Option<()> {
     feeds.retain(|(w, _)| w.strong_count() > 0);
     out.fill(0.0);
     if feeds.is_empty() { return None; }
+    let mut any = false;
     for (w, last) in feeds.iter_mut() {
         let Some(f) = w.upgrade() else { continue };
-        let g = f.gain();
+        let on = !con || f.con_on();
+        let g = if on { f.gain() } else { 0.0 };
+        any |= on || *last > 0.0;
+        let sq = con && !f.is_timed();
         if g <= 0.0 && *last <= 0.0 && !f.is_timed() {
             // muto: la coda si consuma lo stesso (niente ritardo che si accumula)
             f.take(tmp);
@@ -369,7 +434,7 @@ fn mix(feeds: &mut Vec<(Weak<Feed>, f32)>, out: &mut [f32], tmp: &mut [f32], sq:
         }
         *last = g;
     }
-    Some(())
+    any.then_some(())
 }
 
 /// "127.0.0.1:6981" o "6981" -> indirizzo
@@ -391,6 +456,8 @@ pub fn start(target: SocketAddr, name: &str) -> anyhow::Result<()> {
         let mut counter = 0u32;
         let mut t0 = Instant::now();
         let mut done = 0u64;
+        // picco in uscita, che scende piano come nell'uscita locale
+        let mut hold = 0f32;
         loop {
             std::thread::sleep(Duration::from_millis(2));
             let due = (t0.elapsed().as_secs_f64() * RATE as f64) as u64;
@@ -403,6 +470,8 @@ pub fn start(target: SocketAddr, name: &str) -> anyhow::Result<()> {
             while done + FRAMES as u64 <= due {
                 done += FRAMES as u64;
                 let has = { let Ok(mut f) = m.feeds.lock() else { break }; mix(&mut f, &mut out, &mut tmp, true).is_some() };
+                hold = out.iter().fold(0f32, |p, x| p.max(x.abs())).min(2.0).max(hold * 0.995);
+                m.peak_out.store(if hold < 1e-4 { 0f32 } else { hold }.to_bits(), Ordering::Relaxed);
                 if !has { continue; }
                 let _ = sock.send_to(&packet(name, counter, &out), *target);
                 counter = counter.wrapping_add(1);
@@ -719,7 +788,7 @@ mod tests {
 
     #[test]
     fn feed_a_tempo_segue_il_canale() {
-        let f = Feed::new_timed();
+        let f = Feed::new_timed(From::Track, LEAD);
         // 2 s di audio: il campione vale il suo tempo nel file
         let s: Vec<f32> = (0..RATE as usize * 2).flat_map(|i| { let v = i as f32 / RATE as f32; [v, v] }).collect();
         f.push_at(10.0, &s);
@@ -733,7 +802,8 @@ mod tests {
         // in corsa a 10,5 s: salta al punto giusto (piu' l'anticipo dell'uscita)
         f.set_clock(10.5, 1.0, false);
         f.take(&mut tmp);
-        assert!((tmp[0] - (0.5 + LEAD as f32)).abs() < 0.01, "{}", tmp[0]);
+        let z = FRAMES * 2 - 1; // il primo blocco entra in rampa
+        assert!((tmp[z] - (0.5 + LEAD as f32)).abs() < 0.01, "{}", tmp[z]);
         // seek indietro nel file: i campioni nuovi rimpiazzano la coda
         f.push_at(3.0, &s[..RATE as usize]);
         let (_, head, end, _) = f.timing();
@@ -742,6 +812,51 @@ mod tests {
         f.set_clock(2.0, 1.0, false);
         f.take(&mut tmp);
         assert!(tmp.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn feed_a_tempo_non_stona() {
+        // 440 Hz: dalla partenza in poi l'altezza e' giusta e l'onda non ha scatti
+        let f = Feed::new_timed(From::Track, LEAD_CON);
+        let w = std::f64::consts::TAU * 440.0 / RATE as f64;
+        f.push_at(0.0, &(0..RATE as usize).flat_map(|i| { let v = (i as f64 * w).sin() as f32; [v, v] }).collect::<Vec<_>>());
+        let mut tmp = vec![0f32; FRAMES * 2];
+        let mut all = Vec::new();
+        for k in 0..60 {
+            // il tempo del motore, come se il pacchetto k partisse adesso
+            f.set_clock(k as f64 * FRAMES as f64 / RATE as f64, 1.0, false);
+            f.take(&mut tmp);
+            all.extend(tmp.iter().step_by(2).copied());
+        }
+        let zeri: Vec<usize> = (1..all.len()).filter(|&i| all[i - 1] < 0.0 && all[i] >= 0.0).collect();
+        let hz = (zeri.len() - 1) as f64 * RATE as f64 / (zeri[zeri.len() - 1] - zeri[0]) as f64;
+        assert!((hz - 440.0).abs() < 2.5, "{hz}");
+        assert!(all.windows(2).all(|p| (p[1] - p[0]).abs() < 0.07), "scatti nell'onda");
+    }
+
+    #[test]
+    fn file_verso_la_console_solo_se_accesi() {
+        let clip = Arc::new(Feed::new_timed(From::Clip, LEAD));
+        let mut feeds = vec![(Arc::downgrade(&clip), 0.0)];
+        clip.push_at(0.0, &vec![0.8; RATE as usize * 2]);
+        clip.set_clock(0.2, 1.0, false);
+        clip.set_gain(0.5);
+        let (mut out, mut tmp) = (vec![0f32; FRAMES * 2], vec![0f32; FRAMES * 2]);
+        // spento: niente pacchetti alla Console
+        set_console(Some(false), Some(true));
+        assert!(mix(&mut feeds, &mut out, &mut tmp, true).is_none());
+        // acceso: si sente subito, a legge lineare (0,8 x 0,5) come nella Standalone
+        set_console(Some(true), None);
+        mix(&mut feeds, &mut out, &mut tmp, true).unwrap();
+        mix(&mut feeds, &mut out, &mut tmp, true).unwrap();
+        assert!((out[0] - 0.4).abs() < 1e-5, "{}", out[0]);
+        // rispento: un ultimo pacchetto in discesa (niente scatto), poi piu' niente
+        set_console(Some(false), Some(false));
+        mix(&mut feeds, &mut out, &mut tmp, true).unwrap();
+        assert!(out[FRAMES * 2 - 1].abs() < 1e-5);
+        assert!(mix(&mut feeds, &mut out, &mut tmp, true).is_none());
+        // sulla scheda (Standalone) gli interruttori non contano
+        assert!(mix(&mut feeds, &mut out, &mut tmp, false).is_some());
     }
 
     #[test]

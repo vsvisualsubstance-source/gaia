@@ -153,6 +153,30 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             });
         }
+        // Regia App: gli indirizzi li tiene il motore dello show, e per usarli va riavviato (lo si chiede:
+        // le uscite diventano nere per qualche secondo)
+        if progetto {
+            ui.global::<Mix>().set_ndi_edit(true);
+            ui.global::<Mix>().on_ndi_set({
+                let w = ui.as_weak();
+                move |t| {
+                    let Some(ui) = w.upgrade() else { return };
+                    let ips = standalone::clean_ips(&t);
+                    ui.global::<Mix>().set_ndi_ips(ips.clone().into());
+                    engine::send(serde_json::json!({ "cmd": "ndi.ips", "ips": ips }));
+                    common::ask(&ui, "Ricerca NDI", "Indirizzi salvati. Per usarli il motore video deve ripartire: le uscite restano nere per qualche secondo.\n\nRiavviarlo adesso? Con No valgono dal prossimo avvio.".into(),
+                        rfd::MessageButtons::YesNo, rfd::MessageLevel::Warning, |ui, r| {
+                            if r != rfd::MessageDialogResult::Yes { return common::info(ui, "NDI: indirizzi salvati, valgono dal prossimo avvio del motore video".into()); }
+                            common::info(ui, "NDI: riavvio il motore video…".into());
+                            let w = ui.as_weak();
+                            std::thread::spawn(move || {
+                                let ok = standalone::restart_show_engine();
+                                let _ = w.upgrade_in_event_loop(move |ui| if ok { common::info(&ui, "Motore video riavviato".into()) } else { common::err(&ui, "Motore video non riavviato (agente e avviatore non rispondono): riavvialo a mano".into()) });
+                            });
+                        });
+                }
+            });
+        }
         set::init(&ui, &plancia);
         ui.on_set_new({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::new_set(&ui); } } });
         ui.on_set_demo({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { set::demo_set(&ui); } } });
