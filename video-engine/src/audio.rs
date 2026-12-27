@@ -39,6 +39,11 @@ const LEAD: f64 = 0.03;
 /// lo stesso verso la Console: la coda della striscia VIDEO nel motore audio (~40 ms) piu' la scheda
 const LEAD_CON: f64 = 0.06;
 
+/// quanto la scheda va piu' in fretta dell'orologio del PC (0,001 = 0,1 %): ogni scheda ha il suo
+/// quarzo. La imparano i feed a tempo e vale per tutti
+static CARD: AtomicU32 = AtomicU32::new(0);
+fn card() -> f64 { f32::from_bits(CARD.load(Ordering::Relaxed)) as f64 }
+
 /// verso la Console (VBAN): audio dei video e audio di cue e tracce, accesi dalla Regia
 static CON_CLIPS: AtomicBool = AtomicBool::new(false);
 static CON_TRACKS: AtomicBool = AtomicBool::new(false);
@@ -59,6 +64,8 @@ struct Tm {
     clock: Option<(f64, Instant, f64, bool)>,
     /// lettura frazionaria (velocita' diversa da 1)
     frac: f64,
+    /// scarto medio dal punto voluto (secondi)
+    err: f64,
 }
 
 pub struct Feed {
@@ -196,22 +203,24 @@ impl Feed {
         if paused || at.elapsed().as_secs_f64() > 0.5 || speed <= 0.0 { return; }
         let want = t + (at.elapsed().as_secs_f64() + self.lead) * speed;
         if r.is_empty() { return; }
-        let mut d = tm.head - want;
-        // in corsa e quasi a posto: si continua. Se no ci si aggancia al punto esatto (i campioni
-        // avanti si aspettano, quelli indietro si saltano) e si rientra in rampa. Prima si recuperava
-        // tutto cambiando velocita', fino al 4 %: ogni partenza era calante o crescente per 3 secondi
-        let run = was && d.abs() <= 0.05;
+        let d = tm.head - want;
+        // la scheda chiede i blocchi a gruppi e il tempo del motore va a frame: lo scarto di un blocco
+        // balla di decine di ms senza che ci sia un salto. Conta quello medio (~0,4 s); da solo decide
+        // soltanto uno scarto grande (seek)
+        if was { tm.err += (d - tm.err) * 0.007; }
+        let run = was && d.abs() <= 0.2 && tm.err.abs() <= 0.05;
         if !run {
             if d > 0.004 { return; }
             let n = (((-d).max(0.0) * RATE as f64) as usize).min(r.len() / 2);
             r.drain(..n * 2);
             tm.head += n as f64 / RATE as f64;
             tm.frac = 0.0;
+            tm.err = 0.0;
             if r.len() / 2 < FRAMES { return; }
-            d = 0.0;
         }
-        // deriva fra gli orologi: al massimo lo 0,5 %, non si sente
-        let step = speed * (1.0 - (d * 0.2).clamp(-0.005, 0.005));
+        // si legge alla velocita' che compensa la scheda (imparata) piu' un ritocco per lo scarto rimasto
+        if run { CARD.store(((card() + tm.err * 0.04 * FRAMES as f64 / RATE as f64).clamp(-0.02, 0.02) as f32).to_bits(), Ordering::Relaxed); }
+        let step = speed * (1.0 - (card() + tm.err * 0.4).clamp(-0.025, 0.025));
         let have = r.len() / 2;
         let mut pk = 0f32;
         let mut pos = tm.frac;
@@ -254,6 +263,8 @@ struct Mixer {
     dev_gen: AtomicU64,
     dev_open: Mutex<String>,
     dev_err: Mutex<String>,
+    /// perche' non si suona sul driver ASIO scelto
+    asio_note: Mutex<String>,
     devices: Mutex<Vec<String>>,
     /// copia mono del mix (prima del volume generale) per l'analisi della reattivita' ("clip")
     tap: Mutex<VecDeque<f32>>,
@@ -266,7 +277,7 @@ static MIXER: OnceLock<Arc<Mixer>> = OnceLock::new();
 fn mixer_new(out: Out) -> Arc<Mixer> {
     Arc::new(Mixer {
         feeds: Mutex::new(Vec::new()), sent: AtomicU64::new(0), out, vol: AtomicU32::new(1f32.to_bits()), mon: AtomicBool::new(true), peak_out: AtomicU32::new(0),
-        device: Mutex::new(String::new()), dev_gen: AtomicU64::new(0), dev_open: Mutex::new(String::new()), dev_err: Mutex::new(String::new()),
+        device: Mutex::new(String::new()), dev_gen: AtomicU64::new(0), dev_open: Mutex::new(String::new()), dev_err: Mutex::new(String::new()), asio_note: Mutex::new(String::new()),
         devices: Mutex::new(Vec::new()), tap: Mutex::new(VecDeque::new()), rec: Mutex::new(None),
     })
 }
@@ -437,6 +448,20 @@ fn mix(feeds: &mut Vec<(Weak<Feed>, f32)>, out: &mut [f32], tmp: &mut [f32], con
     any.then_some(())
 }
 
+/// un blocco stereo steso su `n` frame (interpolazione lineare)
+pub fn stretch(b: &[f32], n: usize) -> Vec<f32> {
+    let m = b.len() / 2;
+    if n == m || m < 2 || n < 2 { return b.to_vec(); }
+    let mut o = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let p = i as f64 * (m - 1) as f64 / (n - 1) as f64;
+        let j = (p as usize).min(m - 2);
+        let x = (p - j as f64) as f32;
+        for c in 0..2 { o.push(b[j * 2 + c] + (b[j * 2 + 2 + c] - b[j * 2 + c]) * x); }
+    }
+    o
+}
+
 /// "127.0.0.1:6981" o "6981" -> indirizzo
 pub fn parse_target(s: &str) -> anyhow::Result<SocketAddr> {
     let s = s.trim();
@@ -492,6 +517,13 @@ pub fn start_local(device: &str) -> anyhow::Result<()> {
     scan_devices();
     std::thread::Builder::new().name("audio uscita".into()).spawn(move || local_loop(m))?;
     Ok(())
+}
+
+/// nome di una scheda in cpal e in GStreamer (elenco della Regia): possono avere in piu' il driver
+#[cfg(windows)]
+fn same_card(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim().to_lowercase(), b.trim().to_lowercase());
+    !a.is_empty() && !b.is_empty() && (a == b || a.starts_with(&b) || b.starts_with(&a))
 }
 
 /// schede di uscita (WASAPI se ci sono, senza doppioni)
@@ -556,17 +588,25 @@ fn local_block(m: &Mixer, out: &mut [f32], tmp: &mut [f32], hold: &mut f32) {
     m.sent.fetch_add(1, Ordering::Relaxed);
 }
 
-/// uscita su un driver ASIO (cpal): la callback della scheda chiede i campioni e il mix si fa li',
-/// a blocchi da FRAMES, sui primi due canali; gli altri restano muti. Il driver va a 48 kHz.
+/// uscita diretta sulla scheda (cpal): la callback chiede i campioni e il mix si fa li', a blocchi da
+/// FRAMES, sui primi due canali; gli altri restano muti. A 48 kHz. `asio`: driver ASIO; se no una
+/// scheda di Windows (WASAPI), "" = la predefinita (se cambia, si riapre su quella nuova).
+/// Dal 27/12/2026 anche per WASAPI: wasapi2sink teneva una coda di ~0,5 s che cresceva, e il suono
+/// usciva in ritardo sull'immagine.
 /// Ok quando cambia la scheda scelta o il driver si ferma (si riprova); Err se non si apre.
 #[cfg(windows)]
-fn asio_run(m: &Arc<Mixer>, name: &str, g: u64) -> Result<(), String> {
+fn card_run(m: &Arc<Mixer>, name: &str, g: u64, asio: bool) -> Result<(), String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let host = cpal::host_from_id(cpal::HostId::Asio).map_err(|e| format!("ASIO: {e}"))?;
+    let api = if asio { "ASIO" } else { "WASAPI" };
+    let host = cpal::host_from_id(if asio { cpal::HostId::Asio } else { cpal::HostId::Wasapi }).map_err(|e| format!("{api}: {e}"))?;
+    let dname = |d: &cpal::Device| d.description().map(|n| n.to_string()).unwrap_or_default();
     let want = name.to_lowercase();
     // devices() e non output_devices(): alcuni driver (Realtek ASIO) non dicono le frequenze finche'
     // non suonano e cpal li toglie dalle uscite. Si caricano in fila fino a quello voluto
-    let dev = host.devices().map_err(|e| format!("ASIO: {e}"))?
+    let dev = if !asio {
+        let d = if name.is_empty() { host.default_output_device() } else { host.output_devices().map_err(|e| format!("{api}: {e}"))?.find(|d| same_card(&dname(d), name)) };
+        d.ok_or_else(|| if name.is_empty() { "nessuna uscita audio".to_string() } else { format!("scheda \"{name}\" non trovata") })?
+    } else { host.devices().map_err(|e| format!("{api}: {e}"))?
         .find(|d| d.description().map(|n| n.to_string().to_lowercase().contains(&want)).unwrap_or(false))
         .ok_or_else(|| {
             // installato ma non si avvia: di solito la scheda non e' collegata (il driver resta nel
@@ -576,12 +616,20 @@ fn asio_run(m: &Arc<Mixer>, name: &str, g: u64) -> Result<(), String> {
             } else {
                 format!("driver ASIO \"{name}\" non installato")
             }
-        })?;
-    let label = format!("ASIO {}", dev.description().map(|n| n.to_string()).unwrap_or_else(|_| name.to_string()));
+        })? };
+    let opened = dname(&dev);
+    let label = if asio { format!("ASIO {}", if opened.is_empty() { name } else { &opened }) } else if name.is_empty() { "uscita predefinita".into() } else { name.to_string() };
     // 48 kHz: dalle configurazioni dichiarate, se no dalla predefinita del driver (cpal imposta la
     // frequenza all'apertura)
-    let (format, cfg) = match dev.supported_output_configs().ok().and_then(|mut it| it.find(|c| c.min_sample_rate() <= RATE && RATE <= c.max_sample_rate() && c.channels() >= 1)) {
+    // il primo formato che sappiamo scrivere (float, 32 bit, 16 bit), se si puo' stereo
+    let rank = |c: &cpal::SupportedStreamConfigRange| {
+        let f = match c.sample_format() { cpal::SampleFormat::F32 => 0, cpal::SampleFormat::I32 => 1, cpal::SampleFormat::I16 => 2, _ => return None };
+        (c.min_sample_rate() <= RATE && RATE <= c.max_sample_rate() && c.channels() >= 1).then_some((!asio && c.channels() != 2, f))
+    };
+    let (format, cfg) = match dev.supported_output_configs().ok().and_then(|it| it.filter_map(|c| rank(&c).map(|r| (r, c))).min_by_key(|x| x.0).map(|x| x.1)) {
         Some(c) => (c.sample_format(), c.with_sample_rate(RATE).config()),
+        // una scheda di Windows a un'altra frequenza: la converte GStreamer (open_out)
+        None if !asio => return Err(format!("{label}: non va a 48 kHz")),
         None => {
             let d = dev.default_output_config().map_err(|e| format!("{label}: nessuna uscita ({e})"))?;
             if d.channels() == 0 { return Err(format!("{label}: nessuna uscita")); }
@@ -623,20 +671,27 @@ fn asio_run(m: &Arc<Mixer>, name: &str, g: u64) -> Result<(), String> {
         f => return Err(format!("{label}: formato {f:?} non gestito")),
     }.map_err(|e| format!("{label}: {e}"))?;
     stream.play().map_err(|e| format!("{label}: {e}"))?;
-    m.dev_err.lock().unwrap().clear();
+    // su una scheda di Windows al posto di un driver ASIO che non parte: il motivo resta scritto
+    *m.dev_err.lock().unwrap() = m.asio_note.lock().unwrap().clone();
     *m.dev_open.lock().unwrap() = label;
+    let mut look = Instant::now();
     while m.dev_gen.load(Ordering::SeqCst) == g && !failed.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(20));
+        // la predefinita di Windows e' cambiata: si va su quella nuova
+        if !asio && name.is_empty() && look.elapsed() > Duration::from_secs(2) {
+            look = Instant::now();
+            if host.default_output_device().map(|d| dname(&d)).is_some_and(|n| n != opened) { break; }
+        }
     }
     drop(stream);
     if failed.load(Ordering::Relaxed) {
-        *m.dev_err.lock().unwrap() = "il driver ASIO si e' fermato: riprovo".into();
+        *m.dev_err.lock().unwrap() = if asio { "il driver ASIO si e' fermato: riprovo" } else { "la scheda audio si e' fermata: riprovo" }.into();
         std::thread::sleep(Duration::from_secs(1));
     }
     Ok(())
 }
 #[cfg(not(windows))]
-fn asio_run(_m: &Arc<Mixer>, _name: &str, _g: u64) -> Result<(), String> { Err("ASIO solo su Windows".into()) }
+fn card_run(_m: &Arc<Mixer>, _name: &str, _g: u64, _asio: bool) -> Result<(), String> { Err("solo su Windows".into()) }
 
 /// la pipeline d'uscita per una scheda: appsrc (il nostro mix) -> scheda
 fn open_out(device: &str) -> anyhow::Result<(gstreamer::Pipeline, gstreamer_app::AppSrc, String)> {
@@ -661,7 +716,9 @@ fn open_out(device: &str) -> anyhow::Result<(gstreamer::Pipeline, gstreamer_app:
         if sink.find_property(k).is_some() { sink.set_property_from_str(k, v); }
     }
     let caps = gst::Caps::builder("audio/x-raw").field("format", "F32LE").field("layout", "interleaved").field("rate", RATE as i32).field("channels", 2i32).build();
-    let src = gst_app::AppSrc::builder().caps(&caps).format(gst::Format::Time).is_live(true).do_timestamp(true).block(true).max_bytes((FRAMES * 8 * 6) as u64).build();
+    // niente tempi sui blocchi: il mix e' gia' continuo. Col tempo d'arrivo la scheda si riallineava
+    // da sola ogni ~5 s buttando ~60 ms di suono (visto sulla touring il 27/12/2026)
+    let src = gst_app::AppSrc::builder().caps(&caps).format(gst::Format::Time).is_live(true).do_timestamp(false).block(true).max_bytes((FRAMES * 8 * 6) as u64).build();
     let conv = gst::ElementFactory::make("audioconvert").build()?;
     let res = gst::ElementFactory::make("audioresample").build()?;
     let p = gst::Pipeline::new();
@@ -687,12 +744,25 @@ fn local_loop(m: Arc<Mixer>) {
             // in un thread nuovo: i driver ASIO vogliono COM in un appartamento a thread singolo,
             // questo thread l'ha gia' avviato GStreamer (wasapi2) in multithread
             let mm = m.clone();
-            let r = std::thread::Builder::new().name("audio asio".into()).spawn(move || asio_run(&mm, &name, g))
+            let r = std::thread::Builder::new().name("audio asio".into()).spawn(move || card_run(&mm, &name, g, true))
                 .map_err(|e| e.to_string()).and_then(|h| h.join().unwrap_or_else(|_| Err("ASIO: errore nel driver".into())));
             match r {
                 Ok(()) => continue,
                 Err(e) => { asio_err = Some(e); dev = String::new(); }
             }
+        }
+        // scheda di Windows: diretta. Se non si puo' (non va a 48 kHz, non c'e') resta la via di prima
+        let (mm, name) = (m.clone(), dev.clone());
+        let keep = asio_err.clone();
+        let r = std::thread::Builder::new().name("audio scheda".into()).spawn(move || {
+            if let Some(e) = keep { *mm.asio_note.lock().unwrap() = e; }
+            let r = card_run(&mm, &name, g, false);
+            mm.asio_note.lock().unwrap().clear();
+            r
+        }).map_err(|e| e.to_string()).and_then(|h| h.join().unwrap_or_else(|_| Err("errore nella scheda".into())));
+        match r {
+            Ok(()) => continue,
+            Err(e) => eprintln!("audio: {e}, passo da GStreamer"),
         }
         let opened = open_out(&dev).or_else(|e| {
             // scheda scelta che non c'e' (staccata): si va sulla predefinita, con l'errore
@@ -824,7 +894,9 @@ mod tests {
         let mut all = Vec::new();
         for k in 0..60 {
             // il tempo del motore, come se il pacchetto k partisse adesso
-            f.set_clock(k as f64 * FRAMES as f64 / RATE as f64, 1.0, false);
+            // con le irregolarita' di una scheda vera: blocchi a gruppi, +-40 ms
+            let balla = if k == 0 { 0.0 } else { [0.0, 0.04, -0.03, 0.06, -0.04][k % 5] };
+            f.set_clock(k as f64 * FRAMES as f64 / RATE as f64 + balla, 1.0, false);
             f.take(&mut tmp);
             all.extend(tmp.iter().step_by(2).copied());
         }
@@ -832,6 +904,16 @@ mod tests {
         let hz = (zeri.len() - 1) as f64 * RATE as f64 / (zeri[zeri.len() - 1] - zeri[0]) as f64;
         assert!((hz - 440.0).abs() < 2.5, "{hz}");
         assert!(all.windows(2).all(|p| (p[1] - p[0]).abs() < 0.07), "scatti nell'onda");
+    }
+
+    #[test]
+    fn allunga_un_blocco() {
+        let b: Vec<f32> = (0..FRAMES).flat_map(|i| [i as f32, -(i as f32)]).collect();
+        for n in [FRAMES - 3, FRAMES, FRAMES + 3] {
+            let o = stretch(&b, n);
+            assert_eq!(o.len(), n * 2);
+            assert_eq!((o[0], o[n * 2 - 2], o[n * 2 - 1]), (0.0, FRAMES as f32 - 1.0, 1.0 - FRAMES as f32));
+        }
     }
 
     #[test]

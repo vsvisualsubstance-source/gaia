@@ -709,7 +709,14 @@ cartella), scaletta, timeline, uscite, registrazione, player, formato dei set. D
 **Intonazione dell'audio dei file (27/12, in tutte e due).** Alla partenza e dopo ogni salto l'audio
 recuperava lo scarto cambiando velocità fino al 4 %: per 2-3 secondi era crescente (456 Hz invece di
 440). Ora si aggancia al punto esatto e poi corregge al massimo dello 0,5 %; fra un campione e
-l'altro interpola. Entra nella Standalone con la **0.9.1**.
+l'altro interpola. La 0.9.1 aveva però piccoli scatti sulle schede normali: usare la 0.9.2.
+
+**Uscita sulle schede di Windows (0.9.2, 27/12).** `wasapi2sink` a bassa latenza prendeva ~60 ms di
+campioni in più ogni 5 s e li metteva in coda: sulla touring il suono usciva 0,56 s dopo il suo punto,
+in crescita. Ora la scheda si apre direttamente con cpal, come i driver ASIO (`card_run`): 30 ms,
+nessuno scatto (misurato in loopback). GStreamer resta la riserva per le schede che non vanno a 48 kHz.
+Se cambia l'uscita predefinita di Windows il motore la segue. Nelle registrazioni i tempi dell'audio
+sono contati sui campioni: niente più buchi.
 
 Corretto il 27/12, in tutte e due: scegliere **Tessuto Testi** chiudeva il motore (dal 26/12: la palette
 comune era passata da 6 a 9 colori); il player non portava con sé il **carattere** di Tessuto Testi. Se il

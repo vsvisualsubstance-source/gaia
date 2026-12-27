@@ -117,9 +117,9 @@ impl Recorder {
             // (aggiunto sotto); il silenzio continuo tiene viva la traccia
             desc += " audiotestsrc wave=silence is-live=true ! audio/x-raw,rate=48000,channels=2 ! amix.";
             if clip_rx.is_some() {
-                desc += " appsrc name=asrc is-live=true format=time do-timestamp=true caps=\"audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2\" ! audioconvert ! queue max-size-time=2000000000 ! amix.";
+                desc += " appsrc name=asrc is-live=true format=time caps=\"audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2\" ! audioconvert ! queue max-size-time=2000000000 ! amix.";
             }
-            desc += &format!(" audiomixer name=amix ! audioconvert ! queue ! {} ! queue ! mux.", enc_a.unwrap_or("avenc_aac"));
+            desc += &format!(" audiomixer name=amix latency=100000000 ! audioconvert ! queue ! {} ! queue ! mux.", enc_a.unwrap_or("avenc_aac"));
         }
         if windows {
             // l'audio di Windows in loopback non manda niente quando non suona nulla: mescolato a un
@@ -155,9 +155,28 @@ impl Recorder {
         // il mix del motore entra nella registrazione da un thread suo, finche' la pipeline vive
         if let (Some(asrc), Some(rx)) = (asrc, clip_rx.take()) {
             let _ = std::thread::Builder::new().name("registrazione audio".into()).spawn(move || {
+                // tempi continui, contati sui campioni: i blocchi arrivano a gruppi e al passo della scheda,
+                // e col tempo d'arrivo il mixer lasciava buchi (scatti nel file). La deriva dall'orologio
+                // si toglie stendendo i blocchi su qualche frame in piu' o in meno
+                let rate = crate::audio::RATE as f64;
+                let (mut pos, mut err, mut rest) = (None::<f64>, 0.0f64, 0.0f64);
                 while let Ok(b) = rx.recv() {
+                    let Some(now) = asrc.current_running_time().map(|t| t.seconds_f64()) else { continue };
+                    let t = pos.unwrap_or(now);
+                    err += (now - t - err) * 0.007;
+                    let t = if (now - t).abs() > 0.3 { err = 0.0; now } else { t };
+                    let want = (b.len() / 2) as f64 * (1.0 + (err * 0.5).clamp(-0.03, 0.03)) + rest;
+                    let n = want.round().max(2.0);
+                    rest = want - n;
+                    pos = Some(t + n / rate);
+                    let b = crate::audio::stretch(&b, n as usize);
                     let bytes: Vec<u8> = b.iter().flat_map(|x| x.clamp(-1.0, 1.0).to_le_bytes()).collect();
-                    if asrc.push_buffer(gst::Buffer::from_slice(bytes)).is_err() { break; }
+                    let mut buf = gst::Buffer::from_slice(bytes);
+                    if let Some(m) = buf.get_mut() {
+                        m.set_pts(gst::ClockTime::from_nseconds((t * 1e9) as u64));
+                        m.set_duration(gst::ClockTime::from_nseconds((n / rate * 1e9) as u64));
+                    }
+                    if asrc.push_buffer(buf).is_err() { break; }
                 }
                 let _ = asrc.end_of_stream();
             });
