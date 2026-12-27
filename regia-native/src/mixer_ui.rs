@@ -3,7 +3,7 @@
 //! comandi al motore) e' in mixer.rs; qui solo dallo stato all'interfaccia e ritorno.
 
 use crate::mixer::{self, Mixer};
-use crate::{AppWindow, AudRow, ChanRow, CrsCol, CrsSw, FxRow, Mix, TxtRow, common, engine, sources};
+use crate::{AppWindow, AudRow, ChanRow, CrsCol, CrsSw, FxRow, Mix, PagBtn, PagCell, PagGrp, PagStrip, TxtRow, common, engine, sources};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -30,8 +30,13 @@ thread_local! {
     static CRS_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
     /// pagina mostrata nel pannello (posizione in pagina::PAGINE), 99 = nessuna
     static PAG_NOW: std::cell::Cell<usize> = const { std::cell::Cell::new(99) };
-    static PAG_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static PAG_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
+    /// pannello a schede: cursori del gruppo aperto, della scheda Colori e della scheda Audio
+    static CELLS: [Rc<VecModel<PagCell>>; 3] = std::array::from_fn(|_| Rc::new(VecModel::default()));
+    static GRPS: Rc<VecModel<PagGrp>> = Rc::new(VecModel::default());
+    /// cursori della vista Modificati, tenuti fermi finche' non si riapre: canale, pagina, posizioni
+    static MODIF: RefCell<Option<(i32, usize, Vec<usize>)>> = const { RefCell::new(None) };
+    static STELLE: RefCell<Value> = RefCell::new(crate::gruppi::leggi());
     static AUD_MODEL: Rc<VecModel<AudRow>> = Rc::new(VecModel::default());
 }
 
@@ -77,16 +82,68 @@ pub fn preview_wants(want: &mut serde_json::Map<String, Value>) {
 fn strs<T: Into<SharedString>>(a: impl IntoIterator<Item = T>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(a.into_iter().map(Into::into).collect::<Vec<SharedString>>()))
 }
-/// il pannello passa a un'altra pagina Tessuto: titolo, pulsanti (tre per riga), preset, palette
+/// il pannello passa a un'altra pagina Tessuto: titolo, pulsanti, preset, palette
 fn pag_page(g: &Mix, p: &crate::pagina::Pagina) {
     g.set_pag_title(p.title.into());
     g.set_pag_note(p.note.into());
-    let names: Vec<&str> = p.act.iter().map(|a| a.0).collect();
-    g.set_pag_acts(ModelRc::new(VecModel::from(names.chunks(3).map(|c| strs(c.iter().copied())).collect::<Vec<_>>())));
     g.set_pag_presets(strs(p.names()));
     g.set_pag_preset_index(0);
-    g.set_pag_pals(strs((p.palettes)().into_iter().map(|p| p.0)));
-    g.set_pag_pal_index(0);
+    schede_page(g, p);
+}
+
+/// pulsanti (cinque o sei per riga, i casuali avanti e indietro in testa) e palette del pannello a schede
+fn schede_page(g: &Mix, p: &crate::pagina::Pagina) {
+    let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32 };
+    let mut v = vec![b(crate::pagina::HIST[0], true, 0), b(crate::pagina::HIST[1], true, 1)];
+    v.extend(p.act.iter().enumerate().map(|(k, a)| b(a.0, false, k)));
+    // il primo Casuale fra Precedente e Successivo
+    if let Some(c) = v.iter().position(|x| x.text.starts_with("Casuale")) {
+        let c = v.remove(c);
+        v.insert(1, c);
+    }
+    g.set_pag_righe(ModelRc::new(VecModel::from(v.chunks(if v.len() > 10 { 6 } else { 5 }).map(|r| ModelRc::new(VecModel::from(r.to_vec()))).collect::<Vec<_>>())));
+    let col = |h: &String| { let c = mixer::hex_rgb(h); slint::Color::from_rgb_u8(c[0], c[1], c[2]) };
+    g.set_pag_strips(ModelRc::new(VecModel::from((p.palettes)().iter().map(|(n, c)| PagStrip { name: (*n).into(), cols: ModelRc::new(VecModel::from(c.iter().map(col).collect::<Vec<_>>())) }).collect::<Vec<_>>())));
+    g.set_pag_grp(2);
+}
+
+/// cursori e gruppi del pannello a schede
+fn schede_sync(g: &Mix, p: &crate::pagina::Pagina, n: usize, fc: i32, v: &[f64]) {
+    use crate::gruppi;
+    let grps = gruppi::di(p.key);
+    let pos = |k: &str| p.par.iter().position(|f| f.0 == k);
+    let diverso = |k: usize| (v[k] - p.par[k].4).abs() > 1e-4;
+    let stelle = STELLE.with(|s| gruppi::stelle(&s.borrow(), p.key));
+    let cell = |k: usize, intero: bool| {
+        let f = p.par[k];
+        PagCell { i: k as i32, label: if intero { f.1.into() } else { gruppi::corto(f.1).into() }, lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: v[k] as f32, text: p.text(k, v[k]).into(), n: (p.scelte)(f.5).len() as i32, star: stelle.iter().any(|s| s == f.0) }
+    };
+    let mut names = vec![PagGrp { name: "★ Preferiti".into(), on: false }, PagGrp { name: "Modificati".into(), on: false }];
+    names.extend(grps.iter().map(|x| PagGrp { name: x.0.into(), on: x.1.iter().filter_map(|k| pos(k)).any(diverso) }));
+    GRPS.with(|m| common::model_sync(m, names));
+    let grp = g.get_pag_grp().max(0) as usize;
+    let list: Vec<usize> = match grp {
+        gruppi::PREFERITI => stelle.iter().filter_map(|k| pos(k)).collect(),
+        gruppi::MODIFICATI => MODIF.with(|m| {
+            let mut m = m.borrow_mut();
+            let ora: Vec<usize> = grps.iter().flat_map(|x| x.1).chain(gruppi::colori(p.key)).filter_map(|k| pos(k)).filter(|k| diverso(*k)).collect();
+            let prima = m.take().filter(|x| x.0 == fc && x.1 == n).map(|x| x.2).unwrap_or_default();
+            let l = gruppi::modificati(&prima, &ora);
+            *m = Some((fc, n, l.clone()));
+            l
+        }),
+        _ => grps.get(grp - 2).map(|x| x.1.iter().filter_map(|k| pos(k)).collect()).unwrap_or_default(),
+    };
+    let righe = |l: Vec<usize>, intero: bool| {
+        // due nomi corti uguali nello stesso gruppo ("Quantità" di due cose): tutti e due interi
+        let doppio = |k: usize| l.iter().filter(|j| gruppi::corto(p.par[**j].1) == gruppi::corto(p.par[k].1)).count() > 1;
+        l.iter().map(|k| cell(*k, intero || doppio(*k))).collect::<Vec<_>>()
+    };
+    CELLS.with(|c| {
+        common::model_sync(&c[0], righe(list, grp < 2));
+        common::model_sync(&c[1], righe(gruppi::colori(p.key).iter().filter_map(|k| pos(k)).collect(), false));
+        common::model_sync(&c[2], righe(gruppi::AUDIO.iter().filter_map(|k| pos(k)).collect(), false));
+    });
 }
 
 /// righe dei canali e controlli del mix, dallo stato del mixer
@@ -320,8 +377,7 @@ pub fn refresh(ui: &AppWindow) {
                 if PAG_NOW.with(|p| p.replace(n)) != n {
                     pag_page(&g, pg);
                 }
-                let rows: Vec<FxRow> = pg.par.iter().enumerate().map(|(k, f)| FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.v[k] as f32, text: pg.text(k, c.v[k]).into() }).collect();
-                PAG_MODEL.with(|tm| common::model_sync(tm, rows));
+                schede_sync(&g, pg, n, fc, &c.v);
                 // frasi e parole: si riscrivono solo se diverse, cosi' il cursore resta dov'e' mentre si scrive
                 let t = |k: usize| SharedString::from(c.testi.get(k).map_or("", |t| t.as_str()));
                 g.set_pag_testi(pg.testi.len() >= 2);
@@ -612,9 +668,33 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_cde_rows(CDE_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_rows(CRS_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_cols(CRS_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_pag_rows(PAG_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_pag_cols(PAG_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_pag_hists(strs(crate::pagina::HIST));
+    CELLS.with(|c| {
+        g.set_pag_cells(ModelRc::from(c[0].clone()));
+        g.set_pag_col_cells(ModelRc::from(c[1].clone()));
+        g.set_pag_aud_cells(ModelRc::from(c[2].clone()));
+    });
+    g.set_pag_grps(GRPS.with(|m| ModelRc::from(m.clone())));
+    // scheda o gruppo aperti: la vista Modificati si rifa' da capo
+    g.on_pag_vista({
+        let w = w.clone();
+        move || { MODIF.with(|m| m.borrow_mut().take()); if let Some(ui) = w.upgrade() { refresh(&ui) } }
+    });
+    g.on_pag_star({
+        let w = w.clone();
+        move |k| {
+            let Some(p) = crate::pagina::PAGINE.get(PAG_NOW.with(|p| p.get())) else { return };
+            let Some(f) = p.par.get(k.max(0) as usize) else { return };
+            let r = STELLE.with(|s| { crate::gruppi::stella(&mut s.borrow_mut(), p.key, f.0); crate::gruppi::scrivi(&s.borrow()) });
+            let Some(ui) = w.upgrade() else { return };
+            if let Err(e) = r { crate::common::info(&ui, format!("Preferiti non salvati: {e}")); }
+            refresh(&ui);
+        }
+    });
+    g.on_pag_scelte(|k| {
+        let p = crate::pagina::PAGINE.get(PAG_NOW.with(|p| p.get()));
+        strs(p.and_then(|p| Some((p.scelte)(p.par.get(k.max(0) as usize)?.5))).unwrap_or(&[]).iter().copied())
+    });
     g.set_pag_pal_acts(strs(crate::pagina::PAL_ACT));
     g.set_crs_pal(ModelRc::new(VecModel::from(
         mixer::CRS_PAL.iter().map(|h| { let c = mixer::hex_rgb(h); CrsSw { hex: (*h).into(), col: slint::Color::from_rgb_u8(c[0], c[1], c[2]) } }).collect::<Vec<_>>(),

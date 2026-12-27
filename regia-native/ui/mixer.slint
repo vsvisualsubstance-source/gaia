@@ -74,6 +74,22 @@ export struct FxRow {
     text: string,
 }
 
+// pannello Effetti a schede (ui/pannello.slint): un cursore (n = 0) o una scelta fra n voci
+export struct PagCell {
+    i: int,
+    label: string,
+    lo: float,
+    hi: float,
+    home: float,
+    value: float,
+    text: string,
+    n: int,
+    star: bool,
+}
+export struct PagGrp { name: string, on: bool }
+export struct PagBtn { text: string, hist: bool, k: int }
+export struct PagStrip { name: string, cols: [color] }
+
 // un file nell'elenco del canale (Regia Standalone, src/bins.rs)
 export struct BinRow {
     name: string,
@@ -182,21 +198,27 @@ export global Mix {
     in property <[CrsSw]> crs-pal;
     in property <[FxRow]> tes-rows;
     in property <[string]> tes-presets;
-    // pagine Tessuto (Lava, Cellule...): titolo, cursori, pulsanti a righe di tre, palette A/B (pag-bank = quella mostrata), preset
+    // pagine Tessuto (Lava, Cellule...), pannello a schede (ui/pannello.slint, src/gruppi.rs): titolo, gruppi, cursori, pulsanti, palette A/B (pag-bank = quella mostrata), preset
     in property <bool> pag-on;
-    in property <[FxRow]> pag-rows;
     in property <string> pag-title;
     in property <string> pag-note;
-    in property <[[string]]> pag-acts;
-    in property <[string]> pag-hists;
     in property <[string]> pag-pal-acts;
     in property <[string]> pag-presets;
     in-out property <int> pag-preset-index;
     in-out property <string> pag-preset-name;
-    in property <[string]> pag-pals;
-    in-out property <int> pag-pal-index;
     in-out property <int> pag-bank;
     in property <[CrsCol]> pag-cols;
+    in-out property <int> pag-tab: 0;
+    in-out property <int> pag-grp: 2;
+    in property <[PagGrp]> pag-grps;
+    in property <[PagCell]> pag-cells;
+    in property <[PagCell]> pag-col-cells;
+    in property <[PagCell]> pag-aud-cells;
+    in property <[[PagBtn]]> pag-righe;
+    in property <[PagStrip]> pag-strips;
+    callback pag-vista();
+    callback pag-star(int);
+    callback pag-scelte(int) -> [string];
     // Tessuto Testi: le frasi dell'utente, le parole dei testi generati, il file del carattere
     in property <bool> pag-testi;
     in-out property <string> pag-frasi;
@@ -836,75 +858,6 @@ export component FxPanel inherits Rectangle {
                     }
                 }
                 if Mix.fx-ch >= 0 && Mix.cde-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
-                if Mix.fx-ch >= 0 && Mix.pag-on: Text { text: Mix.pag-title; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
-                if Mix.fx-ch >= 0 && Mix.pag-on: Text { text: Mix.pag-note; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
-                if Mix.fx-ch >= 0 && Mix.pag-on: VerticalLayout {
-                    spacing: 3px;
-                    for riga[n] in Mix.pag-acts: HorizontalLayout {
-                        spacing: 3px;
-                        for p[k] in riga: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-act(Mix.fx-ch, n * 3 + k); } }
-                    }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
-                    spacing: 3px;
-                    for p[k] in Mix.pag-hists: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-hist(Mix.fx-ch, k); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
-                    spacing: 3px;
-                    ComboBox { horizontal-stretch: 1; model: Mix.pag-presets; current-index <=> Mix.pag-preset-index; }
-                    Btn { text: "Richiama"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 0, Mix.pag-preset-index, ""); } }
-                    Btn { text: "Elimina"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 2, Mix.pag-preset-index, ""); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
-                    spacing: 3px;
-                    LineEdit { horizontal-stretch: 1; text <=> Mix.pag-preset-name; placeholder-text: "nome del preset"; font-size: 11px; }
-                    Btn { text: "Salva"; width: 60px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 1, 0, Mix.pag-preset-name); } }
-                    Btn { text: "Importa…"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-preset(Mix.fx-ch, 3, 0, ""); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on && Mix.pag-testi: VerticalLayout {
-                    spacing: 3px;
-                    Text { text: "Le mie frasi (una per riga)"; color: Theme.dim; font-size: 11px; font-weight: 700; }
-                    TextEdit { height: 116px; font-size: 12px; wrap: no-wrap; text <=> Mix.pag-frasi; edited(t) => { Mix.pag-testo(Mix.fx-ch, 0, t); } }
-                    Text { text: "Parole per i testi generati"; color: Theme.dim; font-size: 11px; font-weight: 700; }
-                    LineEdit { font-size: 11px; text <=> Mix.pag-parole; edited(t) => { Mix.pag-testo(Mix.fx-ch, 1, t); } }
-                    HorizontalLayout {
-                        spacing: 3px;
-                        Btn { text: "Frasi da .txt…"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-carica(Mix.fx-ch, 0); } }
-                        Btn { text: Mix.pag-file == "" ? "Carica carattere…" : Mix.pag-file; horizontal-stretch: 1; min-height: 26px; font-size: 11px; clicked => { Mix.pag-carica(Mix.fx-ch, 1); } }
-                    }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
-                    spacing: 3px;
-                    height: 30px;
-                    Btn { text: "Palette A"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.pag-bank == 0; clicked => { Mix.pag-bank = 0; Mix.pag-bank-changed(); } }
-                    Btn { text: "Palette B"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.pag-bank == 1; clicked => { Mix.pag-bank = 1; Mix.pag-bank-changed(); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
-                    spacing: 3px;
-                    for p[k] in Mix.pag-pal-acts: Btn { text: p; horizontal-stretch: 1; min-height: 26px; font-size: 10px; clicked => { Mix.pag-pal(Mix.fx-ch, Mix.pag-bank, k + 1, 0); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: HorizontalLayout {
-                    spacing: 3px;
-                    ComboBox { horizontal-stretch: 1; model: Mix.pag-pals; current-index <=> Mix.pag-pal-index; }
-                    Btn { text: "Metti"; width: 70px; min-height: 26px; font-size: 11px; clicked => { Mix.pag-pal(Mix.fx-ch, Mix.pag-bank, 0, Mix.pag-pal-index); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: VerticalLayout {
-                    spacing: 6px;
-                    for c in Mix.pag-cols: CrsColorBox { c: c; hex(h) => { Mix.pag-color(Mix.fx-ch, c.key, h); } hsv(a, b, d) => { Mix.pag-hsv(Mix.fx-ch, c.key, a, b, d); } }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: VerticalLayout {
-                    spacing: 2px;
-                    for r[k] in Mix.pag-rows: VerticalLayout {
-                        spacing: 0px;
-                        HorizontalLayout {
-                            height: 16px;
-                            Text { text: r.label; color: abs(r.value - r.home) > 0.0001 ? Theme.fg : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                            Text { text: r.text; color: abs(r.value - r.home) > 0.0001 ? Theme.warn : Theme.dim; font-size: 11px; vertical-alignment: center; }
-                        }
-                        HFader { value: r.value; lo: r.lo; hi: r.hi; home: r.home; centre-mark: r.lo < 0; changed(v) => { Mix.set-pag(Mix.fx-ch, k, v); } }
-                    }
-                }
-                if Mix.fx-ch >= 0 && Mix.pag-on: Text { text: "Effetti"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 26px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.tes-on: Text { text: "Tessuto"; color: Theme.fg; font-size: 12px; font-weight: 800; height: 22px; vertical-alignment: bottom; }
                 if Mix.fx-ch >= 0 && Mix.tes-on: HorizontalLayout {
                     spacing: 3px;

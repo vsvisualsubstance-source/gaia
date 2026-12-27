@@ -788,3 +788,17 @@ La vecchia timeline del motore (`tl.set` / `tl.fx`, traccia VIDEO MOTORE della P
 - **Plancia**: VIDEO MOTORE si vede solo se ha cue, in sola lettura, con la scritta "CONVERTI nella
   corsia REGIA". **App Show**: niente più VIDEO MOTORE (motori eseguiti: PatchDeck A/B). **Regia
   nativa**: via la striscia TIMELINE e i suoi effetti. **gaia-link**: via la corsia vmotore.
+
+## Pannello a schede dei Tessuti (0.9.3, 27/12/2026)
+
+Vale per la Regia App e la Standalone. Le otto pagine di `pagina.rs` non usano più la colonna unica di
+cursori (`FxPanel`, resta per gli altri generatori e per i canali con video) ma `ui/pannello.slint`:
+schede Generatore / Colori / Audio / Effetti canale, barre con nome e valore dentro, 1-3 colonne.
+
+- **Gruppi** in `src/gruppi.rs`, gli stessi delle pagine web. Un generatore nuovo va aggiunto lì: il
+  test `ogni_cursore_sta_in_un_posto_solo` fallisce se manca un cursore.
+- **Preferiti** in `%LOCALAPPDATA%\RegiaStandalone\preferiti.json` (pagina -> chiavi dei cursori).
+- **Modificati**: i cursori già mostrati restano fermi finché non si riapre la vista, così non
+  spariscono sotto il mouse quando tornano al valore iniziale.
+- **Preset a un clic**, senza "Richiama" (scelta del 27/12). Si torna indietro con Annulla;
+  "‹ Precedente" scorre solo i Casuali, come nelle pagine web.
