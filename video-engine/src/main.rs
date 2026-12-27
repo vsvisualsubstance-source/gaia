@@ -1107,6 +1107,14 @@ fn main() -> anyhow::Result<()> {
         if let Err(e) = devices::ndi_config(&dir, ips) { eprintln!("configurazione NDI: {e}"); }
     }
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&o.log)?;
+    // se il motore cade, il motivo resta nel log (nella Standalone lo stderr non lo vede nessuno)
+    if let Ok(f) = log.try_clone() {
+        let prima = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |i| {
+            let _ = writeln!(&f, "{} CADUTO: {}", hms(), i.to_string().replace('\n', " "));
+            prima(i);
+        }));
+    }
     let free = o.free;
     let clock = clock::ShowClock::start(47810, std::net::Ipv4Addr::new(239, 255, 42, 99), free)?;
     let addr = format!("127.0.0.1:{}", o.port);

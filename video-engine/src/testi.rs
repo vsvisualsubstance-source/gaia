@@ -111,7 +111,9 @@ const CAMPI: [&str; 62] = [
     "tvar", "tin", "gt", "dz", "nch", "peso", "cont", "dett",
 ];
 /// V, eye, V0, eye0, colori, spettro
-const VEC: usize = 3 + 1 + 3 + 1 + 6 + 16;
+/// colori mandati allo shader (`C` in `struct U`): non MAXC, che e' della pagina che ne ha di piu'
+const NCOL: usize = 6;
+const VEC: usize = 3 + 1 + 3 + 1 + NCOL + 16;
 const NU: usize = CAMPI.len().next_multiple_of(4) + VEC * 4;
 
 const SH_LET: &str = r#"
@@ -1018,7 +1020,7 @@ impl Gpu {
         for v in [vis, vis0] {
             for r in v.v.iter().chain([&v.eye]) { u.extend_from_slice(&[r[0], r[1], r[2], 0.0]); }
         }
-        u.extend_from_slice(&col);
+        u.extend_from_slice(&col[..NCOL * 4]);
         u.extend_from_slice(sp);
         debug_assert_eq!(u.len(), NU);
         g.queue.write_buffer(ub, 0, bytemuck::cast_slice(&u));

@@ -863,3 +863,24 @@ pub fn base_field(k: &str) -> Value {
 pub fn save_pending() -> bool {
     SET.with(|s| s.borrow().pending.is_some())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// un generatore nuovo deve stare nel set (file della Standalone, progetto e show) e in Annulla:
+    /// se manca qui, le due app salvano o ritrovano cose diverse
+    #[test]
+    fn ogni_generatore_sta_nel_set_e_in_annulla() {
+        for k in gaia_link::regia::CH_PARTS {
+            if k == "fx" {
+                continue; // composto a parte, valore per valore
+            }
+            let m = if k == "aud" { json!({ "channels": [{ "src": "lava" }], "regia": { "model": { "ch": [{ k: { "x": 1 } }] } } }) } else { json!({ "channels": [{ "src": "lava", k: { "x": 1 } }] }) };
+            assert_eq!(to_v8(&m, &Value::Null, "")["ch"][0][k]["x"], 1, "{k} non va nel set");
+            let d = crate::undo::ch_diff(0, &json!({ "src": "lava", k: { "x": 1 } }), &json!({ "src": "lava", k: { "x": 2 } }));
+            assert_eq!(d.unwrap_or(Value::Null)[k]["x"], 2, "{k} non va in Annulla");
+            assert_eq!(gaia_link::regia::channel_cmd(0, &json!({ "src": "lava", k: { "x": 1 } }))[k]["x"], 1, "{k} non torna al motore");
+        }
+    }
+}

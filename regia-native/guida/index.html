@@ -39,10 +39,11 @@
 <div class="wrap">
 <nav>
   <h1>Regia Standalone</h1>
-  <div class="ver">Guida rapida · versione 0.8.5</div>
+  <div class="ver">Guida rapida · versione 0.9.0</div>
   <a href="#avvio">1. Primo avvio</a>
   <a href="#finestra">2. La finestra e i layout</a>
   <a href="#canali">3. Canali e sorgenti</a>
+  <a href="#generatori">Generatori</a>
   <a href="#effetti">4. Effetti e reattività audio</a>
   <a href="#mix">5. Mix, transizioni e scene</a>
   <a href="#scaletta">6. Scaletta</a>
@@ -70,7 +71,7 @@
 
 <h2 id="finestra">2. La finestra e i layout</h2>
 <figure><img src="img/finestra.jpg" alt="La finestra della Regia Standalone con canali, programma e bus"><figcaption>Barra in alto, canali a sinistra, programma e bus A/B a destra.</figcaption></figure>
-<p><b>Barra in alto:</b> <span class="ui">Nuovo set</span>, <span class="ui">Set di prova</span>, <span class="ui">Apri…</span>, <span class="ui">Salva</span>, <span class="ui">Salva con nome…</span>, il menu <b>Layout</b>, <span class="ui">Pannelli…</span>, il nome del set (con "● modifiche non salvate"), <span class="ui">Spegni motore</span>, <span class="ui">LINK</span>, <span class="ui">Guida</span> (questa pagina) e <span class="ui">i</span> (versione e licenze).</p>
+<p><b>Barra in alto:</b> <span class="ui">Nuovo set</span>, <span class="ui">Set di prova</span>, <span class="ui">Apri…</span>, <span class="ui">Salva</span>, <span class="ui">Salva con nome…</span>, <span class="ui">Annulla</span> e <span class="ui">Ripeti</span>, il menu <b>Layout</b>, <span class="ui">Pannelli…</span>, il nome del set (con "● modifiche non salvate"), <span class="ui">Spegni motore</span>, <span class="ui">LINK</span>, <span class="ui">Guida</span> (questa pagina) e <span class="ui">i</span> (versione e licenze).</p>
 <h3>Layout pronti</h3>
 <table>
   <tr><th>Layout</th><th>Per cosa</th></tr>
@@ -88,7 +89,7 @@
 <p>Ogni canale (CH1, CH2…) è una sorgente con il suo fader. Da 1 a 16 canali: <span class="ui">+ Canale</span> e <span class="ui">− Ultimo</span> nel pannello Mix e transizioni.</p>
 <ul>
   <li><b>Scegliere il canale:</b> tocca il suo nome (CH1…). Il pannello <b>Canale selezionato</b> mostra file, trasporto ed effetti di quel canale.</li>
-  <li><b>Sorgente:</b> tocca il nome della sorgente sotto l'anteprima: generatori (plasma, tunnel, particelle, test card, colore, testo…), file dalla libreria o dai dischi, webcam e ingressi video, NDI ("Dal vivo").</li>
+  <li><b>Sorgente:</b> tocca il nome della sorgente sotto l'anteprima: generatori (Spectra, i Tessuto, plasma, tunnel, particelle, test card, colore, testo…: vedi <a href="#generatori">Generatori</a>), file dalla libreria o dai dischi, webcam e ingressi video, NDI ("Dal vivo").</li>
   <li><b>File del canale:</b> in Canale selezionato <span class="ui">+ Importa file</span> (anche più file insieme). Tocca un file dell'elenco per caricarlo, × per toglierlo, ⚠ se il file non c'è più.</li>
   <li><b>Trasporto:</b> PLAY/PAUSA, DA CAPO, LOOP e la barra della posizione (tocca o trascina). Sotto: volume e MUTO dell'audio del file.</li>
   <li><b>A / B / T:</b> manda il canale al bus A, al bus B o sempre in uscita (T = thru). Sotto: modo di fusione (Normal, Screen…) e adattamento (Riempi, Contieni, Stira).</li>
@@ -96,8 +97,31 @@
   <li><b>UPSCALE:</b> ingrandisce le sorgenti più piccole dell'uscita (per esempio NDI 720p su 1080p). Sulle schede NVIDIA RTX lo fa NVIDIA.</li>
 </ul>
 
+<h2 id="generatori">Generatori</h2>
+<p>Un generatore disegna da solo, senza file. I suoi comandi stanno nel pannello degli effetti: scegli il generatore come sorgente e tocca <span class="ui">FX</span> sul canale.</p>
+<table>
+  <tr><th>Generatore</th><th>Cosa disegna</th></tr>
+  <tr><td>Spectra</td><td>l'analisi dell'audio, in 11 viste</td></tr>
+  <tr><td>Tessuto</td><td>una materia viva con luce, granuli e particelle</td></tr>
+  <tr><td>Tessuto Lava</td><td>fluido caldo a due palette</td></tr>
+  <tr><td>Tessuto Cellule</td><td>cellule e bolle che si dividono e si fondono</td></tr>
+  <tr><td>Tessuto Testi</td><td>frasi tue o generate, nello spazio; <span class="ui">Frasi da .txt</span> e <span class="ui">Carica carattere</span></td></tr>
+  <tr><td>Tessuto Veli</td><td>veli e fili di punti luminosi</td></tr>
+  <tr><td>Tessuto Corde</td><td>corde tese che vibrano (le "Corde cinetiche" di prima restano)</td></tr>
+  <tr><td>Tessuto Creste</td><td>profili di montagna in fila (le "Creste" di prima restano)</td></tr>
+  <tr><td>Tessuto Rilievo</td><td>un paesaggio in controluce, con ombre e nebbia</td></tr>
+  <tr><td>Tessuto Linee</td><td>fili di luce in 3D: nastro, anelli, terreno, griglie, globo, nodo, fibre</td></tr>
+</table>
+<ul>
+  <li><b>Preset:</b> ognuno ha i suoi pronti; <span class="ui">Salva</span> ne aggiunge di tuoi. Sono gli stessi nella Regia Standalone e nella Regia di Gaia Show, sullo stesso PC.</li>
+  <li><b>Casuale:</b> un aspetto nuovo a ogni tocco; <span class="ui">‹ Precedente</span> e <span class="ui">Successivo ›</span> tornano su quelli già usciti.</li>
+  <li><b>Audio:</b> nei Tessuto la reazione alla musica parte da zero. Scegli prima cosa ascoltare (pannello Audio → Reattività audio), poi nei cursori del generatore cosa muovono bassi, medi, alti e cassa, e quanto.</li>
+  <li><b>Qualità:</b> "Normale" va bene quasi sempre. "4K pieno" pesa molto: provala prima dello spettacolo.</li>
+</ul>
+<div class="tip">Appena acceso il motore, i generatori più grandi restano neri per qualche secondo: si stanno preparando.</div>
+
 <h2 id="effetti">4. Effetti e reattività audio</h2>
-<p>Il tasto <span class="ui">FX</span> di un canale apre i suoi effetti: scala, rotazione, rumore, deforma, colore, luminosità, contrasto, saturazione, sfocatura, inversione e altri. Doppio clic su un cursore = valore iniziale.</p>
+<p>Il tasto <span class="ui">FX</span> di un canale apre i suoi effetti: scala, rotazione, rumore, deforma, colore, luminosità, contrasto, saturazione, sfocatura, inversione, <b>profondità</b> e <b>stereoscopia</b> (3D finto dalla luce dell'immagine), onda e particelle Creste e altri. Doppio clic su un cursore = valore iniziale.</p>
 <h3>Reattività audio del canale</h3>
 <ol>
   <li>Nel pannello <span class="ui">Audio</span>, sezione <b>Reattività audio</b>, scegli cosa ascoltare: l'audio delle clip e dei cue, un ingresso (microfono, scheda) o tutti e due. Gli indicatori bassi/medi/alti/livello/colpo devono muoversi.</li>
@@ -122,6 +146,9 @@
   <li><b>Aggiungere cue:</b> <span class="ui">+ Importa video</span>, <span class="ui">+ Cue audio…</span>, cue dai file caricati, cue di testo da un elenco.</li>
   <li><b>Editor del cue:</b> nome, sorgente, canale, uscita su bus, <b>Scena effetti</b>, audio del video, <b>Audioreattivo</b>, entrata, sfuma gli altri, al termine (ferma, ripeti, sfuma a nero, segue il prossimo), sfumatura finale, durata, inizio/fine nel file, opacità, note.</li>
   <li>Selezione multipla con <kbd>Ctrl</kbd>+clic o <kbd>Maiusc</kbd>+clic: le modifiche valgono per tutti. Trascina un cue per spostarlo. Vista <b>Lista</b> o <b>Striscia</b>.</li>
+  <li><b>Standby pronto:</b> accanto al prossimo cue leggi PRONTO, APRO…, MANCA o ERRORE. Il motore tiene già aperto il file del prossimo GO.</li>
+  <li><b>Segui:</b> l'elenco scorre da solo sul cue in onda.</li>
+  <li><span class="ui">Verifica show</span>: prova ad aprire ogni file di scaletta e timeline e dice cosa non va (mancanti, formati, file troppo pesanti). Fallo prima dello spettacolo.</li>
   <li><span class="ui">Ricarica file mancanti</span> (in rosso) quando i file sono stati spostati: scegli i file e i cue li ritrovano dal nome.</li>
 </ul>
 
@@ -190,7 +217,7 @@
 <h2 id="player">12. Player bloccato</h2>
 <p>Per lasciare lo spettacolo a un tecnico senza che possa cambiarlo.</p>
 <ol>
-  <li>Nella scaletta: <span class="ui">Crea player…</span>. La Regia controlla che ci siano tutti i file, chiede nome e cartella e propone di copiare i file accanto al player.</li>
+  <li>Nella scaletta: <span class="ui">Crea player…</span>. La Regia controlla che ci siano tutti i file, chiede nome e cartella e propone di copiare i file accanto al player, compreso il carattere caricato in Tessuto Testi.</li>
   <li>Il tecnico apre il file <code>.regia-player</code> (doppio clic). Il player carica i file dalla sua cartella e scarta quelli diversi dagli originali.</li>
   <li>Nel player: GO, precedente/successivo, pausa, sfuma a nero, uscite, audio. Niente file nuovi, niente modifiche alle sorgenti. <span class="ui">Ripristina scaletta originale</span> riporta ordine e tempi del regista.</li>
 </ol>
@@ -227,6 +254,7 @@
   <tr><td><kbd>Maiusc</kbd>+<kbd>Spazio</kbd></td><td>timeline: PLAY / PAUSA</td></tr>
   <tr><td><kbd>Maiusc</kbd>+<kbd>1</kbd> … <kbd>9</kbd></td><td>cambia layout</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> · <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>S</kbd></td><td>salva · salva con nome</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> · <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>Z</kbd></td><td>annulla · ripeti (non i comandi dal vivo: fader, crossfader, master)</td></tr>
   <tr><td><kbd>G</kbd> (nel mapping)</td><td>griglia sull'uscita</td></tr>
 </table>
 <p>Il pannello <b>Scorciatoie</b> della Regia ha lo stesso elenco.</p>

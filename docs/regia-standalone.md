@@ -689,9 +689,27 @@ nessuna funzione nuova nella Standalone. Setup `RegiaStandalone-0.8.4.exe`.
   gia' aperta (lock TCP su porta del motore + 20000).
 Setup `RegiaStandalone-0.8.5.exe`.
 
-## Dopo la 0.8.5 (22–23/12/2026, sulla touring, non ancora in un setup)
+## 0.9.0 (27/12/2026)
 
-Installato sulla touring dal repo; per il msi e per OPS serve un setup nuovo (0.8.6).
+Tutto quello che la Regia di Gaia Show ha avuto dal 22 al 27/12. Le due app sono lo stesso programma
+(`gaia-regia`) e lo stesso motore: una funzione nuova arriva alla Standalone solo col suo setup.
+
+**Confronto fra le due (27/12).** Uguali: pannelli, canali, 24 generatori, effetti, preset (stessa
+cartella), scaletta, timeline, uscite, registrazione, player, formato dei set. Diverse:
+
+| | Regia (Gaia Show) | Regia Standalone |
+|---|---|---|
+| Set | progetto della Plancia o show caricato | file |
+| Motore video | quello dello show: lo gestisce l'agente | suo: si accende e si spegne dalla barra |
+| SEGUI SHOW | sì | no: non c'è l'orologio dello show (c'è Ableton Link, in tutte e due) |
+| Audio di clip, cue audio e tracce audio | muto: la musica è della Console | sulla scheda, anche ASIO |
+| "NDI: cerca anche nei PC" | no: `--ndi-ips` nell'agente | nella scelta della sorgente |
+| Upscaler NVIDIA | solo se la DLL è accanto al motore: il Setup di Gaia Show non la mette | sì, nel Setup |
+
+Corretto il 27/12, in tutte e due: scegliere **Tessuto Testi** chiudeva il motore (dal 26/12: la palette
+comune era passata da 6 a 9 colori); il player non portava con sé il **carattere** di Tessuto Testi. Se il
+motore cade, il motivo ora resta nel suo log ("CADUTO"). Prova di tutti i generatori sul motore vero:
+`node video-engine/prova/generatori.js 8799`.
 
 - **Annulla / Ripeti** (`undo.rs`, come la v15): una fotografia del set 0,7 s dopo l'ultima modifica;
   restano fuori i controlli dal vivo (fader, tinta, velocità, crossfader, master) e le cose della

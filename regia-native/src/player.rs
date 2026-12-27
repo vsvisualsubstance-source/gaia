@@ -11,10 +11,10 @@
 use crate::{AppWindow, Sh, Ws, abin, bins, common, engine, set, show};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub const EXT: &str = "regia-player";
 /// pannelli del player (LKALLOW della v8, + la timeline: solo play / pausa / stop, e l'Audio ridotto
@@ -27,6 +27,8 @@ pub struct PFile {
     pub size: u64,
     pub fp: String,
     pub audio: bool,
+    /// carattere caricato in Tessuto Testi (27/12)
+    pub font: bool,
 }
 
 #[derive(Debug)]
@@ -76,6 +78,7 @@ fn read(path: &Path) -> Result<Lock, String> {
             size: f["size"].as_u64().unwrap_or(0),
             fp: f["fp"].as_str().unwrap_or("").to_string(),
             audio: f["kind"].as_str() == Some("a"),
+            font: f["kind"].as_str() == Some("f"),
         })
         .filter(|f| !f.name.is_empty())
         .collect();
@@ -117,8 +120,36 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
     Ok(format!("{h:x}-{h2:x}-{size:x}"))
 }
 
+/// caratteri trovati nella cartella dello spettacolo: nome del file e percorso
+static FONTS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn base_name(p: &str) -> String {
+    p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+}
+
+/// i canali del set che usano un carattere caricato: (canale, percorso del regista)
+fn set_fonts(set: &Value) -> Vec<(usize, String)> {
+    set["ch"].as_array().into_iter().flatten().enumerate()
+        .filter_map(|(i, c)| c["testi"]["file"].as_str().filter(|f| !f.is_empty()).map(|f| (i, f.to_string())))
+        .collect()
+}
+
+/// ai canali con Tessuto Testi il carattere trovato qui, al posto del percorso del regista
+fn send_fonts() {
+    let Some(l) = LOCK.get() else { return };
+    let f = FONTS.lock().unwrap();
+    for (i, p) in set_fonts(&l.set) {
+        if let Some(np) = f.get(&base_name(&p)) {
+            engine::send_quiet(json!({ "cmd": "ch.set", "ch": i, "testi": { "file": np } }));
+        }
+    }
+}
+
 /// il file c'e' gia' (caricato e presente sul disco)
 fn have(w: &PFile) -> bool {
+    if w.font {
+        return FONTS.lock().unwrap().get(&w.name).is_some_and(|p| Path::new(p).exists());
+    }
     let p = if w.audio { abin::find(&w.name) } else { bins::find_by_name(&w.name) };
     p.is_some_and(|p| Path::new(&p).exists())
 }
@@ -161,6 +192,11 @@ pub fn load_dir(ui: &AppWindow, dir: &Path) {
         match good {
             Some(p) => {
                 let ps = p.to_string_lossy().replace('\\', "/");
+                if w.font {
+                    FONTS.lock().unwrap().insert(w.name.clone(), ps);
+                    ok += 1;
+                    continue;
+                }
                 if w.audio {
                     abin::add(&ps);
                 } else {
@@ -184,6 +220,7 @@ pub fn load_dir(ui: &AppWindow, dir: &Path) {
         }
         show::files_changed();
     }
+    send_fonts();
     let (n, tot) = counts();
     let mut msg = format!("{n}/{tot} file dello spettacolo caricati");
     if !bad.is_empty() {
@@ -211,6 +248,7 @@ pub fn on_connect(ui: &AppWindow) {
     let Some(l) = LOCK.get() else { return };
     let mark = crate::local::data_dir().join("player-avviato");
     if mark.exists() {
+        send_fonts();
         return;
     }
     set::apply_player(ui, &l.set);
@@ -277,6 +315,12 @@ pub fn make(ui: &AppWindow) {
         common::err(ui, format!("Prima carica tutti i file usati (scaletta, timeline, canali). Mancano: {}{more}", miss[..miss.len().min(3)].join(", ")));
         return;
     }
+    // caratteri caricati in Tessuto Testi: senza, sul PC del teatro il testo cambierebbe carattere
+    let fonts = used_fonts();
+    if let Some(p) = fonts.iter().find(|p| !p.exists()) {
+        common::err(ui, format!("Manca il carattere caricato in Tessuto Testi: {}", p.display()));
+        return;
+    }
     let name = ui.get_set_name().to_string();
     let name = if name.is_empty() || name == "Set senza nome" { "Spettacolo".to_string() } else { name };
     let Some(path) = rfd::FileDialog::new()
@@ -304,6 +348,19 @@ pub fn make(ui: &AppWindow) {
             }
             (Err(e), _) | (_, Err(e)) => {
                 common::err(ui, format!("{n}: {e}"));
+                return;
+            }
+        }
+    }
+    for p in fonts {
+        match (std::fs::metadata(&p), fingerprint(&p)) {
+            (Ok(m), Ok(fp)) => {
+                let n = base_name(&p.to_string_lossy());
+                files.push(json!({ "name": n, "bin": n, "size": m.len(), "fp": fp, "kind": "f" }));
+                paths.push(p);
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                common::err(ui, format!("Carattere di Tessuto Testi, {}: {e}", p.display()));
                 return;
             }
         }
@@ -345,6 +402,20 @@ fn used_media(cues: &[Value]) -> Vec<(String, Option<String>, bool)> {
         add(&src);
     }
     want
+}
+
+/// caratteri caricati nei canali con Tessuto Testi, senza doppioni
+fn used_fonts() -> Vec<PathBuf> {
+    let k = crate::testi::PAGINA.testi.iter().position(|t| t.0 == "file").unwrap_or(0);
+    let n = crate::pagina::di("testi").unwrap_or(0);
+    let mut out: Vec<PathBuf> = vec![];
+    for f in crate::mixer_ui::with(|m| m.chans.iter().map(|c| c.pag[n].testi[k].clone()).collect::<Vec<_>>()) {
+        let p = PathBuf::from(&f);
+        if !f.is_empty() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// dopo il salvataggio del player: copia i file usati nella sua cartella (se si vuole)
@@ -401,6 +472,14 @@ fn copy_files(ui: &AppWindow, dir: PathBuf, todo: Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caratteri_del_set() {
+        let set = json!({ "ch": [{ "src": "lava" }, { "src": "testi", "testi": { "font": 6, "file": "D:\\font\\Mio.ttf" } }, { "testi": { "file": "" } }] });
+        assert_eq!(set_fonts(&set), vec![(1, "D:\\font\\Mio.ttf".to_string())]);
+        assert_eq!((base_name("D:\\font\\Mio.ttf"), base_name("C:/x/Mio.ttf")), ("Mio.ttf".into(), "Mio.ttf".to_string()));
+        assert_eq!(crate::testi::PAGINA.testi.iter().filter(|t| t.0 == "file").count(), 1);
+    }
 
     #[test]
     fn impronta_come_la_v8() {
