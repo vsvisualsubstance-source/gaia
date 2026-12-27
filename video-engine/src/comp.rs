@@ -1399,7 +1399,7 @@ impl Comp {
             // solo per l'anteprima: piccolo (le Creste no: a misura nuova rifanno il calcolo del campo)
             let (gw, gh) = if cd.pv { self.small.res } else { (w, h) };
             if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
-            if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (gw, gh)); }
+            if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (gw, gh), cd.pv); }
             if cd.gk == crate::engine::GK_CORDE { self.cde.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cde, cd.cear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_LAVA { self.lava.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lava, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_TESTI { self.tst.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tst, &cd.ear, cd.t, (gw, gh)); }

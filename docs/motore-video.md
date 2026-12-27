@@ -708,3 +708,21 @@ Misure e immagini: `misura_linee`, `foto_linee`.
 - Mac: `vtdec` e Metal, mai provato.
 - Decisi (storia): l'interfaccia nativa è Slint (`docs/console-nativa.md`, `docs/regia-standalone.md`);
   l'audio dei file video passa dal motore audio (VBAN :6981, striscia VIDEO della Console).
+
+## Priorità a chi è in onda (27/12/2026)
+
+In onda = fader su con il bus che arriva al pubblico, crossfader in movimento, clip nella sua finestra,
+oppure un'uscita o la registrazione che mostra il canale (`Engine::on_air`).
+
+- **Aperture** (`App::open_next`): chi è in onda e le sorgenti dal vivo subito; i file fuori onda uno alla
+  volta, a priorità bassa, il cue in standby per primo. Un canale che va in onda passa davanti.
+- **Scheda video**: i fotogrammi salgono solo quando il canale si disegna in quel giro (`take_frame`).
+- **Decodifica** (`Engine::pace_off_air`, `player::Pace`): a fader giù pochi fotogrammi; oltre il tetto del
+  decoder (`DECODE_MAX`, misurato sulla 780M) l'anteprima diventa una foto al secondo. Da una foto si va in
+  onda con un seek: 0,6-1,2 s con un 4K60.
+- **Affanno**: tre ritardi in un secondo e chi è fuori onda va a foto per 5 s, poi il doppio se ci si ricade.
+- **Seek**: uno solo, mirato avanti di quanto dura. Prima si richiedeva a ogni giro e, oltre i 100 ms, il
+  canale poteva restare fermo per secondi.
+
+Touring, uscita in finestra, 4K60 + Lava in onda e due 4K60 in anteprima: da 67 ritardi e 40 fps a 0-1
+ritardi e 59-60 fps.

@@ -13,8 +13,9 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use gstreamer_video::prelude::*;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Un frame NV12. Tiene il buffer di GStreamer mappato in lettura: i piani si caricano sulla GPU
 /// direttamente da li', senza copiarli prima in memoria nostra (1/12: una copia in meno per frame).
@@ -45,6 +46,13 @@ struct Shared {
     looping: bool,
     ended: bool, // senza loop: fine del file raggiunta
     stop: bool,  // il player e' stato chiuso: il thread esce
+    pace: Pace,
+    photo: Option<f64>, // Pace::Photo: il render vuole un fotogramma vicino a questo tempo
+    resync: bool,       // finite le foto: si torna al tempo giusto con un seek
+    clk: Option<(f64, Instant)>, // ultimo tempo chiesto dal render, per sapere quanto corre
+    rate: f64,                   // secondi di canale per secondo vero (0 = in pausa)
+    land: Option<(f64, Instant)>, // seek in corso: dove atterra, quando e' stato chiesto
+    lat: f64,                     // quanto ci ha messo l'ultimo seek a dare il primo frame, secondi
     err: Option<String>, // sorgente dal vivo caduta (webcam staccata, NDI sparito)
     decoded: u64,
     seeks: u64,
@@ -59,6 +67,9 @@ pub struct Player {
     pub width: u32,
     pub height: u32,
     still: Mutex<Option<Frame>>,
+    /// fuori onda: la pipeline lascia passare solo SLOW_FPS frame al secondo (rada)
+    slow: Arc<AtomicBool>,
+    sink: Option<gst_app::AppSink>,
     pub live: bool, // webcam, NDI: niente tempo ne' seek, si mostra l'ultimo frame arrivato
     /// audio NDI verso il motore audio (audio.rs); il motore ci scrive il guadagno
     pub audio: Option<Arc<crate::audio::Feed>>,
@@ -90,12 +101,67 @@ fn cam_key(s: &str) -> String {
     s.to_lowercase()
 }
 
+/// quanto lavora il player: tutto per chi e' in onda, meno per chi si vede solo in anteprima
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Pace {
+    #[default]
+    Full,
+    /// passa un frame ogni 1/SLOW_FPS: la decodifica resta, copie e conversioni no
+    Thin,
+    /// un fotogramma chiave al secondo, niente decodifica continua: per chi non ci sta nel decoder
+    /// della GPU (engine::pace_off_air) e per tutti quando la macchina e' in affanno
+    Photo,
+}
+const PHOTO_EVERY: Duration = Duration::from_millis(1000);
 const QUEUE: usize = 6;
+/// frame al secondo e coda di un canale fuori onda, che si vede solo in anteprima
+const SLOW_FPS: f64 = 15.0;
+const SLOW_QUEUE: usize = 1;
+
+/// sul pad prima dello scaricamento dalla GPU e della conversione: con `slow` acceso passa un frame
+/// ogni 1/SLOW_FPS, gli altri si buttano li', senza copiarli. Dopo un seek (tempo indietro) si riparte
+fn thin(pad: &gst::Pad, slow: Arc<AtomicBool>) {
+    let last = Mutex::new(None::<f64>);
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        let Some(t) = info.buffer().and_then(|b| b.pts()).map(|p| p.seconds_f64()) else { return gst::PadProbeReturn::Ok };
+        let mut l = last.lock().unwrap();
+        if slow.load(Ordering::Relaxed) && l.is_some_and(|x| t > x && t < x + 0.95 / SLOW_FPS) { return gst::PadProbeReturn::Drop; }
+        *l = Some(t);
+        gst::PadProbeReturn::Ok
+    });
+}
 const IMAGES: [&str; 7] = ["png", "jpg", "jpeg", "bmp", "gif", "webp", "tif"];
 
 pub fn is_image(path: &str) -> bool {
     let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
     IMAGES.contains(&ext.as_str())
+}
+
+impl Shared {
+    /// Seek verso `t`. Il primo frame arriva dopo `lat` (con un 4K lontano dal fotogramma chiave anche
+    /// piu' di mezzo secondo) e intanto il canale va avanti: si mira li', cosi' quando arriva e' gia' il
+    /// suo momento. Fino al 27/12 si mirava a `t` e lo si richiedeva a ogni frame finche' non arrivava
+    /// niente: se ci voleva piu' di 100 ms si ricominciava sempre da capo e il canale restava fermo
+    fn ask_seek(&mut self, t: f64, last: f64) {
+        let aim = t + self.lat.clamp(0.0, 2.0) * self.rate;
+        let aim = if self.looping { aim } else { aim.min(last) }.max(0.0);
+        self.seek_to = Some(aim);
+        self.land = Some((aim, Instant::now()));
+        self.ended = false;
+        self.queue.clear();
+    }
+
+    /// quanto corre il tempo del canale (pausa, velocita'); un salto non conta
+    fn track(&mut self, t: f64) {
+        let now = Instant::now();
+        if let Some((t0, i0)) = self.clk {
+            let dt = now.duration_since(i0).as_secs_f64();
+            if dt < 0.002 { return; }
+            let r = (t - t0) / dt;
+            if r.abs() < 0.01 { self.rate = 0.0; } else if (0.0..6.0).contains(&r) && dt < 0.5 { self.rate = if self.rate == 0.0 { r } else { self.rate + 0.2 * (r - self.rate) }; }
+        }
+        self.clk = Some((t, now));
+    }
 }
 
 impl Player {
@@ -159,7 +225,9 @@ impl Player {
             }
             LiveSrc::Test => (gst::parse::bin_from_description("videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=720,framerate=30/1 ! queue", true)?.upcast(), "prova dal vivo".into()),
         };
-        let rest = gst::parse::bin_from_description("videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=2 drop=true", true)?;
+        let rest = gst::parse::bin_from_description("videoconvert name=dl ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=2 drop=true", true)?;
+        let slow = Arc::new(AtomicBool::new(false));
+        if let Some(p) = rest.by_name("dl").and_then(|e| e.static_pad("sink")) { thin(&p, slow.clone()); }
         pipeline.add_many([&srcel, rest.upcast_ref()])?;
         srcel.link(&rest)?;
         let sink = rest.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
@@ -186,7 +254,7 @@ impl Player {
         if let Some(f) = first.buffer_owned().and_then(|b| to_frame(b, &info, 1.0)) { shared.0.lock().unwrap().queue.push_back(f); }
         let sh = shared.clone();
         std::thread::Builder::new().name("dal vivo".into()).spawn(move || live_loop(pipeline, sink, bus, sh))?;
-        Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(None), live: true, audio: feed })
+        Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(None), slow, sink: None, live: true, audio: feed })
     }
 
     /// sorgente dal vivo caduta: il motore la riapre
@@ -215,10 +283,12 @@ impl Player {
         let desc = if image {
             format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=1 drop=false")
         } else {
-            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false{abranch}")
+            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} name=dl ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false{abranch}")
         };
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().map_err(|_| anyhow!("non e' una pipeline"))?;
         let sink = pipeline.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
+        let slow = Arc::new(AtomicBool::new(false));
+        if let Some(p) = pipeline.by_name("dl").and_then(|e| e.static_pad("sink")) { thin(&p, slow.clone()); }
         // tempo srotolato dell'audio: giro del loop * durata, aggiornato da decode_loop
         let offset = Arc::new(std::sync::atomic::AtomicU64::new(0f64.to_bits()));
         if let (Some(f), Some(a)) = (&afeed, pipeline.by_name("asink").and_then(|e| e.downcast::<gst_app::AppSink>().ok())) {
@@ -276,7 +346,7 @@ impl Player {
             let f = sample.buffer_owned().and_then(|b| to_frame(b, &info, 0.0)).context("immagine non leggibile")?;
             let _ = pipeline.set_state(gst::State::Null);
             let shared = Arc::new((Mutex::new(Shared { ended: true, ..Default::default() }), Condvar::new()));
-            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)), live: false, audio: None });
+            return Ok(Self { shared, duration: 0.0, fps, decoder, width, height, still: Mutex::new(Some(f)), slow: Default::default(), sink: None, live: false, audio: None });
         }
 
         let duration = pipeline.query_duration::<gst::ClockTime>().map(|d| d.seconds_f64()).filter(|d| *d > 0.0).context("durata del file")?;
@@ -289,9 +359,10 @@ impl Player {
         }
         let shared = Arc::new((Mutex::new(Shared { looping, ..Default::default() }), Condvar::new()));
         pipeline.set_state(gst::State::Playing)?;
+        let keep = sink.clone();
         let sh = shared.clone();
         std::thread::Builder::new().name("decodifica".into()).spawn(move || decode_loop(pipeline, sink, info, duration, lap, sh, offset))?;
-        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), live: false, audio: afeed })
+        Ok(Self { shared, duration, fps, decoder, width, height, still: Mutex::new(None), slow, sink: Some(keep), live: false, audio: afeed })
     }
 
     pub fn set_looping(&self, on: bool) {
@@ -301,6 +372,23 @@ impl Player {
             s.looping = on;
             cv.notify_all();
         }
+    }
+
+    /// pixel al secondo da decodificare quando suona (0 per immagini e sorgenti dal vivo)
+    pub fn decode_load(&self) -> f64 { if self.live || self.is_still() { 0.0 } else { self.width as f64 * self.height as f64 * self.fps } }
+    pub fn pace(&self) -> Pace { self.shared.0.lock().unwrap().pace }
+
+    pub fn set_pace(&self, p: Pace) {
+        if self.is_still() { return; }
+        let p = if self.live && p == Pace::Photo { Pace::Thin } else { p };
+        let (lock, cv) = &*self.shared;
+        let mut s = lock.lock().unwrap();
+        if s.pace == p { return; }
+        self.slow.store(p == Pace::Thin, Ordering::Relaxed);
+        if let Some(k) = &self.sink { k.set_max_buffers(if p == Pace::Full { 4 } else { 1 }); }
+        if s.pace == Pace::Photo { s.resync = true; s.photo = None; }
+        s.pace = p;
+        cv.notify_all();
     }
 
     pub fn ended(&self) -> bool {
@@ -327,10 +415,46 @@ impl Player {
         let mut skipped = 0;
         // senza loop il tempo oltre la fine resta sull'ultimo frame
         let t = if s.looping { t } else { t.min(self.duration) };
+        if s.pace == Pace::Photo {
+            s.photo = Some(t.max(0.0));
+            let f = s.queue.pop_back();
+            s.queue.clear();
+            cv.notify_all();
+            return (f, 0);
+        }
+        s.track(t);
+        let last = self.duration - 1.5 / self.fps;
+        if s.resync {
+            s.resync = false;
+            // dalla foto (un fotogramma chiave) al tempo giusto: tanti frame da decodificare di corsa
+            let far = current.map(|c| (t - c).clamp(0.0, 10.0)).unwrap_or(0.0);
+            s.lat = s.lat.max(0.1 + far * self.decode_load() / 1.2e9);
+            s.ask_seek(t, last);
+            cv.notify_all();
+            return (None, 0);
+        }
+        // seek in corso: si aspetta che atterri, senza chiederne altri
+        let mut current = current;
+        if let Some((aim, asked)) = s.land {
+            let waited = asked.elapsed().as_secs_f64();
+            let jumped = t < aim - s.lat.max(0.1) * s.rate.max(1.0) - 0.5 || t > aim + 1.5;
+            match s.queue.front().map(|f| f.t) {
+                None if !jumped && !s.ended && waited < 3.0 => return (None, 0),
+                Some(f) if f > t + half && !jumped && s.rate > 0.0 && waited < 4.0 => return (None, 0),
+                None if !s.ended => {
+                    s.lat = s.lat.max(waited.min(2.0));
+                    s.ask_seek(t, last);
+                    cv.notify_all();
+                    return (None, 0);
+                }
+                _ => { s.land = None; current = None; } // atterrato: quello a schermo e' di prima del salto
+            }
+        }
         // tempo indietro rispetto a quello che c'e' (seek all'indietro): ricomincia da t
         // anche un file finito senza nessun frame a schermo (aperto oltre la fine, poi l'orologio e'
         // tornato indietro): senza questo restava fermo e nero
-        let behind = s.queue.front().map(|f| f.t > t + 2.0 / self.fps).unwrap_or(false)
+        // (0.2: con i frame radi del fuori onda il prossimo e' normalmente un po' avanti)
+        let behind = s.queue.front().map(|f| f.t > t + (2.0 / self.fps).max(0.2)).unwrap_or(false)
             || current.map(|c| c > t + 2.0 / self.fps).unwrap_or(false)
             || (s.ended && current.is_none() && s.queue.is_empty() && t + 2.0 / self.fps < self.duration);
         // tempo molto avanti (seek in avanti, ritorno dopo una pausa lunga); non oltre la fine senza loop
@@ -338,9 +462,7 @@ impl Player {
             && (s.queue.back().map(|f| t > f.t + 0.5).unwrap_or(false)
                 || (s.queue.is_empty() && current.map(|c| t > c + 0.5).unwrap_or(false)));
         if (behind || ahead) && s.seek_to.is_none() {
-            s.seek_to = Some(t.max(0.0));
-            s.ended = false;
-            s.queue.clear();
+            s.ask_seek(t, self.duration);
             cv.notify_all();
             return (None, 0);
         }
@@ -424,13 +546,35 @@ fn live_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, bus: gst::Bus, sha
 
 fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video::VideoInfo, duration: f64, mut lap: f64, shared: Arc<(Mutex<Shared>, Condvar)>, offset: Arc<std::sync::atomic::AtomicU64>) {
     let (lock, cv) = &*shared;
+    let mut last_photo: Option<Instant> = None;
+    let mut fresh = false; // il prossimo frame e' il primo dopo un seek
     let set_off = |lap: f64| offset.store((lap * duration).to_bits(), std::sync::atomic::Ordering::Relaxed);
     loop {
         // seek richiesto dal render
         let (want, looping) = {
             let mut s = lock.lock().unwrap();
+            // solo foto: una al secondo dal fotogramma chiave piu' vicino, poi il decoder resta fermo
+            while s.pace == Pace::Photo && !s.stop {
+                let due = last_photo.is_none_or(|x| x.elapsed() >= PHOTO_EVERY);
+                let Some(t) = s.photo.filter(|_| due) else { s = cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0; continue };
+                s.photo = None;
+                s.seek_to = None;
+                s.land = None;
+                s.ended = false;
+                let looping = s.looping;
+                drop(s);
+                last_photo = Some(Instant::now());
+                lap = if looping { (t / duration).floor() } else { 0.0 };
+                set_off(lap);
+                let inner = (t - lap * duration).clamp(0.0, duration);
+                let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT | gst::SeekFlags::SNAP_BEFORE, gst::ClockTime::from_seconds_f64(inner));
+                let f = sink.try_pull_sample(gst::ClockTime::from_mseconds(1000)).and_then(|x| x.buffer_owned())
+                    .and_then(|b| { let p = b.pts().map(|p| p.seconds_f64()).unwrap_or(0.0); to_frame(b, &info, lap * duration + p) });
+                s = lock.lock().unwrap();
+                if let (Some(f), Pace::Photo) = (f, s.pace) { s.queue.clear(); s.queue.push_back(f); s.decoded += 1; }
+            }
             // coda piena o file finito: aspetta che il render consumi (o chieda un seek)
-            while (s.queue.len() >= QUEUE || (s.ended && !s.looping)) && s.seek_to.is_none() && !s.stop {
+            while (s.queue.len() >= if s.pace == Pace::Thin { SLOW_QUEUE } else { QUEUE } || (s.ended && !s.looping)) && s.seek_to.is_none() && !s.stop {
                 s = cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
             }
             if s.stop { break; }
@@ -449,6 +593,7 @@ fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video:
             let mut s = lock.lock().unwrap();
             s.queue.clear();
             s.seeks += 1;
+            fresh = true;
             if !ok { eprintln!("seek a {inner:.3} s non riuscito"); }
         }
         let sample = match sink.try_pull_sample(gst::ClockTime::from_mseconds(100)) {
@@ -474,7 +619,10 @@ fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video:
         let pts = buffer.pts().map(|p| p.seconds_f64()).unwrap_or(0.0);
         let Some(f) = to_frame(buffer, &info, lap * duration + pts) else { continue };
         let mut s = lock.lock().unwrap();
-        if s.seek_to.is_some() { continue; } // frame vecchio: e' arrivato un seek nel frattempo
+        if s.seek_to.is_some() || s.resync || s.pace == Pace::Photo { continue; } // frame vecchio: e' arrivato un seek nel frattempo
+        // primo frame dopo un seek: quanto ci ha messo serve a mirare il prossimo
+        if let (Some((_, asked)), true) = (s.land, fresh) { s.lat = asked.elapsed().as_secs_f64() * 1.1; }
+        fresh = false;
         s.queue.push_back(f);
         s.decoded += 1;
     }

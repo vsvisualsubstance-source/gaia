@@ -185,6 +185,15 @@ struct App {
     clients: ws::Clients,
     load_tx: Sender<Loaded>,
     load_rx: Receiver<Loaded>,
+    load_queue: Vec<engine::Load>,               // sorgenti che aspettano di aprirsi (open_next)
+    load_slow: Option<(usize, u64, Instant)>,    // file fuori onda in apertura: canale, serie, da quando
+    /// l'ultimo giro in ritardo: per un po' le anteprime pesanti si fanno da parte
+    late_at: Option<Instant>,
+    lates: Vec<Instant>,          // ritardi dell'ultimo secondo
+    tight: (Instant, u64),        // in affanno fino a, durata dell'ultima volta (s)
+    /// salvataggio del modello: ultimo scritto su disco ed eventuale errore da riportare
+    saved: Arc<std::sync::Mutex<(u64, Option<String>)>>,
+    save_no: u64,
     mqtt: Option<rumqttc::Client>,
     win: Stats,            // dall'ultimo rapporto nel log
     total: Stats,          // da quando e' partito
@@ -277,12 +286,48 @@ impl App {
         }
     }
 
+    /// sorgenti da aprire: in coda, le apre `open_next`
     fn spawn_loads(&mut self, loads: Vec<engine::Load>) {
-        for l in loads {
+        self.load_queue.extend(loads);
+        self.open_next();
+    }
+
+    /// chi ha bisogno dell'immagine piena oltre al programma: uscite e registrazione
+    fn need(&self) -> engine::Need {
+        let mut need = engine::Need::default();
+        for o in &self.engine.outputs { need.add(&o.src); }
+        if let Some(r) = &self.recorder { need.add(&r.src); } // un'uscita registrata e' gia' fra quelle sopra
+        need
+    }
+
+    /// priorita' a chi e' in onda: le sorgenti in onda (e quelle dal vivo, che aspettano la rete) si
+    /// aprono subito; i file fuori onda uno alla volta e con priorita' bassa, il cue in standby per
+    /// primo. Un canale che va in onda mentre aspetta passa davanti; chi ha gia' cambiato sorgente si
+    /// salta. Un file che non si decide ad aprirsi non tiene fermi gli altri oltre 2 secondi
+    fn open_next(&mut self) {
+        if self.load_queue.is_empty() { return; }
+        let need = self.need();
+        let q = std::mem::take(&mut self.load_queue);
+        let (now, mut later): (Vec<_>, Vec<_>) = q.into_iter().filter(|l| self.engine.load_wanted(l))
+            .partition(|l| l.live || if l.ch == engine::PRE_ID { self.engine.pre_urgent() } else { self.engine.on_air(l.ch, &need) });
+        for l in now { self.open(l, false); }
+        let busy = self.load_slow.is_some_and(|(_, _, t)| t.elapsed().as_secs_f64() < 2.0);
+        if !busy && !later.is_empty() {
+            let k = later.iter().position(|l| l.ch == engine::PRE_ID).unwrap_or(0);
+            let l = later.remove(k);
+            self.load_slow = Some((l.ch, l.serial, Instant::now()));
+            self.open(l, true);
+        }
+        self.load_queue = later;
+    }
+
+    fn open(&mut self, l: engine::Load, slow: bool) {
+        {
             let tx = self.load_tx.clone();
             // NDI: indirizzo dalla ricerca, se c'e'
             let url = l.path.strip_prefix("ndi:").and_then(|n| self.sources.lock().unwrap().ndi.iter().find(|x| x.0 == n).map(|x| x.1.clone()));
             let _ = std::thread::Builder::new().name("apertura".into()).spawn(move || {
+                if slow { thread_priority(-1); }
                 let r = if l.live {
                     player::LiveSrc::parse(&l.path).ok_or_else(|| anyhow::anyhow!("sorgente sconosciuta"))
                         .map(|s| match s { player::LiveSrc::Ndi(n, _) => player::LiveSrc::Ndi(n, url), o => o })
@@ -363,7 +408,7 @@ impl App {
             return;
         }
         if cmd == "quit" && self.o.standalone {
-            self.save();
+            self.save(true);
             self.quit = true;
             let _ = m.reply.send(json!({ "type": "ok", "cmd": cmd }).to_string());
             return;
@@ -620,16 +665,27 @@ impl App {
                 "frames": i.frames, "dropped": i.dropped, "mb": (mb * 10.0).round() / 10.0, "encoder": i.encoder, "audio": i.audio, "audio_error": i.audio_error, "error": i.error })
     }
 
-    fn save(&mut self) {
+    fn save(&mut self, wait: bool) {
         if self.o.file.is_some() { return; }
         let doc = json!({ "saved_ms": unix_ms(), "model": self.engine.model() });
-        let tmp = self.o.state.with_extension("json.tmp");
-        let r = (|| -> std::io::Result<()> {
-            if let Some(d) = self.o.state.parent() { std::fs::create_dir_all(d)?; }
-            std::fs::write(&tmp, serde_json::to_vec_pretty(&doc)?)?;
-            std::fs::rename(&tmp, &self.o.state)
-        })();
-        if let Err(e) = r { self.line(&format!("modello non salvato in {}: {e}", self.o.state.display())); }
+        let (path, saved) = (self.o.state.clone(), self.saved.clone());
+        self.save_no += 1;
+        let no = self.save_no;
+        let write = move || {
+            let mut g = saved.lock().unwrap_or_else(|e| e.into_inner());
+            if no < g.0 { return; } // ne e' gia' stato scritto uno piu' nuovo
+            let tmp = path.with_extension("json.tmp");
+            let r = (|| -> std::io::Result<()> {
+                if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
+                std::fs::write(&tmp, serde_json::to_vec_pretty(&doc)?)?;
+                std::fs::rename(&tmp, &path)
+            })();
+            *g = (no, r.err().map(|e| format!("modello non salvato in {}: {e}", path.display())));
+        };
+        // il disco puo' far aspettare: durante lo show si scrive in un thread a parte, in chiusura qui
+        if wait { write(); } else { let _ = std::thread::Builder::new().name("salvataggio".into()).spawn(write); }
+        let err = self.saved.try_lock().ok().and_then(|mut g| g.1.take());
+        if let Some(e) = err { self.line(&e); }
         self.engine.dirty = false;
         self.last_save = Instant::now();
     }
@@ -682,7 +738,7 @@ impl App {
         }
         // modello su disco: a ogni cambio (al massimo 1 al secondo) e ogni 5 s con un cue in onda
         let since = now.duration_since(self.last_save).as_secs_f64();
-        if (self.engine.dirty && since >= 1.0) || (since >= 5.0 && self.engine.is_live()) { self.save(); }
+        if (self.engine.dirty && since >= 1.0) || (since >= 5.0 && self.engine.is_live()) { self.save(false); }
     }
 
     fn frame(&mut self) {
@@ -690,6 +746,19 @@ impl App {
         if let Some(l) = self.last_redraw {
             let gap = now_i.duration_since(l).as_secs_f64();
             let late = gap > 1.5 / self.refresh;
+            if late {
+                self.late_at = Some(now_i);
+                self.lates.retain(|t| now_i.duration_since(*t).as_secs_f64() < 1.0);
+                self.lates.push(now_i);
+                // tre ritardi in un secondo: macchina in affanno, chi e' fuori onda si ferma alle foto per
+                // 5 s; se appena riprende ci si ricade, il doppio ogni volta (fino a un minuto)
+                if self.lates.len() >= 3 && now_i >= self.tight.0 {
+                    let again = now_i.duration_since(self.tight.0).as_secs() < 20 && self.tight.1 > 0;
+                    self.tight.1 = if again { (self.tight.1 * 2).min(60) } else { 5 };
+                    self.tight.0 = now_i + Duration::from_secs(self.tight.1);
+                    self.line(&format!("in affanno: per {} s le anteprime fuori onda vanno a foto", self.tight.1));
+                }
+            }
             for s in [&mut self.win, &mut self.sec] {
                 s.gap_max = s.gap_max.max(gap);
                 if late { s.late_redraws += 1; }
@@ -704,6 +773,7 @@ impl App {
             if self.engine.canvas_ready(ch) { if let Some(c) = self.comp.as_mut() { c.upload_canvas(ch, w, h, &rgba); } }
         }
         while let Ok((ch, serial, r)) = self.load_rx.try_recv() {
+            if self.load_slow.is_some_and(|x| (x.0, x.1) == (ch, serial)) { self.load_slow = None; }
             if let Some(s) = self.engine.loaded(ch, serial, r) { self.line(&s); }
         }
         for s in std::mem::take(&mut self.engine.notes) { self.line(&s); }
@@ -717,6 +787,7 @@ impl App {
         self.engine.audio_raw = self.audio_in.bands();
         let loads = self.engine.tick(now, dt, (pos, playing));
         self.spawn_loads(loads);
+        self.open_next();
         self.export_tick();
 
         // anteprime da preparare in questo frame (ognuna col suo ritmo)
@@ -736,25 +807,18 @@ impl App {
         let mut used: Vec<usize> = self.engine.outputs.iter().filter_map(|o| o.src.strip_prefix('c').and_then(|n| n.parse().ok())).collect();
         if now_i < self.pv_until { used.extend(self.pv_want.keys().filter_map(|k| k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()))); }
 
-        let mut new_frames = 0;
-        let skipped = match self.comp.as_mut() {
-            Some(c) => self.engine.pull_frames(&used, |i, f| { c.upload(i, f); new_frames += 1; }),
-            None => 0,
-        };
+        let need = self.need();
+        self.engine.pace_off_air(&need, &used, now_i < self.tight.0);
+        let skipped = if self.comp.is_some() { self.engine.pull_frames(&used) } else { 0 };
         self.win.skipped += skipped;
-        self.win.new_frames += new_frames;
         self.sec.skipped += skipped;
         let mut scene = self.engine.scene(&used);
-        let mut need = engine::Need::default();
-        for o in &self.engine.outputs { need.add(&o.src); }
-        if let Some(r) = &self.recorder {
-            need.add(&r.src);
-            // la registrazione di un'uscita: la sua sorgente e' gia' fra quelle delle uscite
-        }
         // anteprime scadute. Quelle di canali e bus che il pubblico non vede fanno lavorare la scheda
         // video apposta: al massimo una per frame, la piu' vecchia, cosi' non fanno scatti sull'uscita
         if now_i < self.pv_until {
             let mut heavy: Option<(Option<Instant>, String, u32)> = None;
+            // il programma e' appena stato in ritardo: le pesanti aspettano (al piu' un secondo)
+            let hold = self.late_at.is_some_and(|t| now_i.duration_since(t).as_millis() < 250);
             for (k, (fps, pw)) in &self.pv_want {
                 if k.starts_with(ndi_preview::PREFIX) { continue; }
                 let last = self.pv_last.get(k).copied();
@@ -762,10 +826,18 @@ impl App {
                 if !scene.costs(k, &need) { pv.push((k.clone(), *pw)); }
                 else if heavy.as_ref().is_none_or(|h| last < h.0) { heavy = Some((last, k.clone(), *pw)); }
             }
-            if let Some((_, k, pw)) = heavy { pv.push((k, pw)); }
+            if let Some((last, k, pw)) = heavy {
+                if !hold || last.is_none_or(|t| now_i.duration_since(t).as_secs_f64() >= 1.0) { pv.push((k, pw)); }
+            }
             for (k, _) in &pv { self.pv_last.insert(k.clone(), now_i); }
         }
         scene.lighten(&need, &pv);
+        // sulla GPU salgono solo i frame dei canali che si disegnano in questo giro
+        if let Some(c) = self.comp.as_mut() {
+            for d in scene.chans.iter().filter(|d| d.gk == 0) {
+                if let Some(f) = self.engine.take_frame(d.ch) { c.upload(d.ch, &f); self.win.new_frames += 1; }
+            }
+        }
         // registrazione: un frame ogni 1/fps; se il giro e' rimasto indietro si riparte da adesso
         let mut rq = None;
         if let (Some(r), false) = (&self.recorder, self.rec_stopping) {
@@ -1027,7 +1099,7 @@ impl ApplicationHandler for App {
         }
         self.report(false);
         self.report(true);
-        if self.engine.dirty { self.save(); }
+        if self.engine.dirty || self.save_no > 0 { self.save(true); }
     }
 }
 
@@ -1066,6 +1138,19 @@ fn hms() -> String {
     // ora UTC: il log serve a contare, non a leggere l'ora locale
     format!("{:02}:{:02}:{:02}Z", s / 3600, (s / 60) % 60, s % 60)
 }
+
+/// priorita' del thread che chiama: 1 sopra il normale, -1 sotto
+#[cfg(windows)]
+fn thread_priority(p: i32) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn SetThreadPriority(h: isize, p: i32) -> i32;
+    }
+    unsafe { SetThreadPriority(GetCurrentThread(), p); }
+}
+#[cfg(not(windows))]
+fn thread_priority(_: i32) {}
 
 /// priorita' alta per il processo (CPU) e per la GPU (scheduler di Windows): con TouchDesigner sulla
 /// stessa GPU integrata il motore video perdeva refresh (prova del 30/11)
@@ -1219,13 +1304,14 @@ fn main() -> anyhow::Result<()> {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, ndi_ips: ndi_ips.clone().unwrap_or_default(), sources: devices::start(),
         text_tx, text_last: HashMap::new(), spx_tx, spx_last: HashMap::new(),
-        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, mqtt,
+        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_slow: None, late_at: None, lates: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now, quit: false,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,
     };
     app.line(&format!("--- gaia-video {} | ws://{addr} | id {} | cartella video {}", env!("CARGO_PKG_VERSION"), app.o.id, app.o.video_dir.display()));
     let pr = high_priority();
+    thread_priority(1); // questo thread disegna le uscite
     app.line(&pr);
     if let Some(ips) = &ndi_ips { app.line(&format!("NDI: cerco le sorgenti anche in {ips}")); }
     if let Some(a) = &audio_line { app.line(a); }

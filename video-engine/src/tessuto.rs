@@ -984,7 +984,7 @@ impl Gpu {
 
     /// prepara il frame del canale nella sua texture di uscita (risoluzione di uscita)
     #[allow(clippy::too_many_arguments)]
-    pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, p: &Params, ear: &Ear, t: f32, hue: f32, out_res: (u32, u32)) {
+    pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, p: &Params, ear: &Ear, t: f32, hue: f32, out_res: (u32, u32), pv: bool) {
         let out_res = light_res(out_res, if p.g("res") > 0.5 { 1440 } else { 1080 });
         let (ow, oh) = out_res;
         let q = if p.g("res") > 0.5 { 720.0 } else { 540.0 };
@@ -1056,12 +1056,12 @@ impl Gpu {
         if ty < 0.5 && p.g("gran") <= 0.0 { self.chans.get_mut(&ch).unwrap().disp = None; }
         if p.g("parts") <= 0.0 { self.chans.get_mut(&ch).unwrap().parts = None; self.chans.get_mut(&ch).unwrap().prep = None; }
         // tempo del canale in frame a 60 al secondo; i primi frame fanno la semina (120 passi da 1.5,
-        // come la pagina) in pezzi da 20 per non bloccare l'uscita
+        // come la pagina) in pezzi da 6: a pezzi da 20 il programma perdeva fotogrammi (27/12); da 2 se si vede solo in anteprima
         let c = self.chans.get_mut(&ch).unwrap();
         let dt = ((t - c.last) * 60.0).clamp(0.0, 3.0);
         c.last = t;
         if c.warm > 0 {
-            let k = c.warm.min(20);
+            let k = c.warm.min(if pv { 2 } else { 6 });
             c.warm -= k;
             for _ in 0..k { self.step(device, queue, enc, ch, p, &[0.0; 4], 1.5); }
         }
@@ -1258,7 +1258,7 @@ pub mod misure {
             let mut frame = |g: &mut Gpu| {
                 g.begin();
                 let mut enc = dev.create_command_encoder(&Default::default());
-                g.frame(&dev, &q, &mut enc, 0, &p, &[0.0; 4], t, 0.0, res);
+                g.frame(&dev, &q, &mut enc, 0, &p, &[0.0; 4], t, 0.0, res, false);
                 q.submit([enc.finish()]);
                 t += 1.0 / 60.0;
             };

@@ -78,6 +78,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
     c.serial += 1;
     c.player = None;
     c.has_frame = false;
+    c.pend = None;
     c.current = None;
     c.time = start;
     c.loading = false;
@@ -169,7 +170,7 @@ fn live_retry(c: &mut Chan, id: usize, now: f64, loads: &mut Vec<Load>) {
 }
 
 /// frame nuovi di un canale; torna i frame saltati
-fn pull_one(id: usize, c: &mut Chan, extra: &[usize], playing_clock: bool, put: &mut impl FnMut(usize, &Frame), errs: &mut Vec<f64>) -> u64 {
+fn pull_one(id: usize, c: &mut Chan, extra: &[usize], playing_clock: bool, errs: &mut Vec<f64>) -> u64 {
     let Some(p) = &c.player else { return 0 };
     if c.is_clip() {
         // clip a tempo: frame solo nella sua finestra (dal secondo prima, con il primo frame)
@@ -183,8 +184,8 @@ fn pull_one(id: usize, c: &mut Chan, extra: &[usize], playing_clock: bool, put: 
     let (f, sk) = p.frame_for(c.time.max(0.0), c.current);
     c.skipped += sk;
     if let Some(f) = f {
-        put(id, &f);
         c.current = Some(f.t);
+        c.pend = Some(f);
         c.has_frame = true;
         c.new_frames += 1;
     }
@@ -600,6 +601,9 @@ pub struct Chan {
     pub loading: bool,
     pub error: Option<String>,
     pub has_frame: bool,
+    /// ultimo frame del player non ancora sulla GPU: ci sale solo quando il canale si disegna davvero
+    /// (in onda, in un'uscita o nell'anteprima di questo giro), cosi' chi e' fuori onda non la occupa
+    pend: Option<Frame>,
     pub current: Option<f64>,
     pub time: f64,
     pub paused: bool,
@@ -690,6 +694,11 @@ pub struct Load {
     pub start: f64,
     pub live: bool, // path e' la sorgente dal vivo (cam:, ndi:, live:test)
 }
+
+/// pixel al secondo che il decoder della GPU regge senza disturbare il programma. Misurato sulla
+/// touring (Radeon 780M, 27/12): un 4K60 (0.5e9) occupa il 36% del decoder, tre lo saturano e il
+/// programma scende a 40 fps. Due 4K60, quattro 4K30 o otto 1080p60 ci stanno
+const DECODE_MAX: f64 = 1.1e9;
 
 /// id delle aperture del cue in standby (fuori dai canali)
 pub const PRE_ID: usize = 1 << 20;
@@ -1363,13 +1372,60 @@ impl Engine {
         json!({ "src": self.pre.src, "status": st })
     }
 
-    /// frame nuovi dai player: `put(canale, frame)` li carica in GPU
-    /// `extra`: canali che servono anche a fader giu' (anteprime, uscite che mostrano un canale)
-    pub fn pull_frames(&mut self, extra: &[usize], mut put: impl FnMut(usize, &Frame)) -> u64 {
+    /// il canale e' in onda (o ci sta andando): fader su con il suo bus che arriva al pubblico, clip
+    /// della timeline nella sua finestra, oppure un'uscita o la registrazione che lo mostra
+    pub fn on_air(&self, ch: usize, need: &Need) -> bool {
+        let Some(c) = self.chans.get(ch) else { return false };
+        let bus = match c.cfg.bus.as_str() {
+            "T" => true,
+            b => { let b = (b == "B") as usize; need.bus[b] || self.xf_fade.is_some() || if b == 0 { self.xf < 1.0 } else { self.xf > 0.0 } }
+        };
+        need.ch.contains(&ch) || (bus && (c.visible_target() || c.level() > 0.0005 || (c.is_clip() && c.clip_on)))
+    }
+
+    /// chi e' fuori onda lavora al minimo (player::Pace), il programma viene prima. Il decoder della GPU
+    /// ha un tetto: prima si conta chi e' in onda, poi chi e' pronto per un taglio (fader su sul bus
+    /// nascosto, tutti i frame), poi le anteprime a fader giu' (`used`, pochi frame). Chi non ci sta, o
+    /// tutti quando la macchina e' in affanno (`tight`), si vede a foto: per andare in onda da li' serve
+    /// un seek, percio' ci si va solo quando serve. I file fermi (fuori onda, senza anteprima) non contano
+    pub fn pace_off_air(&mut self, need: &Need, used: &[usize], tight: bool) {
+        use crate::player::Pace;
+        let mut load = 0.0;
+        let mut off: Vec<(bool, usize)> = Vec::new();
+        for (i, c) in self.chans.iter().enumerate() {
+            let Some(p) = &c.player else { continue };
+            if self.on_air(i, need) { load += p.decode_load(); p.set_pace(Pace::Full); }
+            else if c.visible_target() || used.contains(&i) { off.push((!c.visible_target(), i)); }
+        }
+        off.sort();
+        for (thin, i) in off {
+            let Some(p) = &self.chans[i].player else { continue };
+            let l = p.decode_load();
+            // margine: chi e' gia' a foto torna a suonare solo se c'e' posto davvero
+            let top = if p.pace() == Pace::Photo { 0.95 * DECODE_MAX } else { DECODE_MAX };
+            if tight || (l > 0.0 && load + l > top) { p.set_pace(Pace::Photo); continue; }
+            load += l;
+            p.set_pace(if thin { Pace::Thin } else { Pace::Full });
+        }
+    }
+
+    /// un'apertura ancora da cominciare serve ancora? (il canale puo' aver cambiato sorgente)
+    pub fn load_wanted(&self, l: &Load) -> bool {
+        if l.ch == PRE_ID { l.serial == self.pre.serial } else { self.chans.get(l.ch).is_some_and(|c| c.serial == l.serial) }
+    }
+
+    /// il cue in standby e' gia' stato chiamato (GO) mentre si apriva
+    pub fn pre_urgent(&self) -> bool { self.pre.to.is_some() }
+
+    /// il frame da caricare sulla GPU per questo canale, se ne e' arrivato uno nuovo
+    pub fn take_frame(&mut self, ch: usize) -> Option<Frame> { self.chans.get_mut(ch)?.pend.take() }
+
+    /// frame nuovi dai player: restano nel canale finche' non serve disegnarli (`take_frame`)
+    pub fn pull_frames(&mut self, extra: &[usize]) -> u64 {
         let mut skipped = 0;
         let mut errs: Vec<f64> = Vec::new();
         let playing_clock = self.clock_playing;
-        for (i, c) in self.chans.iter_mut().enumerate() { skipped += pull_one(i, c, extra, playing_clock, &mut put, &mut errs); }
+        for (i, c) in self.chans.iter_mut().enumerate() { skipped += pull_one(i, c, extra, playing_clock, &mut errs); }
         for e in errs {
             self.clock_err.0 += 1;
             self.clock_err.1 += e;
@@ -1669,7 +1725,7 @@ impl Engine {
                 "rilievo": c.cfg.ril.json(),
                 "linee": c.cfg.lne.json(),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
-                "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
+                "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "shown": c.current.map(|x| (x * 1000.0).round() / 1000.0), "frames": c.new_frames, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
                 "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up, "has_audio": p.is_some_and(|p| p.audio.as_ref().is_some_and(|a| a.is_timed() && a.enabled())),
                 "decoder": p.map(|p| p.decoder.clone()), "skipped": c.skipped,
@@ -1824,6 +1880,31 @@ mod tests {
         assert_eq!(e2.chans[1].cfg.crop, [0.12, 0.09, 0.45, 0.1]);
         e.handle(&json!({ "cmd": "ch.set", "ch": 1, "crop": "reset" })).unwrap();
         assert_eq!(e.chans[1].cfg.crop, [0.0; 4]);
+    }
+
+    #[test]
+    fn chi_e_in_onda_passa_prima() {
+        let mut e = Engine::new(PathBuf::from("C:/video"), 3);
+        let l = e.handle(&json!({ "cmd": "ch.load", "ch": 0, "src": "C:/video/a.mp4", "bus": "A", "fader": 1 })).unwrap();
+        e.handle(&json!({ "cmd": "ch.load", "ch": 1, "src": "C:/video/b.mp4", "bus": "B", "fader": 1 })).unwrap();
+        e.handle(&json!({ "cmd": "ch.load", "ch": 2, "src": "C:/video/c.mp4", "bus": "A", "fader": 0 })).unwrap();
+        e.handle(&json!({ "cmd": "xf", "v": 0 })).unwrap();
+        let n = Need::default();
+        assert!(e.on_air(0, &n) && !e.on_air(1, &n) && !e.on_air(2, &n));
+        // un'uscita (o la registrazione) che mostra il canale o il bus lo mette in onda
+        let mut u = Need::default();
+        u.add("c2");
+        u.add("B");
+        assert!(e.on_air(1, &u) && e.on_air(2, &u));
+        // il fader che sale e il crossfader che si muove contano da subito, non quando arrivano
+        e.handle(&json!({ "cmd": "ch.set", "ch": 2, "fader": 1, "fade": 5 })).unwrap();
+        assert!(e.on_air(2, &n));
+        e.handle(&json!({ "cmd": "xf", "v": 1, "fade": 5 })).unwrap();
+        assert!(e.on_air(1, &n));
+        // cambiata la sorgente, l'apertura in attesa non serve piu'
+        assert!(e.load_wanted(&l[0]));
+        e.handle(&json!({ "cmd": "ch.load", "ch": 0, "src": "plasma" })).unwrap();
+        assert!(!e.load_wanted(&l[0]));
     }
 
     #[test]
