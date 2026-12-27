@@ -792,7 +792,7 @@ La vecchia timeline del motore (`tl.set` / `tl.fx`, traccia VIDEO MOTORE della P
 ## Pannello a schede dei Tessuti (0.9.3, 27/12/2026)
 
 Vale per la Regia App e la Standalone. Le otto pagine di `pagina.rs` non usano più la colonna unica di
-cursori (`FxPanel`, resta per gli altri generatori e per i canali con video) ma `ui/pannello.slint`:
+cursori ma `ui/pannello.slint`:
 schede Generatore / Colori / Audio / Effetti canale, barre con nome e valore dentro, 1-3 colonne.
 
 - **Gruppi** in `src/gruppi.rs`, gli stessi delle pagine web. Un generatore nuovo va aggiunto lì: il
@@ -802,3 +802,8 @@ schede Generatore / Colori / Audio / Effetti canale, barre con nome e valore den
   spariscono sotto il mouse quando tornano al valore iniziale.
 - **Preset a un clic**, senza "Richiama" (scelta del 27/12). Si torna indietro con Annulla;
   "‹ Precedente" scorre solo i Casuali, come nelle pagine web.
+
+**Dalla 0.9.4** il pannello vale per tutti i canali e `FxPanel` non c'è più. `gruppi::Fonte` dice da dove
+vengono i cursori: una pagina, un generatore di prima (Spectra, Tessuto, Corde cinetiche, Creste) o niente
+(video, dal vivo, testo). Le schede senza contenuto non si vedono; i gruppi delle Creste compaiono secondo
+forma e particelle. Nella 0.9.4 anche la priorità a chi è in onda: `docs/motore-video.md`.

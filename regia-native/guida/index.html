@@ -39,7 +39,7 @@
 <div class="wrap">
 <nav>
   <h1>Regia Standalone</h1>
-  <div class="ver">Guida rapida · versione 0.9.3</div>
+  <div class="ver">Guida rapida · versione 0.9.4</div>
   <a href="#avvio">1. Primo avvio</a>
   <a href="#finestra">2. La finestra e i layout</a>
   <a href="#canali">3. Canali e sorgenti</a>
@@ -112,9 +112,9 @@
   <tr><td>Tessuto Rilievo</td><td>un paesaggio in controluce, con ombre e nebbia</td></tr>
   <tr><td>Tessuto Linee</td><td>fili di luce in 3D: nastro, anelli, terreno, griglie, globo, nodo, fibre</td></tr>
 </table>
-<h3>Il pannello degli otto Tessuti (Lava … Linee)</h3>
+<h3>Il pannello del canale</h3>
 <ul>
-  <li><b>Quattro schede:</b> <span class="ui">Generatore</span>, <span class="ui">Colori</span>, <span class="ui">Audio</span>, <span class="ui">Effetti canale</span>. In Generatore i cursori sono divisi in gruppi: tocca il nome di un gruppo per aprirlo. Il pallino arancio segna i gruppi con valori cambiati.</li>
+  <li><b>Schede:</b> <span class="ui">Generatore</span>, <span class="ui">Colori</span>, <span class="ui">Audio</span>, <span class="ui">Effetti canale</span>. Vedi solo quelle che servono: un video ha Audio ed Effetti canale. In Generatore i cursori sono divisi in gruppi: tocca il nome di un gruppo per aprirlo. Il pallino arancio segna i gruppi con valori cambiati.</li>
   <li><b>Cursori:</b> trascina la barra; con <kbd>Maiusc</kbd> il movimento è fine; doppio clic = valore iniziale.</li>
   <li><b>★ Preferiti:</b> tocca la stella accanto al nome dei cursori che usi di più, li ritrovi tutti lì. <b>Modificati</b> mostra solo quelli diversi dal valore iniziale.</li>
   <li><b>Colori:</b> tocca un campione per cambiarlo; un clic su una palette pronta la mette nella palette aperta (A o B).</li>
@@ -128,12 +128,15 @@
 </ul>
 <div class="tip">Appena acceso il motore, i generatori più grandi restano neri per qualche secondo: si stanno preparando.</div>
 
+<h3>Video pesanti fuori onda</h3>
+<p>Chi è in onda ha sempre la precedenza. Se carichi più video 4K di quanti la scheda video ne regga, quelli fuori onda in anteprima si aggiornano circa una volta al secondo. Quando ne mandi in onda uno riparte in circa un secondo: alza il fader con un attimo di anticipo.</p>
+
 <h2 id="effetti">4. Effetti e reattività audio</h2>
 <p>Il tasto <span class="ui">FX</span> di un canale apre i suoi effetti: scala, rotazione, rumore, deforma, colore, luminosità, contrasto, saturazione, sfocatura, inversione, <b>profondità</b> e <b>stereoscopia</b> (3D finto dalla luce dell'immagine), onda e particelle Creste e altri. Doppio clic su un cursore = valore iniziale.</p>
 <h3>Reattività audio del canale</h3>
 <ol>
   <li>Nel pannello <span class="ui">Audio</span>, sezione <b>Reattività audio</b>, scegli cosa ascoltare: l'audio delle clip e dei cue, un ingresso (microfono, scheda) o tutti e due. Gli indicatori bassi/medi/alti/livello/colpo devono muoversi.</li>
-  <li>Apri <span class="ui">FX</span> del canale: in fondo, <b>Reattività audio</b> (negli otto Tessuti: scheda <span class="ui">Audio</span>). Per Scala, Rumore, Deforma, Colore e Rotazione colore scegli la <b>banda</b> (Bassi, Medi, Alti, Livello, Colpo) e con il cursore <b>quanto</b>.</li>
+  <li>Apri <span class="ui">FX</span> del canale: scheda <span class="ui">Audio</span>. Per Scala, Rumore, Deforma, Colore e Rotazione colore scegli la <b>banda</b> (Bassi, Medi, Alti, Livello, Colpo) e con il cursore <b>quanto</b>.</li>
 </ol>
 <p>Questi valori sono <b>del canale</b>: valgono per tutto quello che suona su quel canale. Per una clip con impostazioni sue vedi il <a href="#clipfx">capitolo 8</a>.</p>
 

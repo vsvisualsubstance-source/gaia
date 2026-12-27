@@ -1,6 +1,7 @@
 //! Pannello Effetti a schede (27/12/2026): i cursori di una pagina Tessuto divisi in gruppi, come
 //! nella pagina web, e i preferiti dell'utente. Un generatore nuovo va aggiunto qui (lo dicono i test).
 
+use crate::mixer;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -98,8 +99,98 @@ const RILIEVO: &[Gruppo] = &[
     ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "nucleo"]),
 ];
 const RILIEVO_COL: &[&str] = &["mix", "dis2", "cre", "inv", "invq", "sat", "contr", "lum", "tinta", "giro"];
+// generatori di prima delle pagine: Spectra, il primo Tessuto, Corde cinetiche, Creste
+const SPECTRA: &[Gruppo] = &[("Vista", &["view", "pal", "log", "gain", "speed", "labels"])];
+const TESSUTO: &[Gruppo] = &[
+    ("Movimento", &["speed", "zoom", "rot", "drift", "flow", "res"]),
+    ("Dettaglio", &["min", "max", "bal", "zone", "grain"]),
+    ("Rilievo e luce", &["relief", "height", "mass", "angle", "lum", "vig", "inten", "tri"]),
+    ("Texture", &["tex", "txa", "txd", "tsc", "tso", "tfl", "gran", "gsize"]),
+    ("Particelle", &["parts", "psize", "dep", "pag"]),
+];
+const CORDE: &[Gruppo] = &[
+    ("Base", &["speed", "zoom", "lines", "fans", "width", "pal", "white", "round", "lock"]),
+    ("Nodi", &["breath", "wave", "orbit"]),
+    ("Linee", &["fan", "drift", "weave", "pluck"]),
+    ("Figura", &["rot", "tunnel", "twin", "deep", "hue"]),
+    ("Forme", &["wander", "spring", "burst", "grav", "snap", "frame", "harp", "stretch", "pulse", "mirror"]),
+];
+const CRESTE: &[Gruppo] = &[
+    ("Forma", &["shape", "seed", "plate", "relief", "fog", "power", "seq", "every", "loop"]),
+    ("Nuvole", &["cover", "size", "detail", "sun", "wind", "dir"]),
+    ("Particelle", &["px", "pxsrc", "pxcol", "count", "psize", "pmove", "opac", "gate", "base"]),
+];
+const CRESTE_COL: &[&str] = &["mix", "con", "bri", "period", "amp", "phase"];
 /// scheda Audio: per ogni banda "agisce su" e quantita'
 pub const AUDIO: [&str; 8] = ["dbass", "abass", "dmid", "amid", "dhigh", "ahigh", "dkick", "akick"];
+/// cursori della scheda Audio: le Corde cinetiche hanno solo le quantita', Spectra e Creste niente
+pub fn audio(key: &str) -> &'static [&'static str] {
+    match key {
+        "corde" => &["akick", "abass", "amid", "ahigh"],
+        "spectra" | "creste" | "" => &[],
+        _ => &AUDIO,
+    }
+}
+
+/// da dove vengono i cursori del pannello: una pagina Tessuto, un generatore di prima, o niente
+/// (video, sorgenti dal vivo, testi, generatori semplici: solo audio ed effetti del canale)
+#[derive(Clone, Copy)]
+pub enum Fonte {
+    Pag(&'static crate::pagina::Pagina),
+    Prima(&'static str),
+    Niente,
+}
+/// numero della fonte: le pagine hanno il loro indice, gli altri stanno dopo
+pub const PRIMA: [&str; 4] = ["spectra", "tessuto", "corde", "creste"];
+pub const N_PRIMA: usize = 90;
+pub const N_NIENTE: usize = 98;
+
+impl Fonte {
+    pub fn di(n: usize) -> Fonte {
+        if let Some(p) = crate::pagina::PAGINE.get(n) { return Fonte::Pag(p); }
+        n.checked_sub(N_PRIMA).and_then(|k| PRIMA.get(k)).map_or(Fonte::Niente, |k| Fonte::Prima(k))
+    }
+    pub fn key(&self) -> &'static str {
+        match self { Fonte::Pag(p) => p.key, Fonte::Prima(k) => k, Fonte::Niente => "" }
+    }
+    pub fn par(&self) -> &'static [crate::pagina::Par] {
+        match self {
+            Fonte::Pag(p) => p.par,
+            Fonte::Prima("spectra") => &mixer::SPX,
+            Fonte::Prima("tessuto") => &mixer::TES,
+            Fonte::Prima("corde") => &mixer::CDE,
+            Fonte::Prima("creste") => &mixer::CRS,
+            _ => &[],
+        }
+    }
+    pub fn text(&self, k: usize, v: f64) -> String {
+        match self {
+            Fonte::Pag(p) => p.text(k, v),
+            Fonte::Prima("spectra") => mixer::spx_text(k, v),
+            Fonte::Prima("tessuto") => mixer::tes_text(k, v),
+            Fonte::Prima("corde") => mixer::cde_text(k, v),
+            Fonte::Prima("creste") => mixer::crs_text(k, v),
+            _ => String::new(),
+        }
+    }
+    /// voci di un cursore che e' una scelta (vuoto = numero)
+    pub fn scelte(&self, k: usize) -> Vec<String> {
+        let Some(f) = self.par().get(k) else { return vec![] };
+        match self {
+            Fonte::Pag(p) => (p.scelte)(f.5).iter().map(|s| s.to_string()).collect(),
+            Fonte::Prima(_) if matches!(f.5, "view" | "pal" | "log" | "onoff" | "res" | "tex" | "tgt" | "round" | "lock" | "shape" | "plate" | "seq" | "pxmode" | "pxsrc" | "pxcol") =>
+                (0..=f.3 as usize).map(|i| self.text(k, i as f64)).collect(),
+            _ => vec![],
+        }
+    }
+    /// i cursori che adesso servono (le Creste ne nascondono secondo forma e particelle)
+    pub fn visibile(&self, k: usize, v: &[f64]) -> bool {
+        match self {
+            Fonte::Prima("creste") => v.try_into().is_ok_and(|v| mixer::crs_keys(true, v).contains(&k)),
+            _ => true,
+        }
+    }
+}
 
 pub fn di(key: &str) -> &'static [Gruppo] {
     match key {
@@ -111,6 +202,10 @@ pub fn di(key: &str) -> &'static [Gruppo] {
         "creste2" => CRESTE2,
         "rilievo" => RILIEVO,
         "linee" => LINEE,
+        "spectra" => SPECTRA,
+        "tessuto" => TESSUTO,
+        "corde" => CORDE,
+        "creste" => CRESTE,
         _ => &[],
     }
 }
@@ -124,6 +219,7 @@ pub fn colori(key: &str) -> &'static [&'static str] {
         "creste2" => CRESTE2_COL,
         "rilievo" => RILIEVO_COL,
         "linee" => LINEE_COL,
+        "creste" => CRESTE_COL,
         _ => &[],
     }
 }
@@ -178,13 +274,32 @@ mod tests {
 
     #[test]
     fn ogni_cursore_sta_in_un_posto_solo() {
-        for p in crate::pagina::PAGINE {
-            let tutte: Vec<&str> = di(p.key).iter().flat_map(|g| g.1).chain(colori(p.key)).chain(&AUDIO).copied().collect();
-            for f in p.par {
-                assert_eq!(tutte.iter().filter(|k| **k == f.0).count(), 1, "{} {}", p.key, f.0);
+        for n in (0..crate::pagina::PAGINE.len()).chain(N_PRIMA..N_PRIMA + PRIMA.len()) {
+            let p = Fonte::di(n);
+            let tutte: Vec<&str> = di(p.key()).iter().flat_map(|g| g.1).chain(colori(p.key())).chain(audio(p.key())).copied().collect();
+            // "fx" delle Creste accende l'onda sugli altri canali: qui non serve
+            let par: Vec<_> = p.par().iter().filter(|f| (p.key(), f.0) != ("creste", "fx")).collect();
+            for f in &par {
+                assert_eq!(tutte.iter().filter(|k| **k == f.0).count(), 1, "{} {}", p.key(), f.0);
             }
-            assert_eq!(tutte.len(), p.par.len(), "{}", p.key);
+            assert!(tutte.len() == par.len() && !par.is_empty(), "{}", p.key());
         }
+    }
+
+    #[test]
+    fn generatori_di_prima() {
+        let t = Fonte::di(N_PRIMA + 1);
+        assert_eq!((t.key(), t.scelte(23).len(), t.scelte(0).len()), ("tessuto", 8, 0));
+        assert_eq!(Fonte::di(N_PRIMA).scelte(0)[0], mixer::spx_text(0, 0.0));
+        assert_eq!((Fonte::di(N_NIENTE).key(), Fonte::di(N_NIENTE).par().len()), ("", 0));
+        // Creste: le Nuvole solo con quella forma, il resto delle particelle solo se accese
+        let c = Fonte::di(N_PRIMA + 3);
+        let k = |x: &str| c.par().iter().position(|f| f.0 == x).unwrap();
+        let mut v: Vec<f64> = c.par().iter().map(|f| f.4).collect();
+        assert!(!c.visibile(k("cover"), &v) && !c.visibile(k("count"), &v) && c.visibile(k("px"), &v));
+        v[k("shape")] = 8.0;
+        v[k("px")] = 1.0;
+        assert!(c.visibile(k("cover"), &v) && c.visibile(k("count"), &v));
     }
 
     #[test]

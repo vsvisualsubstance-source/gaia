@@ -23,9 +23,6 @@ thread_local! {
     static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
     /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
     static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
-    static TES_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
-    static SPX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
-    static CDE_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
     /// pagina mostrata nel pannello (posizione in pagina::PAGINE), 99 = nessuna
@@ -107,16 +104,37 @@ fn schede_page(g: &Mix, p: &crate::pagina::Pagina) {
     g.set_pag_grp(2);
 }
 
+/// il pannello passa a un generatore di prima delle pagine (o a un canale senza generatore)
+fn prima_page(g: &Mix, key: &str) {
+    let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32 };
+    let (title, note, presets, riga): (&str, &str, Vec<&str>, Vec<PagBtn>) = match key {
+        "spectra" => ("Spectra", "Analizza il suono scelto nel pannello Audio: clip, cue audio, ingresso.", vec![], vec![]),
+        "tessuto" => ("Tessuto", "Le bande muovono la materia; la sorgente si sceglie nel pannello Audio.", mixer::TES_PRE.iter().map(|p| p.0).collect(),
+            vec![b("‹ Precedente", false, 1), b("Casuale", false, 0), b("Successivo ›", false, 2)]),
+        "corde" => ("Corde cinetiche", "A caso: quattro movimenti a caso.", vec![], mixer::CDE_MIX.iter().enumerate().map(|(k, p)| b(p.0, false, k)).collect()),
+        "creste" => ("Creste", "Forme dal seed: le calcola il motore, un attimo per ognuno.", vec![], mixer::CRS_ACT.iter().enumerate().map(|(k, p)| b(p, false, k)).collect()),
+        _ => ("", "", vec![], vec![]),
+    };
+    g.set_pag_title(title.into());
+    g.set_pag_note(note.into());
+    g.set_pag_presets(strs(presets));
+    g.set_pag_preset_index(0);
+    g.set_pag_righe(ModelRc::new(VecModel::from(if riga.is_empty() { vec![] } else { vec![ModelRc::new(VecModel::from(riga))] })));
+    g.set_pag_grp(2);
+}
+
 /// cursori e gruppi del pannello a schede
-fn schede_sync(g: &Mix, p: &crate::pagina::Pagina, n: usize, fc: i32, v: &[f64]) {
+fn schede_sync(g: &Mix, p: crate::gruppi::Fonte, n: usize, fc: i32, v: &[f64]) {
     use crate::gruppi;
-    let grps = gruppi::di(p.key);
-    let pos = |k: &str| p.par.iter().position(|f| f.0 == k);
-    let diverso = |k: usize| (v[k] - p.par[k].4).abs() > 1e-4;
-    let stelle = STELLE.with(|s| gruppi::stelle(&s.borrow(), p.key));
+    let par = p.par();
+    let pos = |k: &str| par.iter().position(|f| f.0 == k).filter(|k| p.visibile(*k, v));
+    // un gruppo senza niente da mostrare non si vede (Nuvole delle Creste)
+    let grps: Vec<&gruppi::Gruppo> = gruppi::di(p.key()).iter().filter(|x| x.1.iter().any(|k| pos(k).is_some())).collect();
+    let diverso = |k: usize| (v[k] - par[k].4).abs() > 1e-4;
+    let stelle = STELLE.with(|s| gruppi::stelle(&s.borrow(), p.key()));
     let cell = |k: usize, intero: bool| {
-        let f = p.par[k];
-        PagCell { i: k as i32, label: if intero { f.1.into() } else { gruppi::corto(f.1).into() }, lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: v[k] as f32, text: p.text(k, v[k]).into(), n: (p.scelte)(f.5).len() as i32, star: stelle.iter().any(|s| s == f.0) }
+        let f = par[k];
+        PagCell { i: k as i32, label: if intero { f.1.into() } else { gruppi::corto(f.1).into() }, lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: v[k] as f32, text: p.text(k, v[k]).into(), n: p.scelte(k).len() as i32, star: stelle.iter().any(|s| s == f.0) }
     };
     let mut names = vec![PagGrp { name: "★ Preferiti".into(), on: false }, PagGrp { name: "Modificati".into(), on: false }];
     names.extend(grps.iter().map(|x| PagGrp { name: x.0.into(), on: x.1.iter().filter_map(|k| pos(k)).any(diverso) }));
@@ -126,7 +144,7 @@ fn schede_sync(g: &Mix, p: &crate::pagina::Pagina, n: usize, fc: i32, v: &[f64])
         gruppi::PREFERITI => stelle.iter().filter_map(|k| pos(k)).collect(),
         gruppi::MODIFICATI => MODIF.with(|m| {
             let mut m = m.borrow_mut();
-            let ora: Vec<usize> = grps.iter().flat_map(|x| x.1).chain(gruppi::colori(p.key)).filter_map(|k| pos(k)).filter(|k| diverso(*k)).collect();
+            let ora: Vec<usize> = grps.iter().flat_map(|x| x.1).chain(gruppi::colori(p.key())).filter_map(|k| pos(k)).filter(|k| diverso(*k)).collect();
             let prima = m.take().filter(|x| x.0 == fc && x.1 == n).map(|x| x.2).unwrap_or_default();
             let l = gruppi::modificati(&prima, &ora);
             *m = Some((fc, n, l.clone()));
@@ -136,13 +154,13 @@ fn schede_sync(g: &Mix, p: &crate::pagina::Pagina, n: usize, fc: i32, v: &[f64])
     };
     let righe = |l: Vec<usize>, intero: bool| {
         // due nomi corti uguali nello stesso gruppo ("Quantità" di due cose): tutti e due interi
-        let doppio = |k: usize| l.iter().filter(|j| gruppi::corto(p.par[**j].1) == gruppi::corto(p.par[k].1)).count() > 1;
+        let doppio = |k: usize| l.iter().filter(|j| gruppi::corto(par[**j].1) == gruppi::corto(par[k].1)).count() > 1;
         l.iter().map(|k| cell(*k, intero || doppio(*k))).collect::<Vec<_>>()
     };
     CELLS.with(|c| {
         common::model_sync(&c[0], righe(list, grp < 2));
-        common::model_sync(&c[1], righe(gruppi::colori(p.key).iter().filter_map(|k| pos(k)).collect(), false));
-        common::model_sync(&c[2], righe(gruppi::AUDIO.iter().filter_map(|k| pos(k)).collect(), false));
+        common::model_sync(&c[1], righe(gruppi::colori(p.key()).iter().filter_map(|k| pos(k)).collect(), false));
+        common::model_sync(&c[2], righe(gruppi::audio(p.key()).iter().filter_map(|k| pos(k)).collect(), false));
     });
 }
 
@@ -294,22 +312,6 @@ pub fn refresh(ui: &AppWindow) {
             g.set_fx_ch(-1);
         } else if fc >= 0 {
             let vals = m.chans[fc as usize].fx;
-            let spx = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "spectra");
-            g.set_spx_on(spx.is_some());
-            if let Some(c) = spx {
-                SPX_MODEL.with(|tm| {
-                    for (k, f) in mixer::SPX.iter().enumerate() {
-                        let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.spx[k] as f32, text: mixer::spx_text(k, c.spx[k]).into() };
-                        if k < tm.row_count() {
-                            if tm.row_data(k).as_ref() != Some(&r) {
-                                tm.set_row_data(k, r);
-                            }
-                        } else {
-                            tm.push(r);
-                        }
-                    }
-                });
-            }
             // Creste: su ogni canale (il generatore con tutte le sue righe)
             {
                 let c = &m.chans[fc as usize];
@@ -354,30 +356,40 @@ pub fn refresh(ui: &AppWindow) {
                     }
                 });
             }
-            let cde = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "corde");
-            g.set_cde_on(cde.is_some());
-            if let Some(c) = cde {
-                CDE_MODEL.with(|tm| {
-                    for (k, f) in mixer::CDE.iter().enumerate() {
-                        let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.cde[k] as f32, text: mixer::cde_text(k, c.cde[k]).into() };
-                        if k < tm.row_count() {
-                            if tm.row_data(k).as_ref() != Some(&r) {
-                                tm.set_row_data(k, r);
-                            }
-                        } else {
-                            tm.push(r);
-                        }
-                    }
-                });
-            }
             let pag = if fc >= 0 { m.pagina(fc as usize) } else { None };
-            g.set_pag_on(pag.is_some());
+            {
+                use crate::gruppi::{self, Fonte};
+                let c = &m.chans[fc as usize];
+                let n = pag.map(|p| p.0).or_else(|| gruppi::PRIMA.iter().position(|k| *k == c.src).map(|k| gruppi::N_PRIMA + k)).unwrap_or(gruppi::N_NIENTE);
+                let fonte = Fonte::di(n);
+                // tipo per la vista: 0 nessun generatore, 1 pagina Tessuto, 2.. generatori di prima
+                let tipo = match fonte { Fonte::Pag(_) => 1, Fonte::Prima(_) => (n - gruppi::N_PRIMA) as i32 + 2, Fonte::Niente => 0 };
+                let prima = PAG_NOW.with(|p| p.replace(n));
+                if prima != n {
+                    match pag { Some((_, pg)) => pag_page(&g, pg), None => prima_page(&g, fonte.key()) }
+                    g.set_pag_tipo(tipo);
+                    // la scheda aperta resta, se c'e' anche qui; da un video a un generatore si apre il generatore
+                    let tab = g.get_pag_tab();
+                    g.set_pag_tab(match tipo {
+                        0 if tab < 2 => 3,
+                        1 | 5 if tab == 1 => 1,
+                        1.. if tab == 1 || (tab == 3 && prima == gruppi::N_NIENTE) => 0,
+                        _ => tab,
+                    });
+                }
+                if tipo == 0 { g.set_pag_title(mixer::src_label(&c.src).into()); }
+                let v: &[f64] = match (pag, fonte.key()) {
+                    (Some((n, _)), _) => &c.pag[n].v,
+                    (_, "spectra") => &c.spx,
+                    (_, "tessuto") => &c.tes,
+                    (_, "corde") => &c.cde,
+                    (_, "creste") => &c.crs,
+                    _ => &[],
+                };
+                schede_sync(&g, fonte, n, fc, v);
+            }
             if let Some((n, pg)) = pag {
                 let c = &m.chans[fc as usize].pag[n];
-                if PAG_NOW.with(|p| p.replace(n)) != n {
-                    pag_page(&g, pg);
-                }
-                schede_sync(&g, pg, n, fc, &c.v);
                 // frasi e parole: si riscrivono solo se diverse, cosi' il cursore resta dov'e' mentre si scrive
                 let t = |k: usize| SharedString::from(c.testi.get(k).map_or("", |t| t.as_str()));
                 g.set_pag_testi(pg.testi.len() >= 2);
@@ -403,22 +415,6 @@ pub fn refresh(ui: &AppWindow) {
                         }
                     } else {
                         cm.set_vec(cols);
-                    }
-                });
-            }
-            let tes = (fc >= 0).then(|| &m.chans[fc as usize]).filter(|c| c.src == "tessuto");
-            g.set_tes_on(tes.is_some());
-            if let Some(c) = tes {
-                TES_MODEL.with(|tm| {
-                    for (k, f) in mixer::TES.iter().enumerate() {
-                        let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: c.tes[k] as f32, text: mixer::tes_text(k, c.tes[k]).into() };
-                        if k < tm.row_count() {
-                            if tm.row_data(k).as_ref() != Some(&r) {
-                                tm.set_row_data(k, r);
-                            }
-                        } else {
-                            tm.push(r);
-                        }
                     }
                 });
             }
@@ -663,9 +659,6 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         }
     });
     g.set_fx_rows(FX_MODEL.with(|fm| ModelRc::from(fm.clone())));
-    g.set_tes_rows(TES_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_spx_rows(SPX_MODEL.with(|tm| ModelRc::from(tm.clone())));
-    g.set_cde_rows(CDE_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_rows(CRS_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_crs_cols(CRS_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
     g.set_pag_cols(PAG_COLS_MODEL.with(|tm| ModelRc::from(tm.clone())));
@@ -683,17 +676,16 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_pag_star({
         let w = w.clone();
         move |k| {
-            let Some(p) = crate::pagina::PAGINE.get(PAG_NOW.with(|p| p.get())) else { return };
-            let Some(f) = p.par.get(k.max(0) as usize) else { return };
-            let r = STELLE.with(|s| { crate::gruppi::stella(&mut s.borrow_mut(), p.key, f.0); crate::gruppi::scrivi(&s.borrow()) });
+            let p = crate::gruppi::Fonte::di(PAG_NOW.with(|p| p.get()));
+            let Some(f) = p.par().get(k.max(0) as usize) else { return };
+            let r = STELLE.with(|s| { crate::gruppi::stella(&mut s.borrow_mut(), p.key(), f.0); crate::gruppi::scrivi(&s.borrow()) });
             let Some(ui) = w.upgrade() else { return };
             if let Err(e) = r { crate::common::info(&ui, format!("Preferiti non salvati: {e}")); }
             refresh(&ui);
         }
     });
     g.on_pag_scelte(|k| {
-        let p = crate::pagina::PAGINE.get(PAG_NOW.with(|p| p.get()));
-        strs(p.and_then(|p| Some((p.scelte)(p.par.get(k.max(0) as usize)?.5))).unwrap_or(&[]).iter().copied())
+        strs(crate::gruppi::Fonte::di(PAG_NOW.with(|p| p.get())).scelte(k.max(0) as usize))
     });
     g.set_pag_pal_acts(strs(crate::pagina::PAL_ACT));
     g.set_crs_pal(ModelRc::new(VecModel::from(
@@ -701,8 +693,6 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     )));
     g.set_crs_presets(ModelRc::new(VecModel::from(crate::crs_preset::names().into_iter().map(SharedString::from).collect::<Vec<_>>())));
     g.set_crs_acts(ModelRc::new(VecModel::from(mixer::CRS_ACT.iter().map(|p| SharedString::from(*p)).collect::<Vec<_>>())));
-    g.set_cde_mixes(ModelRc::new(VecModel::from(mixer::CDE_MIX.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
-    g.set_tes_presets(ModelRc::new(VecModel::from(mixer::TES_PRE.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>())));
     g.set_aud_rows(AUD_MODEL.with(|am| ModelRc::from(am.clone())));
     g.set_aud_band_opts(ModelRc::new(VecModel::from(mixer::ABANDS.iter().map(|b| SharedString::from(b.1)).collect::<Vec<_>>())));
     g.set_txt_font_opts(ModelRc::new(VecModel::from(mixer::TFONTS.iter().map(|x| SharedString::from(*x)).collect::<Vec<_>>())));
@@ -898,18 +888,6 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |i, k, v| mix_act(&w, |m| m.set_fx(i.max(0) as usize, k.max(0) as usize, v as f64))
     });
-    g.on_set_spx({
-        let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.set_spx(i.max(0) as usize, k.max(0) as usize, v as f64))
-    });
-    g.on_set_tes({
-        let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.set_tes(i.max(0) as usize, k.max(0) as usize, v as f64))
-    });
-    g.on_set_cde({
-        let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.set_cde(i.max(0) as usize, k.max(0) as usize, v as f64))
-    });
     g.on_set_crs({
         let w = w.clone();
         // k = riga del pannello: la chiave dipende da sorgente e forma del canale
@@ -981,17 +959,34 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |i, a| mix_act(&w, |m| m.crs_act(i.max(0) as usize, a.max(0) as usize))
     });
-    g.on_cde_mix({
-        let w = w.clone();
-        move |i, p| mix_act(&w, |m| m.cde_mix(i.max(0) as usize, p.max(0) as usize))
-    });
     g.on_set_pag({
         let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.set_pag(i.max(0) as usize, k.max(0) as usize, v as f64))
+        move |i, k, v| mix_act(&w, |m| {
+            let (i, k, v) = (i.max(0) as usize, k.max(0) as usize, v as f64);
+            match m.chans.get(i)?.src.as_str() {
+                "spectra" => m.set_spx(i, k, v),
+                "tessuto" => m.set_tes(i, k, v),
+                "corde" => m.set_cde(i, k, v),
+                "creste" => m.set_crs(i, k, v),
+                _ => m.set_pag(i, k, v),
+            }
+        })
     });
     g.on_pag_act({
         let w = w.clone();
-        move |i, a| mix_act(&w, |m| m.pag_act(i.max(0) as usize, a.max(0) as usize))
+        move |i, a| {
+            let mut say = String::new();
+            mix_act(&w, |m| {
+                let (i, a) = (i.max(0) as usize, a.max(0) as usize);
+                match m.chans.get(i)?.src.as_str() {
+                    "tessuto" => { let (v, s) = m.tes_act(i, a); say = s; v }
+                    "corde" => m.cde_mix(i, a),
+                    "creste" => m.crs_act(i, a),
+                    _ => m.pag_act(i, a),
+                }
+            });
+            if let Some(ui) = w.upgrade().filter(|_| !say.is_empty()) { crate::common::info(&ui, say) }
+        }
     });
     g.on_pag_hist({
         let w = w.clone();
@@ -1049,6 +1044,10 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |i, a, idx, name| {
             let i = i.max(0) as usize;
+            // il primo Tessuto ha i suoi preset fissi
+            if a == 0 && MIX.with(|m| m.borrow().chans.get(i).is_some_and(|c| c.src == "tessuto")) {
+                return mix_act(&w, |m| m.tes_preset(i, idx.max(0) as usize));
+            }
             let Some((_, pg)) = MIX.with(|m| m.borrow().pagina(i)) else { return };
             let names = pg.names();
             let picked = names.get(idx.max(0) as usize).cloned();
@@ -1093,18 +1092,6 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                 _ => {}
             }
         }
-    });
-    g.on_tes_act({
-        let w = w.clone();
-        move |i, a| {
-            let mut say = String::new();
-            mix_act(&w, |m| { let (v, s) = m.tes_act(i.max(0) as usize, a.max(0) as usize); say = s; v });
-            if let Some(ui) = w.upgrade().filter(|_| !say.is_empty()) { crate::common::info(&ui, say) }
-        }
-    });
-    g.on_tes_preset({
-        let w = w.clone();
-        move |i, p| mix_act(&w, |m| m.tes_preset(i.max(0) as usize, p.max(0) as usize))
     });
     g.on_fx_reset({
         let w = w.clone();
