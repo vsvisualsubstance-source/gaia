@@ -1491,7 +1491,8 @@ impl Comp {
                 (0, Some(_)) if rtx => (&self.rtx[cd.ch].as_ref().unwrap().rview, &self.dummy.1.view),
                 (0, Some((ty, tuv, ..))) => (&ty.view, &tuv.view),
                 (11, _) => { let p = &self.parts[&cd.ch]; (&p.trail[p.cur].view, &self.dummy.1.view) }
-                (13..=16, _) => (own.as_ref().unwrap_or(&self.black.view), &self.dummy.1.view),
+                // tutti i generatori con la loro texture, anche quelli che verranno
+                (crate::engine::GK_TESSUTO.., _) => (own.as_ref().unwrap_or(&self.black.view), &self.dummy.1.view),
                 (12, _) => match self.canvas.get(cd.ch).and_then(|x| x.as_ref()) {
                     Some((t, ..)) => (&t.view, &self.dummy.1.view),
                     None => (&self.black.view, &self.dummy.1.view),
@@ -1966,6 +1967,33 @@ mod tests {
             if max > 2 { bad.push(name); }
         }
         assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    /// un effetto di canale non spegne nessun generatore (fino al 28/12 sette Tessuti diventavano vuoti)
+    /// cargo test --release -p gaia-video effetti_su_ogni -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn effetti_su_ogni_generatore() {
+        use serde_json::json;
+        let mut c = comp();
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta();
+        let mut vuoti = Vec::new();
+        for src in gaia_link::regia::GENS {
+            // testi e creste (quelle vecchie) si preparano in un altro thread: provati col motore intero
+            if ["black", "text", "spectra", "strobe", "testi", "creste"].contains(&src) { continue; }
+            let mut e = eng(&json!({ "ch": [json!({ "ch": 0, "src": src, "bus": "A", "fader": 1, "fx": { "zoom": 1.2 } })] }), (640, 360));
+            for k in 0..40 {
+                e.tick(10.0 + k as f64 / 30.0, 1.0 / 30.0, (0.0, false));
+                let sc = e.scene(&[]);
+                c.render(&sc, &[], &if k == 39 { vec![("pgm".into(), 320)] } else { vec![] }, None);
+            }
+            let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+            c.collect_previews();
+            let max = c.take_previews().iter().flat_map(|p| p.3.chunks(4).map(|x| x[0].max(x[1]).max(x[2])).collect::<Vec<_>>()).max().unwrap_or(0);
+            eprintln!("{src:10} {max}");
+            if max < 20 { vuoti.push(src); }
+        }
+        assert!(vuoti.is_empty(), "{vuoti:?}");
     }
 
     /// tempi a 4K, prima e dopo: cargo test --release -p gaia-video misura_mix -- --ignored --nocapture

@@ -803,3 +803,10 @@ in `prog.v`, e `prog.giu` = quanto sta abbassando il limite del bianco.
   medi = colonne, alti = strisce sottili. Senza audio resta alla portata del fader.
 - **Limite del bianco:** la luminosita' si misura su 32x18 riletta dalla scheda video. La pagina, sopra la soglia,
   scende sempre fino al minimo (divide due volte per il guadagno); qui si ferma alla luminosita' voluta.
+
+## Tessuti vuoti con un effetto di canale (corretto il 28/12/2026)
+
+Dal 24/12 un canale con Cellule, Testi, Veli, Tessuto Corde, Tessuto Creste, Rilievo o Linee diventava vuoto appena
+aveva un effetto acceso (zoom, tinta, contrasto...): il passaggio degli effetti leggeva la loro texture solo per i
+generatori 13-16. Con l'inversione accesa il vuoto si vedeva bianco. Ora vale per tutti i generatori con una texture
+loro; prova: `cargo test --release -p gaia-video effetti_su_ogni -- --ignored --nocapture`.
