@@ -1,8 +1,8 @@
 //! Layout a pannelli della Regia Standalone (9/12/2026, docs/regia-standalone.md), come la Regia v8:
-//! 11 pannelli in tre zone (colonna sinistra, colonna destra, larghezza piena), compressi, nascosti,
+//! 12 pannelli in tre zone (colonna sinistra, colonna destra, larghezza piena), compressi, nascosti,
 //! altezza fissata dal bordo basso, divisore tra le colonne, cosa sta sotto il programma.
 //!
-//! - 6 layout pronti (PRESETS della v8) e quelli salvati con un nome ("I miei layout").
+//! - 7 layout pronti (PRESETS della v8) e quelli salvati con un nome ("I miei layout").
 //! - Ogni modifica va nella versione "modificata" del layout (`m:<chiave>`): la base resta com'e'.
 //! - Il layout sta nel set (`ui` della v8, stesso formato: un set apre lo stesso layout anche nel
 //!   browser) e in layout.json nella cartella dei dati, per ritrovarlo alla prossima apertura.
@@ -15,7 +15,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// id, titolo, zona di casa (PANELS della v8)
-pub const PANELS: [(&str, &str, &str); 11] = [
+pub const PANELS: [(&str, &str, &str); 12] = [
+    ("vj", "Clip VJ", "L"),
     ("ch", "Canali", "L"),
     ("insp", "Canale selezionato", "L"),
     ("pgm", "Programma", "R"),
@@ -51,7 +52,7 @@ fn preset(l: &[&str], r: &[&str], f: &[&str], col: &[&str], split: f64, sub: &st
     Lay { z: [ids(l), ids(r), ids(f)], col: ids(col), split, pgm_sub: sub.into(), h: BTreeMap::new(), mode: "cols".into(), free: json!({}) }
 }
 
-/// i 6 layout pronti della v8: chiave, nome, layout
+/// i 7 layout pronti (6 della v8, VJ della v56): chiave, nome, layout
 fn presets() -> Vec<(&'static str, &'static str, Lay)> {
     vec![
         ("completo", "Completo", preset(&["ch", "insp"], &["pgm", "mix", "rec", "aud", "scn"], &["show", "tl", "out", "keys"], &[], 0.53, "bus")),
@@ -60,6 +61,7 @@ fn presets() -> Vec<(&'static str, &'static str, Lay)> {
         ("teatrovis", "Teatro + visual", preset(&["show", "ch", "insp"], &["pgm", "out", "mix", "aud", "scn"], &[], &["insp", "mix"], 0.54, "cues")),
         ("timeline", "Timeline e montaggio", preset(&["ch", "insp"], &["pgm", "mix", "rec"], &["tl"], &["insp"], 0.5, "bus")),
         ("mapping", "Mapping e uscite", preset(&["out"], &["pgm", "mix"], &[], &[], 0.6, "outs")),
+        ("vj", "VJ · griglia di clip", preset(&["vj"], &["pgm", "insp", "mix", "aud", "out"], &[], &["insp", "mix", "aud", "out"], 0.62, "none")),
     ]
 }
 

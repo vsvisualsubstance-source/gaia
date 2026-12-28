@@ -919,7 +919,7 @@ export component Picker inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 height: 34px;
-                Text { text: "Sorgente di CH" + (Mix.pick-ch + 1); color: Theme.fg; font-size: 17px; font-weight: 800; vertical-alignment: center; }
+                Text { text: Mix.pick-ch >= 1000 ? "Sorgente della cella" : "Sorgente di CH" + (Mix.pick-ch + 1); color: Theme.fg; font-size: 17px; font-weight: 800; vertical-alignment: center; }
                 Text { text: "ora: " + Mix.pick-cur; color: Theme.dim; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 Btn { text: "Vuoto"; width: 80px; font-size: 12px; clicked => { Mix.pick(Mix.pick-ch, ""); } }
                 Btn { text: "Chiudi"; width: 80px; font-size: 12px; clicked => { Mix.pick-ch = -1; } }

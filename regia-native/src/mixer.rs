@@ -495,13 +495,16 @@ pub const TRANS: [(&str, &str); 7] = [
 ];
 
 /// modi di fusione (BLENDS della Regia web)
-pub const BLENDS: [(&str, &str); 17] = [
+pub const BLENDS: [(&str, &str); 20] = [
     ("source-over", "Normal"),
+    ("add50", "Add 50"),
     ("lighter", "Add"),
+    ("diff50", "Difference 50"),
+    ("difference", "Difference"),
+    ("subtract", "Subtract"),
     ("screen", "Screen"),
     ("multiply", "Multiply"),
     ("overlay", "Overlay"),
-    ("difference", "Difference"),
     ("exclusion", "Exclusion"),
     ("lighten", "Lighten"),
     ("darken", "Darken"),
@@ -1377,6 +1380,34 @@ impl Mixer {
             Passo::Fermo(m) => (None, m.into()),
             Passo::Casuale => (self.tes_casuale(i), "Casuale nuovo".into()),
             Passo::Vai(o, n, tot) => (self.tes_put(i, o), format!("Casuale {n} di {tot}")),
+        }
+    }
+
+    // ---- griglia VJ (vj.rs) ----
+    /// casuale del Tessuto nel canale: tutto, o solo la fantasia coi colori di adesso (chi ne ha uno solo fa quello)
+    pub fn vj_caso(&mut self, i: usize, tutto: bool) -> Option<Value> {
+        use crate::pagina::Act;
+        let Some((_, pg)) = self.pagina(i) else { return if self.chans.get(i)?.src == "tessuto" { self.tes_casuale(i) } else { None } };
+        let caso: Vec<usize> = (0..pg.act.len()).filter(|k| matches!(pg.act[*k].1, Act::Caso(_))).collect();
+        let stessi = |k: &&usize| { let n = pg.act[**k].0; n.contains("stess") || n.contains("griglia") };
+        let k = if tutto { caso.iter().find(|k| !stessi(k)) } else { caso.iter().find(stessi) };
+        let k = *k.or(caso.first())?;
+        self.pag_act(i, k)
+    }
+    /// l'aspetto del generatore nel canale
+    pub fn vj_look(&self, i: usize) -> Option<Value> {
+        let c = self.chans.get(i)?;
+        match c.src.as_str() {
+            "tessuto" => self.tes_look(i),
+            "spectra" => Some(Value::Object(SPX.iter().zip(c.spx).map(|(f, x)| (f.0.to_string(), json!(x))).collect())),
+            _ => self.pag_look(i),
+        }
+    }
+    pub fn vj_aspetto(&mut self, i: usize, o: Value) -> Option<Value> {
+        match self.chans.get(i)?.src.as_str() {
+            "tessuto" => self.tes_put(i, o),
+            "spectra" => Some(json!({ "cmd": "ch.set", "ch": i, "spx": o })),
+            _ => self.pag_put(i, o),
         }
     }
 

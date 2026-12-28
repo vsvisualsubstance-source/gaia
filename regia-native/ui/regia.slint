@@ -10,8 +10,9 @@ import { Ws, PanelRow, Workspace, WsMenu } from "workspace.slint";
 import { Sh, CueRow, StripBlk } from "scaletta.slint";
 import { Tl, TlRow, TlBox, TlKey, TlTick } from "timeline.slint";
 import { Rec } from "rec.slint";
+import { Vj, VjCell, VjRow } from "vj.slint";
 import { Midi, MidiRow, MidiPort, MidiPanel, MidiBar } from "midi.slint";
-export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec, Midi, MidiRow, MidiPort }
+export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec, Midi, MidiRow, MidiPort, Vj, VjCell, VjRow }
 
 export component AppWindow inherits Window {
     title: root.locked ? root.lock-title + " · Regia" : root.project-mode ? "Gaia · Regia · " + root.set-name : "Regia Standalone · " + root.set-name;

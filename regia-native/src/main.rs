@@ -59,6 +59,7 @@ mod gruppi;
 mod single;
 mod sources;
 mod standalone;
+mod vj;
 
 use serde_json::json;
 use slint::ComponentHandle;
@@ -224,6 +225,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if solo {
         abin::init();
         bins::wire(&ui);
+        vj::wire(&ui);
         show::init(&ui);
         tl::init(&ui);
         rec::init(&ui);
@@ -248,6 +250,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = w.upgrade() {
                 outputs::tick(&ui);
                 if solo {
+                    vj::tick(&ui);
                     let m = ui.global::<Mix>();
                     let now = (m.get_fx_ch(), m.get_txt_ch());
                     if now != insp && (now.0 != -1 || now.1 != -1) {
@@ -303,6 +306,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let r = ui.run();
     midi::fine();
+    if solo && !player::locked() { vj::salva(); }
     if solo && !progetto {
         standalone::quit_engine(&url);
     }

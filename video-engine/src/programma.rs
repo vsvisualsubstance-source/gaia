@@ -66,12 +66,14 @@ pub struct Prog {
     ear: [f32; 4],
     viva: bool,
     dt: f32,
+    /// glitch automatico della griglia VJ: vale il piu' forte fra questo e il cursore
+    pub auto: f32,
 }
 
 impl Default for Prog {
     fn default() -> Self {
         Prog { v: PAR.map(|p| p.3), con: 0.0, giro: 0.0, seme: 0x9E37_79B9, t: 0.0, gm: -1.0, gg: 0.0, righe: vec![], colonne: vec![], blocchi: vec![], fini: vec![],
-               pesi: [1.0; 2], fine_t: 0.0, kick: 0.0, muto: 9.0, ear: [0.0; 4], viva: false, dt: 0.0 }
+               pesi: [1.0; 2], fine_t: 0.0, kick: 0.0, muto: 9.0, ear: [0.0; 4], viva: false, dt: 0.0, auto: 0.0 }
     }
 }
 
@@ -112,6 +114,8 @@ impl Prog {
         Value::Object(PAR.iter().zip(self.v).map(|(p, v)| (p.0.to_string(), json!((v as f64 * 1000.0).round() / 1000.0))).collect())
     }
 
+    fn gli(&self) -> f32 { self.v[GLI].max(self.auto) }
+
     fn r(&mut self) -> f32 {
         self.seme ^= self.seme << 13;
         self.seme ^= self.seme >> 17;
@@ -140,7 +144,7 @@ impl Prog {
         self.con += (self.v[CON] - self.con) * (1.0 - (-dt / 0.09).exp());
         if self.v[CON] == 0.0 && self.con < SOGLIA { self.con = 0.0; }
         self.giro = (self.giro + dt * self.v[KROT] * TAU).rem_euclid(TAU);
-        let gli = self.v[GLI];
+        let gli = self.gli();
         if gli < SOGLIA { self.gm = -1.0; self.righe.clear(); self.colonne.clear(); self.blocchi.clear(); self.fini.clear(); return; }
 
         let g = self.v[GAUD];
@@ -188,7 +192,7 @@ impl Prog {
     }
 
     fn lut(&self) -> (Vec<[f32; 4]>, usize) {
-        let gli = self.v[GLI];
+        let gli = self.gli();
         if gli < SOGLIA { return (vec![], 0); }
         let [l, m, h, k] = self.ear;
         // tra un colpo e l'altro l'immagine si ricompone

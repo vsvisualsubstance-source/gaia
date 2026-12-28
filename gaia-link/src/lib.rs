@@ -7,4 +7,5 @@
 pub mod attesa;
 pub mod link;
 pub mod regia;
+pub mod vj;
 pub mod timeline;

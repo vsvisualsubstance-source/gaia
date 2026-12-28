@@ -124,7 +124,7 @@ quello di `--monitor`, cioè DISPLAY2 sulla touring).
 | `regia.frame` | a ogni frame | crossfader, master, e per canale `[fader×timeline, zoom, rotazione, hue, invert, blur, brightness, contrast, saturate, rumore, deformazione, frequenza, tempo, posizione del video, pausa, tinta, velocità]`: gli effetti arrivano già calcolati, audio compreso |
 
 Il motore rifà la catena della Regia (`video-engine/src/comp.rs`): canale (sorgente, zoom,
-rotazione, deformazione, rumore, filtri colore) -> bus A e B con i 17 blend mode -> le 7 transizioni
+rotazione, deformazione, rumore, filtri colore) -> bus A e B con i 20 blend mode -> le 7 transizioni
 col crossfader -> canali T sopra -> master -> uscite con ritaglio, bordi, specchio, luminosità e
 maglia del mapping (omografia + griglia Catmull-Rom, `mapping.rs`). Una finestra per uscita.
 
@@ -812,6 +812,17 @@ in `prog.v`, e `prog.giu` = quanto sta abbassando il limite del bianco.
   medi = colonne, alti = strisce sottili. Senza audio resta alla portata del fader.
 - **Limite del bianco:** la luminosita' si misura su 32x18 riletta dalla scheda video. La pagina v56, sopra
   la soglia, scendeva sempre fino al minimo (divideva due volte per il guadagno): corretta anche nella nostra copia.
+
+## Griglia VJ: fusioni, dissolvenze, visibilità (28/12/2026)
+
+- **Fusioni nuove:** `add50`, `diff50`, `subtract` (in tutto 20).
+- **Dissolvenza nel canale:** `dis` = secondi in `ch.set` e `ch.load`. Il motore tiene una foto dell'ultima immagine e la
+  sfuma sopra la clip nuova, che comincia a vedersi quando c'è davvero.
+- **`{cmd:"vj", vis?:[0..1 per canale], gli?}`**: `vis` abbassa i canali senza toccare i fader, `gli` è il glitch degli
+  automatismi (vale il più alto fra questo e il cursore, e si spegne dopo 3 s senza rinnovo). Senza chiavi: tutto come prima.
+  Un canale a `vis` 0 non viene disegnato.
+- **`audio_in.kick` e `kick_ms`** nello stato: quanti colpi di cassa e da quanto l'ultimo.
+- Prova: `cargo test --release -p gaia-video dissolvenza_nel_canale -- --ignored`.
 
 ## Tessuti vuoti con un effetto di canale (corretto il 28/12/2026)
 

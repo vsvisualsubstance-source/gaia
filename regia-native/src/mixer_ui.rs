@@ -702,6 +702,14 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                 sources::fetch_browse(bridge.clone(), p.to_string(), w.clone());
                 return;
             }
+            // era per una cella della griglia VJ
+            if let Some(ui) = w.upgrade() {
+                if crate::vj::scelta(&ui, i, &k) {
+                    ui.global::<Mix>().set_pick_ch(-1);
+                    ui.invoke_focus_mixer();
+                    return;
+                }
+            }
             mix_act(&w, |m| m.set_ch(i as usize, "src", json!(k.as_str())));
             crate::bins::note_src(i as usize, k.as_str());
             THUMBS.with(|t| t.borrow_mut().remove(&(i as usize)));

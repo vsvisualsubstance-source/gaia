@@ -11,6 +11,7 @@ import { OutsBar, OutsView } from "outs.slint";
 import { Sh, ShowPanel, CueMons } from "scaletta.slint";
 import { Tl, TlPanel } from "timeline.slint";
 import { Rec, RecPanel } from "rec.slint";
+import { VjPanel } from "vj.slint";
 
 export struct PanelRow {
     id: string,
@@ -204,6 +205,7 @@ component Pnl inherits Rectangle {
             PBtn { text: root.p.col ? "+" : "–"; on: root.p.col; on-color: Theme.a; clicked => { Ws.toggle-col(root.p.id); } }
             if !Ws.locked: PBtn { text: "×"; clicked => { Ws.hide(root.p.id); } }
         }
+        if !root.p.col && root.p.id == "vj": VjPanel { w: root.inner; }
         if !root.p.col && root.p.id == "ch": Flickable {
             height: 500px;
             content-width: max(self.width, Mix.chans.length * 178px);

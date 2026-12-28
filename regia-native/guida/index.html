@@ -39,7 +39,7 @@
 <div class="wrap">
 <nav>
   <h1>Regia Standalone</h1>
-  <div class="ver">Guida rapida · versione 0.9.13</div>
+  <div class="ver">Guida rapida · versione 0.9.14</div>
   <a href="#avvio">1. Primo avvio</a>
   <a href="#finestra">2. La finestra e i layout</a>
   <a href="#canali">3. Canali e sorgenti</a>
@@ -51,6 +51,7 @@
   <a href="#clipfx">8. FX audio della clip</a>
   <a href="#uscite">9. Uscite e mapping</a>
   <a href="#audio">10. Audio, ASIO e Ableton Link</a>
+  <a href="#vj">Griglia VJ</a>
   <a href="#midi">Controller MIDI</a>
   <a href="#rec">11. Registrazione ed export</a>
   <a href="#player">12. Player bloccato</a>
@@ -224,6 +225,28 @@
   <li>PLAY della Regia → parte la sessione. Con altri collegati si parte al prossimo inizio di battuta ("attende la battuta"); PAUSA annulla.</li>
   <li>Accanto al pulsante: quanti collegati (peer), BPM e battuta.</li>
 </ul>
+
+<h2 id="vj">Griglia VJ</h2>
+<p>Una griglia di clip da lanciare a tempo: ogni riga è un layer (un canale), ogni colonna una clip. La trovi nel layout <span class="ui">VJ · griglia di clip</span> o in <span class="ui">Pannelli… → Clip VJ</span>.</p>
+<ol>
+  <li><span class="ui">Accendi griglia</span>: prepara 10 layer. L1, il fondo, è in basso.</li>
+  <li>Riempi le celle: tasto destro su una cella, poi <span class="ui">Sorgente…</span> per un generatore o un video della libreria, <span class="ui">File…</span> per uno o più file insieme.</li>
+  <li>Clic su una cella: parte sul prossimo battito (o come dice <span class="ui">Lancio</span>). Clic su una cella vuota: svuota il layer. Il numero in alto lancia tutta la colonna.</li>
+</ol>
+<ul>
+  <li><b>Spostare:</b> trascina la cella. Con <b>Ctrl</b> la copi.</li>
+  <li><b>Tempo:</b> <span class="ui">Tap</span> a mano, oppure <span class="ui">dal kick</span> se l'ascolto audio è acceso. <span class="ui">1</span> dice dove comincia la battuta.</li>
+  <li><b>T</b> e <b>F</b> accanto al layer: tutto a caso, o solo la fantasia, sul Tessuto in onda. <span class="ui">Tieni</span>: gli automatismi non toccano quel layer.</li>
+  <li><b>Salva aspetto:</b> la cella ricorda com'è regolato adesso il Tessuto e lo ritrova a ogni lancio (pallino giallo).</li>
+</ul>
+<h3>Farla andare da sola</h3>
+<ul>
+  <li><span class="ui">Genere</span>: un clic imposta autopiloti, Mix, dissolvenze e glitch per quel tipo di musica.</li>
+  <li><span class="ui">Mix</span>: sceglie quali layer si vedono e con che fusione. <span class="ui">‹ Prec</span> torna a uno che ti piaceva, <span class="ui">Libera</span> lascia il comando a te.</li>
+  <li><span class="ui">Autopilota layer</span>: per ogni layer, ogni quanto e come cambia. Una cella esclusa dagli autopiloti si lancia solo a mano.</li>
+  <li><span class="ui">Ferma autopiloti</span>: tutto resta com'è in onda.</li>
+</ul>
+<div class="warn">Più Tessuti insieme pesano sulla scheda video. Se il motore rallenta, il Mix toglie da solo un layer alla volta (mai sotto due) e lo scrive accanto a "Mix". I layer che accendi tu non li tocca: su un portatile senza scheda dedicata tienine due o tre.</div>
 
 <h2 id="midi">Controller MIDI</h2>
 <p>Fader, manopole e pad di un controller comandano la Regia Standalone. Il pulsante <span class="ui">MIDI</span> in alto a destra apre la finestra: è verde quando un controller è collegato, arancio se una porta non si apre.</p>

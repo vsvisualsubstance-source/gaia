@@ -226,6 +226,7 @@ pub fn apply_player(ui: &AppWindow, v: &Value) {
     apply(v, true);
     crate::bins::clear();
     crate::abin::clear();
+    crate::vj::from_set(&Value::Null);
     crate::rec::from_set(&v["recCfg"]);
     crate::show::from_set(&v["show"]);
     crate::tl::from_set(&v["tl"], v["ch"].as_array().map(|a| a.len()).unwrap_or(4).clamp(1, 16));
@@ -424,6 +425,7 @@ fn load(v: &Value) {
     crate::rec::from_set(&v["recCfg"]);
     crate::show::from_set(&v["show"]);
     crate::tl::from_set(&v["tl"], v["ch"].as_array().map(|a| a.len()).unwrap_or(4).clamp(1, 16));
+    crate::vj::from_set(&v["vj"]);
 }
 
 /// risposta del bridge all'avvio in modalita' progetto
@@ -576,6 +578,7 @@ fn fresh(ui: &AppWindow, demo: bool) {
     engine::send(json!({ "cmd": "model.set", "model": { "cues": [], "sb": 0 } }));
     crate::bins::clear();
     crate::abin::clear();
+    crate::vj::from_set(&Value::Null);
     if demo {
         crate::show::from_set(&crate::show::def_show());
         crate::tl::from_set(&crate::tl::def_tl(), 4);
@@ -828,6 +831,11 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
     out["tl"] = crate::tl::to_value();
     out["abin"] = crate::abin::to_value();
     out["recCfg"] = crate::rec::to_value(&base["recCfg"]);
+    // griglia VJ: mai usata = resta quello che c'era nel set
+    let g = crate::vj::to_value();
+    if g.is_object() {
+        out["vj"] = g;
+    }
     out["setName"] = json!(name);
     out["gaia"] = json!({ "v": 1, "app": "regia-standalone", "audio_src": a["src"], "engine": m });
     out

@@ -37,10 +37,13 @@ pub enum Arg {
     Canale,
     Scena,
     Cursore,
+    /// pad della griglia VJ, 8 per riga dal basso (la pagina la dice la griglia)
+    Pad,
+    Colonna,
 }
 /// chiave, nome, continua (fader) o a colpo (tasto), a cosa si riferisce
 pub type Fun = (&'static str, &'static str, bool, Arg);
-pub const FUN: [Fun; 43] = [
+pub const FUN: [Fun; 60] = [
     ("fader", "Fader del canale", true, Arg::Canale),
     ("xf", "Crossfader A/B", true, Arg::No),
     ("master", "Master", true, Arg::No),
@@ -84,6 +87,23 @@ pub const FUN: [Fun; 43] = [
     ("csu", "Canale selezionato: successivo", false, Arg::No),
     ("cgiu", "Canale selezionato: precedente", false, Arg::No),
     ("panic", "Scaletta: sfuma tutto a nero", false, Arg::No),
+    ("vcel", "VJ: cella della griglia", false, Arg::Pad),
+    ("vcol", "VJ: lancia la colonna", false, Arg::Colonna),
+    ("vfan", "VJ: fantasia del layer", false, Arg::Canale),
+    ("vrnd", "VJ: casuale del layer", false, Arg::Canale),
+    ("vclr", "VJ: svuota il layer", false, Arg::Canale),
+    ("vauto", "VJ: autopilota del layer", false, Arg::Canale),
+    ("vtap", "VJ: tap tempo", false, Arg::No),
+    ("vuno", "VJ: primo battito della battuta", false, Arg::No),
+    ("vhold", "VJ: ferma / riparti gli autopiloti", false, Arg::No),
+    ("vmix", "VJ: autopilota del Mix", false, Arg::No),
+    ("vmixp", "VJ: Mix precedente", false, Arg::No),
+    ("vmixn", "VJ: Mix successivo", false, Arg::No),
+    ("vlsu", "VJ: layer più in alto", false, Arg::No),
+    ("vlgiu", "VJ: layer più in basso", false, Arg::No),
+    ("vcsx", "VJ: colonne precedenti", false, Arg::No),
+    ("vcdx", "VJ: colonne successive", false, Arg::No),
+    ("vint", "VJ: intensità", true, Arg::No),
 ];
 /// cursori del pannello raggiungibili con le manopole
 pub const SLOTS: usize = 16;
@@ -106,6 +126,10 @@ pub fn arg(t: &str) -> Option<&str> {
 pub fn arg_n(t: &str) -> usize {
     arg(t).and_then(|a| a.parse().ok()).unwrap_or(0)
 }
+/// "Riga 1 (in basso) · 3"
+pub fn pad(k: usize) -> String {
+    format!("Riga {} · {}", k / 8 + 1, k % 8 + 1)
+}
 /// voci e posizione della seconda tendina della riga
 pub fn args(t: &str) -> (Vec<String>, usize) {
     let a = if imparato(t) { Arg::Canale } else { fun(t).map_or(Arg::No, |f| f.3) };
@@ -116,6 +140,8 @@ pub fn args(t: &str) -> (Vec<String>, usize) {
             (v, if arg(t) == Some("s") { 0 } else { arg_n(t) + 1 })
         }
         Arg::Scena => ((1..=8).map(|k| format!("Scena {k}")).collect(), arg_n(t)),
+        Arg::Pad => ((0..64).map(pad).collect(), arg_n(t)),
+        Arg::Colonna => ((1..=8).map(|k| format!("Colonna {k}")).collect(), arg_n(t)),
         Arg::Cursore => ((1..=SLOTS).map(|k| format!("Cursore {k}")).collect(), arg_n(t)),
     }
 }
@@ -146,7 +172,8 @@ pub fn valida(t: &str) -> bool {
         _ => fun(t).is_some_and(|f| match f.3 {
             Arg::No => p.len() == 1,
             Arg::Canale => p.len() == 2 && ch(p[1]),
-            Arg::Scena => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 8),
+            Arg::Scena | Arg::Colonna => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 8),
+            Arg::Pad => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 64),
             Arg::Cursore => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < SLOTS),
         }),
     }
@@ -430,6 +457,36 @@ pub fn esegui(m: Msg, dev: &str, maps: &[Map], st: &mut Stato, r: &mut dyn Regia
         st.ultimo.insert(k, r.get(&map.t).unwrap_or(v));
     }
     hit
+}
+
+/// mappa per la griglia VJ: i pad sono le celle (la riga in basso e' il layer piu' basso della pagina)
+pub fn partenza_vj(id: &str) -> Vec<Map> {
+    let Some(p) = profilo(id) else { return vec![] };
+    let mut out = vec![];
+    let mut add = |c: String, t: String| {
+        if let Some(x) = p.ctl.iter().find(|x| x.id == c) { out.push(Map::new(id, Msg { cc: x.cc, ch: x.ch, n: x.n, v: 0 }, &t)); }
+    };
+    let apc40 = id.starts_with("apc40");
+    let righe = if apc40 { 5 } else { 8 };
+    for k in 0..8 {
+        for r in 0..righe { add(format!("pad-{}-{}", righe - r, k + 1), format!("vcel:{}", r * 8 + k)); }
+        add(format!("fader-{}", k + 1), format!("fader:{k}"));
+        if apc40 {
+            for (c, f) in [("stop", "vclr"), ("select", "sel"), ("activator", "vfan"), ("solo", "vrnd"), ("arm", "vauto")] { add(format!("{c}-{}", k + 1), format!("{f}:{k}")); }
+            add(format!("dknob-{}", k + 1), format!("slot:{k}"));
+            add(format!("tknob-{}", k + 1), format!("slot:{}", k + 8));
+        } else {
+            add(format!("track-{}", k + 1), format!("vfan:{k}"));
+        }
+    }
+    add("master".into(), "master".into());
+    if apc40 {
+        add("crossfader".into(), "vint".into());
+        for (c, t) in [("scene-1", "vmixp"), ("scene-2", "vmixn"), ("scene-3", "vmix"), ("scene-4", "vuno"), ("scene-5", "vtap"), ("stop-all", "vhold"), ("play", "vtap"), ("up", "vlsu"), ("down", "vlgiu"), ("left", "vcsx"), ("right", "vcdx")] { add(c.into(), t.into()); }
+    } else {
+        for (k, t) in ["vtap", "vhold", "vmixp", "vmixn", "vlsu", "vlgiu", "vcsx", "vcdx"].iter().enumerate() { add(format!("scene-{}", k + 1), (*t).into()); }
+    }
+    out
 }
 
 /// mappa di partenza di un controller

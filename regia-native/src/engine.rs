@@ -66,6 +66,7 @@ fn on_state(ui: &AppWindow, v: &Value) {
         crate::show::adopt(v);
         crate::tl::adopt(v);
         crate::rec::adopt(ui, v);
+        crate::vj::adopt(v);
     }
     // sorgenti dal vivo comparse o sparite (NDI, webcam): aggiorna la scelta se e' aperta
     if sources::adopt(v) && slint::ComponentHandle::global::<crate::Mix>(ui).get_pick_ch() >= 0 {

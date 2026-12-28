@@ -152,6 +152,15 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
 /// un passo di un canale: dissolvenza, tempo, inviluppo del clip a tempo
 fn tick_chan(c: &mut Chan, now: f64, dt: f64, clock: (f64, bool)) {
     if c.cfg.fx.hspin != 0.0 { c.hph = (c.hph + c.cfg.fx.hspin * dt as f32).rem_euclid(360.0); }
+    c.velo = if (c.velo - c.velo_a).abs() < 0.002 { c.velo_a } else { c.velo + (c.velo_a - c.velo) * (1.0 - (-dt / 0.05).exp()) };
+    if let Some(mut d) = c.dis {
+        // parte quando la clip nuova ha il primo frame; se non si apre si va al trasparente
+        let attesa = c.error.is_none() && !matches!(c.kind(), Kind::Empty | Kind::Gen(_)) && !c.has_frame;
+        if d.t0.is_none() && !attesa { d.t0 = Some(now); }
+        let k = d.t0.map_or(0.0, |t| (now - t) / d.d);
+        d.k = ease(k.clamp(0.0, 1.0));
+        c.dis = if k >= 1.0 { None } else { Some(d) };
+    }
     if let Some(f) = c.fade {
         if c.loading {
             // la dissolvenza parte quando il file e' pronto: niente fade sul nero
@@ -234,20 +243,23 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
         Kind::File | Kind::Live if c.has_frame => 0,
         Kind::Canvas if c.has_frame => GK_CANVAS,
         Kind::Gen(g) => g,
+        // la clip nuova non c'e' ancora (o il canale si svuota): intanto si vede la foto di quella vecchia
+        _ if c.dis.is_some() => 1,
         _ => return None,
     };
-    let a = c.level() as f32;
+    let dis = c.dis.map_or(Dissolve::default(), |d| Dissolve { n: c.dis_n, k: d.k as f32, vuoto: gk == 1 && c.kind() != Kind::Gen(1) });
+    let a = (c.level() * (1.0 - c.velo)) as f32;
     if a <= 0.0005 && !used { return None; }
     let bus = match c.cfg.bus.as_str() { "B" => 1, "T" => 2, _ => 0 };
     let fit = match c.cfg.fit.as_str() { "contain" => 1, "stretch" => 2, _ => 0 };
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
-pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
-    "color-dodge", "color-burn", "hard-light", "soft-light", "hue", "saturation", "color", "luminosity"];
+pub const BLENDS: [&str; 20] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
+    "color-dodge", "color-burn", "hard-light", "soft-light", "hue", "saturation", "color", "luminosity", "add50", "diff50", "subtract"];
 /// transizioni A/B della Regia, nell'ordine dello shader
 pub const TRANS: [&str; 7] = ["dissolve", "add", "dip", "blend", "wipeL", "wipeV", "iris"];
 
@@ -475,7 +487,20 @@ pub struct ChanDraw {
     pub vel: crate::veli::Veli,
     /// si vede solo in un'anteprima: disegnato piccolo (Scene::lighten)
     pub pv: bool,
+    pub dis: Dissolve,
 }
+
+/// dissolvenza dentro il canale (griglia VJ): dalla foto dell'immagine di prima a quella nuova
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Dissolve {
+    /// numero della dissolvenza: quando cambia il compositore fa la foto; 0 = nessuna
+    pub n: u32,
+    pub k: f32,
+    /// la clip nuova non ha immagine: si va verso il trasparente
+    pub vuoto: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Dis { t0: Option<f64>, d: f64, k: f64 }
 
 /// tutto quello che il compositore deve disegnare
 pub struct Scene {
@@ -694,9 +719,17 @@ pub struct Chan {
     /// FX audio della clip (campo "aud" del cue o della clip, come quello del canale): finche' e' in
     /// onda vale al posto della reattivita' del canale. None = segue il canale. 11/12/2026
     pub clip_aud: Option<Aud>,
+    pub dis: Option<Dis>,
+    pub dis_n: u32,
+    /// griglia VJ: quanto il layer e' nascosto oltre al fader (0 = si vede), e dove sta andando
+    pub velo: f64,
+    pub velo_a: f64,
 }
 
 impl Chan {
+    /// c'e' un'immagine da cui dissolvere
+    fn ha_immagine(&self) -> bool { self.dis.is_some() || match self.kind() { Kind::Gen(_) => true, Kind::Empty => false, _ => self.has_frame } }
+
     /// reattivita' audio in uso: quella della clip in onda, se ce l'ha, o quella del canale
     pub fn aud_eff(&self) -> &Aud { self.clip_aud.as_ref().unwrap_or(&self.cfg.aud) }
     /// livello del canale: il fader, o con la timeline il clip (x fader solo con la corsia del fader)
@@ -847,6 +880,9 @@ pub struct Engine {
     pub aenv: [f32; 5],
     avg_low: f32,
     last_beat: f64,
+    /// colpi sentiti finora: con quanto tempo fa, nello stato, la griglia VJ ci tiene il tempo
+    colpi: u64,
+    gli_t: f64,
     /// scene della Regia (8, come la Regia web): foto del mixer nel formato della Regia web (snap)
     pub scenes: Vec<Value>,
     pub scene_last: Option<usize>,
@@ -869,7 +905,7 @@ impl Engine {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, pre: Pre::default(), pre_serial: 0, notes: Vec::new(), live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, prog: Default::default(), prog_giu: 0.0, regia_frame: Value::Null, regia_at: None,
             vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
-            audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0,
+            audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0, colpi: 0, gli_t: 0.0,
             scenes: vec![Value::Null; SCENES], scene_last: None, scene_run: None };
         e.resize(n);
         e
@@ -947,6 +983,15 @@ impl Engine {
                 if c.kind() == Kind::Live { c.retry_at = Some(self.now + 3.0); }
                 Some(format!("{name} errore: {} ({e})", c.cfg.src))
             }
+        }
+    }
+
+    /// `dis` in un comando del canale: secondi di dissolvenza da quello che si vede adesso
+    fn dissolvi(&mut self, i: usize, v: &Value) {
+        let c = &mut self.chans[i];
+        match v["dis"].as_f64().filter(|d| *d > 0.0 && d.is_finite()) {
+            Some(d) if c.ha_immagine() => { c.dis_n = c.dis_n.wrapping_add(1).max(1); c.dis = Some(Dis { t0: None, d: d.min(60.0), k: 0.0 }); }
+            _ => if v["src"].is_string() { c.dis = None; },
         }
     }
 
@@ -1193,10 +1238,12 @@ impl Engine {
             }
             "ch.set" => {
                 let i = ch()?;
+                self.dissolvi(i, v);
                 self.apply_cfg(i, v, &mut loads);
             }
             "ch.load" => {
                 let i = ch()?;
+                self.dissolvi(i, v);
                 let src = v["src"].as_str().ok_or("manca src")?;
                 let looping = v["loop"].as_bool().unwrap_or(self.chans[i].cfg.looping);
                 let start = v["start"].as_f64().unwrap_or(0.0).max(0.0);
@@ -1217,6 +1264,17 @@ impl Engine {
                 let to = clampf(v["v"].as_f64().ok_or("manca v")?, 0.0, 1.0);
                 let d = v["fade"].as_f64().unwrap_or(0.0);
                 if d > 0.0 && (to - self.xf).abs() > 1e-6 { self.xf_fade = Some(Fade { from: self.xf, to, t0: self.now, d }); } else { self.xf = to; self.xf_fade = None; }
+            }
+            // griglia VJ: {cmd:"vj", vis?:[0..1 per canale], gli?}; senza niente tutto torna com'era
+            "vj" => {
+                let vis = v["vis"].as_array();
+                if vis.is_some() || !v["gli"].is_number() {
+                    for (i, c) in self.chans.iter_mut().enumerate() {
+                        c.velo_a = 1.0 - vis.and_then(|a| a.get(i)).and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
+                    }
+                }
+                if v["gli"].is_number() || vis.is_none() { self.prog.auto = v["gli"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32; }
+                self.gli_t = self.now;
             }
             // quanti canali (Regia nativa: + Canale / - Canale)
             "ch.count" => {
@@ -1370,6 +1428,8 @@ impl Engine {
         }
         self.audio_gains();
         self.audio_tick(now, dt);
+        // chi comanda il glitch automatico e' sparito a meta' di un colpo: si spegne da solo
+        if self.prog.auto > 0.0 && now - self.gli_t > 3.0 { self.prog.auto = 0.0; }
         self.prog.tick(dt as f32, &self.aenv, self.audio_cfg.src != "off");
         self.acue_tick(dt, &mut loads);
         self.scene_tick(now);
@@ -1661,6 +1721,7 @@ impl Engine {
         if raw[0] > self.avg_low * self.audio_cfg.beat_th + 0.03 && now - self.last_beat > 0.18 {
             self.aenv[4] = 1.0;
             self.last_beat = now;
+            self.colpi += 1;
         } else {
             self.aenv[4] *= (-dt32 * 7.0).exp();
         }
@@ -1883,6 +1944,7 @@ impl Engine {
                 "prog": { "v": self.prog.json(), "giu": (self.prog_giu * 100.0).round() / 100.0 },
                 "scenes": { "full": self.scenes.iter().map(|x| x.is_object()).collect::<Vec<_>>(), "last": self.scene_last, "running": self.scene_run.is_some() },
                 "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th,
+                              "kick": self.colpi, "kick_ms": ((self.now - self.last_beat) * 1000.0).round().min(1e6),
                               "env": self.aenv.map(|x| (x * 1000.0).round() / 1000.0) },
                 // uscite come le ha mandate la Regia (percentuali, mapping): la Regia nativa riparte da qui
                 "outputs": self.regia_model["outputs"].clone(), "regia_res": self.regia_model["res"].clone() })

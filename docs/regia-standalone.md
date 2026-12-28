@@ -832,6 +832,25 @@ qualcosa di acceso il monitor dice "PROGRAMMA · FX" e **Spegni** li toglie lasc
 set in `comp`, con le chiavi della pagina: un set che non li ha li spegne. Annulla non li tocca, come i fader.
 MIDI: `pcon`, `plim`, `pgli`, `pkal` (fader) e `pzero` (tasto). Li fa il motore: `docs/motore-video.md`.
 
+## Griglia VJ (0.9.14, 28/12/2026)
+
+Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, lanci a tempo, autopiloti, generi, Mix.
+
+- **`gaia-link/src/vj.rs`**: tutte le regole, senza interfaccia né motore, con i test. `giro(ora, livello)` dice cosa
+  fare (`Atto`): carica, svuota, fusione, visibilità, glitch.
+- **`regia-native/src/vj.rs`**: ponte. Esegue gli `Atto` sul motore, aggiorna `ui/vj.slint`, salva la griglia.
+- **Set:** in `vj`, nel formato della pagina (nomi `tes_*`; quello che non conosciamo resta com'è, per esempio
+  `comps`). I file fuori dalla libreria hanno in più `file`, il percorso intero. Tra un salvataggio e l'altro la
+  griglia sta in `vj.json` nella cartella dei dati, e si ritrova riaprendo.
+- **Annulla:** celle e autopiloti sì, cosa è in onda no.
+- **Motore in affanno:** sotto l'80% dei fotogrammi per 4 s, Mix e rotazione tolgono un layer alla volta fino a due
+  (`Vj::sforzo`); dopo 2 minuti lisci torna la scelta dell'utente. Misurato su touring (Radeon 780M, 1080p): due
+  Tessuti 60 fps, tre pesanti 24-50.
+- **Diverso dalla pagina:** se il kick cade fuori tempo sei volte di fila la griglia si riaggancia (la pagina resta
+  sfasata); un layer vuoto riempito da un autopilota aspetta il mix dopo invece di vedersi subito.
+- **MIDI:** funzioni `v*` e una seconda mappa di partenza "· griglia VJ" per ogni Akai.
+- **Non ancora:** composizioni salvate, preset per Tessuto negli autopiloti, miniature nelle celle, ottimizzatore.
+
 ## Controller MIDI (0.9.5, 28/12/2026)
 
 Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella

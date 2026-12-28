@@ -81,6 +81,9 @@ fn blendf(m: i32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
         case 14: { r = setlum(setsat(b, satf(s)), lum(b)); }
         case 15: { r = setlum(s, lum(b)); }
         case 16: { r = setlum(b, lum(s)); }
+        case 17: { r = min(b + s * 0.5, one); }
+        case 18: { r = mix(b, abs(b - s), 0.5); }
+        case 19: { r = max(b - s, vec3<f32>(0.0)); }
         default: { r = s; }
     }
     return clamp(r, vec3<f32>(0.0), one);
@@ -542,11 +545,13 @@ struct U { a: vec4<f32> };
     let a = u.a.y * max(s.a, u.a.z);
     let m = i32(u.a.x + 0.5);
     if (m == 1) { return vec4<f32>(min(b + s.rgb * a, vec3<f32>(1.0)), 1.0); } // lighter
+    if (m == 17) { return vec4<f32>(min(b + s.rgb * a * 0.5, vec3<f32>(1.0)), 1.0); } // add50
+    if (m == 19) { return vec4<f32>(max(b - s.rgb * a, vec3<f32>(0.0)), 1.0); } // subtract
     return vec4<f32>(mix(b, blendf(m, b, s.rgb), a), 1.0);
 }
 "#;
 
-// il blend normale da solo: quello generico, con i 17 modi, costa molto di piu' a 4K
+// il blend normale da solo: quello generico, con tutti i modi, costa molto di piu' a 4K
 const SH_BL0: &str = r#"
 struct U { a: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
@@ -561,6 +566,23 @@ struct U { a: vec4<f32> };
     return vec4<f32>(mix(A, B, u.a.x), 1.0);
 }
 "#;
+/// dissolvenza dentro un canale, con le trasparenze. a: quanto, vecchia opaca, nuova opaca, nuova vuota
+const SH_DIS: &str = r#"
+struct U { a: vec4<f32> };
+@group(0) @binding(3) var<uniform> u: U;
+@fragment fn fs_dis(i: VOut) -> @location(0) vec4<f32> {
+    let o = textureSampleLevel(t0, smp, i.uv, 0.0);
+    let n = textureSampleLevel(t1, smp, i.uv, 0.0);
+    let ao = max(o.a, u.a.y) * (1.0 - u.a.x);
+    let an = max(n.a, u.a.z) * (1.0 - u.a.w) * u.a.x;
+    return vec4<f32>((o.rgb * ao + n.rgb * an) / max(ao + an, 1e-5), ao + an);
+}
+"#;
+
+/// foto dell'immagine vecchia di un canale che dissolve, e il risultato
+#[derive(Default)]
+struct Sfuma { n: u32, foto: Option<(Tex, Tex)>, opaca: bool }
+
 /// la sorgente nello shader dei canali; quello leggero (SH_CH con questa riga cambiata) legge solo una texture
 const CH_SRC: &str = "    if (u.a.x < 0.5) { return video(q); }\n    return gen(q);";
 
@@ -790,6 +812,9 @@ pub struct Comp {
     p_bl: wgpu::RenderPipeline,
     p_bl0: wgpu::RenderPipeline, // blend normale
     p_tr0: wgpu::RenderPipeline, // dissolvenza
+    p_dis: wgpu::RenderPipeline,
+    sfuma: Vec<Sfuma>,
+    libere: Vec<(Tex, Tex)>, // texture delle dissolvenze finite, per le prossime
     p_tr: wgpu::RenderPipeline,
     p_blur: wgpu::RenderPipeline,
     p_depth: wgpu::RenderPipeline,
@@ -945,6 +970,7 @@ impl Comp {
         let m_bl0 = module("blend-normale", SH_BL0);
         let p_bl0 = full(&m_bl0, "fs_bl0");
         let p_tr0 = full(&m_bl0, "fs_tr0");
+        let p_dis = full(&module("dissolvenza", SH_DIS), "fs_dis");
         let m_prog = module("programma", crate::programma::WGSL);
         let prg = crate::programma::Gpu::new(&device, full(&m_prog, "fs_prog"), full(&m_prog, "fs_misura"));
         let p_blur = full(&module("blur", SH_BLUR), "fs_blur");
@@ -1028,7 +1054,7 @@ impl Comp {
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1433,6 +1459,8 @@ impl Comp {
             self.alias.clear();
             self.opaque.clear();
             self.pv_drawn.clear();
+            self.sfuma.clear();
+            self.libere.clear();
             self.small = Small { res: small_res(w, h), ..Default::default() };
             self.scratch = (0..5).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect();
         }
@@ -1445,6 +1473,7 @@ impl Comp {
         macro_rules! tappa { ($k:expr) => { if let (Some(_), Some(t)) = (tslot, &self.timer) { enc.write_timestamp(&t.qs, $k); } } }
         tappa!(0);
 
+        self.foto_dissolvenze(&mut enc, sc);
         // generatori: ognuno nella sua texture
         for cd in &sc.chans {
             // solo per l'anteprima: piccolo (le Creste no: a misura nuova rifanno il calcolo del campo)
@@ -1515,7 +1544,7 @@ impl Comp {
             self.opaque[cd.ch] = covers && !self.full_path;
             self.pv_drawn[cd.ch] = cd.pv;
             self.alias[cd.ch] = if plain && !self.full_path { own.clone() } else { None };
-            if self.alias[cd.ch].is_some() { continue; }
+            if self.alias[cd.ch].is_some() { self.dissolvi(&mut enc, cd); continue; }
             let (w, h) = if cd.pv { self.small.res } else { (w, h) };
             {
                 let t = if cd.pv { &mut self.small.chan[cd.ch] } else { &mut self.chan[cd.ch] };
@@ -1600,6 +1629,7 @@ impl Comp {
                 Self::pass(&mut enc, view(cur), &s.p_stereo, Some(&bgb));
             }
             debug_assert!(cur.is_none());
+            self.dissolvi(&mut enc, cd);
         }
 
         tappa!(2);
@@ -1888,6 +1918,42 @@ impl Comp {
         set.get(n).and_then(|t| t.as_ref()).map(|t| &t.view)
     }
 
+    /// canali che cominciano una dissolvenza: la foto di quello che si vedeva, prima che i generatori lo cambino
+    fn foto_dissolvenze(&mut self, enc: &mut wgpu::CommandEncoder, sc: &Scene) {
+        for k in 0..self.sfuma.len() {
+            if self.sfuma[k].foto.is_some() && !sc.chans.iter().any(|c| c.ch == k && c.dis.n != 0) { self.libere.extend(self.sfuma[k].foto.take()); }
+        }
+        for cd in sc.chans.iter().filter(|c| c.dis.n != 0) {
+            while self.sfuma.len() <= cd.ch { self.sfuma.push(Sfuma::default()); }
+            if self.sfuma[cd.ch].n == cd.dis.n { continue; }
+            self.sfuma[cd.ch].n = cd.dis.n;
+            let Some(v) = self.chan_view(cd.ch).cloned() else { self.libere.extend(self.sfuma[cd.ch].foto.take()); continue };
+            let (w, h) = self.res;
+            let t = self.sfuma[cd.ch].foto.take().or_else(|| self.libere.pop()).unwrap_or_else(|| (mk_tex(&self.device, w, h, FMT, true), mk_tex(&self.device, w, h, FMT, true)));
+            let op = self.solid(Src::Chan(cd.ch));
+            let u = self.ubuf(&[0.0, op, 0.0, 1.0]);
+            let bg = self.bind(&v, &self.black.view, u);
+            Self::pass(enc, &t.0.view, &self.p_dis, Some(&bg));
+            self.sfuma[cd.ch].opaca = op > 0.5;
+            self.sfuma[cd.ch].foto = Some(t);
+        }
+    }
+
+    /// il canale appena disegnato, mescolato con la foto di prima
+    fn dissolvi(&mut self, enc: &mut wgpu::CommandEncoder, cd: &ChanDraw) {
+        if cd.dis.n == 0 || cd.pv || self.sfuma.get(cd.ch).is_none_or(|s| s.foto.is_none()) { return; }
+        let Some(v) = self.chan_view(cd.ch).cloned() else { return };
+        let (op, vuoto) = (self.solid(Src::Chan(cd.ch)), if cd.dis.vuoto { 1.0 } else { 0.0 });
+        let u = self.ubuf(&[cd.dis.k, 0.0, op, vuoto]);
+        let s = &self.sfuma[cd.ch];
+        let (foto, esce) = s.foto.as_ref().unwrap();
+        let bg = self.bind(&foto.view, &v, u);
+        Self::pass(enc, &esce.view, &self.p_dis, Some(&bg));
+        let (esce, opaca) = (esce.view.clone(), s.opaca && op > 0.5 && !cd.dis.vuoto);
+        self.alias[cd.ch] = Some(esce);
+        self.opaque[cd.ch] = opaca;
+    }
+
     /// l'immagine che un Blob guarda: un canale, oppure tutti quelli in onda tranne i Blob (cosi' non si riprende
     /// da solo), coi loro fader e fusioni ma senza la transizione del crossfader, come nella pagina
     fn guardata(&mut self, enc: &mut wgpu::CommandEncoder, sc: &Scene, cd: &ChanDraw) -> wgpu::TextureView {
@@ -2071,6 +2137,59 @@ mod tests {
             if max < 20 { vuoti.push(src); }
         }
         assert!(vuoti.is_empty(), "{vuoti:?}");
+    }
+
+    /// dissolvenza dentro il canale, visibilita' e fusioni della griglia VJ
+    /// cargo test --release -p gaia-video dissolvenza_nel_canale -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn dissolvenza_nel_canale() {
+        use serde_json::json;
+        let mut c = comp();
+        let mut e = eng(&json!({ "ch": [json!({ "ch": 0, "src": "solid", "color": "#ff0000", "bus": "A", "fader": 1 })] }), (640, 360));
+        let mut t = 10.0;
+        let mut foto = |e: &mut crate::engine::Engine, s: f64| {
+            let n = (s * 30.0).round() as usize;
+            for k in 0..n {
+                t += 1.0 / 30.0;
+                e.tick(t, 1.0 / 30.0, (0.0, false));
+                let mut sc = e.scene(&[]);
+                sc.lighten(&Default::default(), &[]);
+                c.render(&sc, &[], &if k + 1 == n { vec![("pgm".into(), 320)] } else { vec![] }, None);
+            }
+            let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+            c.collect_previews();
+            let p = c.take_previews().pop().unwrap().3;
+            let q = [p[320 * 90 * 4 + 640], p[320 * 90 * 4 + 641], p[320 * 90 * 4 + 642]].map(|x| x as i32);
+            eprintln!("{q:?}");
+            if q[0] < q[2] && s < 0.0 { [q[2], q[1], q[0]] } else { q }
+        };
+        let vicino = |a: [i32; 3], b: [i32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 14);
+        let ok = |a: [i32; 3], b: [i32; 3]| assert!(vicino(a, b) || vicino([a[2], a[1], a[0]], b), "{a:?} invece di {b:?}");
+        ok(foto(&mut e, 0.2), [255, 0, 0]);
+        // rosso -> verde in 1 s: a meta' meta' e meta'
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "color": "#00ff00", "dis": 1.0 })).unwrap();
+        ok(foto(&mut e, 0.5 + 1.0 / 30.0), [128, 128, 0]);
+        // interrotta: riparte da quello che si vede
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "color": "#ffffff", "dis": 1.0 })).unwrap();
+        ok(foto(&mut e, 1.0 / 30.0), [128, 128, 0]);
+        ok(foto(&mut e, 1.2), [255, 255, 255]);
+        // verso il vuoto, poi fermo a nero
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "", "dis": 1.0 })).unwrap();
+        ok(foto(&mut e, 0.5 + 1.0 / 30.0), [128, 128, 128]);
+        ok(foto(&mut e, 0.8), [0, 0, 0]);
+        // fusioni nuove sopra un grigio, e il velo
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "solid", "color": "#808080" })).unwrap();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "src": "solid", "color": "#404040", "bus": "A", "fader": 1, "blend": "add50" })).unwrap();
+        ok(foto(&mut e, 0.1), [160, 160, 160]);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "blend": "diff50" })).unwrap();
+        ok(foto(&mut e, 0.1), [96, 96, 96]);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 1, "blend": "subtract" })).unwrap();
+        ok(foto(&mut e, 0.1), [64, 64, 64]);
+        e.handle(&json!({ "cmd": "vj", "vis": [1, 0] })).unwrap();
+        ok(foto(&mut e, 0.5), [128, 128, 128]);
+        e.handle(&json!({ "cmd": "vj" })).unwrap();
+        ok(foto(&mut e, 0.5), [64, 64, 64]);
     }
 
     /// il Blob guarda il master o un canale, anche col fader giu', e ci trova le macchie

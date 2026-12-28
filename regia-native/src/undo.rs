@@ -132,6 +132,11 @@ fn snap(full: Value) -> Value {
             }
         }
     }
+    // griglia VJ accesa: i canali li cambiano i lanci e gli autopiloti, Annulla non rimette in onda una clip di prima
+    o["vj"] = crate::vj::per_undo(&full["vj"]);
+    if o["vj"]["on"].as_bool() == Some(true) {
+        o["ch"] = Value::Null;
+    }
     if let Some(s) = o["show"].as_object_mut() {
         s.remove("sb");
         s.remove("sel");
@@ -288,10 +293,14 @@ fn restore(cur: &Value, to: &Value) {
     let cc = cur["ch"].as_array().unwrap_or(&empty);
     if !tc.is_empty() {
         let n = tc.len().min(16);
-        if n != cc.len() {
+        if n != cc.len() && !cc.is_empty() {
             engine::send(json!({ "cmd": "ch.count", "n": n }));
         }
         for (i, c) in tc.iter().take(n).enumerate() {
+            // la griglia era accesa: del canale di adesso non si sa niente, non si tocca
+            if cur["ch"].is_null() {
+                break;
+            }
             if let Some(m) = ch_diff(i, cc.get(i).unwrap_or(&Value::Null), c) {
                 engine::send(m);
             }
@@ -312,8 +321,11 @@ fn restore(cur: &Value, to: &Value) {
     if cur["show"] != to["show"] {
         crate::show::restore(&to["show"]);
     }
-    if cur["tl"] != to["tl"] || tc.len() != cc.len() {
-        crate::tl::restore(&to["tl"], tc.len().clamp(1, 16));
+    if cur["vj"] != to["vj"] {
+        crate::vj::restore(&to["vj"]);
+    }
+    if cur["tl"] != to["tl"] || (tc.len() != cc.len() && !tc.is_empty()) {
+        crate::tl::restore(&to["tl"], if tc.is_empty() { crate::mixer_ui::with(|m| m.chans.len()) } else { tc.len() }.clamp(1, 16));
     }
     if cur["abin"] != to["abin"] {
         crate::abin::from_set(&to["abin"]);

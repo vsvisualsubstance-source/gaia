@@ -298,16 +298,20 @@ pub fn init(ui: &AppWindow) {
         let w = ui.as_weak();
         move |k| {
             let Some(ui) = w.upgrade() else { return };
-            let Some(p) = mm::profili().get(k.max(0) as usize) else { return };
+            // prima le mappe della Regia, poi quelle per la griglia VJ
+            let n = mm::profili().len();
+            let (k, vj) = (k.max(0) as usize % n, k.max(0) as usize >= n);
+            let Some(p) = mm::profili().get(k) else { return };
             qui(|q| {
                 q.maps.retain(|m| m.dev != p.id);
-                q.maps.extend(mm::partenza(p.id));
+                q.maps.extend(if vj { mm::partenza_vj(p.id) } else { mm::partenza(p.id) });
             });
             salva(&ui);
-            common::info(&ui, format!("Mappa di partenza: {}", p.name));
+            common::info(&ui, format!("Mappa di partenza: {}{}", p.name, if vj { " · griglia VJ" } else { "" }));
         }
     });
-    g.set_presets(strs(mm::profili().iter().map(|p| p.name.to_string()).collect()));
+    g.set_presets(strs([""," · griglia VJ"].iter().flat_map(|x| mm::profili().iter().map(move |p| format!("{}{x}", p.name))).collect()));
+    g.set_pads(strs((0..64).map(mm::pad).collect()));
     g.on_clear(con(|ui| { qui(|q| q.maps.clear()); salva(ui); }));
     g.on_export(con(|ui| {
         let Some(v) = qui(|q| json!({ "app": "gaia-regia-midi", "v": 1, "maps": q.maps.iter().map(Map::value).collect::<Vec<_>>() })) else { return };
@@ -384,7 +388,7 @@ fn righe(ui: &AppWindow) {
                 fun: mm::FUN.iter().position(|f| Some(f.0) == m.t.split(':').next()).map_or(-1, |k| k as i32),
                 learned: if mm::imparato(&m.t) { etichetta(&m.t).rsplit_once(" · ").map_or(String::new(), |x| x.0.to_string()).into() } else { "".into() },
                 arg: if a.is_empty() { -1 } else { ai as i32 },
-                arg_kind: if mm::imparato(&m.t) { 0 } else { match mm::fun(&m.t).map(|f| f.3) { Some(mm::Arg::Scena) => 1, Some(mm::Arg::Cursore) => 2, _ => 0 } },
+                arg_kind: if mm::imparato(&m.t) { 0 } else { match mm::fun(&m.t).map(|f| f.3) { Some(mm::Arg::Scena) => 1, Some(mm::Arg::Cursore) => 2, Some(mm::Arg::Pad) => 3, Some(mm::Arg::Colonna) => 4, _ => 0 } },
                 cont: mm::continua(&m.t),
                 inv: m.inv, rel: m.rel, presa: m.presa,
                 lo: (m.lo * 100.0).round() as i32, hi: (m.hi * 100.0).round() as i32,
@@ -493,6 +497,7 @@ impl mm::Regia for Vera<'_> {
             "xf" => Some(with(|m| m.xf)),
             "master" => Some(with(|m| m.master)),
             "fade" => Some(with(|m| m.fade_time / 10.0).min(1.0)),
+            "vint" => Some(crate::vj::intensita()),
             p @ ("pcon" | "plim" | "pgli" | "pkal") => prog(p).map(|k| with(|m| m.prog[k])),
             _ => {
                 // le manopole del pannello lo aprono se e' chiuso
@@ -512,6 +517,7 @@ impl mm::Regia for Vera<'_> {
             "xf" => g.invoke_set_xf(v as f32),
             "master" => g.invoke_set_master(v as f32),
             "fade" => g.invoke_set_fade((v * 10.0) as f32),
+            "vint" => crate::vj::val(self.ui, "int", 0, v as f32),
             p @ ("pcon" | "plim" | "pgli" | "pkal") => if let Some(k) = prog(p) { g.invoke_set_prog(k as i32, v as f32) },
             _ => {
                 if let Some((c, k, lo, hi, _, fx)) = self.cursore(t) {
@@ -581,6 +587,20 @@ impl mm::Regia for Vera<'_> {
             "tlplay" => tl.invoke_play(),
             "tlstop" => tl.invoke_stop(),
             "rec" => self.ui.global::<Rec>().invoke_toggle(),
+            "vcel" => crate::vj::pad(mm::arg_n(t)),
+            "vcol" => crate::vj::act(self.ui, "colonna", (self.ui.global::<crate::Vj>().get_da() as usize + mm::arg_n(t)) as i32, 0),
+            "vfan" => crate::vj::act(self.ui, "caso", i, 0),
+            "vrnd" => crate::vj::act(self.ui, "caso", i, 1),
+            "vclr" => crate::vj::act(self.ui, "svuota", i, 0),
+            "vauto" => crate::vj::act(self.ui, "ap-on", i, 0),
+            "vtap" => crate::vj::act(self.ui, "tap", 0, 0),
+            "vuno" => crate::vj::act(self.ui, "uno", 0, 0),
+            "vhold" => crate::vj::act(self.ui, "fermo", 0, 0),
+            "vmix" => crate::vj::act(self.ui, "mix-on", 0, 0),
+            "vmixn" => crate::vj::act(self.ui, "mix", 1, 0),
+            "vmixp" => crate::vj::act(self.ui, "mix", 2, 0),
+            "vlsu" | "vlgiu" => crate::vj::act(self.ui, "lpg", if t == "vlsu" { 1 } else { -1 }, 0),
+            "vcsx" | "vcdx" => crate::vj::act(self.ui, "cpg", if t == "vcdx" { 1 } else { -1 }, 0),
             _ => {}
         }
     }
@@ -660,6 +680,22 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
             None => l(0, Col::Verde),
         },
         "fader" | "xf" | "master" | "fade" | "pcon" | "plim" | "pgli" | "pkal" => { let v = mm::Regia::get(&mut Vera { ui }, t).unwrap_or(0.0); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Verde, v } }
+        "vint" => { let v = crate::vj::intensita(); Luce { s: 1, col: Col::Verde, v } }
+        "vcel" => match crate::vj::luce(mm::arg_n(t)) {
+            0 => l(0, Col::Verde),
+            1 => l(1, Col::Bianco),
+            2 => l(1, Col::Azzurro),
+            3 => l(1, Col::Viola),
+            4 => l(1, Col::Rosso),
+            5 => l(3, Col::Verde),
+            _ => l(2, Col::Verde),
+        },
+        "vfan" | "vrnd" => l(if mixer_ui::ha_casuale(c) { 1 } else { 0 }, Col::Viola),
+        "vclr" => l(if with(|m| m.chans[c].src.is_empty()) { 0 } else { 1 }, Col::Rosso),
+        "vauto" => on(crate::vj::stato("auto", c), Col::Verde),
+        "vtap" => on(crate::vj::stato("tap", 0), Col::Bianco),
+        "vhold" => on(crate::vj::stato("fermo", 0), Col::Rosso),
+        "vmix" => on(crate::vj::stato("mix", 0), Col::Verde),
         "" => l(0, Col::Verde),
         _ => l(1, Col::Bianco),
     }
