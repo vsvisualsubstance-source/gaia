@@ -22,6 +22,7 @@ thread_local! {
     static SNAPS: RefCell<HashMap<usize, (String, Instant)>> = RefCell::new(HashMap::new());
     static SNAP_ASK: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
     /// righe del pannello Effetti: modello fisso come i canali (un cursore sotto il dito resta)
+    static PROG_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static FX_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_MODEL: Rc<VecModel<FxRow>> = Rc::new(VecModel::default());
     static CRS_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
@@ -449,6 +450,12 @@ pub fn refresh(ui: &AppWindow) {
         g.set_xf(m.xf as f32);
         g.set_xf_fading(m.xf_to.is_some());
         g.set_master(m.master as f32);
+        g.set_prog_ok(m.prog_ok);
+        g.set_prog_n(m.prog_n() as i32);
+        g.set_prog_giu(m.prog_giu as f32);
+        g.set_prog_dir(m.prog[8] as i32);
+        PROG_MODEL.with(|pm| common::model_sync(pm, mixer::PROG[..8].iter().zip(m.prog).enumerate()
+            .map(|(k, (f, v))| FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: v as f32, text: mixer::prog_text(k, v).into() }).collect()));
         g.set_master_fading(m.master_to.is_some());
         g.set_blackout(m.blackout);
         g.set_web(m.web);
@@ -714,6 +721,15 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_auto_x({
         let w = w.clone();
         move || mix_act(&w, |m| Some(m.auto_x()))
+    });
+    g.set_prog_rows(PROG_MODEL.with(|m| ModelRc::from(m.clone())));
+    g.on_set_prog({
+        let w = w.clone();
+        move |k, v| mix_act(&w, |m| m.set_prog(k.max(0) as usize, v as f64))
+    });
+    g.on_prog_zero({
+        let w = w.clone();
+        move || mix_act(&w, |m| Some(m.prog_zero()))
     });
     g.on_set_master({
         let w = w.clone();

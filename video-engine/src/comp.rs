@@ -820,6 +820,7 @@ pub struct Comp {
     pub ril: crate::rilievo::Gpu,
     pub lne: crate::linee::Gpu,
     cpx: crate::creste::Px,
+    pub prg: crate::programma::Gpu,
     p_crs: wgpu::RenderPipeline,
     canvas: Vec<Option<(Tex, u32, u32)>>,
     out_shader: wgpu::ShaderModule,
@@ -935,6 +936,8 @@ impl Comp {
         let m_bl0 = module("blend-normale", SH_BL0);
         let p_bl0 = full(&m_bl0, "fs_bl0");
         let p_tr0 = full(&m_bl0, "fs_tr0");
+        let m_prog = module("programma", crate::programma::WGSL);
+        let prg = crate::programma::Gpu::new(&device, full(&m_prog, "fs_prog"), full(&m_prog, "fs_misura"));
         let p_blur = full(&module("blur", SH_BLUR), "fs_blur");
         let m_depth = module("profondita", SH_DEPTH);
         let p_depth = full(&m_depth, "fs_depth");
@@ -1007,7 +1010,7 @@ impl Comp {
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1565,6 +1568,21 @@ impl Comp {
             Src::Bus(4)
         };
         let mut p_fin = self.compose(&mut enc, sc, 2, Src::Bus(4), p0);
+        // effetti sul programma: un passaggio solo, prima del master come nella pagina
+        if sc.prog.acceso() && !sc.blackout {
+            self.prg.prepara(&self.queue, &sc.prog);
+            let u = self.ubuf(&self.prg.uniform(&sc.prog, ao));
+            let bg = self.bind(self.view(p_fin), &self.prg.lut_v, u);
+            let dst = if p_fin == Src::Bus(4) { 5 } else { 4 };
+            Self::pass(&mut enc, &self.bus[dst].view, &self.prg.p_prog, Some(&bg));
+            p_fin = Src::Bus(dst);
+            if self.prg.misura(&sc.prog) {
+                let u = self.ubuf(&[self.prg.guad, 0.0, 0.0, 0.0]);
+                let bg = self.bind(self.view(p_fin), &self.dummy.1.view, u);
+                Self::pass(&mut enc, &self.prg.mis_v, &self.prg.p_mis, Some(&bg));
+                self.prg.copia(&mut enc);
+            }
+        } else { self.prg.guad = 1.0; }
         if sc.master < 0.999 {
             let u = self.ubuf(&[0.0, 1.0 - sc.master, 0.0, 0.0]);
             let bg = self.bind(self.view(p_fin), &self.black.view, u);
@@ -1770,6 +1788,7 @@ impl Comp {
             enc.copy_buffer_to_buffer(&t.res, 0, &t.rd[k].0, 0, (TAPPE as u64 + 1) * 8);
         }
         self.queue.submit([enc.finish()]);
+        self.prg.inviato();
         if let (Some(k), Some(t)) = (tslot, &self.timer) {
             let (buf, st) = &t.rd[k];
             st.store(1, Ordering::Release);
@@ -1893,6 +1912,7 @@ mod tests {
             ("zoom 0,5", json!({ "ch": [lava, json!({ "ch": 1, "src": "plasma", "bus": "A", "fader": 1, "fx": { "zoom": 0.5 } })] })),
             ("tinta e contrasto", json!({ "ch": [json!({ "ch": 0, "src": "lava", "bus": "A", "fader": 1, "fx": { "fhue": 80, "con": 150 } })] })),
             ("blur", json!({ "ch": [json!({ "ch": 0, "src": "tessuto", "bus": "A", "fader": 1, "fx": { "blur": 8 } })] })),
+            ("programma: contrasto, caleidoscopio, glitch", json!({ "ch": [lava], "prog": { "con": 0.6, "kal": 1, "gli": 0.8, "lim": 0.5 } })),
             ("niente", json!({ "ch": [json!({ "ch": 0, "src": "plasma", "bus": "A", "fader": 0 })] })),
         ]
     }
@@ -1903,6 +1923,7 @@ mod tests {
         e.handle(&json!({ "cmd": "regia.model", "res": { "w": res.0, "h": res.1 } })).unwrap();
         for x in c["ch"].as_array().unwrap() { let mut m = x.clone(); m["cmd"] = json!("ch.set"); e.handle(&m).unwrap(); }
         e.handle(&json!({ "cmd": "xf", "v": c["xf"].as_f64().unwrap_or(0.0) })).unwrap();
+        if c["prog"].is_object() { let mut m = c["prog"].clone(); m["cmd"] = json!("prog"); e.handle(&m).unwrap(); }
         if let Some(m) = c["master"].as_f64() { e.handle(&json!({ "cmd": "master", "v": m })).unwrap(); }
         e
     }

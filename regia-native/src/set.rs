@@ -642,15 +642,14 @@ fn apply(v: &Value, with_outs: bool) {
         engine::send(m);
     }
     let mut rm = json!({ "cmd": "regia.model" });
-    let mut any = false;
+    // un set senza effetti sul programma li spegne, non eredita quelli di prima
+    rm["comp"] = v["comp"].clone();
     if with_outs && v["res"]["w"].is_number() && v["res"]["h"].is_number() {
         rm["res"] = v["res"].clone();
-        any = true;
     }
     if let Some(t) = v["trans"].as_str() {
         rm["trans"] = json!(t);
         rm["transBlend"] = json!(v["transBlend"].as_str().unwrap_or("difference"));
-        any = true;
     }
     if with_outs {
         if let Some(outs) = v["outputs"].as_array() {
@@ -665,12 +664,9 @@ fn apply(v: &Value, with_outs: bool) {
                 })
                 .collect();
             rm["outputs"] = json!(o);
-            any = true;
         }
     }
-    if any {
-        engine::send(rm);
-    }
+    engine::send(rm);
     if let Some(sc) = v["scenes"].as_array() {
         for k in 0..8 {
             let s = sc.get(k).cloned().unwrap_or(Value::Null);
@@ -783,6 +779,15 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
     out["master"] = rf["master"].clone();
     out["trans"] = rm["trans"].clone();
     out["transBlend"] = rm["transBlend"].clone();
+    if rm["comp"].is_object() {
+        // le chiavi della pagina che il motore non ha restano com'erano
+        for (k, x) in rm["comp"].as_object().into_iter().flatten() {
+            if !out["comp"].is_object() {
+                out["comp"] = json!({ "gm2": 1 });
+            }
+            out["comp"][k] = x.clone();
+        }
+    }
     out["scenes"] = m["scenes"].clone();
     if let Some(o) = rm["outputs"].as_array() {
         out["outputs"] = json!(o);
@@ -899,6 +904,19 @@ mod tests {
         let o = to_v8(&json!({ "channels": [{ "src": "tes_blob" }] }), &base, "x");
         assert_eq!((&o["ch"][0]["src"], &o["ch"][0]["tes56"]["tes_blob"], &o["vj"]["on"]), (&json!("tes_blob"), &json!("{}"), &json!(true)));
         assert_eq!(crate::mixer::src_label("tes_blob"), "Tessuto Blob (solo Regia web)");
+    }
+
+    #[test]
+    fn effetti_sul_programma_nel_set() {
+        // i valori del motore vincono, quello che ha solo la pagina resta
+        let base = json!({ "comp": { "con": 0.1, "altro": 5 } });
+        let o = to_v8(&json!({ "regia": { "model": { "comp": { "con": 0.4, "kal": 0.2 } } } }), &base, "x");
+        assert_eq!((o["comp"]["con"].as_f64(), o["comp"]["kal"].as_f64(), &o["comp"]["altro"]), (Some(0.4), Some(0.2), &json!(5)));
+        // un motore di prima non li sa: il set non li perde
+        assert_eq!(to_v8(&json!({}), &base, "x")["comp"], base["comp"]);
+        // e all'apertura vanno al motore, anche vuoti
+        let c = gaia_link::regia::engine_commands(&json!({ "ch": [{ "src": "lava" }] }));
+        assert!(c.iter().any(|m| m["cmd"] == "regia.model" && m.get("comp").is_some_and(|x| x.is_null())));
     }
 
     #[test]

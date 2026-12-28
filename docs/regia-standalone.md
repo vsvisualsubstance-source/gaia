@@ -824,6 +824,14 @@ non fa ancora (`V56_NUOVI`: Spectra, Rette, Tavole, Blob, Fluido, Cristalli, Ple
 come "solo Regia web", il canale è nero e i loro valori restano nel set (`ch.tes56`). Quando uno entra nel motore:
 via da `V56_NUOVI`, dentro `V56`, `GENS` e `CH_PARTS`.
 
+## Effetti sul programma (28/12/2026)
+
+Contrasto, limite del bianco, glitch e caleidoscopio su tutto il programma, come la "Composition" della Regia web
+v56. Si trovano in fondo al pannello "Mix e transizioni" (`ProgBody` in `ui/pannello.slint`, `mixer::PROG`); con
+qualcosa di acceso il monitor dice "PROGRAMMA · FX" e **Spegni** li toglie lasciando le regolazioni. Stanno nel
+set in `comp`, con le chiavi della pagina: un set che non li ha li spegne. Annulla non li tocca, come i fader.
+MIDI: `pcon`, `plim`, `pgli`, `pkal` (fader) e `pzero` (tasto). Li fa il motore: `docs/motore-video.md`.
+
 ## Controller MIDI (0.9.5, 28/12/2026)
 
 Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella

@@ -443,6 +443,8 @@ pub struct Scene {
     pub res: (u32, u32),
     /// bus A e B che si vedono solo nelle anteprime: composti piccoli
     pub small: [bool; 2],
+    /// effetti sul programma
+    pub prog: crate::programma::Quadro,
 }
 
 /// chi ha bisogno dell'immagine piena in questo frame, oltre al programma: uscite e registrazione
@@ -761,6 +763,9 @@ pub struct Engine {
     pub outputs: Vec<OutCfg>,
     pub outputs_rev: u64, // cambia quando cambiano le uscite (il main rifa' le finestre)
     regia_model: Value,
+    /// effetti sul programma (programma.rs) e quanto sta abbassando adesso il limite del bianco
+    pub prog: crate::programma::Prog,
+    pub prog_giu: f32,
     regia_frame: Value,
     pub regia_at: Option<f64>, // ultimo frame della Regia (tempo del motore)
     /// timeline della v8 (Regia Standalone), vtl.rs
@@ -796,7 +801,7 @@ fn hex_color(s: &str) -> Option<[f32; 3]> {
 impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
         let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, pre: Pre::default(), pre_serial: 0, notes: Vec::new(), live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
-            xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, regia_frame: Value::Null, regia_at: None,
+            xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, prog: Default::default(), prog_giu: 0.0, regia_frame: Value::Null, regia_at: None,
             vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
             audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0,
             scenes: vec![Value::Null; SCENES], scene_last: None, scene_run: None };
@@ -1200,6 +1205,12 @@ impl Engine {
                 if v["device"].is_string() || v["vol"].is_number() || v["mon"].is_boolean() { self.dirty = true; }
             }
             "regia.model" => self.regia_model(v, &mut loads),
+            // effetti sul programma: {cmd:"prog", con?, lim?, gli?, gmode?, gaud?, kal?, kseg?, krot?, kzoom?} o {reset:true}
+            "prog" => {
+                if v["reset"].as_bool() == Some(true) { self.prog.apply(&json!("reset")); }
+                self.prog.apply(v);
+                self.dirty = true;
+            }
             // scene: {cmd:"scene.save", k} foto di adesso; {cmd:"scene.go", k, fade} richiamo;
             // {cmd:"scene.clear", k}; {cmd:"scene.set", k, scene} (importata dalla Regia web)
             "scene.save" | "scene.go" | "scene.clear" | "scene.set" => {
@@ -1257,6 +1268,7 @@ impl Engine {
         }
         self.audio_gains();
         self.audio_tick(now, dt);
+        self.prog.tick(dt as f32, &self.aenv, self.audio_cfg.src != "off");
         self.acue_tick(dt, &mut loads);
         self.scene_tick(now);
         // fine del cue in onda (showTick della Regia)
@@ -1449,7 +1461,7 @@ impl Engine {
                 chans.push(d);
             }
         }
-        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: (self.master * (1.0 - self.vtl.black)) as f32, blackout: self.blackout, res: self.res, small: [false; 2] }
+        Scene { chans, xf: self.xf as f32, trans: self.trans, tblend: self.tblend, master: (self.master * (1.0 - self.vtl.black)) as f32, blackout: self.blackout, res: self.res, small: [false; 2], prog: self.prog.quadro() }
     }
 
     /// foto del mixer come snap() della Regia web: crossfader, master, transizione e per ogni canale
@@ -1571,6 +1583,8 @@ impl Engine {
         }
         if let Some(t) = v["trans"].as_str() { self.trans = code_of(&TRANS, t); }
         if let Some(t) = v["transBlend"].as_str() { self.tblend = code_of(&BLENDS, t); }
+        // `comp` della Regia web v56: intero, quello che manca torna al valore iniziale (null = tutto spento)
+        if let Some(c) = v.get("comp") { self.prog.apply(&json!("reset")); self.prog.apply(c); }
         if let Some(outs) = v["outputs"].as_array() {
             let n: Vec<OutCfg> = outs.iter().map(|o| {
                 let f = |k: &str, d: f64| o[k].as_f64().unwrap_or(d) as f32;
@@ -1745,6 +1759,7 @@ impl Engine {
                 "master": (self.master * 1000.0).round() / 1000.0, "blackout": self.blackout, "vtl": self.vtl_state(), "au": self.au_state(),
                 "mix": { "xf": (self.xf * 1000.0).round() / 1000.0, "xf_to": self.xf_fade.map(|f| f.to), "master_to": self.master_fade.map(|f| f.to),
                          "trans": TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"), "tblend": BLENDS.get(self.tblend as usize).copied().unwrap_or("difference") },
+                "prog": { "v": self.prog.json(), "giu": (self.prog_giu * 100.0).round() / 100.0 },
                 "scenes": { "full": self.scenes.iter().map(|x| x.is_object()).collect::<Vec<_>>(), "last": self.scene_last, "running": self.scene_run.is_some() },
                 "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th,
                               "env": self.aenv.map(|x| (x * 1000.0).round() / 1000.0) },
@@ -1773,6 +1788,7 @@ impl Engine {
                                                              "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "hspin": c.cfg.fx.hspin, "aud": c.cfg.aud.json() })).collect::<Vec<_>>());
         rm["trans"] = json!(TRANS.get(self.trans as usize).copied().unwrap_or("dissolve"));
         rm["transBlend"] = json!(BLENDS.get(self.tblend as usize).copied().unwrap_or("difference"));
+        rm["comp"] = self.prog.json();
         let mut rf = if self.regia_frame.is_object() { self.regia_frame.clone() } else { json!({}) };
         rf["xf"] = json!(self.xf_fade.map(|f| f.to).unwrap_or(self.xf));
         rf["master"] = json!(self.master_fade.map(|f| f.to).unwrap_or(self.master));

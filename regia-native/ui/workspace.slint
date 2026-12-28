@@ -5,7 +5,7 @@
 
 import { ComboBox, ScrollView, CheckBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
-import { FxSchede } from "pannello.slint";
+import { FxSchede, ProgBody } from "pannello.slint";
 import { Mix, ChanRow, Monitor, Strip, TxtPanel, Picker, WarnBody, ResBody, AudBody, ScnBody, MixBody, FxBollo } from "mixer.slint";
 import { OutsBar, OutsView } from "outs.slint";
 import { Sh, ShowPanel, CueMons } from "scaletta.slint";
@@ -219,7 +219,7 @@ component Pnl inherits Rectangle {
         if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch == -1: Note { text: "Tocca il nome di un canale (CH1, CH2…) per sceglierlo; FX e TESTO aprono qui effetti, reattività audio e testo."; }
         if !root.p.col && root.p.id == "pgm": Monitor {
             height: root.inner / Mix.aspect + 34px;
-            title: "PROGRAMMA";
+            title: Mix.prog-n > 0 ? "PROGRAMMA · FX" : "PROGRAMMA";
             img: Mix.pgm;
             has: Mix.has-pgm;
             accent: Theme.bad;
@@ -237,6 +237,7 @@ component Pnl inherits Rectangle {
             spacing: 7px;
             WarnBody { }
             MixBody { }
+            ProgBody { }
             ResBody { }
         }
         if !root.p.col && root.p.id == "aud": AudBody { }

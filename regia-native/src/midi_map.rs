@@ -40,11 +40,15 @@ pub enum Arg {
 }
 /// chiave, nome, continua (fader) o a colpo (tasto), a cosa si riferisce
 pub type Fun = (&'static str, &'static str, bool, Arg);
-pub const FUN: [Fun; 38] = [
+pub const FUN: [Fun; 43] = [
     ("fader", "Fader del canale", true, Arg::Canale),
     ("xf", "Crossfader A/B", true, Arg::No),
     ("master", "Master", true, Arg::No),
     ("fade", "Durata della transizione (0-10 s)", true, Arg::No),
+    ("pcon", "Programma: contrasto", true, Arg::No),
+    ("plim", "Programma: limite del bianco", true, Arg::No),
+    ("pgli", "Programma: glitch", true, Arg::No),
+    ("pkal", "Programma: caleidoscopio", true, Arg::No),
     ("slot", "Cursore del pannello aperto", true, Arg::Cursore),
     ("auto", "AUTO del canale", false, Arg::Canale),
     ("sel", "Seleziona il canale", false, Arg::Canale),
@@ -54,6 +58,7 @@ pub const FUN: [Fun; 38] = [
     ("loop", "Loop del video", false, Arg::Canale),
     ("fxo", "Apri/chiudi il pannello FX", false, Arg::Canale),
     ("fxz", "Azzera gli effetti del canale", false, Arg::Canale),
+    ("pzero", "Programma: spegni gli effetti", false, Arg::No),
     ("cut", "CUT", false, Arg::No),
     ("autox", "AUTO A/B", false, Arg::No),
     ("ftb", "FTB, dissolvenza a nero", false, Arg::No),

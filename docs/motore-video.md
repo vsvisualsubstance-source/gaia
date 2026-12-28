@@ -789,3 +789,17 @@ Su Windows una lettura con `set_read_timeout` può tornare l'errore 997 se i dat
 l'attesa scade, e veniva presa per un guasto. Ora si usa `gaia_link::attesa::Attesa` (WSAPoll, poi lettura):
 motore video, motore audio, Regia, app Show, Console nativa, gaia-mcp. Prova: `cargo test --release collegamento -- --ignored`, da 13
 cadute in 50 s a 0.
+
+## Effetti sul programma (28/12/2026)
+
+`programma.rs`: caleidoscopio, glitch, contrasto e limite del bianco, fra il mix e il master (uscite `pgm`,
+anteprima e registrazione li prendono; i bus A e B no). Comando `{cmd:"prog", con, lim, gli, gmode, gaud, kal, kseg,
+krot, kzoom}`, solo le chiavi che cambiano, `reset:true` = tutto iniziale; `regia.model {comp}` li imposta tutti. Stato
+in `prog.v`, e `prog.giu` = quanto sta abbassando il limite del bianco.
+
+- **Un passaggio solo:** ogni pixel risale da dove arriva; gli spostamenti del glitch stanno in una texture
+  2048x2 (riga 0 le strisce, riga 1 i blocchi). A 4K circa 2 ms sul portatile touring con tutto acceso, zero da spento.
+- **Glitch e musica:** usa l'ascolto del motore (`aenv`): il colpo cambia il disegno, bassi = righe e blocchi,
+  medi = colonne, alti = strisce sottili. Senza audio resta alla portata del fader.
+- **Limite del bianco:** la luminosita' si misura su 32x18 riletta dalla scheda video. La pagina, sopra la soglia,
+  scende sempre fino al minimo (divide due volte per il guadagno); qui si ferma alla luminosita' voluta.

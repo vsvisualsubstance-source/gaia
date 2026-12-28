@@ -350,6 +350,11 @@ fn salva(ui: &AppWindow) {
     righe(ui);
 }
 
+/// "pcon" -> posizione in mixer::PROG (vanno tutti da 0 a 1)
+fn prog(t: &str) -> Option<usize> {
+    mixer::PROG.iter().position(|p| p.0 == &t[1..])
+}
+
 /// nome di una funzione per le righe e l'avviso di Impara
 fn etichetta(t: &str) -> String {
     let p: Vec<&str> = t.split(':').collect();
@@ -488,6 +493,7 @@ impl mm::Regia for Vera<'_> {
             "xf" => Some(with(|m| m.xf)),
             "master" => Some(with(|m| m.master)),
             "fade" => Some(with(|m| m.fade_time / 10.0).min(1.0)),
+            p @ ("pcon" | "plim" | "pgli" | "pkal") => prog(p).map(|k| with(|m| m.prog[k])),
             _ => {
                 // le manopole del pannello lo aprono se e' chiuso
                 if t.starts_with("slot:") && self.ui.global::<Mix>().get_fx_ch() < 0 {
@@ -506,6 +512,7 @@ impl mm::Regia for Vera<'_> {
             "xf" => g.invoke_set_xf(v as f32),
             "master" => g.invoke_set_master(v as f32),
             "fade" => g.invoke_set_fade((v * 10.0) as f32),
+            p @ ("pcon" | "plim" | "pgli" | "pkal") => if let Some(k) = prog(p) { g.invoke_set_prog(k as i32, v as f32) },
             _ => {
                 if let Some((c, k, lo, hi, _, fx)) = self.cursore(t) {
                     let x = (lo + v * (hi - lo)) as f32;
@@ -534,6 +541,7 @@ impl mm::Regia for Vera<'_> {
                 if k > 0 { g.invoke_fx_reset(i); }
                 common::info(self.ui, if k > 0 { format!("CH{}: effetti azzerati ({k})", c + 1) } else { format!("CH{}: effetti già ai valori iniziali", c + 1) });
             }
+            "pzero" => g.invoke_prog_zero(),
             "cut" => g.invoke_cut(),
             "autox" => g.invoke_auto_x(),
             "ftb" => g.invoke_ftb(),
@@ -632,6 +640,7 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
         "fxo" => on(g.get_fx_ch() == c as i32, Col::Giallo),
         // acceso quando c'e' qualcosa da azzerare
         "fxz" => l(if with(|m| m.fx_mod(c).is_empty()) { 0 } else { 2 }, Col::Arancio),
+        "pzero" => l(if with(|m| m.prog_n()) == 0 { 0 } else { 2 }, Col::Arancio),
         "scene" => with(|m| {
             let k = mm::arg_n(t);
             if m.scene_rec { l(3, Col::Rosso) }
@@ -650,7 +659,7 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
             Some((_, _, lo, hi, v, _)) => { let v = (v - lo) / (hi - lo); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Azzurro, v } }
             None => l(0, Col::Verde),
         },
-        "fader" | "xf" | "master" | "fade" => { let v = mm::Regia::get(&mut Vera { ui }, t).unwrap_or(0.0); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Verde, v } }
+        "fader" | "xf" | "master" | "fade" | "pcon" | "plim" | "pgli" | "pkal" => { let v = mm::Regia::get(&mut Vera { ui }, t).unwrap_or(0.0); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Verde, v } }
         "" => l(0, Col::Verde),
         _ => l(1, Col::Bianco),
     }

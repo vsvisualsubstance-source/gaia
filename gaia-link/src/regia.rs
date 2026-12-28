@@ -225,6 +225,8 @@ pub fn engine_commands(set: &Value) -> Vec<Value> {
     if let Some(t) = set["trans"].as_str() {
         out.push(json!({ "cmd": "regia.model", "trans": t, "transBlend": set["transBlend"].as_str().unwrap_or("difference") }));
     }
+    // effetti sul programma: un set che non li dice li spegne
+    out.push(json!({ "cmd": "regia.model", "comp": set["comp"] }));
     if let Some(sc) = set["scenes"].as_array() {
         for k in 0..8 {
             let s = sc.get(k).cloned().filter(|s| s.is_object()).unwrap_or(Value::Null);

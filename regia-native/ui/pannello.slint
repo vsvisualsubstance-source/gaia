@@ -490,3 +490,34 @@ export component FxSchede inherits Rectangle {
         }
     }
 }
+
+// Effetti sul programma (28/12/2026), dopo tutti i canali: li prendono uscite, anteprima e registrazione
+export component ProgBody inherits VerticalLayout {
+    spacing: 5px;
+    property <int> cols: self.width >= 360px ? 2 : 1;
+    HorizontalLayout {
+        height: 24px;
+        spacing: 6px;
+        Text { horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; text: "Effetti sul programma" + (Mix.prog-giu > 0.02 ? " · bianco −" + round(Mix.prog-giu * 100) + " %" : ""); color: Mix.prog-n > 0 ? Theme.warn : Theme.dim; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+        Btn { text: "Spegni"; width: 64px; min-height: 24px; font-size: 11px; enabled: Mix.prog-n > 0; on: Mix.prog-n > 0; on-color: Theme.warn; clicked => { Mix.prog-zero(); } MidiSpot { key: "pzero"; } }
+    }
+    if !Mix.prog-ok: Text { text: "Il motore video acceso adesso non ha questi effetti: va aggiornato e riavviato."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+    if Mix.prog-ok: Rectangle {
+        property <length> cw: (self.width - (root.cols - 1) * 6px) / root.cols;
+        height: ceil(Mix.prog-rows.length / root.cols) * 35px - 5px;
+        for r[k] in Mix.prog-rows: Bar {
+            x: mod(k, root.cols) * (parent.cw + 6px);
+            y: floor(k / root.cols) * 35px;
+            width: parent.cw;
+            label: r.label; text: r.text; value: r.value; lo: r.lo; hi: r.hi; home: r.home;
+            changed(v) => { Mix.set-prog(k, v); }
+            if k < 4: MidiSpot { key: k == 0 ? "pcon" : k == 1 ? "plim" : k == 2 ? "pgli" : "pkal"; }
+        }
+    }
+    if Mix.prog-ok: HorizontalLayout {
+        height: 26px;
+        spacing: 4px;
+        Text { width: 44px; text: "Glitch"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+        for t[k] in ["righe", "colonne", "righe e colonne"]: Btn { text: t; horizontal-stretch: 1; preferred-width: 10px; min-height: 26px; font-size: 11px; on: Mix.prog-dir == k; on-color: Theme.a; clicked => { Mix.set-prog(8, k); } }
+    }
+}

@@ -1281,7 +1281,7 @@ const PDB=()=>new Promise((ok,ko)=>{const r=indexedDB.open('regia-plugin',1);r.o
 async function pdbAll(){try{const db=await PDB();return await new Promise(ok=>{const out=[],c=db.transaction('p').objectStore('p').openCursor();c.onsuccess=()=>{const x=c.result;if(x){out.push(x.value);x.continue()}else ok(out)};c.onerror=()=>ok(out)})}catch(e){return[]}}
 async function pdbSet(L){try{const db=await PDB();await new Promise(ok=>{const t=db.transaction('p','readwrite'),s=t.objectStore('p');s.clear();L.forEach(x=>s.put(x,x.n));t.oncomplete=ok;t.onerror=ok})}catch(e){}}
 async function plugBoot(){if(LOCK)return;for(const x of await pdbAll())plugAdd(x.n,x.s,'memoria');
- if(/^https?:/.test(location.protocol))try{const r=await fetch('/plugins/');if(r.ok){for(const n of await r.json()){const s=await(await fetch('/plugins/'+encodeURIComponent(n))).text();plugAdd(n,s,'cartella')}}}catch(e){}
+ if(/^https?:/.test(location.protocol))try{const r=await fetch('plugins/');if(r.ok){for(const n of await r.json()){const s=await(await fetch('plugins/'+encodeURIComponent(n))).text();plugAdd(n,s,'cartella')}}}catch(e){}
  if(Object.keys(PLUG).length)plugDone()}
 async function plugPick(files){const L=[];for(const f of files)if(/\.html?$/i.test(f.name))L.push({n:f.name,s:await f.text()});if(!L.length){toast('Nella cartella non ci sono file .html');return}
  for(const k in PLUG)if(PLUG[k].from==='memoria')delete PLUG[k];let ok=0;for(const x of L)if(plugAdd(x.n,x.s,'memoria'))ok++;await pdbSet(L.filter(x=>PLUG[plugKey(x.n)]&&PLUG[plugKey(x.n)].n===x.n));plugDone();if(!ok)toast('Nessun Tessuto riconosciuto nella cartella')}

@@ -241,6 +241,8 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   const m=engModel(),js=JSON.stringify(m);if(js!==ENG.last&&engSend({cmd:'regia.model',...m}))ENG.last=js;
   engSend({cmd:'regia.frame',...engFrame()});
   // Tessuto: parametri al motore quando cambiano (e alla riconnessione)
+  /* effetti sul programma: li fa il motore (programma.rs), stesse chiavi di S.comp */
+  {const js=JSON.stringify(S.comp||null);if(ENG.tes.comp!==js&&engSend({cmd:'prog',reset:true,...(S.comp||{})}))ENG.tes.comp=js}
   S.ch.forEach((c,i)=>{if(c.src!=='tes_v8')return;const t=c.etes||defETes(),js=JSON.stringify(t);if(ENG.tes[i]!==js&&engSend({cmd:'ch.set',ch:i,tes:t}))ENG.tes[i]=js});
   /* webcam: su Windows di solito la usa un programma alla volta. Con il motore collegato la Regia la
      rilascia (il nome resta in camLabel) e la apre il motore; spegnendo "Uscite dal motore" la riprende. */

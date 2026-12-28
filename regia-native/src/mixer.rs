@@ -38,6 +38,28 @@ pub const GENS: [(&str, &str); 23] = [
 
 /// effetti per canale (terza parte, 2/12): chiave del motore, etichetta, minimo, massimo, valore
 /// iniziale, unita' per il numero. Limiti dei cursori della Regia web (PARAMS); "pct" = 0..1 in %
+/// effetti sul programma (28/12, la "Composition" della Regia web v56): chiave del motore (comando `prog`,
+/// `comp` nel set), etichetta, minimo, massimo, valore iniziale. I primi quattro accendono, gli altri regolano
+pub const NPROG: usize = 9;
+pub const PROG: [(&str, &str, f64, f64, f64); NPROG] = [
+    ("con", "Contrasto", 0.0, 1.0, 0.0),
+    ("lim", "Limite del bianco", 0.0, 1.0, 0.0),
+    ("gli", "Glitch", 0.0, 1.0, 0.0),
+    ("kal", "Caleidoscopio", 0.0, 1.0, 0.0),
+    ("gaud", "Glitch · Segue l'audio", 0.0, 3.0, 1.0),
+    ("kseg", "Caleido · Spicchi", 2.0, 24.0, 6.0),
+    ("krot", "Caleido · Giro", -0.3, 0.3, 0.03),
+    ("kzoom", "Caleido · Zoom", 0.5, 3.0, 1.0),
+    ("gmode", "Glitch · Direzione", 0.0, 2.0, 2.0),
+];
+pub fn prog_text(k: usize, v: f64) -> String {
+    match k {
+        0..=3 => format!("{:.0} %", v * 100.0),
+        5 => format!("{v:.0}"),
+        _ => format!("{v:.2}"),
+    }
+}
+
 pub const NFX: usize = 16;
 pub const FX: [(&str, &str, f64, f64, f64, &str); NFX] = [
     ("zoom", "Scala", 0.25, 4.0, 1.0, "x"),
@@ -625,6 +647,12 @@ pub struct Mixer {
     tes_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
     touch_xf: Option<Instant>,
     touch_master: Option<Instant>,
+    /// effetti sul programma, nell'ordine di PROG; quanto abbassa adesso il limite del bianco
+    pub prog: [f64; NPROG],
+    pub prog_giu: f64,
+    /// il motore li sa fare
+    pub prog_ok: bool,
+    touch_prog: Option<Instant>,
     touch_trans: Option<Instant>,
 }
 
@@ -667,6 +695,10 @@ impl Default for Mixer {
             touch_xf: None,
             touch_master: None,
             touch_trans: None,
+            prog: PROG.map(|p| p.4),
+            prog_giu: 0.0,
+            prog_ok: false,
+            touch_prog: None,
         }
     }
 }
@@ -774,6 +806,12 @@ impl Mixer {
             if let Some(t) = m["tblend"].as_str() {
                 self.tblend = t.into();
             }
+        }
+        let p = &v["prog"];
+        self.prog_ok = p.is_object();
+        self.prog_giu = p["giu"].as_f64().unwrap_or(0.0);
+        if self.prog_ok && !fresh(self.touch_prog) {
+            self.prog = PROG.map(|x| p["v"][x.0].as_f64().unwrap_or(x.4));
         }
         self.blackout = v["blackout"].as_bool().unwrap_or(false);
         self.web = v["regia"].as_bool().unwrap_or(false);
@@ -921,6 +959,25 @@ impl Mixer {
         }
         json!({ "cmd": "xf", "v": to, "fade": self.fade_time })
     }
+
+    /// un effetto sul programma (k = posizione in PROG)
+    pub fn set_prog(&mut self, k: usize, v: f64) -> Option<Value> {
+        let f = PROG.get(k)?;
+        let v = v.clamp(f.2, f.3);
+        self.prog[k] = match f.0 { "gmode" => v.round(), "kseg" => (v / 2.0).round() * 2.0, _ => (v * 1000.0).round() / 1000.0 };
+        self.touch_prog = Some(Instant::now());
+        Some(json!({ "cmd": "prog", f.0: self.prog[k] }))
+    }
+
+    /// spegne gli effetti sul programma; le regolazioni (spicchi, giro...) restano
+    pub fn prog_zero(&mut self) -> Value {
+        for k in 0..4 { self.prog[k] = PROG[k].4; }
+        self.touch_prog = Some(Instant::now());
+        json!({ "cmd": "prog", "con": 0, "lim": 0, "gli": 0, "kal": 0 })
+    }
+
+    /// quanti effetti sul programma sono accesi
+    pub fn prog_n(&self) -> usize { self.prog[..4].iter().filter(|v| **v > 0.002).count() }
 
     pub fn set_master(&mut self, v: f64) -> Value {
         self.master = v.clamp(0.0, 1.0);
@@ -1560,6 +1617,21 @@ mod tests {
         // appena toccato: lo stato vecchio non lo riporta indietro
         m.adopt(&json!({ "ch": [{ "src": "plasma" }], "audio_in": { "src": "motore" } }));
         assert_eq!(m.aud_src, "in:");
+    }
+
+    #[test]
+    fn effetti_sul_programma() {
+        let mut m = Mixer::default();
+        m.adopt(&json!({ "ch": [], "prog": { "v": { "con": 0.4, "kseg": 8 }, "giu": 0.2 } }));
+        assert_eq!((m.prog[0], m.prog[5], m.prog[7], m.prog_giu, m.prog_n(), m.prog_ok), (0.4, 8.0, 1.0, 0.2, 1, true));
+        assert_eq!(m.set_prog(5, 11.0).unwrap(), json!({ "cmd": "prog", "kseg": 12.0 }));
+        assert_eq!(m.set_prog(2, 7.0).unwrap(), json!({ "cmd": "prog", "gli": 1.0 }));
+        assert!(m.set_prog(9, 1.0).is_none());
+        m.prog_zero();
+        assert_eq!((m.prog_n(), m.prog[5]), (0, 12.0));
+        // un motore di prima non li ha: il pannello lo dice
+        m.adopt(&json!({ "ch": [] }));
+        assert!(!m.prog_ok);
     }
 
     #[test]

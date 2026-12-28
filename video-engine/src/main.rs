@@ -47,6 +47,7 @@ mod catena;
 mod creste;
 mod lava;
 mod pagina;
+mod programma;
 mod cellule;
 mod lettere;
 mod testi;
@@ -904,6 +905,7 @@ impl App {
         let t_dis = Instant::now();
         self.tappe[giro::SCENA] = t_dis.duration_since(t_scena).as_secs_f64();
         let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv, rq.as_ref()), None => false };
+        self.engine.prog_giu = self.comp.as_ref().map_or(0.0, |c| 1.0 - c.prg.guad);
         let t_resto = Instant::now();
         let (attesa, invio) = self.comp.as_ref().map(|c| (c.attesa, c.invio)).unwrap_or_default();
         self.tappe[giro::DISEGNO] = (t_resto.duration_since(t_dis).as_secs_f64() - attesa - invio).max(0.0);

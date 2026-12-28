@@ -249,7 +249,7 @@ impl Field {
 }
 
 /// f32 -> f16 (arrotondato; niente subnormali: qui servono solo numeri fra +-65504)
-fn h16(x: f32) -> u16 {
+pub fn h16(x: f32) -> u16 {
     let b = x.to_bits();
     let s = ((b >> 16) & 0x8000) as u16;
     let e = ((b >> 23) & 0xff) as i32 - 127 + 15;
