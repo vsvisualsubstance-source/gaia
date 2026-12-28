@@ -29,6 +29,8 @@ mod engine;
 mod layout;
 mod local;
 mod mapping;
+mod midi;
+mod midi_map;
 mod mixer;
 mod mixer_ui;
 mod outputs;
@@ -223,6 +225,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     outputs::wire(&ui);
+    // controller MIDI: nella Regia App li gestisce la Plancia (una porta MIDI la apre un programma solo)
+    if solo && !progetto {
+        midi::init(&ui);
+    }
 
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, Duration::from_millis(33), {
@@ -287,6 +293,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     let r = ui.run();
+    midi::fine();
     if solo && !progetto {
         standalone::quit_engine(&url);
     }

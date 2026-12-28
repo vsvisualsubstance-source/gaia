@@ -4,6 +4,7 @@
 
 import { ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader, VFader } from "../../ui-kit/widgets.slint";
+import { MidiSpot } from "midi.slint";
 
 export struct ChanRow {
     i: int,
@@ -87,7 +88,8 @@ export struct PagCell {
     star: bool,
 }
 export struct PagGrp { name: string, on: bool }
-export struct PagBtn { text: string, hist: bool, k: int }
+// midi = funzione per Impara ("" = nessuna)
+export struct PagBtn { text: string, hist: bool, k: int, midi: string }
 export struct PagStrip { name: string, cols: [color] }
 
 // un file nell'elenco del canale (Regia Standalone, src/bins.rs)
@@ -208,6 +210,9 @@ export global Mix {
     in property <[PagStrip]> pag-strips;
     callback pag-vista();
     callback pag-star(int);
+    // funzione MIDI di un cursore del generatore aperto e di un effetto del canale
+    pure callback pag-midi(int) -> string;
+    pure callback fx-midi(int) -> string;
     callback pag-scelte(int) -> [string];
     // Tessuto Testi: le frasi dell'utente, le parole dei testi generati, il file del carattere
     in property <bool> pag-testi;
@@ -426,6 +431,7 @@ export component Strip inherits Rectangle {
                 font-weight: 800;
                 vertical-alignment: center;
                 TouchArea { clicked => { Mix.select-ch(root.c.i); } }
+                MidiSpot { key: "sel:" + root.c.i; }
             }
             Text {
                 text: root.c.on-air ? "IN ONDA" : "";
@@ -472,17 +478,17 @@ export component Strip inherits Rectangle {
         HorizontalLayout {
             spacing: 3px;
             height: 30px;
-            Btn { text: "A"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "A"; on-color: Theme.a; clicked => { Mix.bus(root.c.i, "A"); } }
-            Btn { text: "B"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "B"; on-color: Theme.b; clicked => { Mix.bus(root.c.i, "B"); } }
-            Btn { text: "T"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "T"; on-color: Theme.warn; clicked => { Mix.bus(root.c.i, "T"); } }
-            Btn { text: "FX"; horizontal-stretch: 1; min-width: 26px; min-height: 28px; font-size: 12px; on: root.c.fx-on || Mix.fx-ch == root.c.i; on-color: Mix.fx-ch == root.c.i ? Theme.warn : Theme.b; clicked => { Mix.open-fx(root.c.i); } }
+            Btn { text: "A"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "A"; on-color: Theme.a; clicked => { Mix.bus(root.c.i, "A"); } MidiSpot { key: "busa:" + root.c.i; } }
+            Btn { text: "B"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "B"; on-color: Theme.b; clicked => { Mix.bus(root.c.i, "B"); } MidiSpot { key: "busb:" + root.c.i; } }
+            Btn { text: "T"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "T"; on-color: Theme.warn; clicked => { Mix.bus(root.c.i, "T"); } MidiSpot { key: "bust:" + root.c.i; } }
+            Btn { text: "FX"; horizontal-stretch: 1; min-width: 26px; min-height: 28px; font-size: 12px; on: root.c.fx-on || Mix.fx-ch == root.c.i; on-color: Mix.fx-ch == root.c.i ? Theme.warn : Theme.b; clicked => { Mix.open-fx(root.c.i); } MidiSpot { key: "fxo:" + root.c.i; } }
         }
         ComboBox { height: 30px; model: Mix.blend-opts; current-index: root.c.blend-index; selected => { Mix.blend(root.c.i, self.current-index); } }
         ComboBox { height: 30px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(root.c.i, self.current-index); } }
         HorizontalLayout {
             spacing: 6px;
             vertical-stretch: 1;
-            VFader { value: root.c.fader; home: 1; changed(v) => { Mix.fader(root.c.i, v); } }
+            VFader { value: root.c.fader; home: 1; changed(v) => { Mix.fader(root.c.i, v); } MidiSpot { key: "fader:" + root.c.i; } }
             VerticalLayout {
                 width: root.width - 12px - 36px - 6px;
                 spacing: 5px;
@@ -494,6 +500,7 @@ export component Strip inherits Rectangle {
                     on: root.c.fading;
                     on-color: Theme.warn;
                     clicked => { Mix.auto(root.c.i); }
+                    MidiSpot { key: "auto:" + root.c.i; }
                 }
                 if root.c.is-file: Btn {
                     text: root.c.looping ? "In loop" : "Una volta";
@@ -655,12 +662,13 @@ export component ScnBody inherits VerticalLayout {
                 Text { text: n == 0 ? "Z" : n == 1 ? "X" : n == 2 ? "C" : n == 3 ? "V" : n == 4 ? "B" : n == 5 ? "N" : n == 6 ? "M" : ","; color: Theme.dim; font-size: 9px; horizontal-alignment: center; }
             }
             sa := TouchArea { clicked => { Mix.scene-hit(n); } }
+            MidiSpot { key: "scene:" + n; }
         }
     }
     HorizontalLayout {
         spacing: 4px;
         height: 28px;
-        Btn { text: "REC"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-rec; on-color: Theme.bad; clicked => { Mix.scene-rec-toggle(); } }
+        Btn { text: "REC"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-rec; on-color: Theme.bad; clicked => { Mix.scene-rec-toggle(); } MidiSpot { key: "screc"; } }
         Btn { text: "Svuota"; horizontal-stretch: 1; min-height: 26px; font-size: 11px; on: Mix.scene-clear; on-color: Theme.warn; clicked => { Mix.scene-clear-toggle(); } }
     }
 }
@@ -676,7 +684,7 @@ export component MixBody inherits VerticalLayout {
         height: 32px;
         Text { text: "Durata"; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 50px; }
         Btn { text: "−"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(max(0, Mix.fade-time - 0.5)); } }
-        SmallNum { horizontal-stretch: 1; height: 30px; value: Mix.fade-time; lo: 0; hi: 60; step: 0.1; home: 2; unit: " s"; changed(v) => { Mix.set-fade(v); } }
+        SmallNum { horizontal-stretch: 1; height: 30px; value: Mix.fade-time; lo: 0; hi: 60; step: 0.1; home: 2; unit: " s"; changed(v) => { Mix.set-fade(v); } MidiSpot { key: "fade"; } }
         Btn { text: "+"; width: 32px; min-height: 30px; clicked => { Mix.set-fade(min(60, Mix.fade-time + 0.5)); } }
     }
     HorizontalLayout {
@@ -698,18 +706,18 @@ export component MixBody inherits VerticalLayout {
         spacing: 4px;
         height: 40px;
         Text { text: "A"; color: Theme.a; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
-        HFader { horizontal-stretch: 1; height: 40px; value: Mix.xf; lo: 0; hi: 1; home: 0; centre-mark: true; changed(v) => { Mix.set-xf(v); } }
+        HFader { horizontal-stretch: 1; height: 40px; value: Mix.xf; lo: 0; hi: 1; home: 0; centre-mark: true; changed(v) => { Mix.set-xf(v); } MidiSpot { key: "xf"; } }
         Text { text: "B"; color: Theme.b; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
     }
     HorizontalLayout {
         spacing: 6px;
         height: 46px;
-        Btn { text: "CUT"; horizontal-stretch: 1; font-size: 15px; clicked => { Mix.cut(); } }
-        Btn { text: "AUTO"; horizontal-stretch: 1; font-size: 15px; on: Mix.xf-fading; on-color: Theme.warn; clicked => { Mix.auto-x(); } }
+        Btn { text: "CUT"; horizontal-stretch: 1; font-size: 15px; clicked => { Mix.cut(); } MidiSpot { key: "cut"; } }
+        Btn { text: "AUTO"; horizontal-stretch: 1; font-size: 15px; on: Mix.xf-fading; on-color: Theme.warn; clicked => { Mix.auto-x(); } MidiSpot { key: "autox"; } }
     }
     Section { text: "Master · " + round(Mix.master * 100) + " %"; }
-    HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } }
-    Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } }
+    HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } MidiSpot { key: "master"; } }
+    Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } MidiSpot { key: "ftb"; } }
     Section { text: "Canali: " + Mix.chans.length; }
     HorizontalLayout {
         spacing: 6px;

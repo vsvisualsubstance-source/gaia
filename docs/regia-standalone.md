@@ -807,3 +807,21 @@ schede Generatore / Colori / Audio / Effetti canale, barre con nome e valore den
 vengono i cursori: una pagina, un generatore di prima (Spectra, Tessuto, Corde cinetiche, Creste) o niente
 (video, dal vivo, testo). Le schede senza contenuto non si vedono; i gruppi delle Creste compaiono secondo
 forma e particelle. Nella 0.9.4 anche la priorità a chi è in onda: `docs/motore-video.md`.
+
+## Controller MIDI (0.9.5, 28/12/2026)
+
+Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella
+Standalone: nella Regia App i controller li gestisce la Plancia (`docs/controller-midi.md`, dove sono
+anche le fonti dei protocolli e cosa resta da verificare sugli apparecchi).
+
+- **`src/midi_map.rs`**: logica senza porte né interfaccia (profili, LED, mappature, presa morbida, mappe
+  di partenza) con i suoi test. Una funzione è un testo: `fader:0`, `auto:s` (s = canale selezionato),
+  `slot:3` (quarto cursore visibile nel pannello), `par:s:linee:amp`, `fx:s:zoom`.
+- **`src/midi.rs`**: porte (crate `midir`, un thread, collegamento a caldo ogni 2 s), Impara, tabella, LED
+  a 10 Hz mandando solo i cambiati. Le funzioni chiamano gli stessi callback dell'interfaccia.
+- **`ui/midi.slint`**: finestra, striscia di Impara e `MidiSpot`, che si mette dentro un comando con la sua
+  chiave. Per rendere imparabile un comando nuovo: una riga in `FUN` + `colpo` (o `get`/`set`) + lo spot.
+- **Porte:** si aprono da sole solo quelle degli APC. Aprirle tutte toglierebbe la Z1 alla Console Audio.
+- **File:** `midi.json` nella cartella dei dati, per macchina e non nel set.
+- **Prove senza apparecchio:** `GAIA_MIDI_FAKE="9777:APC mini mk2"` = porta finta, messaggi in UDP su
+  127.0.0.1:9777, LED rimandati su 9778.

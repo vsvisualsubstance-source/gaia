@@ -6,6 +6,7 @@
 import { ComboBox, LineEdit, TextEdit, ListView, CheckBox, ScrollView, Slider } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
 import { Mix, AudRow, ClipAud } from "mixer.slint";
+import { MidiSpot } from "midi.slint";
 import { ExpSeqRow } from "rec.slint";
 
 export struct CueRow {
@@ -211,16 +212,16 @@ export component ShowBar inherits HorizontalLayout {
         HorizontalLayout {
             spacing: 4px;
             height: 52px;
-            Btn { text: "⏮ Prec."; width: 64px; font-size: 11px; clicked => { Sh.prev-go(); } }
-            Btn { text: "GO"; horizontal-stretch: 1; font-size: 22px; on: true; on-color: Theme.ok; clicked => { Sh.go(); } }
-            Btn { text: "Succ. ⏭"; width: 64px; font-size: 11px; clicked => { Sh.next-go(); } }
+            Btn { text: "⏮ Prec."; width: 64px; font-size: 11px; clicked => { Sh.prev-go(); } MidiSpot { key: "prev"; } }
+            Btn { text: "GO"; horizontal-stretch: 1; font-size: 22px; on: true; on-color: Theme.ok; clicked => { Sh.go(); } MidiSpot { key: "go"; } }
+            Btn { text: "Succ. ⏭"; width: 64px; font-size: 11px; clicked => { Sh.next-go(); } MidiSpot { key: "next"; } }
         }
         HorizontalLayout {
             spacing: 4px;
             height: 44px;
-            Btn { text: "⏮ Inizio"; horizontal-stretch: 1; font-size: 11px; clicked => { Sh.first(); } }
-            Btn { text: Sh.play-label; horizontal-stretch: 1; font-size: 11px; on: Sh.paused; on-color: Theme.warn; clicked => { Sh.play(); } }
-            Btn { text: "Fine cue"; horizontal-stretch: 1; font-size: 11px; clicked => { Sh.end-cue(); } }
+            Btn { text: "⏮ Inizio"; horizontal-stretch: 1; font-size: 11px; clicked => { Sh.first(); } MidiSpot { key: "first"; } }
+            Btn { text: Sh.play-label; horizontal-stretch: 1; font-size: 11px; on: Sh.paused; on-color: Theme.warn; clicked => { Sh.play(); } MidiSpot { key: "play"; } }
+            Btn { text: "Fine cue"; horizontal-stretch: 1; font-size: 11px; clicked => { Sh.end-cue(); } MidiSpot { key: "endc"; } }
         }
     }
     Big {

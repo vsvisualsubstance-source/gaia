@@ -79,6 +79,17 @@ pub fn preview_wants(want: &mut serde_json::Map<String, Value>) {
 fn strs<T: Into<SharedString>>(a: impl IntoIterator<Item = T>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(a.into_iter().map(Into::into).collect::<Vec<SharedString>>()))
 }
+/// funzione MIDI di un pulsante del pannello (Impara): i casuali, avanti e indietro
+fn con_midi(v: &mut [PagBtn]) {
+    let mut rnd = false;
+    for b in v {
+        let t = b.text.as_str();
+        let k = if t == crate::pagina::HIST[0] { "hprev:s" } else if t == crate::pagina::HIST[1] { "hnext:s" }
+            else if !rnd && (t.starts_with("Casuale") || t == "A caso" || t == "Nuovo seed") { rnd = true; "rnd:s" } else { "" };
+        b.midi = k.into();
+    }
+}
+
 /// il pannello passa a un'altra pagina Tessuto: titolo, pulsanti, preset, palette
 fn pag_page(g: &Mix, p: &crate::pagina::Pagina) {
     g.set_pag_title(p.title.into());
@@ -90,7 +101,7 @@ fn pag_page(g: &Mix, p: &crate::pagina::Pagina) {
 
 /// pulsanti (cinque o sei per riga, i casuali avanti e indietro in testa) e palette del pannello a schede
 fn schede_page(g: &Mix, p: &crate::pagina::Pagina) {
-    let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32 };
+    let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32, midi: "".into() };
     let mut v = vec![b(crate::pagina::HIST[0], true, 0), b(crate::pagina::HIST[1], true, 1)];
     v.extend(p.act.iter().enumerate().map(|(k, a)| b(a.0, false, k)));
     // il primo Casuale fra Precedente e Successivo
@@ -98,6 +109,7 @@ fn schede_page(g: &Mix, p: &crate::pagina::Pagina) {
         let c = v.remove(c);
         v.insert(1, c);
     }
+    con_midi(&mut v);
     g.set_pag_righe(ModelRc::new(VecModel::from(v.chunks(if v.len() > 10 { 6 } else { 5 }).map(|r| ModelRc::new(VecModel::from(r.to_vec()))).collect::<Vec<_>>())));
     let col = |h: &String| { let c = mixer::hex_rgb(h); slint::Color::from_rgb_u8(c[0], c[1], c[2]) };
     g.set_pag_strips(ModelRc::new(VecModel::from((p.palettes)().iter().map(|(n, c)| PagStrip { name: (*n).into(), cols: ModelRc::new(VecModel::from(c.iter().map(col).collect::<Vec<_>>())) }).collect::<Vec<_>>())));
@@ -106,8 +118,8 @@ fn schede_page(g: &Mix, p: &crate::pagina::Pagina) {
 
 /// il pannello passa a un generatore di prima delle pagine (o a un canale senza generatore)
 fn prima_page(g: &Mix, key: &str) {
-    let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32 };
-    let (title, note, presets, riga): (&str, &str, Vec<&str>, Vec<PagBtn>) = match key {
+    let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32, midi: "".into() };
+    let (title, note, presets, mut riga): (&str, &str, Vec<&str>, Vec<PagBtn>) = match key {
         "spectra" => ("Spectra", "Analizza il suono scelto nel pannello Audio: clip, cue audio, ingresso.", vec![], vec![]),
         "tessuto" => ("Tessuto", "Le bande muovono la materia; la sorgente si sceglie nel pannello Audio.", mixer::TES_PRE.iter().map(|p| p.0).collect(),
             vec![b("‹ Precedente", false, 1), b("Casuale", false, 0), b("Successivo ›", false, 2)]),
@@ -115,6 +127,7 @@ fn prima_page(g: &Mix, key: &str) {
         "creste" => ("Creste", "Forme dal seed: le calcola il motore, un attimo per ognuno.", vec![], mixer::CRS_ACT.iter().enumerate().map(|(k, p)| b(p, false, k)).collect()),
         _ => ("", "", vec![], vec![]),
     };
+    con_midi(&mut riga);
     g.set_pag_title(title.into());
     g.set_pag_note(note.into());
     g.set_pag_presets(strs(presets));
@@ -494,6 +507,65 @@ pub fn preview(ui: &AppWindow, key: &str, w: usize, h: usize, rgba: &[u8]) {
     }
 }
 
+// ---------- per i controller MIDI (midi.rs) ----------
+
+/// cursore n fra quelli che si vedono nel pannello FX: canale, posizione, corsa, valore, effetto del canale
+pub fn cursore(ui: &AppWindow, n: usize) -> Option<(usize, usize, f64, f64, f64, bool)> {
+    let g = ui.global::<Mix>();
+    let c = usize::try_from(g.get_fx_ch()).ok()?;
+    let tab = g.get_pag_tab();
+    if tab == 3 {
+        let f = mixer::FX.get(n)?;
+        return Some((c, n, f.2, f.3, with(|m| m.chans.get(c).map(|x| x.fx[n]))?, true));
+    }
+    let r = CELLS.with(|x| x[tab.clamp(0, 2) as usize].row_data(n))?;
+    Some((c, r.i as usize, r.lo as f64, r.hi as f64, r.value as f64, false))
+}
+
+/// generatore del canale coi valori dei suoi cursori
+pub fn valori(c: usize) -> Option<(crate::gruppi::Fonte, Vec<f64>)> {
+    use crate::gruppi::{self, Fonte};
+    with(|m| {
+        let x = m.chans.get(c)?;
+        if let Some((n, _)) = m.pagina(c) { return Some((Fonte::di(n), x.pag[n].v.clone())); }
+        let k = gruppi::PRIMA.iter().position(|k| *k == x.src)?;
+        let v = match k { 0 => x.spx.to_vec(), 1 => x.tes.to_vec(), 2 => x.cde.to_vec(), _ => x.crs.to_vec() };
+        Some((Fonte::di(gruppi::N_PRIMA + k), v))
+    })
+}
+
+/// casuale (0), quello di prima (-1) o quello dopo (1): gli stessi pulsanti del pannello
+pub fn casuale(ui: &AppWindow, c: usize, d: i32) {
+    use crate::gruppi::Fonte;
+    let Some((f, _)) = valori(c) else { return };
+    let (g, i) = (ui.global::<Mix>(), c as i32);
+    match (f, d) {
+        (Fonte::Pag(p), 0) => if let Some(k) = p.act.iter().position(|a| a.0.starts_with("Casuale")) { g.invoke_pag_act(i, k as i32) },
+        (Fonte::Pag(_), _) => g.invoke_pag_hist(i, (d > 0) as i32),
+        (Fonte::Prima("tessuto"), _) => g.invoke_pag_act(i, match d { 0 => 0, 1 => 2, _ => 1 }),
+        (Fonte::Prima("corde"), 0) => if let Some(k) = mixer::CDE_MIX.iter().position(|x| x.1 == "caso") { g.invoke_pag_act(i, k as i32) },
+        (Fonte::Prima("creste"), 0) => g.invoke_pag_act(i, mixer::CRS_ACT.len() as i32 - 1),
+        _ => {}
+    }
+}
+
+/// il generatore del canale ha casuale e preset? (per i LED: senza leggere i file)
+pub fn ha_casuale(c: usize) -> bool {
+    with(|m| m.chans.get(c).is_some_and(|x| crate::pagina::di(&x.src).is_some() || ["tessuto", "creste", "corde"].contains(&x.src.as_str())))
+}
+
+/// preset del generatore del canale: chiave e nomi
+pub fn preset_nomi(c: usize) -> Option<(String, Vec<String>)> {
+    let src = with(|m| m.chans.get(c).map(|x| x.src.clone()))?;
+    if let Some(k) = crate::pagina::di(&src) { return Some((src, crate::pagina::PAGINE[k].names())); }
+    match src.as_str() {
+        "tessuto" => Some((src, mixer::TES_PRE.iter().map(|p| p.0.to_string()).collect())),
+        "creste" => Some((src, crate::crs_preset::names())),
+        "corde" => Some((src, vec![])),
+        _ => None,
+    }
+}
+
 /// comando del mixer: aggiorna lo stato qui, lo manda al motore, ridisegna
 fn mix_act(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut Mixer) -> Option<Value>) {
     let msg = MIX.with(|m| f(&mut m.borrow_mut()));
@@ -684,6 +756,12 @@ pub fn wire(ui: &AppWindow, bridge: String) {
             refresh(&ui);
         }
     });
+    // Impara MIDI: questo cursore, sul canale selezionato
+    g.on_pag_midi(|k| {
+        let p = crate::gruppi::Fonte::di(PAG_NOW.with(|p| p.get()));
+        p.par().get(k.max(0) as usize).map_or(String::new(), |f| format!("par:s:{}:{}", p.key(), f.0)).into()
+    });
+    g.on_fx_midi(|k| mixer::FX.get(k.max(0) as usize).map_or(String::new(), |f| format!("fx:s:{}", f.0)).into());
     g.on_pag_scelte(|k| {
         strs(crate::gruppi::Fonte::di(PAG_NOW.with(|p| p.get())).scelte(k.max(0) as usize))
     });

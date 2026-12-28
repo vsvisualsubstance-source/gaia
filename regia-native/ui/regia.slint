@@ -10,7 +10,8 @@ import { Ws, PanelRow, Workspace, WsMenu } from "workspace.slint";
 import { Sh, CueRow, StripBlk } from "scaletta.slint";
 import { Tl, TlRow, TlBox, TlKey, TlTick } from "timeline.slint";
 import { Rec } from "rec.slint";
-export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec }
+import { Midi, MidiRow, MidiPort, MidiPanel, MidiBar } from "midi.slint";
+export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec, Midi, MidiRow, MidiPort }
 
 export component AppWindow inherits Window {
     title: root.locked ? root.lock-title + " · Regia" : root.project-mode ? "Gaia · Regia · " + root.set-name : "Regia Standalone · " + root.set-name;
@@ -117,6 +118,8 @@ export component AppWindow inherits Window {
                 preferred-width: 10px;
                 horizontal-alignment: right;
             }
+            // controller MIDI: verde = collegato, arancio = porta che non si apre o Impara acceso
+            if Midi.enabled: Btn { text: "MIDI"; width: 54px; min-height: 28px; font-size: 12px; on: Midi.connected || Midi.trouble || Midi.learn; on-color: Midi.trouble || Midi.learn ? Theme.warn : Theme.ok; clicked => { if (Midi.learn) { Midi.learn-toggle(); } else { Midi.open = !Midi.open; } } }
             if root.standalone: Btn { text: "Guida"; width: 64px; min-height: 28px; font-size: 12px; clicked => { root.guide-open(); } }
             InfoBtn { clicked => { root.info-open = true; } }
         }
@@ -126,7 +129,7 @@ export component AppWindow inherits Window {
             x: 0;
             y: 0;
             width: parent.width;
-            height: parent.height;
+            height: parent.height - (Midi.learn ? 66px : 0px);
             visible: root.standalone;
             key(k) => { root.mix-key(k); }
             layout-key(n) => { root.layout-key(n); }
@@ -144,6 +147,18 @@ export component AppWindow inherits Window {
             x: 520px;
             y: 0;
             closed => { root.ws-menu = false; ws.grab(); }
+          }
+          if Midi.enabled && Midi.open && !Midi.learn: MidiPanel {
+            x: parent.width - self.width - 8px;
+            y: 4px;
+            width: min(730px, parent.width - 16px);
+            height: parent.height - 12px;
+            closed => { Midi.open = false; ws.grab(); }
+          }
+          if Midi.enabled && Midi.learn: MidiBar {
+            x: 12px;
+            y: parent.height - self.height - 10px;
+            width: parent.width - 24px;
           }
         }
     }

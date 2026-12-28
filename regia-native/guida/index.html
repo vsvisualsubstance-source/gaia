@@ -39,7 +39,7 @@
 <div class="wrap">
 <nav>
   <h1>Regia Standalone</h1>
-  <div class="ver">Guida rapida · versione 0.9.4</div>
+  <div class="ver">Guida rapida · versione 0.9.5</div>
   <a href="#avvio">1. Primo avvio</a>
   <a href="#finestra">2. La finestra e i layout</a>
   <a href="#canali">3. Canali e sorgenti</a>
@@ -51,6 +51,7 @@
   <a href="#clipfx">8. FX audio della clip</a>
   <a href="#uscite">9. Uscite e mapping</a>
   <a href="#audio">10. Audio, ASIO e Ableton Link</a>
+  <a href="#midi">Controller MIDI</a>
   <a href="#rec">11. Registrazione ed export</a>
   <a href="#player">12. Player bloccato</a>
   <a href="#set">13. Set e progetti della Regia web</a>
@@ -224,6 +225,35 @@
   <li>Accanto al pulsante: quanti collegati (peer), BPM e battuta.</li>
 </ul>
 
+<h2 id="midi">Controller MIDI</h2>
+<p>Fader, manopole e pad di un controller comandano la Regia Standalone. Il pulsante <span class="ui">MIDI</span> in alto a destra apre la finestra: è verde quando un controller è collegato, arancio se una porta non si apre.</p>
+<h3>Partire da una mappa pronta (Akai)</h3>
+<ol>
+  <li>Collega il controller: <b>APC mini mk2</b>, <b>APC40 mkII</b>, <b>APC40</b> e <b>APC mini</b> si accendono da soli. Gli altri si accendono dall'elenco delle porte.</li>
+  <li>In <b>Mappa di partenza</b> scegli il modello e premi <span class="ui">Carica</span> due volte (la seconda conferma). Sostituisce solo le righe di quel controller.</li>
+</ol>
+<table>
+  <tr><th>Controller</th><th>Cosa fa la mappa di partenza</th></tr>
+  <tr><td>APC mini mk2 e APC mini</td><td>Fader 1-8 = canali, fader 9 = master. Griglia, dall'alto: scene; poi per ogni colonna preset successivo, casuale, T, B, A, AUTO, seleziona canale. A destra: CUT, AUTO A/B, FTB, cue precedente, GO, cue successivo, fine cue, play della timeline. Sotto: preset e casuali del canale selezionato, gruppi del pannello, FX.</td></tr>
+  <tr><td>APC40 mkII e APC40</td><td>Fader 1-8 = canali, master, crossfader. Manopole = i 16 cursori del pannello FX aperto. Griglia: scene, preset successivo e precedente, casuale, FX. Track select = canale, activator = AUTO, solo = A, rec arm = B, clip stop = T. Scene launch: CUT, AUTO A/B, GO, cue successivo e precedente. Frecce: gruppo del pannello e canale.</td></tr>
+</table>
+<h3>Impara</h3>
+<ol>
+  <li>Apri prima quello che vuoi comandare (per i cursori di un generatore, il pannello <span class="ui">FX</span> del canale).</li>
+  <li>Finestra MIDI → <span class="ui">Impara</span>: i comandi che si possono imparare si illuminano. Blu = libero, verde = già mappato, col nome del controllo.</li>
+  <li>Clicca un comando, poi muovi il fader o premi il tasto. Ripeti per gli altri e chiudi con <span class="ui">Fatto</span>.</li>
+</ol>
+<div class="tip">Un cursore imparato dal pannello FX vale per il <b>canale selezionato</b>. Per legarlo sempre allo stesso canale scegli CH1, CH2… nella sua riga.</div>
+<h3>La tabella</h3>
+<ul>
+  <li><span class="ui">+ Aggiungi</span> e muovi un controllo: nasce la riga, poi scegli la funzione. Qui ci sono anche funzioni senza un pulsante a schermo, come il gruppo successivo del pannello.</li>
+  <li><span class="ui">↕</span> inverte. <span class="ui">Presa</span>: il fader agisce solo dopo aver raggiunto il valore di adesso, così non ci sono salti; spenta, il valore salta subito.</li>
+  <li><span class="ui">A mano</span>: nota o CC, numero, canale MIDI, corsa da-a e manopole senza fine.</li>
+  <li><b>Cursore 1-16</b>: i cursori che vedi nel pannello FX, nell'ordine in cui li vedi. Cambiano con il gruppo aperto.</li>
+</ul>
+<p>Le mappature restano su questo PC, non nel set. Con <span class="ui">Esporta…</span> e <span class="ui">Importa…</span> le porti su un altro.</p>
+<div class="warn">Su Windows una porta MIDI la usa <b>un programma alla volta</b>. "Occupata da un altro programma" vuol dire che il controller è già aperto altrove, per esempio dalla Plancia di Gaia Show.</div>
+
 <h2 id="rec">11. Registrazione ed export</h2>
 <ul>
   <li>Pannello <span class="ui">Registrazione</span>: sorgente (programma, bus, uscita), qualità, FPS, audio, cartella. <span class="ui">● REC</span> o tasto <kbd>R</kbd>. File MP4 H.264, nella cartella Video\Regia Standalone.</li>
@@ -285,6 +315,7 @@
   <tr><td>Non trovo un pannello</td><td>Scorri in basso con la rotella, oppure <span class="ui">Pannelli…</span> per riaccenderlo.</td></tr>
   <tr><td>Anteprime nere con "motore spento"</td><td><span class="ui">Accendi motore</span> nella barra in alto.</td></tr>
   <tr><td>Le sorgenti NDI non compaiono</td><td>Serve il runtime NDI 6 (da ndi.video). Per un PC che non si trova da solo, scrivi il suo indirizzo in "NDI: cerca anche nei PC" e premi Applica.</td></tr>
+  <tr><td>Il controller MIDI non risponde</td><td>Finestra <span class="ui">MIDI</span>: la porta deve avere il punto verde. Se è occupata, chiudi l'altro programma. Se la riga si illumina ma il fader non agisce, portalo al valore di adesso (Presa).</td></tr>
   <tr><td>Un set della Regia web si apre senza video</td><td>Normale: ricollega i file (capitolo 13).</td></tr>
 </table>
 

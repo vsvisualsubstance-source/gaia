@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 gaia-link = { path = "../gaia-link" }
 jpeg-decoder.workspace = true
+midir = "0.11.2"   # controller MIDI della Standalone (28/12/2026, midi.rs)
 rfd = { version = "0.15", default-features = false }
 serde_json.workspace = true
 raw-window-handle = "0.6"

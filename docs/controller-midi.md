@@ -4,6 +4,8 @@ Fader, pad e tasti di un controller MIDI comandano le funzioni dello show. Pensa
 APC40, APC40 mkII, APC20, APC mini e APC mini mk2 (profili con nomi dei controlli e LED), funziona
 con qualsiasi controller MIDI tramite **Impara**.
 
+La **Regia Standalone** ha le sue mappature, senza bridge: `docs/regia-standalone.md`, "Controller MIDI".
+
 ## Dove
 
 Plancia → ⋯ → Impostazioni → Controller MIDI e schede audio → **🎛 Mappature controller**.

@@ -4,6 +4,7 @@
 import { LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme, Btn } from "../../ui-kit/widgets.slint";
 import { Mix, CrsCol, PagCell } from "mixer.slint";
+import { MidiSpot } from "midi.slint";
 
 // elenco a comparsa: si sceglie con un clic
 component Menu inherits Rectangle {
@@ -177,6 +178,8 @@ component Griglia inherits Rectangle {
             picked(v) => { Mix.set-pag(Mix.fx-ch, c.i, v); }
             star-hit => { Mix.pag-star(c.i); }
         }
+        // Impara: questo cursore di questo generatore, sul canale selezionato
+        MidiSpot { key: Mix.pag-midi(c.i); }
     }
 }
 
@@ -307,7 +310,7 @@ export component FxSchede inherits Rectangle {
         for riga[n] in Mix.pag-righe: HorizontalLayout {
             height: 26px;
             spacing: 4px;
-            for a in riga: Btn { text: a.text; horizontal-stretch: 1; min-width: 20px; preferred-width: 10px; min-height: 26px; font-size: 10px; clicked => { if (a.hist) { Mix.pag-hist(Mix.fx-ch, a.k); } else { Mix.pag-act(Mix.fx-ch, a.k); } } }
+            for a in riga: Btn { text: a.text; horizontal-stretch: 1; min-width: 20px; preferred-width: 10px; min-height: 26px; font-size: 10px; clicked => { if (a.hist) { Mix.pag-hist(Mix.fx-ch, a.k); } else { Mix.pag-act(Mix.fx-ch, a.k); } } if a.midi != "": MidiSpot { key: a.midi; } }
         }
         HorizontalLayout {
             height: 28px;
@@ -448,6 +451,7 @@ export component FxSchede inherits Rectangle {
                         width: parent.cw;
                         label: r.label; text: r.text; value: r.value; lo: r.lo; hi: r.hi; home: r.home;
                         changed(v) => { Mix.set-fx(Mix.fx-ch, k, v); }
+                        MidiSpot { key: Mix.fx-midi(k); }
                     }
                 }
                 if Mix.pag-tab == 3 && root.onda && Mix.pag-tipo != 5: HorizontalLayout {

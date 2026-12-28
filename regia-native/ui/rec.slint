@@ -5,6 +5,7 @@
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn } from "../../ui-kit/widgets.slint";
+import { MidiSpot } from "midi.slint";
 
 export global Rec {
     in property <[string]> src-opts: ["Programma (PGM)", "Bus A", "Bus B"];
@@ -85,6 +86,7 @@ export component RecPanel inherits VerticalLayout {
             on-color: Theme.bad;
             enabled: !Rec.closing;
             clicked => { Rec.toggle(); }
+            MidiSpot { key: "rec"; }
         }
         Text { text: Rec.time-s; color: Rec.on ? Theme.bad : Theme.dim; font-size: 22px; font-weight: 700; vertical-alignment: center; min-width: 80px; }
         Text { text: Rec.exp-info != "" ? Rec.exp-info : Rec.info; color: Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
