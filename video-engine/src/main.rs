@@ -154,6 +154,8 @@ struct App {
     monitors: Vec<Value>,             // per lo stato: device, nome vero, codice, dimensioni, principale
     wins_rev: u64,                    // outputs_rev applicato alle finestre
     forced_window: bool,
+    /// misura esatta delle uscite senza bordi: Windows non la deve cambiare con lo zoom (vedi make_window)
+    fixed: HashMap<WindowId, winit::dpi::PhysicalSize<u32>>,
     pv_want: HashMap<String, (f64, u32)>, // anteprime chieste: chiave -> (al secondo, larghezza)
     // chi le chiede ("from" del comando: Regia nativa, Regia web, Plancia...): ognuno ha le sue e
     // pv_want e' l'unione di quelle non scadute, cosi' una Plancia che guarda il programma sul LED
@@ -912,6 +914,7 @@ impl App {
 
     fn make_window(&mut self, el: &ActiveEventLoop, mon: &str, title: &str) -> Option<Arc<winit::window::Window>> {
         let mut attrs = winit::window::Window::default_attributes().with_title(format!("gaia-video {title}"));
+        let mut fisso = None;
         if self.o.windowed || mon.starts_with('~') {
             attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
         } else {
@@ -931,8 +934,9 @@ impl App {
                 attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(m))));
             } else {
                 // senza bordi e un pixel piu' alta dello schermo, non "schermo intero": vedi comp::SBORDO
-                attrs = attrs.with_decorations(false).with_resizable(false).with_position(p)
-                    .with_inner_size(winit::dpi::PhysicalSize::new(z.width, z.height + comp::SBORDO));
+                let z = winit::dpi::PhysicalSize::new(z.width, z.height + comp::SBORDO);
+                fisso = Some((p, z));
+                attrs = attrs.with_decorations(false).with_resizable(false).with_position(p).with_inner_size(z);
                 #[cfg(windows)]
                 {
                     use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
@@ -942,6 +946,24 @@ impl App {
         }
         let w = Arc::new(el.create_window(attrs).ok()?);
         w.set_cursor_visible(false);
+        // la finestra nasce con lo zoom dello schermo principale: se quello delle uscite ne ha un altro,
+        // Windows la ingrandisce (msi 28/12: 100 % -> 225 %, 8640x4862, oltre il massimo della scheda e il
+        // motore cadeva). Qui si rimette la misura giusta, e ScaleFactorChanged la tiene
+        self.fixed.remove(&w.id());
+        if let Some((p, z)) = fisso {
+            self.fixed.insert(w.id(), z);
+            if w.inner_size() != z {
+                self.line(&format!("{title}: zoom di Windows diverso fra gli schermi, da {}x{} a {}x{}", w.inner_size().width, w.inner_size().height, z.width, z.height));
+                let _ = w.request_inner_size(z);
+                w.set_outer_position(p);
+            }
+            if w.inner_size() != z || w.current_monitor().is_none_or(|m| m.position() != p) {
+                self.line(&format!("{title}: misura non accettata da Windows, uso il tutto schermo normale"));
+                self.fixed.remove(&w.id());
+                let m = el.available_monitors().find(|m| m.position() == p);
+                w.set_fullscreen(Some(winit::window::Fullscreen::Borderless(m)));
+            }
+        }
         Some(w)
     }
 
@@ -1049,7 +1071,10 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event: KeyEvent { logical_key: Key::Named(NamedKey::Escape), state: ElementState::Pressed, .. }, .. } => {
                 if self.o.windowed || self.o.file.is_some() { el.exit(); }
             }
-            WindowEvent::Resized(s) => { if let Some(c) = self.comp.as_mut() { c.resize(id, s.width, s.height); } }
+            WindowEvent::Resized(_) => { if let Some(c) = self.comp.as_mut() { c.resize(id); } }
+            WindowEvent::ScaleFactorChanged { mut inner_size_writer, .. } => {
+                if let Some(z) = self.fixed.get(&id) { let _ = inner_size_writer.request_inner_size(*z); }
+            }
             WindowEvent::RedrawRequested => {
                 // il giro parte dalla prima finestra: le altre si disegnano insieme
                 if self.comp.as_ref().and_then(|c| c.wins.first()).map(|x| x.window.id()) != Some(id) { return; }
@@ -1321,7 +1346,7 @@ fn main() -> anyhow::Result<()> {
     el.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
-        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
+        o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, fixed: HashMap::new(), last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, ndi_ips: ndi_ips.clone().unwrap_or_default(), sources: devices::start(),
         text_tx, text_last: HashMap::new(), spx_tx, spx_last: HashMap::new(),
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_calm: now, load_slow: None, late_at: None, lates: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,

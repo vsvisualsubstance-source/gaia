@@ -1012,7 +1012,9 @@ impl Comp {
     fn add_surface(&mut self, window: Arc<Window>, surface: wgpu::Surface<'static>, id: i64, mon: &str) {
         let size = window.inner_size();
         let sbordo = if window.current_monitor().is_some_and(|m| !window.is_decorated() && size.height == m.size().height + SBORDO) { SBORDO } else { 0 };
-        let mut config = surface.get_default_config(&self.adapter, size.width.max(1), size.height.max(1)).expect("superficie non configurabile");
+        // mai oltre il massimo della scheda: wgpu si ferma (msi, 28/12)
+        let max = self.device.limits().max_texture_dimension_2d;
+        let mut config = surface.get_default_config(&self.adapter, size.width.clamp(1, max), size.height.clamp(1, max)).expect("superficie non configurabile");
         // non sRGB: i valori sono gia' in gamma come nei canvas (vedi sopra)
         if let Some(f) = surface.get_capabilities(&self.adapter).formats.iter().find(|f| !f.is_srgb()) { config.format = *f; }
         config.present_mode = wgpu::PresentMode::Fifo;
@@ -1031,11 +1033,14 @@ impl Comp {
 
     pub fn remove_window(&mut self, k: usize) { self.wins.remove(k); }
 
-    pub fn resize(&mut self, wid: winit::window::WindowId, w: u32, h: u32) {
-        if w == 0 || h == 0 { return; }
+    /// misura di adesso, non quella dell'evento: puo' arrivare in ritardo, dopo una correzione
+    pub fn resize(&mut self, wid: winit::window::WindowId) {
+        let max = self.device.limits().max_texture_dimension_2d;
         if let Some(win) = self.wins.iter_mut().find(|x| x.window.id() == wid) {
-            win.config.width = w;
-            win.config.height = h;
+            let z = win.window.inner_size();
+            if z.width == 0 || z.height == 0 { return; }
+            win.config.width = z.width.min(max);
+            win.config.height = z.height.min(max);
             win.surface.configure(&self.device, &win.config);
         }
     }

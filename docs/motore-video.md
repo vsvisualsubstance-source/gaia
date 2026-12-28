@@ -754,3 +754,10 @@ proiettore no. Ritardi per fase di 4-5 s, motore del 27/12 -> ora (due avvii):
 - **Monitor a 1920x1080**: anche il motore del 27/12 va bene (0 ritardi, 2 con due 4K in anteprima). Finestra
   più alta e terzo frame in coda valgono quindi solo sopra 1920x1200.
 - Quadro 4K con 4K60 + Lava: a riposo regge, ma la 780M è al 96% e caricando altro si perdono frame.
+
+### Zoom di Windows diverso fra gli schermi (28/12/2026)
+
+Con il portatile al 100 % e il monitor 4K al 225 %, Windows ingrandiva la finestra delle uscite a
+8640x4862: oltre il massimo della scheda (8192), e il motore cadeva a ogni avvio (msi). `make_window`
+rimette la misura esatta, `ScaleFactorChanged` la tiene (`App::fixed`) e la superficie non supera mai il
+massimo della scheda. Se Windows non accetta la misura si usa il tutto schermo normale.
