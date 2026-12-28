@@ -6,7 +6,7 @@
 import { ComboBox, ScrollView, CheckBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader } from "../../ui-kit/widgets.slint";
 import { FxSchede } from "pannello.slint";
-import { Mix, ChanRow, Monitor, Strip, TxtPanel, Picker, WarnBody, ResBody, AudBody, ScnBody, MixBody } from "mixer.slint";
+import { Mix, ChanRow, Monitor, Strip, TxtPanel, Picker, WarnBody, ResBody, AudBody, ScnBody, MixBody, FxBollo } from "mixer.slint";
 import { OutsBar, OutsView } from "outs.slint";
 import { Sh, ShowPanel, CueMons } from "scaletta.slint";
 import { Tl, TlPanel } from "timeline.slint";
@@ -111,7 +111,7 @@ component MediaBody inherits VerticalLayout {
         Text { text: root.c.src; color: Theme.dim; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
         Btn { text: "+ Importa file"; width: 110px; min-height: 28px; font-size: 12px; clicked => { Mix.bin-add(); } }
         Btn { text: "Sorgente…"; width: 86px; min-height: 28px; font-size: 12px; clicked => { Mix.open-pick(Mix.sel-ch); } }
-        Btn { text: "FX"; width: 44px; min-height: 28px; font-size: 12px; on: Mix.fx-ch == Mix.sel-ch; on-color: Theme.warn; clicked => { Mix.open-fx(Mix.sel-ch); } }
+        Btn { text: "FX"; width: 44px; min-height: 28px; font-size: 12px; on: Mix.fx-ch == Mix.sel-ch; on-color: Theme.warn; clicked => { Mix.open-fx(Mix.sel-ch); } FxBollo { x: parent.width - 12px; y: -4px; n: root.c.fx-n; } }
         if root.c.is-text: Btn { text: "TESTO"; width: 64px; min-height: 28px; font-size: 12px; on: Mix.txt-ch == Mix.sel-ch; on-color: Theme.warn; clicked => { Mix.open-txt(Mix.sel-ch); } }
     }
     HorizontalLayout {

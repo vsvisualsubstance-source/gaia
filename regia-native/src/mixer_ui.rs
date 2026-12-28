@@ -206,7 +206,8 @@ pub fn refresh(ui: &AppWindow) {
                     bad: c.status.starts_with("errore") || c.src.starts_with("x:") || c.status.starts_with("non supportato"),
                     thumb: t.get(&i).cloned().unwrap_or_default(),
                     has_thumb: t.contains_key(&i),
-                    fx_on: m.fx_on(i) || m.aud_on(i),
+                    aud_on: m.aud_on(i),
+                    fx_n: m.fx_mod(i).len() as i32,
                 })
                 .collect()
         });
@@ -431,6 +432,7 @@ pub fn refresh(ui: &AppWindow) {
                     }
                 });
             }
+            g.set_fx_mod(m.fx_mod(g.get_fx_ch().max(0) as usize).join(", ").into());
             FX_MODEL.with(|fm| {
                 for (k, f) in mixer::FX.iter().enumerate() {
                     let r = FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: vals[k] as f32, text: mixer::fx_text(k, vals[k]).into() };

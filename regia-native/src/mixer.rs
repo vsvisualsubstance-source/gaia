@@ -1397,9 +1397,9 @@ impl Mixer {
         self.chans.get(i).is_some_and(|c| c.aud.iter().any(|(b, _)| *b > 0))
     }
 
-    /// il canale ha almeno un effetto acceso
-    pub fn fx_on(&self, i: usize) -> bool {
-        self.chans.get(i).is_some_and(|c| c.fx.iter().zip(FX.iter()).any(|(v, f)| (v - f.4).abs() > 1e-6))
+    /// i nomi degli effetti del canale diversi dal valore iniziale
+    pub fn fx_mod(&self, i: usize) -> Vec<&'static str> {
+        self.chans.get(i).map_or(vec![], |c| c.fx.iter().zip(FX.iter()).filter(|(v, f)| (**v - f.4).abs() > 1e-6).map(|(_, f)| f.1).collect())
     }
 
     pub fn count(&mut self, n: usize) -> Value {
@@ -1563,14 +1563,14 @@ mod tests {
         let mut m = Mixer::default();
         m.adopt(&json!({ "ch": [{ "src": "plasma", "fader": 1.0, "fx": { "zoom": 1.5, "hspin": 90, "bri": 100 } }] }));
         assert_eq!((m.chans[0].fx[0], m.chans[0].fx[3], m.chans[0].fx[5]), (1.5, 90.0, 100.0));
-        assert!(m.fx_on(0));
+        assert_eq!(m.fx_mod(0), ["Scala", "Rotazione colore"]);
         // nei limiti e solo la chiave toccata
         assert_eq!(m.set_fx(0, 8, 99.0).unwrap(), json!({ "cmd": "ch.set", "ch": 0, "fx": { "blur": 40.0 } }));
         // appena toccato: lo stato vecchio del motore non lo riporta indietro
         m.adopt(&json!({ "ch": [{ "src": "plasma", "fader": 1.0, "fx": { "zoom": 1.5, "blur": 0 } }] }));
         assert_eq!(m.chans[0].fx[8], 40.0);
         assert_eq!(m.fx_reset(0).unwrap()["fx"], "reset");
-        assert!(!m.fx_on(0));
+        assert!(m.fx_mod(0).is_empty() && m.fx_mod(9).is_empty());
         assert_eq!((fx_text(0, 1.5), fx_text(7, 0.25), fx_text(3, -90.0)), ("1.50x".into(), "25 %".into(), "-90°/s".into()));
     }
 

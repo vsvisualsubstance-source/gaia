@@ -529,6 +529,11 @@ impl mm::Regia for Vera<'_> {
             "bust" => g.invoke_bus(i, "T".into()),
             "loop" => g.invoke_toggle_loop(i),
             "fxo" => g.invoke_open_fx(i),
+            "fxz" => {
+                let k = with(|m| m.fx_mod(c).len());
+                if k > 0 { g.invoke_fx_reset(i); }
+                common::info(self.ui, if k > 0 { format!("CH{}: effetti azzerati ({k})", c + 1) } else { format!("CH{}: effetti già ai valori iniziali", c + 1) });
+            }
             "cut" => g.invoke_cut(),
             "autox" => g.invoke_auto_x(),
             "ftb" => g.invoke_ftb(),
@@ -625,6 +630,8 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
         "bust" => on(ha("T") == Some(true), Col::Giallo),
         "loop" => on(with(|m| m.chans[c].looping), Col::Azzurro),
         "fxo" => on(g.get_fx_ch() == c as i32, Col::Giallo),
+        // acceso quando c'e' qualcosa da azzerare
+        "fxz" => l(if with(|m| m.fx_mod(c).is_empty()) { 0 } else { 2 }, Col::Arancio),
         "scene" => with(|m| {
             let k = mm::arg_n(t);
             if m.scene_rec { l(3, Col::Rosso) }

@@ -808,6 +808,13 @@ vengono i cursori: una pagina, un generatore di prima (Spectra, Tessuto, Corde c
 (video, dal vivo, testo). Le schede senza contenuto non si vedono; i gruppi delle Creste compaiono secondo
 forma e particelle. Nella 0.9.4 anche la priorità a chi è in onda: `docs/motore-video.md`.
 
+**Effetti modificati (28/12):** sul pulsante FX un bollino arancione dice quanti effetti del canale sono
+diversi dal valore iniziale (prima il pulsante si accendeva di blu allo stesso modo per effetti e reattività
+audio). Nel pannello il numero è sulla scheda "Effetti canale", accanto al titolo compare **Azzera N effetti** (nelle
+colonne strette sta in fondo) e la riga in basso dice quali sono. Nato da un Rilievo tutto bianco per contrasto e inversione lasciati dalle manopole.
+Da MIDI: funzione `fxz` "Azzera gli effetti del canale"; il tasto è acceso solo se c'è qualcosa da azzerare.
+Non è nelle mappe di partenza: si assegna con Impara o dalla tabella.
+
 ## Controller MIDI (0.9.5, 28/12/2026)
 
 Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella
