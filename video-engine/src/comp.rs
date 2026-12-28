@@ -847,6 +847,9 @@ pub struct Comp {
     pv_ready: Vec<(String, u32, u32, Vec<u8>)>,
     pub wins: Vec<Win>,
     pub adapter_name: String,
+    /// ultimo giro: attesa di un fotogramma libero dallo schermo, invio alla GPU e presentazione (s)
+    pub attesa: f64,
+    pub invio: f64,
     pub init_ms: (u128, u128), // avvio: dispositivo GPU, shader e pipeline (diagnostica)
 }
 
@@ -1005,7 +1008,7 @@ impl Comp {
         let timer = Timer::new(&device, &queue);
         Self {
             timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, cpx, p_crs, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
-            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
+            dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
 
@@ -1379,6 +1382,7 @@ impl Comp {
     }
 
     pub fn render(&mut self, sc: &Scene, outs: &[OutCfg], pv_want: &[(String, u32)], rec: Option<&RecReq>) -> bool {
+        (self.attesa, self.invio) = (0.0, 0.0);
         self.collect_previews();
         self.upos = 0;
         self.tes.begin();
@@ -1701,7 +1705,10 @@ impl Comp {
                 self.wins[k].vbuf = Some(buf);
                 self.wins[k].map = Some(o.map.clone());
             }
-            let frame = match self.wins[k].surface.get_current_texture() {
+            let t0 = std::time::Instant::now();
+            let preso = self.wins[k].surface.get_current_texture();
+            self.attesa += t0.elapsed().as_secs_f64();
+            let frame = match preso {
                 wgpu::CurrentSurfaceTexture::Success(f) => f,
                 wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                     self.wins[k].surface.configure(&self.device, &self.wins[k].config);
@@ -1757,6 +1764,7 @@ impl Comp {
             frames.push((k, frame));
         }
         tappa!(5);
+        let t_invio = std::time::Instant::now();
         if let (Some(k), Some(t)) = (tslot, &self.timer) {
             enc.resolve_query_set(&t.qs, 0..TAPPE as u32 + 1, &t.res, 0);
             enc.copy_buffer_to_buffer(&t.res, 0, &t.rd[k].0, 0, (TAPPE as u64 + 1) * 8);
@@ -1785,6 +1793,7 @@ impl Comp {
             self.wins[k].window.pre_present_notify();
             self.queue.present(f);
         }
+        self.invio = t_invio.elapsed().as_secs_f64();
         drawn
     }
 

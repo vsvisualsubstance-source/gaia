@@ -761,3 +761,22 @@ Con il portatile al 100 % e il monitor 4K al 225 %, Windows ingrandiva la finest
 8640x4862: oltre il massimo della scheda (8192), e il motore cadeva a ogni avvio (msi). `make_window`
 rimette la misura esatta, `ScaleFactorChanged` la tiene (`App::fixed`) e la superficie non supera mai il
 massimo della scheda. Se Windows non accetta la misura si usa il tutto schermo normale.
+
+### Ritardi e fotogrammi persi (28/12/2026)
+
+`giro.rs`. Nel log, ogni minuto: `ritardi 5 (max 32.4 ms; schermo 4, disegno 1) persi 0`.
+
+- **Ritardo**: un giro partito oltre 1,5 intervalli dopo quello prima. Se in coda c'è ancora un fotogramma
+  pronto, sullo schermo non si vede.
+- **Perso**: il giro è rimasto indietro e non ha recuperato. Si accerta dopo 1-2 secondi. Nello stato:
+  `out.lost_total`, accanto a `late_total`.
+- **Causa**: la tappa che in quel giro è cresciuta di più rispetto al solito (`giro::TAPPE`: comandi, scena,
+  disegno, schermo, invio, coda del giro, Windows). "schermo" è l'attesa di un fotogramma libero, "Windows"
+  il tempo fuori dal nostro giro. I primi 10 ritardi di ogni minuto hanno anche la loro riga, con i tempi.
+- Un blocco dell'intero processo finisce nella tappa in cui capita, quasi sempre "schermo", la più lunga.
+- Anche la scheda video sovraccarica si vede come "schermo": in quel caso i ms di GPU della stessa riga
+  superano l'intervallo (16,7 a 60 Hz). Se sono bassi, il ritardo viene da fuori.
+- Limite: il conto si basa sul refresh dichiarato da Windows. Con uno schermo da 59,94 dichiarato 59, il
+  fotogramma perso ogni 1,06 s (vedi sopra) non si conta.
+- Prova su touring congelando il processo: 35 ms = 0 persi, 107 ms = 5, 250 ms = 13; nel minuto 23 persi e
+  59,6 fotogrammi al secondo, cioè gli stessi 23.

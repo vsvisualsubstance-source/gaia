@@ -54,6 +54,7 @@ mod veli;
 mod check;
 mod clock;
 mod engine;
+mod giro;
 mod player;
 mod rec;
 mod rtx;
@@ -132,6 +133,8 @@ struct Stats {
     skipped: u64,
     gap_max: f64,
     late_redraws: u64, // refresh arrivati con piu' di 1,5 intervalli di ritardo
+    persi: u64,        // fotogrammi davvero persi (giro.rs): il ritardo non e' stato recuperato
+    cause: [u64; 7],   // ritardi per tappa cresciuta (giro::TAPPE)
 }
 
 impl Stats {
@@ -141,6 +144,8 @@ impl Stats {
         self.skipped += o.skipped;
         self.gap_max = self.gap_max.max(o.gap_max);
         self.late_redraws += o.late_redraws;
+        self.persi += o.persi;
+        for (a, b) in self.cause.iter_mut().zip(o.cause) { *a += b; }
     }
 }
 
@@ -216,6 +221,11 @@ struct App {
     quit: bool,
     health_packets: u64,
     last_redraw: Option<Instant>,
+    persi: Option<giro::Persi>,
+    cause: giro::Cause,
+    tappe: giro::Tempi,           // tempi del giro in corso
+    fine_giro: Option<Instant>,
+    righe_rit: u32,               // ritardi gia' scritti uno per uno in questo minuto
     refresh: f64,
     log: std::fs::File,
 }
@@ -244,11 +254,15 @@ impl App {
         // tempo della scheda video per frame, per tappa (comp.rs, Timer)
         let gpu = self.comp.as_mut().and_then(|c| c.take_gpu_ms()).map(|g| format!(" | GPU {:.1} ms (generatori {:.1} canali {:.1} mix {:.1} anteprime {:.1} uscite {:.1})",
             g.iter().sum::<f64>(), g[0], g[1], g[2], g[3], g[4])).unwrap_or_default();
+        let mut cause: Vec<(u64, &str)> = st.cause.iter().copied().zip(giro::TAPPE).filter(|x| x.0 > 0).collect();
+        cause.sort_by_key(|c| std::cmp::Reverse(c.0));
+        let cause = if cause.is_empty() { String::new() } else { format!("; {}", cause.iter().map(|(n, t)| format!("{t} {n}")).collect::<Vec<_>>().join(", ")) };
+        self.righe_rit = 0;
         let s = format!(
-            "{}{:>7.1}s | orologio {} {:.2}s {} | refresh {:.1}/s ritardi {} (max {:.1} ms) | frame nuovi {:.1}/s saltati {}{err}{chs}{gpu} | client {}",
+            "{}{:>7.1}s | orologio {} {:.2}s {} | refresh {:.1}/s ritardi {} (max {:.1} ms{cause}) persi {} | frame nuovi {:.1}/s saltati {}{err}{chs}{gpu} | client {}",
             if final_ { "RIEPILOGO " } else { "" },
             self.started.elapsed().as_secs_f64(), src, pos, if playing { "play" } else { "fermo" },
-            st.redraws as f64 / secs, st.late_redraws, st.gap_max * 1000.0,
+            st.redraws as f64 / secs, st.late_redraws, st.gap_max * 1000.0, st.persi,
             st.new_frames as f64 / secs, st.skipped, self.clients.count()
         );
         self.line(&s);
@@ -357,7 +371,7 @@ impl App {
         s["out"] = json!({
             "monitor": self.monitor, "res": format!("{w}x{h}"), "refresh": (self.refresh * 100.0).round() / 100.0,
             "fps": (self.sec_view.0 * 10.0).round() / 10.0, "late": self.sec_view.1, "gap_max_ms": (self.sec_view.2 * 10.0).round() / 10.0,
-            "late_total": self.total.late_redraws + self.win.late_redraws, "skipped_total": self.total.skipped + self.win.skipped,
+            "late_total": self.total.late_redraws + self.win.late_redraws, "lost_total": self.total.persi + self.win.persi, "skipped_total": self.total.skipped + self.win.skipped,
             "gpu": self.comp.as_ref().map(|c| c.adapter_name.clone()),
             "rtx": self.comp.as_ref().and_then(|c| c.rtx_status()),
             "rtx_ch": self.comp.as_ref().map(|c| c.rtx_chans()).unwrap_or_default(),
@@ -748,6 +762,10 @@ impl App {
 
     fn frame(&mut self) {
         let now_i = Instant::now();
+        let t = now_i.duration_since(self.started).as_secs_f64();
+        let hz = self.refresh;
+        let persi = self.persi.get_or_insert_with(|| giro::Persi::new(hz, t)).giro(t);
+        self.win.persi += persi;
         if let Some(l) = self.last_redraw {
             let gap = now_i.duration_since(l).as_secs_f64();
             let late = gap > 1.5 / self.refresh;
@@ -762,6 +780,16 @@ impl App {
                     self.tight.1 = if again { (self.tight.1 * 2).min(60) } else { 5 };
                     self.tight.0 = now_i + Duration::from_secs(self.tight.1);
                     self.line(&format!("in affanno: per {} s le anteprime fuori onda vanno a foto", self.tight.1));
+                }
+            }
+            if let Some(f) = self.fine_giro { self.tappe[giro::WINDOWS] = now_i.duration_since(f).as_secs_f64(); }
+            // dove e' andato il tempo del giro appena finito: la tappa cresciuta rispetto al solito
+            if let Some((k, piu)) = self.cause.giro(&self.tappe, late) {
+                self.win.cause[k] += 1;
+                self.righe_rit += 1;
+                if self.righe_rit <= 10 {
+                    let tt: Vec<String> = giro::TAPPE.iter().zip(self.tappe).map(|(n, x)| format!("{n} {:.1}", x * 1000.0)).collect();
+                    self.line(&format!("ritardo {:.1} ms: {} +{:.1} ({})", gap * 1000.0, giro::TAPPE[k], piu * 1000.0, tt.join(", ")));
                 }
             }
             for s in [&mut self.win, &mut self.sec] {
@@ -782,6 +810,8 @@ impl App {
             if let Some(s) = self.engine.loaded(ch, serial, r) { self.line(&s); }
         }
         for s in std::mem::take(&mut self.engine.notes) { self.line(&s); }
+        let t_scena = Instant::now();
+        self.tappe[giro::COMANDI] = t_scena.duration_since(now_i).as_secs_f64();
         let now = self.started.elapsed().as_secs_f64();
         let dt = (now - self.t_prev).clamp(0.0, 0.25);
         self.t_prev = now;
@@ -871,7 +901,14 @@ impl App {
             c.ril.spettro = x;
             c.lne.spettro = x;
         }
+        let t_dis = Instant::now();
+        self.tappe[giro::SCENA] = t_dis.duration_since(t_scena).as_secs_f64();
         let drawn = match self.comp.as_mut() { Some(c) => c.render(&scene, &self.engine.outputs, &pv, rq.as_ref()), None => false };
+        let t_resto = Instant::now();
+        let (attesa, invio) = self.comp.as_ref().map(|c| (c.attesa, c.invio)).unwrap_or_default();
+        self.tappe[giro::DISEGNO] = (t_resto.duration_since(t_dis).as_secs_f64() - attesa - invio).max(0.0);
+        self.tappe[giro::SCHERMO] = attesa;
+        self.tappe[giro::INVIO] = invio;
         if let (Some(c), Some(r)) = (self.comp.as_mut(), &self.recorder) {
             for (data, pts) in c.take_rec() { r.push(data, pts); }
             let d = std::mem::take(&mut c.rec_drops);
@@ -898,8 +935,14 @@ impl App {
             msgs = c.take_msgs();
         }
         for l in msgs { self.line(&l); }
-        if !drawn { std::thread::sleep(Duration::from_millis(5)); } // finestra ridotta: niente vsync che rallenti il giro
+        if !drawn {
+            std::thread::sleep(Duration::from_millis(5)); // finestra ridotta: niente vsync che rallenti il giro
+            self.persi = None; // e niente schermo su cui perdere fotogrammi
+        }
         self.periodic();
+        let fine = Instant::now();
+        self.tappe[giro::RESTO] = fine.duration_since(t_resto).as_secs_f64();
+        self.fine_giro = Some(fine);
     }
 }
 
@@ -913,6 +956,7 @@ impl App {
     }
 
     fn make_window(&mut self, el: &ActiveEventLoop, mon: &str, title: &str) -> Option<Arc<winit::window::Window>> {
+        self.persi = None; // lo schermo puo' avere un altro refresh: il conto dei persi riparte
         let mut attrs = winit::window::Window::default_attributes().with_title(format!("gaia-video {title}"));
         let mut fisso = None;
         if self.o.windowed || mon.starts_with('~') {
@@ -1352,7 +1396,7 @@ fn main() -> anyhow::Result<()> {
         audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_calm: now, load_slow: None, late_at: None, lates: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now, quit: false,
-        health_packets: 0, last_redraw: None, refresh: 60.0, log,
+        health_packets: 0, last_redraw: None, persi: None, cause: Default::default(), tappe: [0.0; 7], fine_giro: None, righe_rit: 0, refresh: 60.0, log,
     };
     app.line(&format!("--- gaia-video {} | ws://{addr} | id {} | cartella video {}", env!("CARGO_PKG_VERSION"), app.o.id, app.o.video_dir.display()));
     let pr = high_priority();
