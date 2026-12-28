@@ -7,7 +7,7 @@
 //! contrario). Gli spostamenti delle strisce stanno in una texture larga LUT (riga 0) coi blocchi (riga 1).
 //! Con tutto a zero il passaggio non si fa.
 //!
-//! Il limite del bianco della pagina, sopra la soglia, scende sempre fino al minimo (divide due volte per
+//! Il limite del bianco della pagina v56, sopra la soglia, scendeva sempre fino al minimo (divideva due volte per
 //! il guadagno); qui si ferma alla luminosita' giusta.
 
 use serde_json::{Value, json};

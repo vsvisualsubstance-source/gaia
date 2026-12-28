@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 /// parametro: chiave, valore iniziale, minimo, massimo, intero
 pub type Par = (&'static str, f32, f32, f32, bool);
 /// quanti parametri al massimo ha una pagina
-pub const MAXP: usize = 104;
+pub const MAXP: usize = 112;
 /// quanti bersagli dell'audio al massimo
 pub const MAXT: usize = 32;
 /// quanti colori al massimo ha una palette

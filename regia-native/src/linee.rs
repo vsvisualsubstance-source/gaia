@@ -167,15 +167,15 @@ fn forma(o: &Value) -> usize {
     (o["forma"].as_f64().unwrap_or(0.0).max(0.0) as usize).min(FORME.len() - 1)
 }
 
-fn taglio() -> Value {
+pub fn taglio() -> Value {
     let dist = (r(1.6, 4.2) * 100.0).round() / 100.0;
     json!({ "yaw": r(-60.0, 60.0).round(), "pit": r(-25.0, 45.0).round(), "rol": r(-25.0, 25.0).round(), "dist": dist, "fuoco": dist, "taglio": true })
 }
 
-fn q(x: f64) -> bool { rnd() < x }
-fn ri(a: f64, b: f64) -> f64 { r(a, b).round() }
-fn un(a: &[f64]) -> f64 { a[((rnd() * a.len() as f64) as usize).min(a.len() - 1)] }
-fn se(p: f64, a: f64, b: f64) -> f64 { if q(p) { r(a, b) } else { 0.0 } }
+pub fn q(x: f64) -> bool { rnd() < x }
+pub fn ri(a: f64, b: f64) -> f64 { r(a, b).round() }
+pub fn un(a: &[f64]) -> f64 { a[((rnd() * a.len() as f64) as usize).min(a.len() - 1)] }
+pub fn se(p: f64, a: f64, b: f64) -> f64 { if q(p) { r(a, b) } else { 0.0 } }
 
 /// i valori di un preset da cambiare a caso
 struct Mano {
@@ -345,7 +345,7 @@ fn caso_forma(ora: &Value) -> Value {
 }
 
 /// le palette della pagina: testa, coda, creste, tratto, fondo
-fn palettes() -> Vec<(&'static str, Vec<String>)> {
+pub fn palettes() -> Vec<(&'static str, Vec<String>)> {
     let p = |a: [&str; 5]| a.map(String::from).to_vec();
     vec![
         ("Bianco", p(["#f2f2f4", "#8c8c96", "#ffffff", "#b01420", "#000000"])),
@@ -373,7 +373,7 @@ fn palettes() -> Vec<(&'static str, Vec<String>)> {
     ]
 }
 /// palette nuova a caso (palCaso della pagina)
-fn pal_random() -> Vec<String> {
+pub fn pal_random() -> Vec<String> {
     let h = r(0.0, 360.0);
     vec![hsl(h, 1.0, 0.54), hsl(h + r(40.0, 200.0), 0.9, 0.27), hsl(h + r(25.0, 140.0), 1.0, 0.55), hsl(h + r(140.0, 260.0), 1.0, 0.5), "#000000".into()]
 }

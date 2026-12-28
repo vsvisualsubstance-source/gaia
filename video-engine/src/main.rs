@@ -43,6 +43,7 @@ mod corde2;
 mod creste2;
 mod rilievo;
 mod linee;
+mod rette;
 mod catena;
 mod creste;
 mod lava;
@@ -891,9 +892,10 @@ impl App {
             let usav = scene.chans.iter().any(|d| d.gk == engine::GK_VELI && d.vel.punta(veli::SPE));
             let usac = scene.chans.iter().any(|d| d.gk == engine::GK_CORDE2 && d.cd2.punta(corde2::SPE));
             let usan = scene.chans.iter().any(|d| d.gk == engine::GK_LINEE && d.lne.punta(linee::SPE));
+            let usae = scene.chans.iter().any(|d| d.gk == engine::GK_RETTE && d.rtt.punta(rette::SPE));
             let usal = scene.chans.iter().any(|d| d.gk == engine::GK_RILIEVO && d.ril.punta(rilievo::SPE));
             let usar = scene.chans.iter().any(|d| d.gk == engine::GK_CRESTE2 && d.cr2.punta(creste2::SPE));
-            let x = if usa || usat || usav || usac || usar || usal || usan { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
+            let x = if usa || usat || usav || usac || usar || usal || usan || usae { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
             c.cel.spettro = x;
             c.tst.spettro = x;
             c.vel.spettro = x;
@@ -901,6 +903,7 @@ impl App {
             c.cr2.spettro = x;
             c.ril.spettro = x;
             c.lne.spettro = x;
+            c.rtt.spettro = x;
         }
         let t_dis = Instant::now();
         self.tappe[giro::SCENA] = t_dis.duration_since(t_scena).as_secs_f64();

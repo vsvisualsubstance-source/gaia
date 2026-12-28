@@ -25,6 +25,20 @@ const LINEE: &[Gruppo] = &[
     ("Scia e luce", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "coda", "neb"]),
 ];
 const LINEE_COL: &[&str] = &["mix", "dis2", "cre", "sat", "contr", "lum", "tinta", "giro", "inv", "invq"];
+const RETTE: &[Gruppo] = &[
+    ("Forma", &["forma", "morf", "gdim", "gpro", "gspa", "copie"]),
+    ("Punti e laser", &["pn", "coll", "dens", "sfum", "vol", "nodi", "pvar", "ext", "exts", "trv"]),
+    ("Moduli", &["gq", "seme", "ann", "annp", "annr", "annz", "con", "gprz", "gx", "gy", "gcel", "gvol", "gvar", "gor", "gdis", "grot", "gbor", "vert"]),
+    ("Tunnel e fasci", &["n", "passo", "tunr", "tunc", "rf", "fap"]),
+    ("Linee", &["spess", "prosp", "nasc", "trat", "tratl", "imp", "gvc"]),
+    ("Luce", &["luc", "laz", "lel", "lor", "sci", "niti", "lu2", "az2"]),
+    ("Movimento", &["speed", "evo", "vel", "res"]),
+    ("Camera", &["yaw", "pit", "rol", "dist", "fov", "mira", "orb", "gir", "vaga", "fuoco", "sfoc"]),
+    ("RGB e mosh", &["sep", "sepa", "sepv", "onm", "mos", "mosb"]),
+    ("Blur", &["onb", "blut", "blu", "blua", "sfu"]),
+    ("Scia e luce", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb"]),
+];
+const RETTE_COL: &[&str] = &["mix", "dis2", "sat", "contr", "lum", "tinta", "giro", "inv", "invq"];
 const LAVA: &[Gruppo] = &[
     ("Movimento", &["vel", "spinta", "deriva", "derivax", "turb", "respiro", "res"]),
     ("Materia", &["rilievo", "scala", "allunga", "gonfia", "pieghe", "focolai", "grinze", "passo", "morbido"]),
@@ -202,6 +216,7 @@ pub fn di(key: &str) -> &'static [Gruppo] {
         "creste2" => CRESTE2,
         "rilievo" => RILIEVO,
         "linee" => LINEE,
+        "rette" => RETTE,
         "spectra" => SPECTRA,
         "tessuto" => TESSUTO,
         "corde" => CORDE,
@@ -219,6 +234,7 @@ pub fn colori(key: &str) -> &'static [&'static str] {
         "creste2" => CRESTE2_COL,
         "rilievo" => RILIEVO_COL,
         "linee" => LINEE_COL,
+        "rette" => RETTE_COL,
         "creste" => CRESTE_COL,
         _ => &[],
     }

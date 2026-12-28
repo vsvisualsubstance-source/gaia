@@ -550,6 +550,7 @@ da `ch.set` sul canale, come gli altri campi; le interfacce sono la Regia nativa
 | **Tessuto Creste** (26/12): la pagina nuova `gen/creste.html` | `creste2.rs` (generatore 21, sorgente `creste2`, parametri nell'oggetto `creste2`): file di creste dalla lontana alla vicina, col rumore di Creste V13; luce sui versanti, filo di luce, grana, linee, cammino fra le creste, specchio; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Otto colori per palette. Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda`. Le creste di prima (`creste`, anche effetto su ogni sorgente) restano com'erano |
 | **Tessuto Rilievo** (26/12): la pagina nuova `gen/rilievo.html` | `rilievo.rs` (generatore 22, sorgente `rilievo`, parametri nell'oggetto `rilievo`): paesaggio in controluce visto da una camera 3D; sette forme che si fondono e passano una nell'altra, ombre portate, quattro tipi di grana, scintille, seconda luce, nebbia, linee; blur anche di profondità, scia, mosh, separazione RGB, bagliore. Cinque colori per palette (luce, conche, scintille, seconda luce, fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda` |
 | **Tessuto Linee** (26/12): la pagina nuova `gen/linee.html` (v5) | `linee.rs` (generatore 23, sorgente `linee`, parametri nell'oggetto `linee`): fili di luce in 3D che nascono davanti e arretrano; sette forme (nastro, anelli, terreno, piani a griglia, globo, nodo, fibre) che si fondono e passano una nell'altra, parti nascoste, tratteggio, nodi, luce radente e scintille, scia, mosh, separazione RGB, bagliore. Cinque colori per palette (testa, coda, creste, tratto, fondo). Comandi: `restart`, `swap`, `invert`, `taglio`, `dritta`, `onda` |
+| **Tessuto Rette** (28/12): la pagina `tes_rette` della Regia web v56 | `rette.rs` (generatore 24, sorgente `rette`, parametri nell'oggetto `rette`): rete di punti, laser, rettangoli, griglie, cubi, tunnel, fasci; camera, luce e catena finale di `linee.rs`. 12 punti per segmento, al massimo 8192 segmenti. A 4K circa 2 ms sul portatile touring, 14 con 120 punti tutti collegati |
 | **Standby (preload)** (22/12) | `engine.rs` `Pre`, `PRE_ID`, `preload_tick` | il file del cue in standby (il prossimo GO) resta aperto e decodificato; stato `pre: {src, status: carico \| pronto \| errore: …}` |
 | **Verifica show** (22/12) | `check.rs` | `show.check` → `{type:"check", running, done, total}` poi `items:[{what, k, name, src, level ok\|warn\|bad, msg}]` |
 | **Una Regia per motore** (22/12) | Regia nativa | lock TCP sulla porta del motore + 20000: la seconda apertura porta davanti la prima |
@@ -801,8 +802,8 @@ in `prog.v`, e `prog.giu` = quanto sta abbassando il limite del bianco.
   2048x2 (riga 0 le strisce, riga 1 i blocchi). A 4K circa 2 ms sul portatile touring con tutto acceso, zero da spento.
 - **Glitch e musica:** usa l'ascolto del motore (`aenv`): il colpo cambia il disegno, bassi = righe e blocchi,
   medi = colonne, alti = strisce sottili. Senza audio resta alla portata del fader.
-- **Limite del bianco:** la luminosita' si misura su 32x18 riletta dalla scheda video. La pagina, sopra la soglia,
-  scende sempre fino al minimo (divide due volte per il guadagno); qui si ferma alla luminosita' voluta.
+- **Limite del bianco:** la luminosita' si misura su 32x18 riletta dalla scheda video. La pagina v56, sopra
+  la soglia, scendeva sempre fino al minimo (divideva due volte per il guadagno): corretta anche nella nostra copia.
 
 ## Tessuti vuoti con un effetto di canale (corretto il 28/12/2026)
 

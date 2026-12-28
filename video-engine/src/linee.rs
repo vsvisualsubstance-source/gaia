@@ -667,7 +667,7 @@ impl Filo {
         Self { bgl, forme, griglie, sup, lin, nod, giri }
     }
 }
-fn at(view: &wgpu::TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+pub fn at(view: &wgpu::TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>> {
     Some(wgpu::RenderPassColorAttachment { view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })
 }
 
@@ -743,12 +743,12 @@ impl Ch {
 }
 
 /// la camera: destra, su, indietro; posto; apertura
-struct Camera {
-    v: [[f64; 3]; 3],
-    eye: [f64; 3],
-    f: f64,
+pub struct Camera {
+    pub v: [[f64; 3]; 3],
+    pub eye: [f64; 3],
+    pub f: f64,
 }
-fn camera([y, p, r]: [f64; 3], dist: f64, fov: f64, asp: f64, scossa: [f64; 3]) -> Camera {
+pub fn camera([y, p, r]: [f64; 3], dist: f64, fov: f64, asp: f64, scossa: [f64; 3]) -> Camera {
     let of = [y.sin() * p.cos(), p.sin(), y.cos() * p.cos()];
     let a = [y.cos(), 0.0, -y.sin()];
     let u = [of[1] * a[2] - of[2] * a[1], of[2] * a[0] - of[0] * a[2], of[0] * a[1] - of[1] * a[0]];
@@ -758,7 +758,7 @@ fn camera([y, p, r]: [f64; 3], dist: f64, fov: f64, asp: f64, scossa: [f64; 3]) 
 }
 impl Camera {
     /// luce agganciata alla camera, in gradi: 0 = da chi guarda, 180 = controluce
-    fn luce(&self, az: f64, el: f64) -> [f64; 3] {
+    pub fn luce(&self, az: f64, el: f64) -> [f64; 3] {
         let ((sa, ca), (se, ce)) = (az.to_radians().sin_cos(), el.to_radians().sin_cos());
         std::array::from_fn(|i| self.v[0][i] * sa * ce + self.v[1][i] * se + self.v[2][i] * ca * ce)
     }

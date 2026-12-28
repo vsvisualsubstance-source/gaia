@@ -1715,7 +1715,7 @@ const LIM={cv:null,g:null,gain:1};
 function limFx(g,W,H){const lim=+((S.comp&&S.comp.lim)||0);if(lim<=0){LIM.gain=1;return}
   if(frameNo%3===0){if(!LIM.cv){LIM.cv=document.createElement('canvas');LIM.cv.width=32;LIM.cv.height=18;LIM.g=LIM.cv.getContext('2d',{willReadFrequently:true})}
     LIM.g.drawImage(g.canvas,0,0,32,18);const d=LIM.g.getImageData(0,0,32,18).data;let s=0,b=0;for(let i=0;i<d.length;i+=4){const y=(d[i]*.3+d[i+1]*.59+d[i+2]*.11)/255;s+=y;if(y>.82)b++}
-    const m=s/576,bf=b/576,T=.6-.42*lim,F=.34-.3*lim,t=Math.max(.45,Math.min(1,T/Math.max(m*(1/LIM.gain),1e-3),Math.sqrt(F/Math.max(bf,1e-3))));LIM.gain+=(t-LIM.gain)*(t<LIM.gain?.08:.025)}
+    const m=s/576,bf=b/576,T=.6-.42*lim,F=.34-.3*lim,t=Math.max(.45,Math.min(1,T/Math.max(m,1e-3),Math.sqrt(F/Math.max(bf,1e-3))));LIM.gain+=(t-LIM.gain)*(t<LIM.gain?.08:.025)}
   if(LIM.gain<.995){const k=Math.round(clamp(LIM.gain,.15,1)*255);g.save();g.globalAlpha=1;g.globalCompositeOperation='multiply';g.fillStyle=`rgb(${k},${k},${k})`;g.fillRect(0,0,W,H);g.restore()}}
 /* pannello */
 const EVS=[['b1','1 battito'],['b2','2 battiti'],['b4','1 battuta'],['b8','2 battute'],['b16','4 battute'],['b32','8 battute'],['b64','16 battute'],['b128','32 battute'],['b256','64 battute'],['s15','15 s'],['s30','30 s'],['s60','1 min'],['s120','2 min'],['s240','4 min']];

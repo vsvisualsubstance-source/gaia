@@ -46,6 +46,7 @@ mod corde2;
 mod creste2;
 mod rilievo;
 mod linee;
+mod rette;
 mod gruppi;
 mod single;
 mod sources;

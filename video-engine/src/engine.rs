@@ -45,6 +45,8 @@ pub const GK_CRESTE2: u32 = 21;
 pub const GK_RILIEVO: u32 = 22;
 /// codice del generatore "linee" (linee.rs, Tessuto Linee): fili di luce in 3D
 pub const GK_LINEE: u32 = 23;
+/// codice del generatore "rette" (rette.rs, Tessuto Rette): reti, laser, rettangoli, cubi, tunnel
+pub const GK_RETTE: u32 = 24;
 
 /// clip a tempo (ch.set con sync "clock" e durata): il file si apre un secondo prima del suo inizio,
 /// cosi' il primo frame e' pronto
@@ -96,6 +98,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
         "creste2" => Kind::Gen(GK_CRESTE2),
         "rilievo" => Kind::Gen(GK_RILIEVO),
         "linee" => Kind::Gen(GK_LINEE),
+        "rette" => Kind::Gen(GK_RETTE),
         s if GENS.contains(&s) => Kind::Gen(code_of(&GENS, s) + 1),
         s if s.starts_with("canvas:") || s == "text" || s == "spectra" => Kind::Canvas,
         s if s.starts_with("cam:") || s.starts_with("ndi:") || s == "live:test" => Kind::Live,
@@ -216,7 +219,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, lava: c.cfg.lava, pv: false })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, lava: c.cfg.lava, pv: false })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 17] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -420,6 +423,8 @@ pub struct ChanDraw {
     pub tst: crate::testi::Testi,
     /// Tessuto Linee; l'audio e' in `ear`
     pub lne: crate::linee::Linee,
+    /// Tessuto Rette
+    pub rtt: crate::rette::Rette,
     /// Tessuto Rilievo; l'audio e' in `ear`
     pub ril: crate::rilievo::Rilievo,
     /// Tessuto Creste; l'audio e' in `ear`
@@ -558,6 +563,8 @@ pub struct ChanCfg {
     pub tst: crate::testi::Testi,
     /// Tessuto Linee (linee.rs, 26/12)
     pub lne: crate::linee::Linee,
+    /// Tessuto Rette (rette.rs, 28/12)
+    pub rtt: crate::rette::Rette,
     /// Tessuto Rilievo (rilievo.rs, 26/12)
     pub ril: crate::rilievo::Rilievo,
     /// Tessuto Creste (creste2.rs, 26/12)
@@ -571,7 +578,7 @@ pub struct ChanCfg {
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), crop: [0.0; 4], looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), cde: Default::default(), crs: Default::default(), lava: Default::default(), cel: Default::default(), tst: Default::default(), vel: Default::default(), cd2: Default::default(), cr2: Default::default(), ril: Default::default(), lne: Default::default(), vol: 1.0, amute: false, up: 0.0 }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), cde: Default::default(), crs: Default::default(), lava: Default::default(), cel: Default::default(), tst: Default::default(), vel: Default::default(), cd2: Default::default(), cr2: Default::default(), ril: Default::default(), lne: Default::default(), rtt: Default::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
 
@@ -914,6 +921,7 @@ impl Engine {
         if !v["creste2"].is_null() { c.cfg.cr2.apply(&v["creste2"]); }
         if !v["rilievo"].is_null() { c.cfg.ril.apply(&v["rilievo"]); }
         if !v["linee"].is_null() { c.cfg.lne.apply(&v["linee"]); }
+        if !v["rette"].is_null() { c.cfg.rtt.apply(&v["rette"]); }
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -1013,6 +1021,9 @@ impl Engine {
         }
         if q.src == "linee" && q.raw["linee"].is_object() {
             self.chans[i].cfg.lne.apply(&q.raw["linee"]);
+        }
+        if q.src == "rette" && q.raw["rette"].is_object() {
+            self.chans[i].cfg.rtt.apply(&q.raw["rette"]);
         }
         if q.src == "rilievo" && q.raw["rilievo"].is_object() {
             self.chans[i].cfg.ril.apply(&q.raw["rilievo"]);
@@ -1453,7 +1464,7 @@ impl Engine {
             if let Some(mut d) = draw_of(c, i, used.contains(&i)) {
                 if !c.clip_aud_off {
                     self.audio_fx(c.aud_eff(), &mut d.fx);
-                    if d.gk == GK_TESSUTO || d.gk == GK_LAVA || d.gk == GK_CELLULE || d.gk == GK_TESTI || d.gk == GK_VELI || d.gk == GK_CORDE2 || d.gk == GK_CRESTE2 || d.gk == GK_RILIEVO || d.gk == GK_LINEE { d.ear = [self.aenv[0], self.aenv[1], self.aenv[2], self.aenv[4]]; }
+                    if d.gk == GK_TESSUTO || d.gk == GK_LAVA || d.gk == GK_CELLULE || d.gk == GK_TESTI || d.gk == GK_VELI || d.gk == GK_CORDE2 || d.gk == GK_CRESTE2 || d.gk == GK_RILIEVO || d.gk == GK_LINEE || d.gk == GK_RETTE { d.ear = [self.aenv[0], self.aenv[1], self.aenv[2], self.aenv[4]]; }
                     if d.gk == GK_CORDE && self.audio_cfg.src != "off" {
                         d.cear = crate::corde::Ear { val: [self.aenv[0], self.aenv[1], self.aenv[2]], kick: self.aenv[4], on: true };
                     }
@@ -1738,6 +1749,7 @@ impl Engine {
                 "creste2": c.cfg.cr2.json(),
                 "rilievo": c.cfg.ril.json(),
                 "linee": c.cfg.lne.json(),
+                "rette": c.cfg.rtt.json(),
                 "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" },
                 "fader_to": c.fade.map(|f| f.to), "paused": c.paused, "shown": c.current.map(|x| (x * 1000.0).round() / 1000.0), "frames": c.new_frames, "pos": pos.map(|x| (x * 100.0).round() / 100.0), "dur": p.map(|p| (p.duration * 100.0).round() / 100.0),
                 "fps": p.map(|p| (p.fps * 100.0).round() / 100.0), "size": p.map(|p| format!("{}x{}", p.width, p.height)),
@@ -1776,7 +1788,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
-            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "lava": c.cfg.lava.json(), "cellule": c.cfg.cel.json(), "testi": c.cfg.tst.json(), "veli": c.cfg.vel.json(), "corde2": c.cfg.cd2.json(), "creste2": c.cfg.cr2.json(), "rilievo": c.cfg.ril.json(), "linee": c.cfg.lne.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
+            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "lava": c.cfg.lava.json(), "cellule": c.cfg.cel.json(), "testi": c.cfg.tst.json(), "veli": c.cfg.vel.json(), "corde2": c.cfg.cd2.json(), "creste2": c.cfg.cr2.json(), "rilievo": c.cfg.ril.json(), "linee": c.cfg.lne.json(), "rette": c.cfg.rtt.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
