@@ -205,7 +205,7 @@ fn scrivi(righe: &[String], a: &Atlante) -> (Vec<f32>, usize) {
 
 // ---------- caratteri ----------
 /// i caratteri della pagina: il primo della lista che c'e'
-fn carica(k: usize, file: &str) -> Vec<FontArc> {
+pub fn carica(k: usize, file: &str) -> Vec<FontArc> {
     let win = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let nomi: &[&str] = match k {
         1 => &["consola.ttf"],

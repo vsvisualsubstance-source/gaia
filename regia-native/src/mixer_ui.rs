@@ -408,6 +408,8 @@ pub fn refresh(ui: &AppWindow) {
                 // frasi e parole: si riscrivono solo se diverse, cosi' il cursore resta dov'e' mentre si scrive
                 let t = |k: usize| SharedString::from(c.testi.get(k).map_or("", |t| t.as_str()));
                 g.set_pag_testi(pg.testi.len() >= 2);
+                let grp = crate::gruppi::di(pg.key).iter().position(|x| x.0 == "Nutrimento").filter(|_| pg.testi.len() == 1);
+                g.set_pag_scritta_grp(grp.map_or(-1, |x| x as i32 + 2));
                 if g.get_pag_frasi() != t(0) { g.set_pag_frasi(t(0)); }
                 if g.get_pag_parole() != t(1) { g.set_pag_parole(t(1)); }
                 g.set_pag_file(std::path::Path::new(t(2).as_str()).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default().into());

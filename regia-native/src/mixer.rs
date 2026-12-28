@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 25] = [
+pub const GENS: [(&str, &str); 32] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
@@ -22,6 +22,13 @@ pub const GENS: [(&str, &str); 25] = [
     ("linee", "Tessuto Linee"),
     ("rette", "Tessuto Rette"),
     ("fluido", "Tessuto Fluido"),
+    ("plexus", "Tessuto Plexus"),
+    ("wireframe", "Tessuto Wireframe"),
+    ("cristalli", "Tessuto Cristalli"),
+    ("micelio", "Tessuto Micelio"),
+    ("tavole", "Tessuto Tavole"),
+    ("blob", "Tessuto Blob"),
+    ("spectra2", "Tessuto Spectra"),
     ("lava", "Tessuto Lava"),
     ("cellule", "Tessuto Cellule"),
     ("testi", "Tessuto Testi"),

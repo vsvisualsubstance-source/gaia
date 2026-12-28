@@ -51,7 +51,7 @@ pub struct Pagina {
     pub format: &'static str,
 }
 
-pub static PAGINE: [&Pagina; 10] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA, &crate::linee::PAGINA, &crate::rette::PAGINA, &crate::fluido::PAGINA];
+pub static PAGINE: [&Pagina; 17] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA, &crate::linee::PAGINA, &crate::rette::PAGINA, &crate::fluido::PAGINA, &crate::plexus::PAGINA, &crate::wireframe::PAGINA, &crate::cristalli::PAGINA, &crate::micelio::PAGINA, &crate::tavole::PAGINA, &crate::blob::PAGINA, &crate::spectra2::PAGINA];
 pub const NPAG: usize = PAGINE.len();
 /// posizione della pagina di una sorgente
 pub fn di(src: &str) -> Option<usize> {
@@ -130,10 +130,12 @@ impl Pagina {
         let u = self.par[k].5;
         u == "n" || !(self.scelte)(u).is_empty()
     }
-    /// nei limiti, gli interi arrotondati, gli altri al millesimo (come li tiene il motore)
+    /// nei limiti, gli interi arrotondati, gli altri al millesimo (al centomillesimo se il cursore e' molto corto)
     pub fn clean(&self, k: usize, v: f64) -> f64 {
         let f = self.par[k];
-        if self.is_int(k) { v.round().clamp(f.2, f.3) } else { (v.clamp(f.2, f.3) * 1000.0).round() / 1000.0 }
+        if self.is_int(k) { return v.round().clamp(f.2, f.3); }
+        let q = if f.3 - f.2 < 0.1 { 1e5 } else { 1e3 };
+        (v.clamp(f.2, f.3) * q).round() / q
     }
     pub fn text(&self, k: usize, v: f64) -> String {
         let u = self.par.get(k).map(|f| f.5).unwrap_or("");
@@ -147,7 +149,10 @@ impl Pagina {
             "°/s" => format!("{v:.1}°/s"),
             "s" => format!("{v:.1} s"),
             "px" => format!("{v:.1} px"),
+            "Hz" | "dB" => format!("{v:.0} {u}"),
+            "%" => format!("{v:.1}%"),
             "3" => format!("{v:.3}"),
+            "4" => format!("{v:.4}"),
             _ => format!("{v:.2}"),
         }
     }

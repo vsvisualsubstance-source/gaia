@@ -821,6 +821,13 @@ pub struct Comp {
     pub lne: crate::linee::Gpu,
     pub rtt: crate::rette::Gpu,
     pub flu: crate::fluido::Gpu,
+    pub plx: crate::plexus::Gpu,
+    pub wfr: crate::wireframe::Gpu,
+    pub cri: crate::cristalli::Gpu,
+    pub mic: crate::micelio::Gpu,
+    pub tav: crate::tavole::Gpu,
+    pub blb: crate::blob::Gpu,
+    pub sp2: crate::spectra2::Gpu,
     cpx: crate::creste::Px,
     pub prg: crate::programma::Gpu,
     p_crs: wgpu::RenderPipeline,
@@ -1009,12 +1016,19 @@ impl Comp {
         let lne = crate::linee::Gpu::new(&device);
         let rtt = crate::rette::Gpu::new(&device);
         let flu = crate::fluido::Gpu::new(&device);
+        let plx = crate::plexus::Gpu::new(&device);
+        let wfr = crate::wireframe::Gpu::new(&device);
+        let cri = crate::cristalli::Gpu::new(&device);
+        let mic = crate::micelio::Gpu::new(&device);
+        let tav = crate::tavole::Gpu::new(&device);
+        let blb = crate::blob::Gpu::new(&device);
+        let sp2 = crate::spectra2::Gpu::new(&device);
         let cpx = crate::creste::Px::new(&device, FMT);
         let m_crs = module("creste", &format!("{}{}", crate::creste::LUT_WGSL, crate::creste::FX_WGSL));
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1403,6 +1417,13 @@ impl Comp {
         self.lne.begin();
         self.rtt.begin();
         self.flu.begin();
+        self.plx.begin();
+        self.wfr.begin();
+        self.cri.begin();
+        self.mic.begin();
+        self.tav.begin();
+        self.blb.begin();
+        self.sp2.begin();
         self.frame_no += 1;
         let (w, h) = sc.res;
         if self.res != (w, h) {
@@ -1437,6 +1458,12 @@ impl Comp {
             if cd.gk == crate::engine::GK_LINEE { self.lne.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lne, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_RETTE { self.rtt.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.rtt, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_FLUIDO { self.flu.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.flu, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_PLEXUS { self.plx.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.plx, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_WIREFRAME { self.wfr.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.wfr, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_CRISTALLI { self.cri.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cri, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_MICELIO { self.mic.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.mic, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_TAVOLE { self.tav.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tav, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_SPECTRA2 { self.sp2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.sp2, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_RILIEVO { self.ril.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.ril, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CRESTE2 { self.cr2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cr2, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CORDE2 { self.cd2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cd2, &cd.ear, cd.t, (gw, gh)); }
@@ -1445,8 +1472,13 @@ impl Comp {
         }
         tappa!(1);
 
-        // canali
-        for cd in &sc.chans {
+        // canali; i Blob per ultimi, perche' guardano gli altri
+        let blob = |cd: &&ChanDraw| cd.gk == crate::engine::GK_BLOB;
+        for cd in sc.chans.iter().filter(|c| !blob(c)).chain(sc.chans.iter().filter(blob)) {
+            if blob(&cd) {
+                let sorg = self.guardata(&mut enc, sc, cd);
+                self.blb.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.blb, &cd.ear, cd.t, if cd.pv { self.small.res } else { (w, h) }, &sorg);
+            }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             while self.small.chan.len() <= cd.ch { self.small.chan.push(None); }
             while self.alias.len() <= cd.ch { self.alias.push(None); self.opaque.push(false); self.pv_drawn.push(false); }
@@ -1464,6 +1496,13 @@ impl Comp {
                 crate::engine::GK_LINEE => self.lne.out(cd.ch),
                 crate::engine::GK_RETTE => self.rtt.out(cd.ch),
                 crate::engine::GK_FLUIDO => self.flu.out(cd.ch),
+                crate::engine::GK_PLEXUS => self.plx.out(cd.ch),
+                crate::engine::GK_WIREFRAME => self.wfr.out(cd.ch),
+                crate::engine::GK_CRISTALLI => self.cri.out(cd.ch),
+                crate::engine::GK_MICELIO => self.mic.out(cd.ch),
+                crate::engine::GK_TAVOLE => self.tav.out(cd.ch),
+                crate::engine::GK_BLOB => self.blb.out(cd.ch),
+                crate::engine::GK_SPECTRA2 => self.sp2.out(cd.ch),
                 crate::engine::GK_CRESTE => self.crs.out(cd.ch),
                 _ => None,
             }.cloned();
@@ -1800,6 +1839,7 @@ impl Comp {
         }
         self.queue.submit([enc.finish()]);
         self.prg.inviato();
+        self.blb.inviato();
         if let (Some(k), Some(t)) = (tslot, &self.timer) {
             let (buf, st) = &t.rd[k];
             st.store(1, Ordering::Release);
@@ -1846,6 +1886,29 @@ impl Comp {
         if let Some(v) = self.alias.get(n)?.as_ref() { return Some(v); }
         let set = if self.pv_drawn[n] { &self.small.chan } else { &self.chan };
         set.get(n).and_then(|t| t.as_ref()).map(|t| &t.view)
+    }
+
+    /// l'immagine che un Blob guarda: un canale, oppure tutti quelli in onda tranne i Blob (cosi' non si riprende
+    /// da solo), coi loro fader e fusioni ma senza la transizione del crossfader, come nella pagina
+    fn guardata(&mut self, enc: &mut wgpu::CommandEncoder, sc: &Scene, cd: &ChanDraw) -> wgpu::TextureView {
+        let nero = self.black.view.clone();
+        if let Some(n) = cd.blb.canale() {
+            return if n != cd.ch && sc.chans.iter().any(|c| c.ch == n) { self.chan_view(n).cloned().unwrap_or(nero) } else { nero };
+        }
+        let on: Vec<(&ChanDraw, f32)> = sc.chans.iter().filter(|c| c.gk != crate::engine::GK_BLOB)
+            .map(|c| (c, c.a * match c.bus { 0 => 1.0 - sc.xf, 1 => sc.xf, _ => 1.0 })).filter(|(c, a)| *a > 0.0005 && self.chan_view(c.ch).is_some()).collect();
+        let cover = on.iter().rposition(|(c, a)| c.blend == 0 && *a >= 0.9995 && self.opaque[c.ch]);
+        let mut cur = cover.and_then(|k| self.chan_view(on[k].0.ch)).cloned().unwrap_or(nero);
+        if cd.pv && self.small.scratch.is_empty() { let (w, h) = self.small.res; self.small.scratch = (0..5).map(|_| mk_tex(&self.device, w, h, FMT, true)).collect(); }
+        for (k, (c, a)) in on.iter().enumerate().skip(cover.map_or(0, |k| k + 1)) {
+            let src = Src::Chan(c.ch);
+            let u = self.ubuf(&[c.blend as f32, *a, self.solid(src), 0.0]);
+            let bg = self.bind(&cur, self.view(src), u);
+            let dst = &(if cd.pv { &self.small.scratch } else { &self.scratch })[3 + k % 2].view;
+            Self::pass(enc, dst, if c.blend == 0 && !self.full_path { &self.p_bl0 } else { &self.p_bl }, Some(&bg));
+            cur = dst.clone();
+        }
+        cur
     }
 
     /// i canali di un bus uno sopra l'altro (composeBus), partendo da `from`; `base`: prima delle
@@ -1930,7 +1993,7 @@ mod tests {
 
     fn eng(c: &serde_json::Value, res: (u32, u32)) -> crate::engine::Engine {
         use serde_json::json;
-        let mut e = crate::engine::Engine::new(std::path::PathBuf::from("C:/video"), 2);
+        let mut e = crate::engine::Engine::new(std::path::PathBuf::from("C:/video"), 3);
         e.handle(&json!({ "cmd": "regia.model", "res": { "w": res.0, "h": res.1 } })).unwrap();
         for x in c["ch"].as_array().unwrap() { let mut m = x.clone(); m["cmd"] = json!("ch.set"); e.handle(&m).unwrap(); }
         e.handle(&json!({ "cmd": "xf", "v": c["xf"].as_f64().unwrap_or(0.0) })).unwrap();
@@ -1986,15 +2049,19 @@ mod tests {
     fn effetti_su_ogni_generatore() {
         use serde_json::json;
         let mut c = comp();
-        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta();
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
         let mut vuoti = Vec::new();
         for src in gaia_link::regia::GENS {
             // testi e creste (quelle vecchie) si preparano in un altro thread: provati col motore intero
             if ["black", "text", "spectra", "strobe", "testi", "creste"].contains(&src) { continue; }
-            let mut e = eng(&json!({ "ch": [json!({ "ch": 0, "src": src, "bus": "A", "fader": 1, "fx": { "zoom": 1.2 } })] }), (640, 360));
+            // il Blob disegna sopra quello che guarda: gli serve un altro canale, col fader giu'
+            let mut e = eng(&json!({ "ch": [json!({ "ch": 0, "src": src, "bus": "A", "fader": 1, "fx": { "zoom": 1.2 }, "blob": { "can": 2 } }), json!({ "ch": 1, "src": "bars", "bus": "A", "fader": 0 })] }), (640, 360));
             for k in 0..40 {
                 e.tick(10.0 + k as f64 / 30.0, 1.0 / 30.0, (0.0, false));
-                let sc = e.scene(&[]);
+                let (mut need, mut used) = (Default::default(), Vec::new());
+                e.guardati(&mut need, &mut used);
+                let mut sc = e.scene(&used);
+                sc.lighten(&need, &[]);
                 c.render(&sc, &[], &if k == 39 { vec![("pgm".into(), 320)] } else { vec![] }, None);
             }
             let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
@@ -2004,6 +2071,39 @@ mod tests {
             if max < 20 { vuoti.push(src); }
         }
         assert!(vuoti.is_empty(), "{vuoti:?}");
+    }
+
+    /// il Blob guarda il master o un canale, anche col fader giu', e ci trova le macchie
+    /// cargo test --release -p gaia-video blob_guarda -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn blob_guarda_gli_altri_canali() {
+        use serde_json::json;
+        let mut c = comp();
+        c.blb.aspetta();
+        // bianco pieno sotto, Blob sopra senza grafica: si vede quello che guarda
+        let foto = |c: &mut Comp, can: usize, f0: f64, f1: f64, bus: &str, xf: f64| {
+            let muto = json!({ "can": can, "dim": 0, "spt": 0, "sbox": 0, "slin": 0, "stxt": 0, "sctr": 0 });
+            let mut e = eng(&json!({ "xf": xf, "ch": [json!({ "ch": 0, "src": "blob", "bus": "T", "fader": 1, "blob": muto }), json!({ "ch": 1, "src": "solid", "color": "#ff0000", "bus": bus, "fader": f0 }), json!({ "ch": 2, "src": "solid", "color": "#0000ff", "bus": bus, "fader": f1 })] }), (640, 360));
+            for k in 0..6 {
+                e.tick(10.0 + k as f64 / 30.0, 1.0 / 30.0, (0.0, false));
+                let (mut need, mut used) = (Default::default(), Vec::new());
+                e.guardati(&mut need, &mut used);
+                let mut sc = e.scene(&used);
+                sc.lighten(&need, &[]);
+                c.render(&sc, &[], &if k == 5 { vec![("pgm".into(), 320)] } else { vec![] }, None);
+            }
+            let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+            c.collect_previews();
+            let p = c.take_previews().pop().unwrap().3;
+            [p[320 * 90 * 4 + 640], p[320 * 90 * 4 + 641], p[320 * 90 * 4 + 642]].map(|x| x as i32)
+        };
+        let vicino = |a: [i32; 3], b: [i32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 6);
+        for (can, f0, f1, bus, xf, vuole) in [(0, 1.0, 0.0, "A", 0.0, [255, 0, 0]), (0, 1.0, 1.0, "A", 0.0, [0, 0, 255]), (0, 1.0, 0.5, "A", 0.0, [128, 0, 128]), (0, 1.0, 0.0, "B", 0.0, [0, 0, 0]), (0, 1.0, 0.0, "B", 0.5, [128, 0, 0]), (2, 0.0, 1.0, "A", 0.0, [255, 0, 0]), (3, 1.0, 0.0, "A", 0.0, [0, 0, 255]), (1, 1.0, 1.0, "A", 0.0, [0, 0, 0])] {
+            let v = foto(&mut c, can, f0, f1, bus, xf);
+            eprintln!("can {can} fader {f0} {f1} bus {bus} xf {xf}: {v:?}");
+            assert!(vicino(v, vuole) || vicino([v[2], v[1], v[0]], vuole), "{v:?} {vuole:?}");
+        }
     }
 
     /// tempi a 4K, prima e dopo: cargo test --release -p gaia-video misura_mix -- --ignored --nocapture

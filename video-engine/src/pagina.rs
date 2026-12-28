@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 /// parametro: chiave, valore iniziale, minimo, massimo, intero
 pub type Par = (&'static str, f32, f32, f32, bool);
 /// quanti parametri al massimo ha una pagina
-pub const MAXP: usize = 112;
+pub const MAXP: usize = 120;
 /// quanti bersagli dell'audio al massimo
 pub const MAXT: usize = 32;
 /// quanti colori al massimo ha una palette
@@ -97,7 +97,7 @@ impl<D: Def> Pag<D> {
 
     pub fn json(&self) -> Value {
         let mut m = Map::new();
-        for (i, p) in D::P.iter().enumerate() { m.insert(p.0.into(), json!((self.v[i] as f64 * 1000.0).round() / 1000.0)); }
+        for (i, p) in D::P.iter().enumerate() { m.insert(p.0.into(), json!((self.v[i] as f64 * 1e5).round() / 1e5)); }
         m.insert("col".into(), json!(self.col[..D::COL_A.len()].iter().map(|c| hex_of(*c)).collect::<Vec<_>>()));
         m.insert("colB".into(), json!(self.colb[..D::COL_A.len()].iter().map(|c| hex_of(*c)).collect::<Vec<_>>()));
         Value::Object(m)

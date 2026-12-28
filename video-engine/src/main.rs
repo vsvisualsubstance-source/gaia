@@ -45,6 +45,19 @@ mod rilievo;
 mod linee;
 mod rette;
 mod fluido;
+mod blob_vede;
+mod chiusa;
+mod coda;
+mod plexus;
+mod wireframe;
+mod cristalli;
+mod micelio;
+mod tavole;
+mod blob;
+mod spectra2;
+mod disegno;
+mod tavole_geo;
+mod lente;
 mod catena;
 mod creste;
 mod lava;
@@ -318,6 +331,7 @@ impl App {
         let mut need = engine::Need::default();
         for o in &self.engine.outputs { need.add(&o.src); }
         if let Some(r) = &self.recorder { need.add(&r.src); } // un'uscita registrata e' gia' fra quelle sopra
+        self.engine.guardati(&mut need, &mut Vec::new());
         need
     }
 
@@ -845,7 +859,8 @@ impl App {
         let mut used: Vec<usize> = self.engine.outputs.iter().filter_map(|o| o.src.strip_prefix('c').and_then(|n| n.parse().ok())).collect();
         if now_i < self.pv_until { used.extend(self.pv_want.keys().filter_map(|k| k.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()))); }
 
-        let need = self.need();
+        let mut need = self.need();
+        self.engine.guardati(&mut need, &mut used);
         self.engine.pace_off_air(&need, &used, now_i < self.tight.0);
         let skipped = if self.comp.is_some() { self.engine.pull_frames(&used) } else { 0 };
         self.win.skipped += skipped;
@@ -893,7 +908,7 @@ impl App {
             let usav = scene.chans.iter().any(|d| d.gk == engine::GK_VELI && d.vel.punta(veli::SPE));
             let usac = scene.chans.iter().any(|d| d.gk == engine::GK_CORDE2 && d.cd2.punta(corde2::SPE));
             let usan = scene.chans.iter().any(|d| d.gk == engine::GK_LINEE && d.lne.punta(linee::SPE));
-            let usae = scene.chans.iter().any(|d| (d.gk == engine::GK_RETTE && d.rtt.punta(rette::SPE)) || (d.gk == engine::GK_FLUIDO && d.flu.spettro()));
+            let usae = scene.chans.iter().any(|d| (d.gk == engine::GK_RETTE && d.rtt.punta(rette::SPE)) || (d.gk == engine::GK_FLUIDO && d.flu.spettro()) || (d.gk == engine::GK_MICELIO && d.mic.punta(crate::micelio::SPE)) || (d.gk == engine::GK_TAVOLE && d.tav.punta(tavole::SPE)) || (d.gk == engine::GK_WIREFRAME && (d.wfr.g("spet") > 0.0 || d.wfr.punta(2))));
             let usal = scene.chans.iter().any(|d| d.gk == engine::GK_RILIEVO && d.ril.punta(rilievo::SPE));
             let usar = scene.chans.iter().any(|d| d.gk == engine::GK_CRESTE2 && d.cr2.punta(creste2::SPE));
             let x = if usa || usat || usav || usac || usar || usal || usan || usae { self.audio_in.spec().map(|s| pagina::spettro64(&s.db, s.rate / (2 * s.db.len().max(1)) as f32)) } else { None };
@@ -906,6 +921,9 @@ impl App {
             c.lne.spettro = x;
             c.rtt.spettro = x;
             c.flu.spettro = x;
+            c.wfr.spettro = x;
+            c.mic.spettro = x; c.tav.spettro = x;
+            c.sp2.suono = if scene.chans.iter().any(|d| d.gk == engine::GK_SPECTRA2) { self.audio_in.suono() } else { None };
         }
         let t_dis = Instant::now();
         self.tappe[giro::SCENA] = t_dis.duration_since(t_scena).as_secs_f64();

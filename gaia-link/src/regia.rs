@@ -9,23 +9,19 @@
 use serde_json::{Value, json};
 
 /// generatori che un canale puo' avere come sorgente: lista unica per l'app Show e la Regia nativa
-pub const GENS: [&str; 26] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "linee", "rette", "fluido", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+pub const GENS: [&str; 33] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "linee", "rette", "fluido", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 /// parti di un canale che vanno al motore cosi' come sono: effetti, audio, testo e i parametri dei
 /// generatori. Un generatore nuovo si aggiunge qui e in GENS
-pub const CH_PARTS: [&str; 17] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido"];
+pub const CH_PARTS: [&str; 24] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2"];
 
 /// i Tessuti della Regia web v56 (28/12/2026) che il motore sa gia' fare: nome della v56, nome nostro
-pub const V56: [(&str, &str); 12] = [
-    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"), ("tes_rette", "rette"), ("tes_fluido", "fluido"),
+pub const V56: [(&str, &str); 19] = [
+    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"), ("tes_rette", "rette"), ("tes_fluido", "fluido"), ("tes_plexus", "plexus"), ("tes_wireframe", "wireframe"), ("tes_cristalli", "cristalli"), ("tes_micelio", "micelio"), ("tes_tavole", "tavole"), ("tes_blob", "blob"), ("tes_spectra", "spectra2"),
     ("tes_veli", "veli"), ("tes_testi", "testi"), ("tes_rilievo", "rilievo"), ("tes_creste", "creste2"), ("tes_corde", "corde2"),
 ];
-/// quelli che il motore non fa ancora: restano nel set col loro nome e i loro valori (`tes56` del canale).
+/// quelli che il motore non fa ancora (dal 28/12/2026 nessuno): restano nel set col loro nome e i loro valori (`tes56` del canale).
 /// Quando uno entra nel motore passa in V56, GENS e CH_PARTS
-pub const V56_NUOVI: [(&str, &str); 7] = [
-    ("tes_spectra", "Tessuto Spectra"), ("tes_tavole", "Tessuto Tavole"), ("tes_blob", "Tessuto Blob"),
-    ("tes_cristalli", "Tessuto Cristalli"), ("tes_plexus", "Tessuto Plexus"),
-    ("tes_wireframe", "Tessuto Wireframe"), ("tes_micelio", "Tessuto Micelio"),
-];
+pub const V56_NUOVI: [(&str, &str); 0] = [];
 
 /// un set della Regia web v56 coi nomi nostri: sorgenti di canali, scene, cue e clip, e i valori dei
 /// Tessuti (`c.tes.tes_lava` = testo JSON della pagina -> `c.lava`; `c.etes` -> `c.tes`). I set di prima
@@ -62,12 +58,15 @@ pub fn da_v56(set: &Value) -> Value {
 }
 
 fn canale_v56(c: &mut Value) {
-    let web = c["etes"].is_object() || c["tes"].as_object().is_some_and(|t| t.keys().any(|k| k.starts_with("tes_")));
+    // `tes56`: valori messi da parte quando il motore non faceva ancora quel Tessuto
+    let web = c["etes"].is_object() || c["tes56"].is_object() || c["tes"].as_object().is_some_and(|t| t.keys().any(|k| k.starts_with("tes_")));
     if !web {
         return;
     }
     let o = c.as_object_mut().unwrap();
-    let stati = o.remove("tes").and_then(|t| t.as_object().cloned()).unwrap_or_default();
+    let nostro = o.get("tes").is_some_and(|t| t.is_object() && !t.as_object().unwrap().keys().any(|k| k.starts_with("tes_")));
+    let mut stati = if nostro { Default::default() } else { o.remove("tes").and_then(|t| t.as_object().cloned()).unwrap_or_default() };
+    if let Some(Value::Object(t)) = o.remove("tes56") { for (k, v) in t { if !V56.iter().any(|x| x.0 == k && o.contains_key(x.1)) { stati.entry(k).or_insert(v); } } }
     let etes = o.remove("etes").filter(|e| e.is_object());
     let mut resto = serde_json::Map::new();
     for (k, v) in stati {
@@ -274,10 +273,10 @@ mod tests {
     fn set_della_web_v56() {
         let set = json!({
             "ch": [
-                { "src": "tes_lava", "tes": { "tes_lava": "{\"contr\":1.5,\"col\":[\"#ff0000\"]}", "tes_blob": "{\"a\":1}" } },
+                { "src": "tes_lava", "tes": { "tes_lava": "{\"contr\":1.5,\"col\":[\"#ff0000\"]}", "tes_domani": "{\"a\":1}" } },
                 { "src": "tes_v8", "etes": { "speed": 0.5 }, "tes": { "tes_v8": "{\"speed\":2}" } },
                 { "src": "tes_v8", "tes": { "tes_v8": "{\"speed\":2}" } },
-                { "src": "tes_blob", "tes": { "tes_blob": "{\"a\":2}", "tes_curve": "non json" } },
+                { "src": "tes_domani", "tes": { "tes_domani": "{\"a\":2}", "tes_curve": "non json" } },
                 { "src": "linee", "linee": { "forma": 2 }, "tes": { "speed": 1 } }, null
             ],
             "scenes": [null, { "ch": [{ "src": "tes_corde" }] }],
@@ -286,21 +285,24 @@ mod tests {
         });
         let v = da_v56(&set);
         let src: Vec<&str> = v["ch"].as_array().unwrap().iter().map(|c| c["src"].as_str().unwrap_or("-")).collect();
-        assert_eq!(src, ["lava", "tessuto", "tessuto", "tes_blob", "linee", "-"]);
+        assert_eq!(src, ["lava", "tessuto", "tessuto", "tes_domani", "linee", "-"]);
         assert_eq!(v["ch"][0]["lava"], json!({ "contr": 1.5, "col": ["#ff0000"] }));
         assert_eq!((&v["ch"][1]["tes"]["speed"], &v["ch"][2]["tes"]["speed"]), (&json!(0.5), &json!(2)));
         assert!(v["ch"][0].get("tes").is_none() && v["ch"][3].get("linee").is_none());
-        assert_eq!((&v["ch"][0]["tes56"]["tes_blob"], &v["ch"][3]["tes56"]["tes_blob"]), (&json!("{\"a\":1}"), &json!("{\"a\":2}")));
+        assert_eq!((&v["ch"][0]["tes56"]["tes_domani"], &v["ch"][3]["tes56"]["tes_domani"]), (&json!("{\"a\":1}"), &json!("{\"a\":2}")));
         assert_eq!(v["ch"][4], set["ch"][4]);
         assert_eq!((&v["scenes"][1]["ch"][0]["src"], &v["show"]["cues"][0]["src"], &v["show"]["cues"][1]["src"]), (&json!("corde2"), &json!("creste2"), &json!("a:x.wav")));
-        assert_eq!((&v["tl"]["tracks"][0]["items"][0]["src"], &v["tl"]["tracks"][0]["items"][1]["src"]), (&json!("linee"), &json!("tes_micelio")));
+        assert_eq!((&v["tl"]["tracks"][0]["items"][0]["src"], &v["tl"]["tracks"][0]["items"][1]["src"]), (&json!("linee"), &json!("micelio")));
         // la seconda volta non cambia niente, un set vuoto resta vuoto
         assert_eq!(da_v56(&v), v);
         assert_eq!(da_v56(&json!({})), json!({}));
         // al motore: valori compresi, e il nuovo col suo nome (non un canale vuoto)
         let c = engine_commands(&set);
-        assert_eq!((&c[1]["src"], &c[1]["lava"]["contr"], &c[4]["src"]), (&json!("lava"), &json!(1.5), &json!("tes_blob")));
-        assert_eq!(blocks(&set)[1].2, "CH1 · Tessuto Micelio");
+        assert_eq!((&c[1]["src"], &c[1]["lava"]["contr"], &c[4]["src"]), (&json!("lava"), &json!(1.5), &json!("tes_domani")));
+        assert_eq!(blocks(&set)[1].2, "CH1 · Micelio");
+        // un set salvato quando Blob non c'era ancora: i valori messi da parte tornano al loro posto
+        let v = da_v56(&json!({ "ch": [{ "src": "tes_blob", "tes": { "speed": 1 }, "tes56": { "tes_blob": "{\"th\":3}", "tes_domani": "{}" } }] }));
+        assert_eq!(v["ch"][0], json!({ "src": "blob", "tes": { "speed": 1 }, "blob": { "th": 3 }, "tes56": { "tes_domani": "{}" } }));
         for (_, n) in V56 { assert!(GENS.contains(&n), "{n}"); }
         for (n, _) in V56_NUOVI { assert!(!GENS.contains(&n) && !V56.iter().any(|x| x.0 == n), "{n}"); }
     }

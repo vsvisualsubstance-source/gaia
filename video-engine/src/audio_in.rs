@@ -34,8 +34,31 @@ pub struct Spec {
     pub rate: f32,
 }
 
+/// ultimi campioni stereo, per il Tessuto Spectra (spectra2.rs, 28/12): anello, `n` = campioni passati
+#[derive(Clone)]
+pub struct Suono {
+    pub l: Vec<f32>,
+    pub r: Vec<f32>,
+    pub n: usize,
+    pub rate: f32,
+}
+/// campioni tenuti: la finestra lunga dell'analisi
+pub const LUNGO: usize = 8192;
+impl Default for Suono { fn default() -> Self { Suono { l: vec![0.0; LUNGO], r: vec![0.0; LUNGO], n: 0, rate: 48000.0 } } }
+impl Suono {
+    pub fn metti(&mut self, l: f32, r: f32) {
+        (self.l[self.n % LUNGO], self.r[self.n % LUNGO]) = (l, r);
+        self.n += 1;
+    }
+    /// gli ultimi `k` campioni in ordine, i due canali
+    pub fn ultimi(&self, k: usize) -> [Vec<f32>; 2] {
+        [&self.l, &self.r].map(|v| (0..k).map(|i| v[(self.n + LUNGO - k + i) % LUNGO]).collect())
+    }
+}
+
 #[derive(Default)]
 pub struct Raw {
+    pub suono: Suono,
     pub bands: [f32; 3],
     pub spec: Option<Arc<Spec>>,
     pub at: Option<Instant>,
@@ -91,6 +114,12 @@ impl AudioIn {
     pub fn spec(&self) -> Option<Arc<Spec>> {
         let r = self.raw.lock().unwrap();
         r.at.filter(|t| t.elapsed() < STALE).and(r.spec.clone())
+    }
+
+    /// ultimi campioni stereo; None se la sorgente tace o e' spenta
+    pub fn suono(&self) -> Option<Suono> {
+        let r = self.raw.lock().unwrap();
+        r.at.filter(|t| t.elapsed() < STALE).map(|_| r.suono.clone())
     }
 
     pub fn status(&self) -> (bool, String, String) {
@@ -170,7 +199,7 @@ impl Analyzer {
 }
 
 /// FFT complessa radix-2 sul posto (N potenza di 2)
-fn fft(re: &mut [f32], im: &mut [f32]) {
+pub fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
@@ -210,8 +239,9 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 
 const VBAN_RATES: [u32; 21] = [6000, 12000, 24000, 48000, 96000, 192000, 384000, 8000, 16000, 32000, 64000, 128000, 256000, 512000, 11025, 22050, 44100, 88200, 176400, 352800, 705600];
 
-/// pacchetto VBAN audio -> (frequenza, campioni mono, nome del flusso); solo interi 16 bit e float 32
-pub fn vban_mono(p: &[u8]) -> Option<(u32, Vec<f32>, String)> {
+/// pacchetto VBAN audio -> (frequenza, campioni [sinistra, destra, media di tutti i canali], nome del flusso); solo
+/// interi 16 bit e float 32
+pub fn vban(p: &[u8]) -> Option<(u32, Vec<[f32; 3]>, String)> {
     if p.len() < 28 || &p[0..4] != b"VBAN" || p[4] & 0xE0 != 0 {
         return None;
     }
@@ -219,18 +249,13 @@ pub fn vban_mono(p: &[u8]) -> Option<(u32, Vec<f32>, String)> {
     let (frames, ch) = (p[5] as usize + 1, p[6] as usize + 1);
     let name = String::from_utf8_lossy(&p[8..24]).trim_end_matches('\0').to_string();
     let data = &p[28..];
-    let mono: Vec<f32> = match p[7] & 0x07 {
-        1 => {
-            let s: Vec<f32> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
-            s.chunks(ch).take(frames).map(|f| f.iter().sum::<f32>() / ch as f32).collect()
-        }
-        4 => {
-            let s: Vec<f32> = data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-            s.chunks(ch).take(frames).map(|f| f.iter().sum::<f32>() / ch as f32).collect()
-        }
+    let giu = |s: Vec<f32>| -> Vec<[f32; 3]> { s.chunks_exact(ch).take(frames).map(|f| [f[0], f[if ch > 1 { 1 } else { 0 }], f.iter().sum::<f32>() / ch as f32]).collect() };
+    let campioni = match p[7] & 0x07 {
+        1 => giu(data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()),
+        4 => giu(data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()),
         _ => return None,
     };
-    Some((rate, mono, name))
+    Some((rate, campioni, name))
 }
 
 fn vban_loop(port: u16, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
@@ -246,7 +271,13 @@ fn vban_loop(port: u16, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
     let mut an: Option<Analyzer> = None;
     while gen_.load(Ordering::SeqCst) == g {
         let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
-        let Some((rate, mono, name)) = vban_mono(&buf[..n]) else { continue };
+        let Some((rate, campioni, name)) = vban(&buf[..n]) else { continue };
+        let mono: Vec<f32> = campioni.iter().map(|c| c[2]).collect();
+        {
+            let mut r = raw.lock().unwrap();
+            r.suono.rate = rate as f32;
+            for c in &campioni { r.suono.metti(c[0], c[1]); }
+        }
         if an.as_ref().is_none_or(|a| a.rate != rate as f32) {
             an = Some(Analyzer::new(rate as f32));
         }
@@ -268,6 +299,7 @@ fn clip_loop(raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64) {
         std::thread::sleep(Duration::from_millis(10));
         let s = crate::audio::tap_take(4096);
         if s.is_empty() { continue; }
+        { let mut r = raw.lock().unwrap(); for x in &s { r.suono.metti(*x, *x); } }
         if let Some(b) = an.push(&s) {
             let mut r = raw.lock().unwrap();
             r.bands = b;
@@ -298,7 +330,7 @@ fn device_loop(name: &str, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64, c
         let p = gst::Pipeline::new();
         let conv = gst::ElementFactory::make("audioconvert").build()?;
         let res = gst::ElementFactory::make("audioresample").build()?;
-        let caps = gst::Caps::builder("audio/x-raw").field("format", "F32LE").field("channels", 1i32).field("rate", 48000i32).build();
+        let caps = gst::Caps::builder("audio/x-raw").field("format", "F32LE").field("channels", 2i32).field("rate", 48000i32).build();
         let sink = gst_app::AppSink::builder().caps(&caps).max_buffers(8).drop(true).sync(false).build();
         p.add_many([&src, &conv, &res, sink.upcast_ref()])?;
         gst::Element::link_many([&src, &conv, &res, sink.upcast_ref()])?;
@@ -314,10 +346,13 @@ fn device_loop(name: &str, raw: Arc<Mutex<Raw>>, gen_: Arc<AtomicU64>, g: u64, c
         let Some(s) = sink.try_pull_sample(gst::ClockTime::from_mseconds(300)) else { continue };
         let Some(buf) = s.buffer() else { continue };
         let Ok(map) = buf.map_readable() else { continue };
-        let mut mono: Vec<f32> = map.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let f = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        let mut lr: Vec<[f32; 2]> = map.chunks_exact(8).map(|b| [f(b), f(&b[4..])]).collect();
         if clip {
-            for (x, c) in mono.iter_mut().zip(crate::audio::tap_take(map.len() / 4)) { *x += c; }
+            for (x, c) in lr.iter_mut().zip(crate::audio::tap_take(map.len() / 8)) { *x = x.map(|v| v + c); }
         }
+        { let mut r = raw.lock().unwrap(); for x in &lr { r.suono.metti(x[0], x[1]); } }
+        let mono: Vec<f32> = lr.iter().map(|x| (x[0] + x[1]) * 0.5).collect();
         if let Some(b) = an.push(&mono) {
             let mut r = raw.lock().unwrap();
             r.bands = b;
@@ -362,9 +397,12 @@ mod tests {
         p.extend_from_slice(&name);
         p.extend_from_slice(&[0, 0, 0, 0]);
         for s in [16384i16, 0, -16384, -16384] { p.extend_from_slice(&s.to_le_bytes()); }
-        let (rate, mono, n) = vban_mono(&p).unwrap();
+        let (rate, c, n) = vban(&p).unwrap();
         assert_eq!((rate, n.as_str()), (48000, "Gaia"));
-        assert_eq!(mono, vec![0.25, -0.5]);
-        assert!(vban_mono(b"VBAN").is_none());
+        assert_eq!(c, vec![[0.5, 0.0, 0.25], [-0.5, -0.5, -0.5]]);
+        let mut s = Suono::default();
+        for i in 0..LUNGO + 3 { s.metti(i as f32, -(i as f32)); }
+        assert_eq!(s.ultimi(2), [vec![8193.0, 8194.0], vec![-8193.0, -8194.0]]);
+        assert!(vban(b"VBAN").is_none());
     }
 }

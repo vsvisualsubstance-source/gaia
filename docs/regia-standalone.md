@@ -819,10 +819,10 @@ Non è nelle mappe di partenza: si assegna con Impara o dalla tabella.
 
 La v56 chiama i Tessuti `tes_*` e tiene i loro valori come testo JSON in `ch.tes.<nome>`.
 `gaia_link::regia::da_v56` riporta il set ai nomi nostri quando si apre (Regia App, Standalone, app Show,
-server MCP), valori e colori compresi; al contrario lo fa la pagina (`nomiVecchi`). I sette Tessuti che il motore
-non fa ancora (`V56_NUOVI`: Spectra, Tavole, Blob, Cristalli, Plexus, Wireframe, Micelio) si vedono
-come "solo Regia web", il canale è nero e i loro valori restano nel set (`ch.tes56`). Quando uno entra nel motore:
-via da `V56_NUOVI`, dentro `V56`, `GENS` e `CH_PARTS`.
+server MCP), valori e colori compresi; al contrario lo fa la pagina (`nomiVecchi`). Dal 28/12 il motore
+fa tutti i Tessuti della v56 (`V56_NUOVI` è vuoto; Spectra della pagina è `spectra2`, titolo "Tessuto Spectra").
+Un Tessuto che il motore non conosce si vede come "solo Regia web", il canale è nero e i suoi valori restano nel
+set (`ch.tes56`), da dove tornano da soli quando il Tessuto entra in `V56`, `GENS` e `CH_PARTS`.
 
 ## Effetti sul programma (28/12/2026)
 

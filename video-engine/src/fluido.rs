@@ -11,7 +11,8 @@
 //! curvatura con le mipmap -> scena a raggi -> schizzi -> scia -> bagliore -> finale.
 
 use crate::pagina::{self, mk, Caso, Ctx, Def, Kit, Pag, Par, Tinte, Tx, MAXP};
-use crate::catena::{F16, OUTF};
+use crate::catena::F16;
+use crate::coda::{self, colore, Coda, Fine};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -279,52 +280,6 @@ fn T(i: vec2<i32>, a: i32, b: i32) -> f32 { return textureLoad(A, clamp(i + vec2
 }
 "#;
 const SH_MIP: &str = "struct U { z: f32 };\n@fragment fn fs_mip(i: VOut) -> @location(0) vec4<f32> { return tx(A, smp, i.uv); }\n";
-/// media del quadro: 8x8 caselle da 64 letture, poi una
-const SH_MED: &str = r#"
-struct U { lato: f32 };
-@fragment fn fs_med(i: VOut) -> @location(0) vec4<f32> {
-    var c = vec3<f32>(0.0);
-    for (var y = 0; y < 8; y++) { for (var x = 0; x < 8; x++) { c += tx(A, smp, i.uv + (vec2<f32>(f32(x), f32(y)) - 3.5) / 8.0 / u.lato).rgb; } }
-    return vec4<f32>(c / 64.0, 1.0);
-}
-"#;
-const SH_SCIA: &str = r#"
-struct U { k: f32 };
-@fragment fn fs_scia(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(max(tx(A, smp, i.uv).rgb, tx(B, smp, i.uv).rgb * u.k), 1.0); }
-"#;
-const SH_GIU: &str = r#"
-struct U { dx: f32, dy: f32 };
-@fragment fn fs_giu4(i: VOut) -> @location(0) vec4<f32> {
-    let d = vec2<f32>(u.dx, u.dy);
-    let e = vec2<f32>(u.dx, -u.dy);
-    return vec4<f32>((tx(A, smp, i.uv + d).rgb + tx(A, smp, i.uv - d).rgb + tx(A, smp, i.uv + e).rgb + tx(A, smp, i.uv - e).rgb) * 0.25, 1.0);
-}
-"#;
-const SH_SFO: &str = r#"
-struct U { dx: f32, dy: f32 };
-@fragment fn fs_sfo(i: VOut) -> @location(0) vec4<f32> {
-    let d = vec2<f32>(u.dx, u.dy);
-    var c = tx(A, smp, i.uv).rgb * 0.227;
-    c += (tx(A, smp, i.uv + d * 1.38).rgb + tx(A, smp, i.uv - d * 1.38).rgb) * 0.316 + (tx(A, smp, i.uv + d * 3.23).rgb + tx(A, smp, i.uv - d * 3.23).rgb) * 0.0703;
-    return vec4<f32>(c, 1.0);
-}
-"#;
-/// A quadro, B bagliore, D media (1 pixel)
-const SH_FIN: &str = r#"
-struct U { bag: f32, sep: f32, cont: f32, grana: f32, vign: f32, lim: f32, sem: f32, k: f32, jx: f32, jy: f32, rx: f32, ry: f32 };
-@fragment fn fs_fin(i: VOut) -> @location(0) vec4<f32> {
-    let p = (i.uv - 0.5) / u.k + 0.5 + vec2<f32>(u.jx, u.jy);
-    let d = vec2<f32>(u.sep, -u.sep * 0.25) / vec2<f32>(u.rx, u.ry);
-    var c = vec3<f32>(tx(A, smp, p - d).r, tx(A, smp, p).g, tx(A, smp, p + d).b) + tx(B, smp, p).rgb * u.bag;
-    c *= min(1.0, u.lim / max(dot(textureLoad(D, vec2<i32>(0), 0).rgb, vec3<f32>(0.3, 0.59, 0.11)), 1e-3));
-    c = clamp((c - 0.5) * u.cont + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
-    let e = (i.uv - 0.5) * 2.0;
-    c *= 1.0 - u.vign * ss(0.35, 1.9, dot(e, e));
-    c += (h2(i.pos.xy + u.sem * 917.0) - 0.5) * u.grana * (0.25 + 0.75 * max(c.r, max(c.g, c.b)));
-    return vec4<f32>(c, 1.0);
-}
-"#;
-
 /// numeri della scena, uno per nome; poi camera (posto, destra, su, avanti), due luci, cinque colori
 const CAMPI: [&str; 24] = [
     "R", "NG", "hm", "th", "asp", "pix", "neb", "dis", "piat", "mate", "cop", "mor", "cavo", "luce", "luce2", "rim", "bw", "corpo", "liv", "foc", "z0", "z1", "z2", "z3",
@@ -470,11 +425,8 @@ const RISC: usize = 2;
 const ONDE: usize = 3;
 const GRAD: usize = 4;
 const MIP: usize = 5;
-const MED: usize = 6;
-const SCIA: usize = 7;
-const GIU: usize = 8;
-const SFO: usize = 9;
-const FIN: usize = 10;
+/// da qui i cinque della coda comune
+const CODA: usize = 6;
 
 fn sorgente(src: &[&str]) -> String {
     let mut s = String::from("struct U {\n");
@@ -491,11 +443,12 @@ fn formati(device: &wgpu::Device) -> (wgpu::TextureFormat, wgpu::TextureFormat) 
 }
 fn passi(acqua: wgpu::TextureFormat, alt: wgpu::TextureFormat) -> Vec<pagina::Passo> {
     let p = pagina::passo;
-    vec![
+    let mut v = vec![
         p("fs_forza", &[SH_FORZA], 0, wgpu::TextureFormat::R16Float), p("fs_sim", &[SH_SIM], 2, acqua), p("fs_risc", &[SH_RISC], 1, acqua), p("fs_onde", &[SH_BIC, SH_ONDE], 1, alt),
-        p("fs_grad", &[SH_GRAD], 1, F16), p("fs_mip", &[SH_MIP], 1, F16), p("fs_med", &[SH_MED], 1, F16), p("fs_scia", &[SH_SCIA], 2, F16), p("fs_giu4", &[SH_GIU], 1, F16),
-        p("fs_sfo", &[SH_SFO], 1, F16), p("fs_fin", &[SH_FIN], 3, OUTF),
-    ]
+        p("fs_grad", &[SH_GRAD], 1, F16), p("fs_mip", &[SH_MIP], 1, F16),
+    ];
+    v.extend(coda::passi());
+    v
 }
 
 /// la scena: superficie e schizzi, con la profondita'
@@ -568,15 +521,6 @@ impl Camera {
     fn mondo(&self, u: f64, v: f64) -> [f64; 2] { let (s, c) = self.y.sin_cos(); [u * c + v * s, -u * s + v * c] }
 }
 
-/// tutto quello che dipende dalla misura del quadro
-struct Tele { dis: (u32, u32), sc: Tx, prof: Tx, ac: [Tx; 2], b: [Tx; 3], med: [Tx; 2], out: Tx }
-impl Tele {
-    fn new(d: &wgpu::Device, dis: (u32, u32)) -> Self {
-        let (w, h) = dis;
-        let m = |k: u32| mk(d, (w / k).max(4), (h / k).max(4), F16);
-        Self { dis, sc: m(1), prof: mk(d, w, h, ZF), ac: [m(1), m(1)], b: [m(4), m(4), m(4)], med: [mk(d, 8, 8, F16), mk(d, 1, 1, F16)], out: mk(d, w, h, OUTF) }
-    }
-}
 /// l'acqua: due stati della simulazione, spinta, altezza, pendenze con le mipmap
 struct Acqua { lati: (u32, u32), s: [Tx; 2], forza: Tx, alt: Tx, g: wgpu::TextureView, mip: Vec<wgpu::TextureView> }
 impl Acqua {
@@ -593,7 +537,8 @@ impl Acqua {
 }
 
 struct Ch {
-    tele: Tele,
+    coda: Coda,
+    prof: Tx,
     acqua: Acqua,
     ub: wgpu::Buffer,
     vb: wgpu::Buffer,
@@ -717,12 +662,12 @@ impl Gpu {
         let c = self.chans.entry(ch).or_insert_with(|| {
             let buf = |size: usize, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some("fluido"), size: size as u64 * 4, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             Ch {
-                tele: Tele::new(device, dis), acqua: Acqua::new(device, LATI[q]), ub: buf(NU, wgpu::BufferUsages::UNIFORM), vb: buf(SCHIZZI * 8, wgpu::BufferUsages::STORAGE), z: p.v,
+                coda: Coda::new(device, dis), prof: mk(device, dis.0, dis.1, ZF), acqua: Acqua::new(device, LATI[q]), ub: buf(NU, wgpu::BufferUsages::UNIFORM), vb: buf(SCHIZZI * 8, wgpu::BufferUsages::STORAGE), z: p.v,
                 gocce: vec![], schizzi: vec![], cadute: 0, debito: 0.0, tsp: 0.0, sp0: [0.0; 24], r: 0.0, pulita: false, tw: 0.0, to: 0.0, gt: 0.0, gc: 0.0, kick: 1.0,
                 tinte: Tinte::new(p), last: t, seq: p.seq, cmd: p.cmd, caso: Caso::new(0x2F6E_2B1D ^ (ch as u32 + 1).wrapping_mul(2_654_435_761) ^ t.to_bits()),
             }
         });
-        if c.tele.dis != dis { c.tele = Tele::new(device, dis); }
+        if c.coda.dis != dis { c.coda = Coda::new(device, dis); c.prof = mk(device, dis.0, dis.1, ZF); }
         if c.acqua.lati != LATI[q] { c.acqua = Acqua::new(device, LATI[q]); c.pulita = false; }
         if c.seq != p.seq { c.seq = p.seq; c.semina(p); }
 
@@ -885,8 +830,8 @@ impl Gpu {
                 b(0, c.ub.as_entire_binding()), b(1, wgpu::BindingResource::TextureView(&c.acqua.g)), b(2, wgpu::BindingResource::Sampler(&scena.smr)), b(3, c.vb.as_entire_binding()),
             ] });
             let mut r = g.enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("fluido scena"), color_attachments: &[at(&c.tele.sc.view)],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &c.tele.prof.view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+                label: Some("fluido scena"), color_attachments: &[at(&c.coda.sc.view)],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &c.prof.view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
                 ..Default::default()
             });
             r.set_bind_group(0, &bg, &[]);
@@ -896,41 +841,12 @@ impl Gpu {
         }
 
         // --- scia, bagliore, finale ---
-        let te = &mut c.tele;
-        let scia = eff("scia");
-        kit.pass(g, SCIA, &te.ac[1].view, &[&te.sc.view, &te.ac[0].view], &[if scia > 0.01 { scia.powf((s * 60.0).max(0.2)) as f32 } else { 0.0 }, 0.0, 0.0, 0.0]);
-        te.ac.swap(0, 1);
-        let (w, h) = (te.b[0].w as f32, te.b[0].h as f32);
-        kit.pass(g, GIU, &te.b[0].view, &[&te.ac[0].view], &[1.0 / dis.0 as f32, 1.0 / dis.1 as f32, 0.0, 0.0]);
-        kit.pass(g, MED, &te.med[0].view, &[&te.b[0].view], &[8.0, 0.0, 0.0, 0.0]);
-        kit.pass(g, MED, &te.med[1].view, &[&te.med[0].view], &[1.0, 0.0, 0.0, 0.0]);
-        let bag = eff("bag");
-        if bag > 0.01 {
-            let k = (h / 200.0).max(1.0);
-            for (a, b, d) in [(0, 1, [k / w, 0.0]), (1, 2, [0.0, k / h]), (2, 1, [k * 2.4 / w, 0.0]), (1, 2, [0.0, k * 2.4 / h])] { kit.pass(g, SFO, &te.b[b].view, &[&te.b[a].view], &[d[0], d[1], 0.0, 0.0]); }
-        }
-        let j = mm("scossa") * 0.03;
-        let (jx, jy, sem) = ((c.caso.n() as f64 - 0.5) * j, (c.caso.n() as f64 - 0.5) * j, c.caso.n());
-        let u = [bag, eff("sep") * dis.0.min(dis.1) as f64 / 1080.0, z[Fluido::ix("cont")] as f64, z[Fluido::ix("grana")] as f64, z[Fluido::ix("vign")] as f64, z[Fluido::ix("lim")] as f64, sem as f64, eff("zoom"), jx, jy, dis.0 as f64, dis.1 as f64].map(|x| x as f32);
-        kit.pass(g, FIN, &te.out.view, &[&te.ac[0].view, &te.b[2].view, &te.med[1].view], &u);
+        let caso = [c.caso.n(), c.caso.n(), c.caso.n()];
+        c.coda.finisci(kit, g, CODA, &Fine { passo: s, scia: eff("scia"), bag: eff("bag"), sep: eff("sep"), cont: eff("cont"), grana: eff("grana"), vign: eff("vign"), lim: eff("lim"), zoom: eff("zoom"), scossa: mm("scossa"), caso });
     }
 
     /// texture di uscita di un canale gia' preparato in questo frame
-    pub fn out(&self, ch: usize) -> Option<&wgpu::TextureView> { self.chans.get(&ch).map(|c| &c.tele.out.view) }
-}
-
-/// un colore della palette, girato di tinta (radianti) e invertito nei complementari
-fn colore(v: [f32; 3], a: f32, inv: bool) -> [f32; 4] {
-    let mut v = v;
-    if a != 0.0 {
-        let (s, c) = a.sin_cos();
-        let k = 0.57735;
-        let d = k * (v[0] + v[1] + v[2]) * k * (1.0 - c);
-        v = [v[0] * c + k * (v[2] - v[1]) * s + d, v[1] * c + k * (v[0] - v[2]) * s + d, v[2] * c + k * (v[1] - v[0]) * s + d];
-    }
-    if inv { let s = v[0].max(v[1]).max(v[2]) + v[0].min(v[1]).min(v[2]); v = v.map(|x| s - x); }
-    let v = v.map(|x| x.clamp(0.0, 1.0));
-    [v[0], v[1], v[2], 0.0]
+    pub fn out(&self, ch: usize) -> Option<&wgpu::TextureView> { self.chans.get(&ch).map(|c| &c.coda.out.view) }
 }
 
 #[cfg(test)]
@@ -961,13 +877,6 @@ mod tests {
         assert!(d(c.cr, c.cu).abs() < 1e-9 && d(c.cr, c.cf).abs() < 1e-9 && (d(c.cu, c.cu) - 1.0).abs() < 1e-9);
         // sopra l'orizzonte il punto resta a distanza finita
         assert!(camera(0.0, 0.1, 4.0, 0.0, 1.5, 1.78).punto(0.0, 1.0, 4.0)[1].abs() < 20.0);
-    }
-
-    #[test]
-    fn colori_girati() {
-        assert_eq!(colore([1.0, 0.0, 0.0], 0.0, true), [0.0, 1.0, 1.0, 0.0]);
-        let c = colore([1.0, 0.0, 0.0], 120f32.to_radians(), false);
-        assert!(c[1] > 0.99 && c[0] < 0.01, "{c:?}");
     }
 
     #[test]

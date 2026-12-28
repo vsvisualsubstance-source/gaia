@@ -228,6 +228,8 @@ export global Mix {
     callback pag-scelte(int) -> [string];
     // Tessuto Testi: le frasi dell'utente, le parole dei testi generati, il file del carattere
     in property <bool> pag-testi;
+    // una scritta sola (Tessuto Micelio): si mostra nel gruppo pag-scritta-grp, -1 = la pagina non ne ha
+    in property <int> pag-scritta-grp: -1;
     in-out property <string> pag-frasi;
     in-out property <string> pag-parole;
     in property <string> pag-file;

@@ -50,6 +50,81 @@ const FLUIDO: &[Gruppo] = &[
     ("Effetti", &["zoom", "scia", "bag", "sep", "cont", "grana", "vign", "lim"]),
 ];
 const FLUIDO_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
+const PLEXUS: &[Gruppo] = &[
+    ("Forma", &["forma", "np", "seme", "corpo", "sim", "irr", "amp", "freq", "racc", "nraz", "stretto", "allx", "allz", "scorri"]),
+    ("Collegamenti", &["lega", "ldist", "lmax", "lhub", "nhub"]),
+    ("Linee", &["sl", "sp", "esp", "tmin", "luce", "alfa", "sfum", "fus"]),
+    ("Punti e facce", &["sp_", "tipop", "prag", "sf", "opf"]),
+    ("Impulsi", &["urto", "lampo", "vlam"]),
+    ("Movimento", &["vel", "res"]),
+    ("Camera", &["dist", "fov", "yaw", "elev", "posx", "posy", "giroy", "girox", "ond", "neb"]),
+    ("Effetti", &["zoom", "scia", "bag", "sep", "cont", "grana", "vign", "lim"]),
+];
+const PLEXUS_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
+const WIREFRAME: &[Gruppo] = &[
+    ("Forma", &["fan", "quan", "det", "irr", "rug", "slan", "vari", "copie"]),
+    ("Linee", &["tratto", "th", "hid", "rim", "lon", "dlim", "corpo", "liv", "vliv", "vari2", "eco"]),
+    ("Movimento", &["vrate", "vita", "nois", "nsca", "vnoi", "gon", "spet", "onda", "vond", "ondA", "tor", "esp"]),
+    ("Nascita e regia", &["dur", "gini", "camb", "regia", "dis3"]),
+    ("Inquadratura", &["srot", "zoom", "avv", "gvel", "yaw", "inc", "rol", "orb", "cx", "cy", "spec", "asse", "ruo"]),
+    ("Sfocatura e mosh", &["sblur", "dof", "foc", "smosh", "mcon", "mdur", "mblo", "mvel"]),
+    ("Immagine", &["lumi", "con", "bit", "sog", "lim", "abe", "bag", "gra", "vig", "res"]),
+];
+const WIREFRAME_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
+const CRISTALLI: &[Gruppo] = &[
+    ("Cristalli", &["fan", "dens", "alt", "spe", "ram", "ang", "reg", "dis", "nod", "cro", "lati"]),
+    ("Crescita", &["vrate", "cic", "regia", "dur", "ten", "gini", "dis3"]),
+    ("Filo e ghiaccio", &["sfilo", "fspe", "fstr", "flu", "ori", "las", "fra", "fin"]),
+    ("Inquadratura", &["zoom", "cx", "cy", "scor", "orb", "spec", "asse", "ruo"]),
+    ("Luce e materia", &["lumi", "lang", "lgir", "rif", "sci", "vsci", "facc", "tras", "irr", "omb", "vari"]),
+    ("Sfocatura e mosh", &["sblur", "dof", "foc", "smosh", "mcon", "mdur", "mblo", "mvel"]),
+    ("Immagine", &["con", "bit", "sog", "lim", "abe", "bag", "gra", "vig", "res"]),
+];
+const CRISTALLI_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
+const MICELIO: &[Gruppo] = &[
+    ("Forma", &["speed", "vari", "num", "seme", "der", "auto", "autot", "pas", "tipo", "peso"]),
+    ("Velo", &["mot", "amp", "pie", "mol", "curs", "rug", "gra", "cur", "curv", "att", "fog"]),
+    ("Fisario", &["sd0", "sd1", "sde", "sa0", "sa1", "ra0", "ra1", "md0", "md1", "tre", "folla"]),
+    ("Traccia e nascita", &["tris", "dec", "dif", "varz", "vars", "spec", "ost", "nas", "spo", "ric", "bor"]),
+    ("Nutrimento", &["nut", "nutf", "nutd"]),
+    ("Aspetto", &["dimp", "veli", "corpo", "riv", "laz", "lel", "vol", "ril", "scin", "puls"]),
+    ("Camera", &["orto", "yaw", "pit", "rol", "dist", "fov", "mirx", "miry", "esp", "orb", "gir", "vaga", "fuoco", "sfoc", "copie"]),
+    ("RGB, mosh e blur", &["sep", "sepa", "sepv", "onm", "mos", "mosb", "onb", "blut", "blu", "blua", "sfu"]),
+    ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb", "inv", "invq", "sat", "contr", "lum", "res"]),
+];
+const MICELIO_COL: &[&str] = &["mix", "dis2", "nero", "colm", "cols", "colv", "nod", "tinta", "giro"];
+const TAVOLE: &[Gruppo] = &[
+    ("Forma", &["speed", "forma", "seme", "gpro", "dens", "det", "alt", "stac", "copie", "tipo"]),
+    ("Disegno", &["cicl", "cdur", "cten", "morf", "pun"]),
+    ("Circuiti", &["nic", "pas", "ram", "rams", "pour", "lam"]),
+    ("Architettura", &["stile", "stanze", "piani", "muri", "arr", "quo", "tes", "ret", "grit", "grig", "grip"]),
+    ("Linee e impulsi", &["spess", "prosp", "nasc", "tratl", "som", "gvc", "imp", "impv", "impl", "impf"]),
+    ("Facce e luce", &["riem", "luc", "laz", "lel", "lor"]),
+    ("Camera", &["orto", "yaw", "pit", "rol", "dist", "fov", "mirx", "miry", "esp", "orb", "gir", "vaga", "fuoco", "sfoc"]),
+    ("RGB, mosh e blur", &["sep", "sepa", "sepv", "onm", "mos", "mosb", "onb", "blut", "blu", "blua", "sfu"]),
+    ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb", "inv", "invq", "sat", "contr", "lum", "res"]),
+];
+const TAVOLE_COL: &[&str] = &["mix", "dis2", "tinta", "giro"];
+const BLOB: &[Gruppo] = &[
+    ("Che cosa guarda", &["can", "modo", "vista", "forme", "dh", "ogni"]),
+    ("Rilevatore", &["blur", "blk", "adc", "morph", "msens", "mmem", "amin", "amax", "maxb"]),
+    ("Tracking", &["match", "miss", "minage", "smooth"]),
+    ("Video", &["dim", "vlum", "vsat", "vcon", "spec"]),
+    ("Punti e riquadri", &["spt", "prag", "parea", "sbox", "bpad", "clen"]),
+    ("Linee", &["slin", "ldist", "lmax", "lfade", "th", "alfa", "bsz"]),
+    ("Testi", &["stxt", "fsz", "toff", "lead", "sctr", "sgra", "sgrid", "gmax"]),
+    ("Effetti", &["scia", "bag", "sep", "zoom", "inv", "res"]),
+];
+const BLOB_COL: &[&str] = &["mix", "dis2", "tinta", "giro"];
+const SPECTRA2: &[Gruppo] = &[
+    ("Schermata", &["grig", "vista", "vari", "seme", "gap", "dis3", "vrate"]),
+    ("Riquadri della griglia", &["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9"]),
+    ("Lettura", &["pend", "equi", "dina", "amp", "sala", "cad", "lisc", "fmin", "fmax"]),
+    ("Forma", &["zoom", "dett", "mem", "fvel", "pros", "giroF", "spec", "fasm"]),
+    ("Linee e luce", &["spe", "riem", "lumi", "con", "bag", "scia", "grl", "etd", "setic", "sgrid", "spicc"]),
+    ("Effetti", &["inv", "res"]),
+];
+const SPECTRA2_COL: &[&str] = &["mix", "dis2", "tinta", "giro"];
 const LAVA: &[Gruppo] = &[
     ("Movimento", &["vel", "spinta", "deriva", "derivax", "turb", "respiro", "res"]),
     ("Materia", &["rilievo", "scala", "allunga", "gonfia", "pieghe", "focolai", "grinze", "passo", "morbido"]),
@@ -229,6 +304,13 @@ pub fn di(key: &str) -> &'static [Gruppo] {
         "linee" => LINEE,
         "rette" => RETTE,
         "fluido" => FLUIDO,
+        "plexus" => PLEXUS,
+        "wireframe" => WIREFRAME,
+        "cristalli" => CRISTALLI,
+        "micelio" => MICELIO,
+        "tavole" => TAVOLE,
+        "blob" => BLOB,
+        "spectra2" => SPECTRA2,
         "spectra" => SPECTRA,
         "tessuto" => TESSUTO,
         "corde" => CORDE,
@@ -248,6 +330,13 @@ pub fn colori(key: &str) -> &'static [&'static str] {
         "linee" => LINEE_COL,
         "rette" => RETTE_COL,
         "fluido" => FLUIDO_COL,
+        "plexus" => PLEXUS_COL,
+        "wireframe" => WIREFRAME_COL,
+        "cristalli" => CRISTALLI_COL,
+        "micelio" => MICELIO_COL,
+        "tavole" => TAVOLE_COL,
+        "blob" => BLOB_COL,
+        "spectra2" => SPECTRA2_COL,
         "creste" => CRESTE_COL,
         _ => &[],
     }

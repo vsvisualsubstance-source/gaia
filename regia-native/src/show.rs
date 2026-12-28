@@ -17,9 +17,9 @@ use std::collections::BTreeSet;
 
 pub const ENDS: [(&str, &str); 4] = [("hold", "Ferma sull'ultimo"), ("loop", "Ripeti"), ("out", "Sfuma a nero"), ("next", "Segue il prossimo")];
 pub const BUSES: [(&str, &str); 4] = [("T", "THRU"), ("A", "Bus A"), ("B", "Bus B"), ("keep", "Invariato")];
-pub const GENS: [(&str, &str); 26] = [
+pub const GENS: [(&str, &str); 33] = [
     ("spectra", "Spectra (analisi audio)"),
-    ("plasma", "Plasma"), ("tessuto", "Tessuto"), ("corde2", "Tessuto Corde"), ("corde", "Corde cinetiche"), ("creste2", "Tessuto Creste"), ("creste", "Creste"), ("rilievo", "Tessuto Rilievo"), ("linee", "Tessuto Linee"), ("rette", "Tessuto Rette"), ("fluido", "Tessuto Fluido"), ("lava", "Tessuto Lava"), ("cellule", "Tessuto Cellule"), ("testi", "Tessuto Testi"), ("veli", "Tessuto Veli"), ("tunnel", "Tunnel"), ("bars", "Barre"), ("particles", "Particelle"), ("noise", "Rumore"), ("gradient", "Gradiente"),
+    ("plasma", "Plasma"), ("tessuto", "Tessuto"), ("corde2", "Tessuto Corde"), ("corde", "Corde cinetiche"), ("creste2", "Tessuto Creste"), ("creste", "Creste"), ("rilievo", "Tessuto Rilievo"), ("linee", "Tessuto Linee"), ("rette", "Tessuto Rette"), ("fluido", "Tessuto Fluido"), ("plexus", "Tessuto Plexus"), ("wireframe", "Tessuto Wireframe"), ("cristalli", "Tessuto Cristalli"), ("micelio", "Tessuto Micelio"), ("tavole", "Tessuto Tavole"), ("blob", "Tessuto Blob"), ("spectra2", "Tessuto Spectra"), ("lava", "Tessuto Lava"), ("cellule", "Tessuto Cellule"), ("testi", "Tessuto Testi"), ("veli", "Tessuto Veli"), ("tunnel", "Tunnel"), ("bars", "Barre"), ("particles", "Particelle"), ("noise", "Rumore"), ("gradient", "Gradiente"),
     ("grid", "Griglia"), ("testcard", "Test card"), ("solid", "Colore"), ("black", "Nero"), ("text", "Testo"), ("strobe", "Strobo"),
 ];
 

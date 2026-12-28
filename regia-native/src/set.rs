@@ -751,6 +751,13 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "linee": if c["linee"].is_object() { c["linee"].clone() } else { old["linee"].clone() },
                         "rette": if c["rette"].is_object() { c["rette"].clone() } else { old["rette"].clone() },
                         "fluido": if c["fluido"].is_object() { c["fluido"].clone() } else { old["fluido"].clone() },
+                        "plexus": if c["plexus"].is_object() { c["plexus"].clone() } else { old["plexus"].clone() },
+                        "wireframe": if c["wireframe"].is_object() { c["wireframe"].clone() } else { old["wireframe"].clone() },
+                        "cristalli": if c["cristalli"].is_object() { c["cristalli"].clone() } else { old["cristalli"].clone() },
+                        "micelio": if c["micelio"].is_object() { c["micelio"].clone() } else { old["micelio"].clone() },
+                        "tavole": if c["tavole"].is_object() { c["tavole"].clone() } else { old["tavole"].clone() },
+                        "blob": if c["blob"].is_object() { c["blob"].clone() } else { old["blob"].clone() },
+                        "spectra2": if c["spectra2"].is_object() { c["spectra2"].clone() } else { old["spectra2"].clone() },
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });
@@ -902,10 +909,9 @@ mod tests {
 
     #[test]
     fn set_della_web_e_ritorno() {
-        let base = gaia_link::regia::da_v56(&json!({ "vj": { "on": true }, "ch": [{ "src": "tes_blob", "tes": { "tes_blob": "{}" } }], "outputs": [] }));
-        let o = to_v8(&json!({ "channels": [{ "src": "tes_blob" }] }), &base, "x");
-        assert_eq!((&o["ch"][0]["src"], &o["ch"][0]["tes56"]["tes_blob"], &o["vj"]["on"]), (&json!("tes_blob"), &json!("{}"), &json!(true)));
-        assert_eq!(crate::mixer::src_label("tes_blob"), "Tessuto Blob (solo Regia web)");
+        let base = gaia_link::regia::da_v56(&json!({ "vj": { "on": true }, "ch": [{ "src": "tes_domani", "tes": { "tes_domani": "{}" } }], "outputs": [] }));
+        let o = to_v8(&json!({ "channels": [{ "src": "tes_domani" }] }), &base, "x");
+        assert_eq!((&o["ch"][0]["src"], &o["ch"][0]["tes56"]["tes_domani"], &o["vj"]["on"]), (&json!("tes_domani"), &json!("{}"), &json!(true)));
     }
 
     #[test]
