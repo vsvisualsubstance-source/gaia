@@ -9,21 +9,21 @@
 use serde_json::{Value, json};
 
 /// generatori che un canale puo' avere come sorgente: lista unica per l'app Show e la Regia nativa
-pub const GENS: [&str; 25] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "linee", "rette", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+pub const GENS: [&str; 26] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "linee", "rette", "fluido", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 /// parti di un canale che vanno al motore cosi' come sono: effetti, audio, testo e i parametri dei
 /// generatori. Un generatore nuovo si aggiunge qui e in GENS
-pub const CH_PARTS: [&str; 16] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette"];
+pub const CH_PARTS: [&str; 17] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido"];
 
 /// i Tessuti della Regia web v56 (28/12/2026) che il motore sa gia' fare: nome della v56, nome nostro
-pub const V56: [(&str, &str); 11] = [
-    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"), ("tes_rette", "rette"),
+pub const V56: [(&str, &str); 12] = [
+    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"), ("tes_rette", "rette"), ("tes_fluido", "fluido"),
     ("tes_veli", "veli"), ("tes_testi", "testi"), ("tes_rilievo", "rilievo"), ("tes_creste", "creste2"), ("tes_corde", "corde2"),
 ];
 /// quelli che il motore non fa ancora: restano nel set col loro nome e i loro valori (`tes56` del canale).
 /// Quando uno entra nel motore passa in V56, GENS e CH_PARTS
-pub const V56_NUOVI: [(&str, &str); 8] = [
+pub const V56_NUOVI: [(&str, &str); 7] = [
     ("tes_spectra", "Tessuto Spectra"), ("tes_tavole", "Tessuto Tavole"), ("tes_blob", "Tessuto Blob"),
-    ("tes_fluido", "Tessuto Fluido"), ("tes_cristalli", "Tessuto Cristalli"), ("tes_plexus", "Tessuto Plexus"),
+    ("tes_cristalli", "Tessuto Cristalli"), ("tes_plexus", "Tessuto Plexus"),
     ("tes_wireframe", "Tessuto Wireframe"), ("tes_micelio", "Tessuto Micelio"),
 ];
 

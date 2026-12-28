@@ -51,7 +51,7 @@ pub struct Pagina {
     pub format: &'static str,
 }
 
-pub static PAGINE: [&Pagina; 9] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA, &crate::linee::PAGINA, &crate::rette::PAGINA];
+pub static PAGINE: [&Pagina; 10] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA, &crate::linee::PAGINA, &crate::rette::PAGINA, &crate::fluido::PAGINA];
 pub const NPAG: usize = PAGINE.len();
 /// posizione della pagina di una sorgente
 pub fn di(src: &str) -> Option<usize> {

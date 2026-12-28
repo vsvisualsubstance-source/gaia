@@ -820,6 +820,7 @@ pub struct Comp {
     pub ril: crate::rilievo::Gpu,
     pub lne: crate::linee::Gpu,
     pub rtt: crate::rette::Gpu,
+    pub flu: crate::fluido::Gpu,
     cpx: crate::creste::Px,
     pub prg: crate::programma::Gpu,
     p_crs: wgpu::RenderPipeline,
@@ -1007,12 +1008,13 @@ impl Comp {
         let ril = crate::rilievo::Gpu::new(&device);
         let lne = crate::linee::Gpu::new(&device);
         let rtt = crate::rette::Gpu::new(&device);
+        let flu = crate::fluido::Gpu::new(&device);
         let cpx = crate::creste::Px::new(&device, FMT);
         let m_crs = module("creste", &format!("{}{}", crate::creste::LUT_WGSL, crate::creste::FX_WGSL));
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1400,6 +1402,7 @@ impl Comp {
         self.ril.begin();
         self.lne.begin();
         self.rtt.begin();
+        self.flu.begin();
         self.frame_no += 1;
         let (w, h) = sc.res;
         if self.res != (w, h) {
@@ -1433,6 +1436,7 @@ impl Comp {
             if cd.gk == crate::engine::GK_VELI { self.vel.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.vel, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_LINEE { self.lne.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lne, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_RETTE { self.rtt.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.rtt, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_FLUIDO { self.flu.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.flu, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_RILIEVO { self.ril.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.ril, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CRESTE2 { self.cr2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cr2, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CORDE2 { self.cd2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cd2, &cd.ear, cd.t, (gw, gh)); }
@@ -1459,6 +1463,7 @@ impl Comp {
                 crate::engine::GK_RILIEVO => self.ril.out(cd.ch),
                 crate::engine::GK_LINEE => self.lne.out(cd.ch),
                 crate::engine::GK_RETTE => self.rtt.out(cd.ch),
+                crate::engine::GK_FLUIDO => self.flu.out(cd.ch),
                 crate::engine::GK_CRESTE => self.crs.out(cd.ch),
                 _ => None,
             }.cloned();
@@ -1981,7 +1986,7 @@ mod tests {
     fn effetti_su_ogni_generatore() {
         use serde_json::json;
         let mut c = comp();
-        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta();
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta();
         let mut vuoti = Vec::new();
         for src in gaia_link::regia::GENS {
             // testi e creste (quelle vecchie) si preparano in un altro thread: provati col motore intero

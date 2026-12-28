@@ -750,6 +750,7 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "rilievo": if c["rilievo"].is_object() { c["rilievo"].clone() } else { old["rilievo"].clone() },
                         "linee": if c["linee"].is_object() { c["linee"].clone() } else { old["linee"].clone() },
                         "rette": if c["rette"].is_object() { c["rette"].clone() } else { old["rette"].clone() },
+                        "fluido": if c["fluido"].is_object() { c["fluido"].clone() } else { old["fluido"].clone() },
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });

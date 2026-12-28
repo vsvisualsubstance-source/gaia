@@ -39,6 +39,17 @@ const RETTE: &[Gruppo] = &[
     ("Scia e luce", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb"]),
 ];
 const RETTE_COL: &[&str] = &["mix", "dis2", "sat", "contr", "lum", "tinta", "giro", "inv", "invq"];
+const FLUIDO: &[Gruppo] = &[
+    ("Superficie", &["tipo", "sw", "amp", "scala", "vonde", "cres", "det", "warp", "stira", "vento", "vdir", "sim"]),
+    ("Gocce", &["sg", "gdis", "pio", "gk", "gr", "gf", "anelli", "vanel", "dur", "visc", "gar"]),
+    ("Schizzi", &["ss", "cad", "nsch", "hsch"]),
+    ("Materia", &["mate", "rim", "bw", "corpo", "liv", "neb"]),
+    ("Luce", &["luce", "cop", "mor", "cavo", "piat", "laz", "lel", "luce2"]),
+    ("Camera", &["elev", "dist", "fov", "yaw", "incl", "giroc", "ond"]),
+    ("Movimento", &["vel", "res"]),
+    ("Effetti", &["zoom", "scia", "bag", "sep", "cont", "grana", "vign", "lim"]),
+];
+const FLUIDO_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
 const LAVA: &[Gruppo] = &[
     ("Movimento", &["vel", "spinta", "deriva", "derivax", "turb", "respiro", "res"]),
     ("Materia", &["rilievo", "scala", "allunga", "gonfia", "pieghe", "focolai", "grinze", "passo", "morbido"]),
@@ -217,6 +228,7 @@ pub fn di(key: &str) -> &'static [Gruppo] {
         "rilievo" => RILIEVO,
         "linee" => LINEE,
         "rette" => RETTE,
+        "fluido" => FLUIDO,
         "spectra" => SPECTRA,
         "tessuto" => TESSUTO,
         "corde" => CORDE,
@@ -235,6 +247,7 @@ pub fn colori(key: &str) -> &'static [&'static str] {
         "rilievo" => RILIEVO_COL,
         "linee" => LINEE_COL,
         "rette" => RETTE_COL,
+        "fluido" => FLUIDO_COL,
         "creste" => CRESTE_COL,
         _ => &[],
     }
