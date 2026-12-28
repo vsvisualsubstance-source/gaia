@@ -849,7 +849,12 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
 - **Diverso dalla pagina:** se il kick cade fuori tempo sei volte di fila la griglia si riaggancia (la pagina resta
   sfasata); un layer vuoto riempito da un autopilota aspetta il mix dopo invece di vedersi subito.
 - **MIDI:** funzioni `v*` e una seconda mappa di partenza "· griglia VJ" per ogni Akai.
-- **Non ancora:** composizioni salvate, preset per Tessuto negli autopiloti, miniature nelle celle, ottimizzatore.
+- **Composizioni e preset (0.9.15):** `gaia-link/src/vj/salvati.rs`, nel set in `comps`, `cpres` e `use` come nella pagina.
+  Una clip spostata si ritrova nella riga o in una riga libera. L'autopilota salta le composizioni con più layer di
+  quanti il motore ne regge (`tetto`). MIDI: `vcmp` (composizione 1-8), da assegnare con Impara.
+- **Miniature (0.9.15):** il JPEG dell'anteprima del canale, preso a dissolvenza finita, in `th` della cella come
+  nella pagina (circa 5 KB l'una). Non entrano in Annulla.
+- **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
 ## Controller MIDI (0.9.5, 28/12/2026)
 

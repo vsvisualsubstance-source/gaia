@@ -14,7 +14,7 @@ export struct MidiRow {
     // posizione in funs, -1 = nessuna o imparata (learned)
     fun: int,
     learned: string,
-    // seconda scelta: -1 = non serve; arg-kind 0 canale, 1 scena, 2 cursore, 3 pad della griglia, 4 colonna
+    // seconda scelta: -1 = non serve; arg-kind 0 canale, 1 scena, 2 cursore, 3 pad della griglia, 4 colonna, 5 composizione
     arg: int,
     arg-kind: int,
     cont: bool,
@@ -45,6 +45,7 @@ export global Midi {
     in property <[string]> funs;
     in property <[string]> presets;
     in property <[string]> pads;
+    out property <[string]> compo: ["Composizione 1", "Composizione 2", "Composizione 3", "Composizione 4", "Composizione 5", "Composizione 6", "Composizione 7", "Composizione 8"];
     out property <[string]> colonne: ["Colonna 1", "Colonna 2", "Colonna 3", "Colonna 4", "Colonna 5", "Colonna 6", "Colonna 7", "Colonna 8"];
     out property <[string]> chans: ["Selezionato", "CH1", "CH2", "CH3", "CH4", "CH5", "CH6", "CH7", "CH8", "CH9", "CH10", "CH11", "CH12", "CH13", "CH14", "CH15", "CH16"];
     out property <[string]> scenes: ["Scena 1", "Scena 2", "Scena 3", "Scena 4", "Scena 5", "Scena 6", "Scena 7", "Scena 8"];
@@ -156,7 +157,7 @@ component Riga inherits Rectangle {
             }
             if root.r.learned == "": ComboBox { horizontal-stretch: 1; min-width: 100px; model: Midi.funs; current-index: root.r.fun; selected => { Midi.edit(root.i, "fun", self.current-index); } }
             if root.r.learned != "": Testo { text: root.r.learned; color: Theme.a; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
-            if root.r.arg >= 0: ComboBox { width: 124px; model: root.r.arg-kind == 1 ? Midi.scenes : root.r.arg-kind == 2 ? Midi.slots : root.r.arg-kind == 3 ? Midi.pads : root.r.arg-kind == 4 ? Midi.colonne : Midi.chans; current-index: root.r.arg; selected => { Midi.edit(root.i, "arg", self.current-index); } }
+            if root.r.arg >= 0: ComboBox { width: 124px; model: root.r.arg-kind == 1 ? Midi.scenes : root.r.arg-kind == 2 ? Midi.slots : root.r.arg-kind == 3 ? Midi.pads : root.r.arg-kind == 4 ? Midi.colonne : root.r.arg-kind == 5 ? Midi.compo : Midi.chans; current-index: root.r.arg; selected => { Midi.edit(root.i, "arg", self.current-index); } }
             if root.r.arg < 0: Rectangle { width: 124px; }
             Piccolo { text: "↕"; width: 28px; visible: root.r.cont; on: root.r.inv; on-color: Theme.warn; clicked => { Midi.edit(root.i, "inv", 0); } }
             Piccolo { text: "Presa"; width: 48px; visible: root.r.cont && root.r.cc && !root.r.rel; on: root.r.presa; on-color: Theme.ok; clicked => { Midi.edit(root.i, "presa", 0); } }

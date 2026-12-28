@@ -40,10 +40,12 @@ pub enum Arg {
     /// pad della griglia VJ, 8 per riga dal basso (la pagina la dice la griglia)
     Pad,
     Colonna,
+    /// composizione salvata della griglia
+    Compo,
 }
 /// chiave, nome, continua (fader) o a colpo (tasto), a cosa si riferisce
 pub type Fun = (&'static str, &'static str, bool, Arg);
-pub const FUN: [Fun; 60] = [
+pub const FUN: [Fun; 61] = [
     ("fader", "Fader del canale", true, Arg::Canale),
     ("xf", "Crossfader A/B", true, Arg::No),
     ("master", "Master", true, Arg::No),
@@ -89,6 +91,7 @@ pub const FUN: [Fun; 60] = [
     ("panic", "Scaletta: sfuma tutto a nero", false, Arg::No),
     ("vcel", "VJ: cella della griglia", false, Arg::Pad),
     ("vcol", "VJ: lancia la colonna", false, Arg::Colonna),
+    ("vcmp", "VJ: composizione salvata", false, Arg::Compo),
     ("vfan", "VJ: fantasia del layer", false, Arg::Canale),
     ("vrnd", "VJ: casuale del layer", false, Arg::Canale),
     ("vclr", "VJ: svuota il layer", false, Arg::Canale),
@@ -141,6 +144,7 @@ pub fn args(t: &str) -> (Vec<String>, usize) {
         }
         Arg::Scena => ((1..=8).map(|k| format!("Scena {k}")).collect(), arg_n(t)),
         Arg::Pad => ((0..64).map(pad).collect(), arg_n(t)),
+        Arg::Compo => ((1..=8).map(|k| format!("Composizione {k}")).collect(), arg_n(t)),
         Arg::Colonna => ((1..=8).map(|k| format!("Colonna {k}")).collect(), arg_n(t)),
         Arg::Cursore => ((1..=SLOTS).map(|k| format!("Cursore {k}")).collect(), arg_n(t)),
     }
@@ -172,7 +176,7 @@ pub fn valida(t: &str) -> bool {
         _ => fun(t).is_some_and(|f| match f.3 {
             Arg::No => p.len() == 1,
             Arg::Canale => p.len() == 2 && ch(p[1]),
-            Arg::Scena | Arg::Colonna => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 8),
+            Arg::Scena | Arg::Colonna | Arg::Compo => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 8),
             Arg::Pad => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 64),
             Arg::Cursore => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < SLOTS),
         }),

@@ -391,6 +391,17 @@ pub fn b64(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// il contrario di `b64`
+pub fn in_b64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 { o.push(if k <= c.len() { T[(n >> (18 - 6 * k)) as usize & 63] as char } else { '=' }); }
+    }
+    o
+}
+
 fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumqttc::Client {
     let mut o = rumqttc::MqttOptions::new(format!("{who}-{}", std::process::id()), host, port);
     o.set_keep_alive(Duration::from_secs(10));

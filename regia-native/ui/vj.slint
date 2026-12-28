@@ -1,7 +1,7 @@
 // Griglia VJ (28/12/2026, src/vj.rs): layer = canali (L1 in basso), 8 colonne per volta come sull'APC.
 // Tocco = lancia, tasto destro = sceglie senza lanciare, trascina = sposta (Ctrl = copia).
 
-import { ComboBox } from "std-widgets.slint";
+import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader, Meter } from "../../ui-kit/widgets.slint";
 import { Mix } from "mixer.slint";
 import { MidiSpot } from "midi.slint";
@@ -19,6 +19,16 @@ export struct VjCell {
     sel: bool,
     // ha un aspetto suo
     asp: bool,
+    mini: bool,
+    th: image,
+}
+// composizione o preset salvato
+export struct VjChip {
+    id: string,
+    n: string,
+    // fuori dal giro dell'autopilota
+    off: bool,
+    on: bool,
 }
 export struct VjRow {
     l: int,
@@ -86,6 +96,15 @@ export global Vj {
     in property <bool> sel-asp;
     in property <bool> sel-tes;
     in property <bool> sel-live;
+    in property <int> uso;
+    in property <[string]> usi;
+    in property <[VjChip]> compo;
+    in property <string> compo-ult;
+    // preset del Tessuto in onda sul layer della cella scelta ("" = nessun Tessuto)
+    in property <string> pre-s;
+    in property <[VjChip]> pre;
+    // cosa, nome o id
+    callback salvato(string, string);
     // righe: 0 clip, 1 autopilota
     in-out property <int> vista;
     // cella trascinata e dove cadrebbe (-1 = niente)
@@ -134,14 +153,19 @@ component Cella inherits Rectangle {
     property <bool> muove;
     property <color> tinta: root.q.k == 2 ? #4a5a72 : root.q.k == 3 ? #2f6b52 : #5a4a78;
     border-radius: 5px;
-    border-width: root.sopra || root.q.sel ? 2px : 1px;
-    border-color: root.sopra ? Theme.warn : root.q.sel ? Theme.fg : root.q.k == 0 ? Theme.line : root.tinta;
+    border-width: root.sopra || root.q.sel || (root.q.mini && (root.q.live || root.q.coda)) ? 2px : 1px;
+    border-color: root.sopra ? Theme.warn : root.q.sel ? Theme.fg : root.q.live ? Theme.ok : root.q.coda ? Theme.warn : root.q.k == 0 ? Theme.line : root.tinta;
     background: root.q.live ? #1f7d4f : root.q.coda ? #8a5f14 : root.q.k == 0 ? #171b21 : root.tinta.with-alpha(root.q.off ? 0.15 : 0.45);
     clip: true;
+    if root.q.mini: Image { width: 100%; height: 100%; source: root.q.th; image-fit: cover; opacity: root.q.off ? 0.25 : root.q.live ? 1 : 0.75; }
+    // il nome si legge su qualsiasi immagine
+    if root.q.mini: Rectangle { y: parent.height - self.height; height: 17px; background: root.q.live ? #1f7d4fe0 : root.q.coda ? #8a5f14e0 : #0d1117c0; }
     // energia: una striscia a sinistra
     if root.q.e >= 0: Rectangle { x: 0; width: 4px; background: root.q.e == 0 ? Theme.a : root.q.e == 1 ? Theme.warn : Theme.bad; }
     Text {
         x: 8px;
+        y: root.q.mini ? parent.height - 17px : 0px;
+        height: root.q.mini ? 17px : parent.height;
         width: parent.width - 12px;
         text: root.q.nome;
         color: root.q.off ? Theme.dim : Theme.fg;
@@ -184,7 +208,7 @@ component Riga inherits HorizontalLayout {
     // larghezza di una cella con lo spazio
     in property <length> passo;
     spacing: 4px;
-    height: 36px;
+    height: 46px;
     HorizontalLayout {
         width: 262px;
         spacing: 3px;
@@ -205,7 +229,7 @@ component Riga inherits HorizontalLayout {
     }
     if Vj.vista == 0: HorizontalLayout {
         spacing: 4px;
-        for q in root.r.celle: Cella { width: root.passo - 4px; q: q; l: root.r.l; passo-x: root.passo; passo-y: 40px; }
+        for q in root.r.celle: Cella { width: root.passo - 4px; q: q; l: root.r.l; passo-x: root.passo; passo-y: 50px; }
     }
     if Vj.vista == 1: HorizontalLayout {
         spacing: 5px;
@@ -216,6 +240,27 @@ component Riga inherits HorizontalLayout {
         Rectangle { min-width: 80px; horizontal-stretch: 1; HFader { width: 100%; height: 28px; y: (parent.height - self.height) / 2; value: root.r.p; lo: 0; hi: 1; home: 1; centre-mark: false; changed(x) => { Vj.val("ap-p", root.r.l, x); } } }
         L { text: round(root.r.p * 100) + "%"; width: 34px; }
         L { text: root.r.perche == "" ? "" : "abbassato da: " + root.r.perche; width: 150px; overflow: elide; color: Theme.warn; }
+    }
+}
+
+// una fila di salvati che va a capo: nome = richiama, giro = lo usa l'autopilota
+component Fila inherits Rectangle {
+    in property <[VjChip]> voci;
+    in property <string> pre;
+    in property <string> midi;
+    in property <length> w;
+    property <int> n: max(1, floor(root.w / 190px));
+    property <length> passo: root.w / root.n;
+    height: ceil(root.voci.length / root.n) * 32px;
+    for q[i] in root.voci: HorizontalLayout {
+        x: mod(i, root.n) * root.passo;
+        y: floor(i / root.n) * 32px;
+        width: root.passo - 6px;
+        height: 28px;
+        spacing: 2px;
+        P { horizontal-stretch: 1; min-width: 60px; preferred-width: 60px; text: q.n; font-size: 11px; on: q.on; clicked => { Vj.salvato(root.pre + "-vai", q.id); } if root.midi != "" && i < 8: MidiSpot { key: root.midi + ":" + i; } }
+        P { text: "Giro"; width: 38px; font-size: 11px; on: !q.off; on-color: Theme.a; clicked => { Vj.salvato(root.pre + "-giro", q.id); } }
+        ConfirmBtn { label: "×"; ask: "Sì?"; width: 30px; min-height: 28px; font-size: 11px; confirmed => { Vj.salvato(root.pre + "-togli", q.id); } }
     }
 }
 
@@ -315,9 +360,22 @@ export component VjPanel inherits VerticalLayout {
         spacing: 4px;
         for r in Vj.righe: Riga { r: r; passo: root.passo; }
     }
+    // composizioni salvate
+    HorizontalLayout {
+        spacing: 5px;
+        height: 28px;
+        L { text: "Composizioni"; }
+        cn := LineEdit { width: 150px; height: 28px; font-size: 11px; placeholder-text: "nome"; accepted => { Vj.salvato("cp-salva", self.text); self.text = ""; } }
+        P { text: "Salva quella in onda"; width: 126px; font-size: 11px; enabled: Vj.on; clicked => { Vj.salvato("cp-salva", cn.text); cn.text = ""; } }
+        if Vj.compo-ult != "": P { text: "Aggiorna «" + Vj.compo-ult + "»"; width: 150px; font-size: 11px; enabled: Vj.on; clicked => { Vj.salvato("cp-agg", ""); } }
+        L { text: "L'autopilota usa"; }
+        Cb { width: 180px; model: Vj.usi; v: Vj.uso; selected => { Vj.act("uso", self.current-index, 0); } }
+        Rectangle { }
+    }
+    if Vj.compo.length > 0: Fila { w: root.w; voci: Vj.compo; pre: "cp"; midi: "vcmp"; }
     // cella scelta
     if Vj.sel-s != "": Rectangle {
-        height: 72px;
+        height: self.preferred-height;
         border-radius: 6px;
         background: Theme.bg;
         VerticalLayout {
@@ -343,6 +401,15 @@ export component VjPanel inherits VerticalLayout {
                 if Vj.sel-asp: P { text: "Togli aspetto"; width: 88px; font-size: 11px; clicked => { Vj.act("sel-asp", 0, 0); } }
                 Rectangle { }
             }
+            if Vj.pre-s != "": HorizontalLayout {
+                spacing: 6px;
+                height: 28px;
+                L { text: "Preset  " + Vj.pre-s; }
+                pn := LineEdit { width: 150px; height: 28px; font-size: 11px; placeholder-text: "nome"; accepted => { Vj.salvato("pr-salva", self.text); self.text = ""; } }
+                P { text: "Salva com'è adesso"; width: 122px; font-size: 11px; clicked => { Vj.salvato("pr-salva", pn.text); pn.text = ""; } }
+                Rectangle { }
+            }
+            if Vj.pre-s != "" && Vj.pre.length > 0: Fila { w: root.w - 12px; voci: Vj.pre; pre: "pr"; }
         }
     }
 }

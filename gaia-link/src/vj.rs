@@ -8,6 +8,9 @@ use crate::regia::V56;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod salvati;
+pub use salvati::{Compo, Preset, Voce, USI};
+
 pub const LAYER: usize = 10;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,6 +61,8 @@ pub enum Atto {
     /// quanto si vede ogni layer, oltre al fader
     Visibili(Vec<f64>),
     Glitch(f64),
+    /// caleidoscopio del programma: quanto, spicchi, rotazione, zoom
+    Caleido([f64; 4]),
     Dico(String),
 }
 
@@ -94,8 +99,8 @@ pub const GENERI: [Genere; 5] = [
     Genere { k: "dnb", n: "Drum'n'bass", t: "165-180 BPM: fantasia ogni 2 battute con tagli netti, fondo piu' lento, canali ogni 16", r: [165.0, 182.0], bpm: 174.0, lo: 115.0, vis: 3, mx: "b64", xf: "0", bl: &["lighter", "difference", "subtract", "screen"], gl: ("spesso", 1.0), ev: ["b32", "b8"], p: 0.8 },
 ];
 /// preset dell'autopilota: (nome, rotazione ogni quanto e come, visibili, [fondo, altri] ogni quanto, probabilita', presenza degli altri)
-type Preset = (&'static str, &'static str, &'static str, usize, [&'static str; 2], f64, &'static str);
-pub const PRESET: [Preset; 5] = [
+type Pilota = (&'static str, &'static str, &'static str, usize, [&'static str; 2], f64, &'static str);
+pub const PRESET: [Pilota; 5] = [
     ("Morbido lungo", "b32", "giro", 3, ["s240", "b64"], 0.8, "sempre"),
     ("Fondo e respiro", "b64", "caso", 2, ["s240", "b128"], 0.6, "respiro"),
     ("Ritmico", "b8", "giro", 3, ["b32", "b8"], 1.0, "sempre"),
@@ -123,10 +128,13 @@ pub fn specie(s: &str) -> char {
 
 /// una composizione in onda del Mix: layer accesi, fusioni e colonne
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Quadro { set: Vec<usize>, bl: BTreeMap<usize, String>, cl: BTreeMap<usize, usize>, ts: BTreeMap<usize, (String, Value)> }
+struct Quadro { set: Vec<usize>, bl: BTreeMap<usize, String>, cl: BTreeMap<usize, usize>, ts: BTreeMap<usize, (String, Value)>,
+    /// composizione salvata: quale, quanto si vede ogni layer, il suo caleidoscopio
+    cp: Option<String>, g: BTreeMap<usize, f64>, kal: Option<[f64; 4]> }
 
-#[derive(Clone, Copy, Debug)]
-struct Attesa { col: usize, dis: f64, dal_battito: Option<i64> }
+/// `par` = l'aspetto con cui entra (se no quello della cella)
+#[derive(Clone, Debug)]
+struct Attesa { col: usize, dis: f64, dal_battito: Option<i64>, par: Option<(String, Value)> }
 
 pub struct Vj {
     // ---- nel set ----
@@ -164,6 +172,11 @@ pub struct Vj {
     pub gl_m: String,
     pub gl_max: f64,
     pub ecol: bool,
+    pub compo: Vec<Compo>,
+    /// preset per Tessuto
+    pub pre: BTreeMap<String, Vec<Preset>>,
+    /// da dove pescano gli automatismi (USI)
+    pub uso: String,
     altro: Map<String, Value>,
     // ---- dal vivo ----
     pub ch: Vec<Canale>,
@@ -205,6 +218,17 @@ pub struct Vj {
     /// clip che aspetta il suo momento (battito, o il layer sceso)
     mx_kc: BTreeMap<usize, Attesa>,
     max_v: HashMap<usize, f64>,
+    /// composizione in onda, l'ultima richiamata, quanto si vede ogni suo layer, cambio svelto (a mano)
+    pub cp: Option<String>,
+    pub compo_ult: Option<String>,
+    mx_g: BTreeMap<usize, f64>,
+    mx_veloce: bool,
+    pre_ult: HashMap<String, String>,
+    /// caleidoscopio: adesso, com'era prima delle composizioni, quello della composizione, in viaggio (da, a, inizio)
+    kal: [f64; 4],
+    kal0: Option<[f64; 4]>,
+    kal_c: Option<[f64; 4]>,
+    kal_r: Option<(f64, f64, f64)>,
     gl_t: f64,
     gl_off: f64,
     gl_v: f64,
@@ -254,7 +278,7 @@ impl Vj {
         let (r, m, g) = (&v["rot"], &v["mx"], &v["gl"]);
         let sel = v["sel"].as_str().and_then(|k| k.split_once(':')).and_then(|(l, c)| Some((l.parse().ok()?, c.parse().ok()?)));
         let mut altro = v.as_object().cloned().unwrap_or_default();
-        for k in ["on", "cols", "cells", "live", "sel", "lpg", "cpg", "bpm", "bauto", "lo", "q", "f1", "ap", "inton", "int", "maxv", "rot", "mx", "xfd", "gen", "hold", "gl", "ecol", "ready"] { altro.remove(k); }
+        for k in ["on", "cols", "cells", "live", "sel", "lpg", "cpg", "bpm", "bauto", "lo", "q", "f1", "ap", "inton", "int", "maxv", "rot", "mx", "xfd", "gen", "hold", "gl", "ecol", "ready", "comps", "cpres", "use"] { altro.remove(k); }
         Self {
             on: si(v, "on", false), cols, celle, live, sel, lpg: v["lpg"].as_u64().unwrap_or(0) as usize, cpg: v["cpg"].as_u64().unwrap_or(0) as usize,
             bpm: num("bpm", 120.0, 40.0, 240.0), dal_kick: si(v, "bauto", true), lo: num("lo", 85.0, 40.0, 120.0), q: v["q"].as_u64().unwrap_or(1).min(16) as u32,
@@ -264,10 +288,12 @@ impl Vj {
             mx_base: m["base"].as_object().into_iter().flatten().filter_map(|(l, b)| Some((l.parse().ok()?, b.as_str()?.to_string()))).collect(),
             xfd: scelta(v["xfd"].as_f64().map(|x| x.to_string()).unwrap_or_else(|| txt(v, "xfd", "")), &DISSOLVENZE, ""),
             gen_k: v["gen"].as_str().filter(|g| GENERI.iter().any(|x| x.k == *g)).unwrap_or("").into(), fermo: si(v, "hold", false),
-            gl_m: g["m"].as_str().filter(|m| GLITCH.iter().any(|x| x.0 == *m)).unwrap_or("").into(), gl_max: g["max"].as_f64().unwrap_or(0.6).clamp(0.05, 1.0), ecol: si(v, "ecol", false), altro,
+            gl_m: g["m"].as_str().filter(|m| GLITCH.iter().any(|x| x.0 == *m)).unwrap_or("").into(), gl_max: g["max"].as_f64().unwrap_or(0.6).clamp(0.05, 1.0), ecol: si(v, "ecol", false),
+            compo: salvati::leggi_compo(&v["comps"]), pre: salvati::leggi_preset(&v["cpres"]), uso: scelta(txt(v, "use", ""), &USI, ""), altro,
             ch: Vec::new(), toccato: HashMap::new(), aspetti: BTreeMap::new(), tieni: HashMap::new(), coda: BTreeMap::new(), t0: 0.0, taps: Vec::new(), colpi: Vec::new(), cand: Vec::new(), sfasati: 0, ultimo_b: -1, lt: 0.0,
             en_s: 0.0, en_l: 0.0, energia: 1, en_c: 1, en_t: 0.0, col_en: None, ap_t: HashMap::new(), prima: HashMap::new(), pres: HashMap::new(), pres_t: HashMap::new(), rot: None, rot_i: 0, rot_t: 0.0, rot_v: HashMap::new(),
-            mx: None, mx_h: Vec::new(), mx_i: 0, mx_t: 0.0, mx_v: HashMap::new(), mx_sw: BTreeMap::new(), mx_kc: BTreeMap::new(), max_v: HashMap::new(), gl_t: 0.0, gl_off: 0.0, gl_v: 0.0, vis: Vec::new(), tetto: 0, lento: None, liscio: None,
+            mx: None, mx_h: Vec::new(), mx_i: 0, mx_t: 0.0, mx_v: HashMap::new(), mx_sw: BTreeMap::new(), mx_kc: BTreeMap::new(), max_v: HashMap::new(),
+            cp: None, compo_ult: None, mx_g: BTreeMap::new(), mx_veloce: false, pre_ult: HashMap::new(), kal: [0.0, 6.0, 0.03, 1.0], kal0: None, kal_c: None, kal_r: None, gl_t: 0.0, gl_off: 0.0, gl_v: 0.0, vis: Vec::new(), tetto: 0, lento: None, liscio: None,
             seme: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) | 1, fuori: Vec::new(),
         }
     }
@@ -295,6 +321,7 @@ impl Vj {
             "bpm": self.bpm, "bauto": self.dal_kick, "lo": self.lo, "q": self.q, "f1": self.fondo1, "ap": ap, "inton": self.int_on, "int": self.int, "maxv": self.maxv,
             "rot": { "on": self.rot_on, "ev": self.rot_ev, "m": self.rot_m, "k1": self.fondo_fisso }, "mx": mx, "xfd": self.xfd,
             "gen": if self.gen_k.is_empty() { Value::Null } else { json!(self.gen_k) }, "hold": self.fermo, "gl": { "m": self.gl_m, "max": self.gl_max }, "ecol": self.ecol,
+            "comps": salvati::scrivi_compo(&self.compo), "cpres": salvati::scrivi_preset(&self.pre), "use": self.uso,
         });
         o.extend(nostro.as_object().unwrap().clone());
         // migrazioni della pagina gia' fatte
@@ -407,7 +434,7 @@ impl Vj {
         if !self.celle.contains_key(&(l, c)) { return; }
         self.mx_kc.remove(&l);
         if let Some(m) = &mut self.mx { m.insert(l); }
-        if self.q == 0 { self.ora(l, c, 0.0); } else { let at = self.prossimo(self.q as f64, now); self.coda.insert(l, (c, at)); }
+        if self.q == 0 { self.ora(l, c, 0.0, None); } else { let at = self.prossimo(self.q as f64, now); self.coda.insert(l, (c, at)); }
     }
     pub fn lancia_colonna(&mut self, c: usize, now: f64) {
         let v: Vec<usize> = (0..self.ch.len()).filter(|l| self.celle.contains_key(&(*l, c))).collect();
@@ -423,10 +450,10 @@ impl Vj {
         self.ch[l].src.clear();
         self.fuori.push(Atto::Svuota { l });
     }
-    fn ora(&mut self, l: usize, c: usize, dis: f64) {
+    fn ora(&mut self, l: usize, c: usize, dis: f64, par: Option<Value>) {
         let Some(q) = self.celle.get(&(l, c)) else { return };
         if l >= self.ch.len() { return; }
-        let (src, par) = (q.src.clone(), q.par.clone());
+        let (src, par) = (q.src.clone(), par.unwrap_or_else(|| q.par.clone()));
         self.toccato.insert(l, self.lt);
         self.live.insert(l, c);
         self.ch[l].src = src.clone();
@@ -561,7 +588,7 @@ impl Vj {
     /// cambio di clip deciso da un automatismo. Netto: sul battito dopo
     fn cambia(&mut self, l: usize, c: usize, dis: f64) {
         if self.live.get(&l) == Some(&c) || self.tenuto(l) || self.mx_kc.contains_key(&l) || self.celle.get(&(l, c)).is_none_or(|q| q.off) { return; }
-        self.mx_kc.insert(l, Attesa { col: c, dis, dal_battito: None });
+        self.mx_kc.insert(l, Attesa { col: c, dis, dal_battito: None, par: None });
     }
     fn passo_auto(&mut self, l: usize) {
         let a = self.auto_di(l);
@@ -572,7 +599,7 @@ impl Vj {
             if t == 0.0 && !(0..self.ch.len()).any(|k| k != l && self.ha(k) && self.pres_t.get(&k).copied().unwrap_or(1.0) > 0.0) { t = 1.0; }
             self.pres_t.insert(l, t);
         }
-        if self.tenuto(l) || self.in_onda_esclusa(l) || self.r() > a.p || a.m == "none" { return; }
+        if self.tenuto(l) || self.in_onda_esclusa(l) || self.in_compo(l) || self.r() > a.p || a.m == "none" { return; }
         let tes = tessuto(&self.ch[l].src);
         let mut m = a.m.as_str();
         if m == "auto" {
@@ -582,7 +609,16 @@ impl Vj {
         let dis = self.durata(Some(a.ev.clone()));
         if m == "f" || m == "t" {
             if self.mx_kc.contains_key(&l) { return; }
-            if tes { let dis = if self.si_vede(l) { dis.min(2.0) } else { 0.0 }; self.fuori.push(Atto::Caso { l, tutto: m == "t", dis }); return; }
+            if tes {
+                let dis = if self.si_vede(l) { dis.min(2.0) } else { 0.0 };
+                let (tutto, src) = (m == "t", self.ch[l].src.clone());
+                match self.pre_pesca(&src) {
+                    None => self.fuori.push(Atto::Caso { l, tutto, dis }),
+                    Some(Some(par)) => self.fuori.push(Atto::Aspetto { l, par, dis }),
+                    Some(None) => {}
+                }
+                return;
+            }
             m = "rand";
         }
         let tutte = self.migliori(l, self.libere(l));
@@ -686,20 +722,35 @@ impl Vj {
     fn foto(&self, set: Vec<usize>, bl: BTreeMap<usize, String>) -> Quadro {
         let cl = (0..self.ch.len()).filter(|l| self.ha(*l)).filter_map(|l| self.mx_kc.get(&l).map(|k| k.col).or(self.live.get(&l).copied()).map(|c| (l, c))).collect();
         let ts = set.iter().filter_map(|l| self.aspetti.get(l).map(|a| (*l, (self.ch[*l].src.clone(), a.clone())))).collect();
-        Quadro { set, bl, cl, ts }
+        Quadro { set, bl, cl, ts, cp: self.cp.clone(), g: if self.cp.is_some() { self.mx_g.clone() } else { BTreeMap::new() }, kal: self.kal_c }
     }
     fn accesi(&self) -> Vec<usize> { let mut v: Vec<usize> = self.mx.iter().flatten().copied().collect(); v.sort(); v }
+    fn per_il_mix(&self) -> Vec<usize> { (0..self.ch.len()).filter(|l| self.ha(*l) && self.ch[*l].fader > 0.0005 && !self.in_onda_esclusa(*l)).collect() }
+    /// entra nel mix ricordando com'erano le fusioni, o aggiorna la foto di quello in onda
+    fn mix_inizio(&mut self) {
+        let bl = self.fusioni();
+        if self.mx.is_none() {
+            if self.mx_base.is_empty() { self.mx_base = bl.clone(); }
+            let c = self.per_il_mix();
+            self.mx = Some(c.iter().copied().collect());
+            self.mx_h = vec![self.foto(c, bl)];
+            self.mx_i = 0;
+        } else { self.mx_h[self.mx_i] = self.foto(self.accesi(), bl); }
+    }
+    fn mix_mette(&mut self, m: Quadro, aspetti: bool, now: f64) {
+        self.mx_h.truncate(self.mx_i + 1);
+        self.mx_h.push(m);
+        if self.mx_h.len() > 60 { self.mx_h.remove(0); }
+        self.mx_i = self.mx_h.len() - 1;
+        self.mix_applica(aspetti, now);
+    }
     /// nuovo mix a caso: quali layer si vedono, con che fusione, quali clip
     pub fn mix_nuovo(&mut self, auto: bool, now: f64) {
-        let c: Vec<usize> = (0..self.ch.len()).filter(|l| self.ha(*l) && self.ch[*l].fader > 0.0005 && !self.in_onda_esclusa(*l)).collect();
+        let c = self.per_il_mix();
         if c.is_empty() { if !auto { self.dico("Mix: nessun layer con un contenuto".into()); } return; }
+        if auto && !self.uso.is_empty() && self.compo_auto(now) { return; }
         let bl0 = self.fusioni();
-        if self.mx.is_none() {
-            if self.mx_base.is_empty() { self.mx_base = bl0.clone(); }
-            self.mx = Some(c.iter().copied().collect());
-            self.mx_h = vec![self.foto(c.clone(), bl0.clone())];
-            self.mx_i = 0;
-        } else { self.mx_h[self.mx_i] = self.foto(self.accesi(), bl0.clone()); }
+        self.mix_inizio();
         let gn = GENERI.iter().find(|g| g.k == self.gen_k);
         let old = self.accesi();
         let (mut set, mut bl) = (old.clone(), bl0.clone());
@@ -765,11 +816,9 @@ impl Vj {
                 if !v.is_empty() && !m.cl.get(&l).is_some_and(|c| v.contains(c)) { let c = self.uno(&v); m.cl.insert(l, c); }
             }
         }
-        self.mx_h.truncate(self.mx_i + 1);
-        self.mx_h.push(m);
-        if self.mx_h.len() > 60 { self.mx_h.remove(0); }
-        self.mx_i = self.mx_h.len() - 1;
-        self.mix_applica(false, now);
+        (m.cp, m.kal) = (None, None);
+        m.g.clear();
+        self.mix_mette(m, false, now);
     }
     fn massimo(&self) -> usize { if self.tetto > 0 { self.tetto } else { usize::MAX } }
     /// fotogrammi al secondo del motore: quello che e' in onda deve restare fluido. Se per 4 s non ci arriva, il
@@ -805,6 +854,10 @@ impl Vj {
         let m = self.mx_h[self.mx_i].clone();
         self.mx = Some(m.set.iter().copied().filter(|l| self.ha(*l)).collect());
         self.mx_t = now;
+        self.mx_veloce = false;
+        self.cp = m.cp.clone();
+        self.mx_g = m.g.clone();
+        self.caleido_verso(m.kal, now);
         for (l, b) in &m.bl { self.verso(*l, b); }
         let dis = self.durata(Some(self.mx_ev.clone()));
         for (l, c) in &m.cl {
@@ -812,7 +865,7 @@ impl Vj {
             if self.tenuto(l) || self.celle.get(&(l, c)).is_none_or(|q| q.off) { continue; }
             if self.live.get(&l) == Some(&c) { self.mx_kc.remove(&l); continue; }
             if !aspetti && !m.set.contains(&l) { continue; }
-            self.mx_kc.insert(l, Attesa { col: c, dis, dal_battito: None });
+            self.mx_kc.insert(l, Attesa { col: c, dis, dal_battito: None, par: m.ts.get(&l).filter(|_| aspetti).cloned() });
         }
         if aspetti {
             for (l, (src, a)) in m.ts {
@@ -836,6 +889,9 @@ impl Vj {
         self.mx_h.clear();
         self.mx_i = 0;
         self.mx_kc.clear();
+        self.cp = None;
+        self.mx_g.clear();
+        self.caleido_verso(None, self.lt);
     }
     /// "L1 · 3 Screen, ..." per il pannello
     pub fn mix_testo(&self) -> String {
@@ -844,7 +900,8 @@ impl Vj {
             let c = self.mx_kc.get(&l).map(|k| k.col).or(self.live.get(&l).copied());
             format!("L{}{}", l + 1, c.map(|c| format!("·{}", c + 1)).unwrap_or_default())
         }).collect();
-        format!("{}/{} · {}{}", self.mx_i + 1, self.mx_h.len(), v.join(", "), if self.tetto > 0 { format!(" · motore lento: massimo {} layer", self.tetto) } else { String::new() })
+        let cp = self.cp.as_deref().and_then(|i| self.compo(i)).map_or(String::new(), |c| format!("«{}» · ", c.n));
+        format!("{}/{} · {cp}{}{}", self.mx_i + 1, self.mx_h.len(), v.join(", "), if self.tetto > 0 { format!(" · motore lento: massimo {} layer", self.tetto) } else { String::new() })
     }
 
     // ---------- generi e preset ----------
@@ -900,12 +957,13 @@ impl Vj {
         self.senti(livello, now, dt);
         if self.on {
             let via: Vec<(usize, usize)> = self.coda.iter().filter(|q| now >= q.1 .1).map(|(l, q)| (*l, q.0)).collect();
-            for (l, c) in via { self.coda.remove(&l); self.ora(l, c, 0.0); }
+            for (l, c) in via { self.coda.remove(&l); self.ora(l, c, 0.0, None); }
         }
         let b = self.posizione(now).floor() as i64;
         if b < self.ultimo_b || b - self.ultimo_b > 8 { self.ultimo_b = b - 1; }
         while self.ultimo_b < b { self.ultimo_b += 1; let k = self.ultimo_b; self.su_battito(k, now); }
         self.visibili(now, dt);
+        self.caleido_giro(now);
         // glitch: sale di colpo, scende sul battere
         if self.gl_t > 0.0 && (now >= self.gl_off || !self.on || self.fermo || self.gl_m.is_empty()) { self.gl_t = 0.0; }
         let g = self.gl_v;
@@ -923,7 +981,7 @@ impl Vj {
         let rot_on = self.rot_on && !self.fermo && self.mx.is_none();
         if !rot_on { self.rot = None; }
         let fr = (self.lungo(&self.rot_ev) / 4000.0).clamp(0.25, 6.0);
-        let fm = (self.lungo(&self.mx_ev) / 4000.0).clamp(0.25, 2.5);
+        let fm = if self.mx_veloce { 0.6 } else { (self.lungo(&self.mx_ev) / 4000.0).clamp(0.25, 2.5) };
         // "Visibili" senza rotazione ne' mix: restano gli ultimi lanciati
         let c: Vec<usize> = (0..n).filter(|l| self.ha(*l) && self.ch[*l].fader > 0.0005).collect();
         let mut ok: HashSet<usize> = c.iter().copied().collect();
@@ -951,9 +1009,9 @@ impl Vj {
             self.rot_v.insert(l, r);
             // mix: chi cambia fusione si abbassa, cambia da invisibile e risale
             let mut m0 = self.mx_v.get(&l).copied().unwrap_or(1.0);
-            let mut acceso = !self.ha(l) || self.mx.as_ref().is_none_or(|m| m.contains(&l) || !self.mx_h.iter().any(|q| q.bl.contains_key(&l)));
+            let mut acceso = !self.ha(l) || self.mx.as_ref().is_none_or(|m| m.contains(&l) || self.cp.is_none() && !self.mx_h.iter().any(|q| q.bl.contains_key(&l)));
             let basso = m0 < 0.05;
-            if let Some(kc) = self.mx_kc.get(&l).copied() {
+            if let Some(kc) = self.mx_kc.get(&l).cloned() {
                 let b = *self.mx_kc.get_mut(&l).unwrap().dal_battito.get_or_insert(self.ultimo_b);
                 // taglio netto: sul battito dopo quello che l'ha chiesto
                 if (!self.mx_sw.contains_key(&l) || basso) && (kc.dis > 0.0 || b != self.ultimo_b || kc.dal_battito.is_none() && basso) {
@@ -964,11 +1022,12 @@ impl Vj {
                         (m0, acceso) = (0.0, false);
                     }
                     self.mx_kc.remove(&l);
-                    self.ora(l, kc.col, if basso { 0.0 } else { kc.dis });
+                    let par = kc.par.filter(|p| self.celle.get(&(l, kc.col)).is_some_and(|q| q.src == p.0)).map(|p| p.1);
+                    self.ora(l, kc.col, if basso { 0.0 } else { kc.dis }, par);
                 }
             }
             if basso { if let Some(b) = self.mx_sw.remove(&l) { self.fusione(l, &b); } }
-            let m = passo(m0, if self.mx_sw.contains_key(&l) || !acceso { 0.0 } else { 1.0 }, k(fm, 4.0));
+            let m = passo(m0, if self.mx_sw.contains_key(&l) || !acceso { 0.0 } else { self.mx_g.get(&l).copied().unwrap_or(1.0) }, k(fm, 4.0));
             self.mx_v.insert(l, m);
             let v = passo(self.max_v.get(&l).copied().unwrap_or(1.0), if ok.contains(&l) || !self.ha(l) { 1.0 } else { 0.0 }, k(0.6, 3.0));
             self.max_v.insert(l, v);
@@ -1024,7 +1083,7 @@ mod tests {
     fn set_andata_e_ritorno() {
         // come la salva la pagina v56
         let web = json!({ "on": true, "cols": 8, "cells": { "0:0": { "src": "tes_lava", "name": "Lava", "tes": "{\"vel\":2}", "th": "data:x" }, "3:9": { "src": "m:a.mp4", "name": "a", "off": 1, "e": 2, "kd": "L" }, "1:1": { "src": "tes_curve", "name": "Curve" } },
-            "live": { "0": 0, "2": 4 }, "sel": "0:0", "bpm": 128.5, "q": 4, "ap": { "3": { "on": true, "ev": "b8", "m": "rand", "p": 0.5, "pr": "alterna" } }, "comps": [{ "id": "x" }], "xfd": "2", "rot": { "on": true, "ev": "b8", "m": "caso", "k1": false } });
+            "live": { "0": 0, "2": 4 }, "sel": "0:0", "bpm": 128.5, "q": 4, "ap": { "3": { "on": true, "ev": "b8", "m": "rand", "p": 0.5, "pr": "alterna" } }, "comps": [{ "id": "x", "n": "Uno", "L": [{ "l": 0, "c": 0, "src": "tes_lava", "bl": "screen", "f": 0.5, "s": "{\"vel\":2}" }], "fx": { "kal": 0.0, "kseg": 6.0, "krot": 0.03, "kzoom": 1.0 } }], "xfd": "2", "rot": { "on": true, "ev": "b8", "m": "caso", "k1": false } });
         let v = Vj::da(&web);
         assert_eq!((v.cella(0, 0).unwrap().src.as_str(), &v.cella(0, 0).unwrap().par["vel"], v.cella(1, 1).unwrap().src.as_str(), v.cols), ("lava", &json!(2), "linee", 10));
         assert_eq!((v.live.len(), v.cella(3, 9).unwrap().off, v.auto_di(3).pr.as_str(), v.rot_m.as_str(), v.xfd.as_str()), (1, true, "alterna", "caso", "2"));
@@ -1079,6 +1138,95 @@ mod tests {
         for t in 80..199 { v.sforzo(60.0, 60.0, t as f64 * 1e3); assert_eq!(v.tetto, 2); }
         for t in 199..203 { v.sforzo(60.0, 60.0, t as f64 * 1e3); }
         assert_eq!(v.tetto, 0);
+    }
+
+    #[test]
+    fn composizioni() {
+        let mut v = piena();
+        let look = |n: i32| json!({ "n": n });
+        v.aspetti = (0..5).map(|l| (l, look(l as i32))).collect();
+        v.mx_colonne = true;
+        v.mix_nuovo(false, 1000.0);
+        let (mut t, _) = gira(&mut v, 1000.0, 20.0, 120.0);
+        v.caleido([0.5, 8.0, 0.1, 1.0]);
+        assert!(v.compo_salva("Drop", false));
+        let a = v.compo[0].clone();
+        assert_eq!((a.voci.iter().map(|e| e.l).collect::<Vec<_>>(), &a.voci[0].s, a.kal[1]), (v.accesi(), &look(a.voci[0].l as i32), 8.0));
+        v.caleido([0.0, 6.0, 0.03, 1.0]);
+        // altrove, con altri aspetti: torna tutto, anche dopo il giro dal set
+        for _ in 0..3 { v.mix_nuovo(false, t); (t, _) = gira(&mut v, t, 20.0, 120.0); }
+        v.aspetti = (0..5).map(|l| (l, look(99))).collect();
+        assert!(v.compo_vai(&a.id, false, t));
+        let (t2, o) = gira(&mut v, t, 20.0, 120.0);
+        t = t2;
+        assert_eq!(v.accesi(), a.voci.iter().map(|e| e.l).collect::<Vec<_>>());
+        for e in &a.voci {
+            assert_eq!((v.live[&e.l], &v.ch[e.l].blend, v.visibile(e.l)), (e.c, &e.bl, 1.0));
+            assert!(o.iter().any(|x| matches!(&x.1, Atto::Carica { l, par, .. } | Atto::Aspetto { l, par, .. } if *l == e.l && *par == e.s)), "L{}", e.l + 1);
+        }
+        assert!(matches!(o.iter().rev().find(|x| matches!(x.1, Atto::Caleido(_))), Some((_, Atto::Caleido(k))) if *k == [0.5, 8.0, 0.1, 1.0]));
+        assert!(v.mix_testo().contains("«Drop»"));
+        // esce: il caleidoscopio torna com'era
+        v.mix_fuori();
+        let (t2, o) = gira(&mut v, t, 3.0, 120.0);
+        t = t2;
+        assert!(matches!(o.iter().rev().find(|x| matches!(x.1, Atto::Caleido(_))), Some((_, Atto::Caleido(k))) if k[0] == 0.0));
+        // meta' opacita'
+        v.compo[0].voci[0].f = 0.5;
+        let l0 = a.voci[0].l;
+        v.compo_vai(&a.id, false, t);
+        (t, _) = gira(&mut v, t, 10.0, 120.0);
+        assert_eq!(v.visibile(l0), 0.5);
+        // richiamata dall'autopilota: un layer tenuto per poco si vede lo stesso, uno con "Tieni" resta fuori
+        for (fino, si) in [(t + 60_000.0, true), (f64::MAX, false)] {
+            v.tieni.insert(l0, fino);
+            v.compo_vai(&a.id, true, t);
+            assert_eq!(v.accesi().contains(&l0), si);
+        }
+        v.tieni.clear();
+        // clip spostata: la ritrova; sparita: lo dice e non cambia niente
+        let e = a.voci[0].clone();
+        v.sposta((l0, e.c), (l0, 20), false);
+        assert_eq!(v.compo_vai(&a.id, false, t), true);
+        let j = v.json();
+        assert_eq!((&j["comps"][0]["n"], j["comps"][0]["L"][0]["s"].is_string(), j["comps"][0]["L"][0]["src"].as_str().unwrap().starts_with("tes_")), (&json!("Drop"), true, true));
+        assert_eq!(Vj::da(&j).compo, v.compo);
+        v.celle.clear();
+        assert!(!v.compo_vai(&a.id, false, t));
+        v.compo_togli(&a.id);
+        assert!(v.compo.is_empty() && v.cp.is_none());
+    }
+
+    #[test]
+    fn autopilota_coi_salvati() {
+        let mut v = piena();
+        v.aspetti = (0..5).map(|l| (l, json!({ "n": l }))).collect();
+        let mut t = 1000.0;
+        for n in ["A", "B", "C"] { v.mix_nuovo(false, t); (t, _) = gira(&mut v, t, 12.0, 120.0); v.compo_salva(n, false); }
+        // B fuori dal giro: vanno solo A e C, alternate
+        let id: Vec<String> = v.compo.iter().map(|c| c.id.clone()).collect();
+        v.compo_giro(&id[1]);
+        (v.uso, v.mx_on, v.mx_ev) = ("c".into(), true, "b4".into());
+        let mut visti = Vec::new();
+        for _ in 0..10 { (t, _) = gira(&mut v, t, 2.0, 120.0); visti.push(v.cp.clone().unwrap()); }
+        assert!(visti.contains(&id[0]) && visti.contains(&id[2]) && !visti.contains(&id[1]), "{visti:?}");
+        // preset: solo quelli salvati, mai due volte lo stesso di fila; senza preset resta com'e'
+        v.mix_fuori();
+        let src = v.ch[1].src.clone();
+        for n in 0..3 { assert!(v.pre_salva(1, "", json!({ "p": n }))); }
+        assert_eq!(v.preset_di(&src)[2].n, "Preset 3");
+        v.metti_auto(1, Auto { on: true, ev: "b4".into(), m: "ft".into(), p: 1.0, pr: "sempre".into() });
+        v.metti_auto(0, Auto { on: true, ev: "b4".into(), m: "ft".into(), p: 1.0, pr: "sempre".into() });
+        let (_, o) = gira(&mut v, t, 30.0, 120.0);
+        let p: Vec<&Value> = o.iter().filter_map(|x| match &x.1 { Atto::Aspetto { l: 1, par, .. } => Some(par), _ => None }).collect();
+        assert!(p.len() > 8 && p.windows(2).all(|w| w[0] != w[1]), "{p:?}");
+        assert!(!o.iter().any(|x| matches!(x.1, Atto::Caso { .. } | Atto::Aspetto { l: 0, .. })));
+        let j = v.json();
+        assert_eq!((Vj::da(&j).pre, Vj::da(&j).uso.as_str(), Vj::da(&j).json()), (v.pre.clone(), "c", j.clone()));
+        // a mano: per un minuto l'autopilota non lo tocca
+        let id = v.preset_di(&src)[0].id.clone();
+        v.pre_vai(1, &id, t);
+        assert!(v.tieni[&1] > t + 59_000.0);
     }
 
     #[test]

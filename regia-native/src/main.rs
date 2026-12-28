@@ -275,6 +275,9 @@ fn main() -> Result<(), slint::PlatformError> {
             if layout::shown("pgm") || layout::shown("ch") {
                 mixer_ui::preview_wants(&mut want);
             }
+            if layout::shown("vj") {
+                vj::anteprime(&mut want);
+            }
             if layout::shown("out") {
                 outputs::preview_wants(&mut want);
             }

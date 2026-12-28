@@ -143,7 +143,11 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                             if rgba.len() != w * h * 4 {
                                 continue;
                             }
-                            let _ = ui.upgrade_in_event_loop(move |ui| on_preview(&ui, key, w, h, rgba));
+                            let jpg = b[1 + n..].to_vec();
+                            let _ = ui.upgrade_in_event_loop(move |ui| {
+                                crate::vj::anteprima(&key, &jpg, &rgba);
+                                on_preview(&ui, key, w, h, rgba)
+                            });
                         }
                         Ok(_) => {}
                         Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
