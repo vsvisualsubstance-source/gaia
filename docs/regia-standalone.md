@@ -856,6 +856,22 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   nella pagina (circa 5 KB l'una). Non entrano in Annulla.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## Slice e maschere per uscita (0.9.16, 28/12/2026)
+
+Come nella Regia v56 e nell'Advanced Output di Resolume, in **Uscite e mapping** delle due app.
+
+- **Slice:** altre parti della sorgente su altre zone dell'uscita, ognuna con area, bordi e mapping suoi. Quelle dopo
+  coprono quelle prima. La principale si può spegnere (`mainOn`).
+- **Maschere:** forme di Bézier. "dentro" (`inv`) = si vede solo dentro la forma; "copre" = dentro la forma è nero. Sfumatura
+  0-10 % del lato corto. Più maschere insieme (Maiusc o Ctrl + clic): sposta, scala, ruota, specchia, duplica.
+- **`regia-native/src/forme.rs`**: slice, vertici, gruppi, import da Resolume (`.xml`: il primo screen va
+  sull'uscita nell'editor, gli altri su uscite nuove, chiuse). `outputs.rs`: selezione, trascinamento, comandi.
+- **`gaia-link/src/maschere.rs`**: dati e disegno delle maschere, lo stesso per motore ed editor.
+- **Set:** `sl`, `mk`, `mainOn`, `con`, `sid` dell'uscita, nel formato della pagina. Vanno anche in "Salva mapping" e nel file
+  di mapping. Il **contrasto** dell'uscita ora vale davvero (prima si conservava soltanto).
+- **Diverso dalla pagina:** si duplicano anche le slice; Centra e Specchia valgono anche per una maschera sola.
+- **Annulla:** le uscite non ci entrano (era già così), quindi ✕, Elimina e i Reset chiedono conferma.
+
 ## Controller MIDI (0.9.5, 28/12/2026)
 
 Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella

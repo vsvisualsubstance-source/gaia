@@ -824,6 +824,17 @@ in `prog.v`, e `prog.giu` = quanto sta abbassando il limite del bianco.
 - **`audio_in.kick` e `kick_ms`** nello stato: quanti colpi di cassa e da quanto l'ultimo.
 - Prova: `cargo test --release -p gaia-video dissolvenza_nel_canale -- --ignored`.
 
+## Uscite: slice, maschere, contrasto (28/12/2026)
+
+- **`regia.model`, per ogni uscita:** `con` (contrasto), `mainOn`, `sl` (slice), `mk` (maschere), nel formato del set. Chi non
+  li manda ha l'uscita di prima. `el` = `["s"|"m", indice]` dice quale elemento ha la griglia e i punti (`sel`).
+- **Disegno:** slice principale e poi le altre, ognuna con la sua maglia; la maschera è una texture sola (lato lungo 1024 o
+  2048) letta nelle coordinate dell'uscita. Vale anche per la registrazione di un'uscita.
+- **Mai un salto in onda:** le maschere le disegna un filo a parte (fino a 30 ms). Intanto l'uscita tiene la maschera di
+  prima; se non ne aveva, resta tutta com'era; se non si era mai vista, è nera.
+- Prova: `cargo test --release -p gaia-video slice_e_maschere -- --ignored`; tempi: `cargo test --release -p gaia-link
+  tempi_maschere -- --ignored --nocapture`.
+
 ## Tessuti vuoti con un effetto di canale (corretto il 28/12/2026)
 
 Dal 24/12 un canale con Cellule, Testi, Veli, Tessuto Corde, Tessuto Creste, Rilievo o Linee diventava vuoto appena

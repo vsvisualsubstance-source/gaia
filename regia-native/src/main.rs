@@ -36,6 +36,7 @@ mod mixer_ui;
 mod outputs;
 mod player;
 mod raster;
+mod forme;
 mod rec;
 mod set;
 mod show;

@@ -39,7 +39,7 @@
 <div class="wrap">
 <nav>
   <h1>Regia Standalone</h1>
-  <div class="ver">Guida rapida · versione 0.9.15</div>
+  <div class="ver">Guida rapida · versione 0.9.16</div>
   <a href="#avvio">1. Primo avvio</a>
   <a href="#finestra">2. La finestra e i layout</a>
   <a href="#canali">3. Canali e sorgenti</a>
@@ -203,6 +203,10 @@
   <li>Nel pannello <span class="ui">Uscite e mapping</span>: <span class="ui">+ Uscita</span>, poi scegli <b>Sorgente</b> (programma, bus A/B, un canale) e <b>Monitor</b>. <span class="ui">Identifica</span> mostra il numero su ogni schermo.</li>
   <li>Tocca l'uscita per aprirla nell'editor del mapping: <span class="ui">CORNER PIN</span> (4 angoli) o <span class="ui">MESH</span> (griglia di punti). Trascina i punti; frecce = 1 px, <kbd>Maiusc</kbd> = 10 px, <kbd>Tab</kbd> = punto dopo, <kbd>G</kbd> = griglia sull'uscita.</li>
   <li>Area della sorgente, bordi sfumati (edge blending), luce, specchio (retroproiezione), <span class="ui">Ruota 180°</span>, <span class="ui">Split</span> su più proiettori.</li>
+  <li><b>Slice:</b> <span class="ui">+ Slice</span> aggiunge un'altra parte della sorgente su un'altra zona dell'uscita, con mapping e bordi suoi. Si sceglie dall'elenco o cliccandoci dentro nell'editor.</li>
+  <li><b>Maschere:</b> <span class="ui">+ Ovale</span> o <span class="ui">+ Rettangolo</span>. <span class="ui">dentro</span> = si vede solo dentro la forma, <span class="ui">copre</span> = dentro la forma è nero. Quadrati = vertici, tondi = curve; <span class="ui">+ vertice</span>, <span class="ui">Angolo</span>, <span class="ui">Curva</span> e la sfumatura cambiano la forma. <kbd>Maiusc</kbd> + clic prende più maschere insieme: si spostano, si scalano dagli angoli, si ruotano dal tondo in alto.</li>
+  <li><span class="ui">Importa da Resolume…</span> legge slice e maschere da un file Advanced Output (<code>.xml</code>). Se ha più schermi, gli altri arrivano come uscite nuove, chiuse.</li>
+  <li><span class="ui">Reset tutto</span> riporta l'uscita com'era all'inizio (nome, sorgente e monitor restano). Le uscite non rientrano in Annulla: prima salva il mapping.</li>
   <li><span class="ui">Salva mapping</span> lo memorizza nell'uscita (va nel set); <span class="ui">Richiama salvato</span> lo riprende.</li>
   <li><span class="ui">Esporta file…</span> / <span class="ui">Importa file…</span>: il mapping su file <code>.json</code>, scambiabile con la Regia web.</li>
 </ol>

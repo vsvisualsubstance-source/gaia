@@ -15,6 +15,16 @@ export struct OutRow {
     selected: bool,
 }
 
+// una slice o una maschera nell'elenco dell'uscita (i = -1: slice principale)
+export struct ElRow {
+    mk: bool,
+    i: int,
+    name: string,
+    on: bool,
+    inv: bool,
+    selected: bool,
+}
+
 // numero regolabile: trascina in orizzontale, - / +, doppio tocco = valore di casa
 export component NumBox inherits Rectangle {
     in property <string> label;
@@ -85,6 +95,23 @@ export global Out {
     in property <float> ft;
     in property <float> fb;
     in property <float> bri: 1;
+    in property <float> con: 1;
+    // slice e maschere: elenco, elemento nell'editor (0 principale, 1 slice, 2 maschera, 3 piu' maschere)
+    in property <[ElRow]> els;
+    in property <int> el-kind;
+    in property <string> el-id;
+    in property <string> el-name;
+    in property <float> mask-fe;
+    in property <int> group-n;
+    in property <int> masks;
+    callback el-select(bool, int, bool);
+    callback el-on(bool, int);
+    callback el-inv(int);
+    callback el-del(bool, int);
+    callback el-rename(string);
+    callback el-op(string);
+    callback res-import();
+    callback reset-all();
     in property <bool> mirror;
     in property <string> point-info;
     // mapping memorizzato nell'uscita e su file (come la Regia v8)
@@ -105,7 +132,7 @@ export global Out {
     callback set-mon(int, int);
     callback split(int, float);
     callback identify();
-    callback ed-pointer(int, float, float);
+    callback ed-pointer(int, float, float, bool, bool);
     callback ed-key(string, bool);
     callback set-mesh(bool);
     callback set-n(int);
@@ -196,7 +223,7 @@ component OutEditor inherits Rectangle {
             height: 22px;
             Text { text: Out.has-sel ? "Mapping · " + Out.ed-name : "Mapping: scegli un'uscita"; color: Theme.fg; font-size: 15px; font-weight: 700; vertical-alignment: center; }
             Text {
-                text: "trascina i punti · in corner pin fuori dai punti sposta tutto · frecce 1 px, Maiusc 10 px · Tab punto dopo · G griglia sull'uscita";
+                text: "trascina i punti · clic dentro una forma per sceglierla · fuori dai punti sposta tutto · frecce 1 px, Maiusc 10 px · Tab punto dopo · G griglia sull'uscita";
                 color: Theme.dim;
                 font-size: 11px;
                 vertical-alignment: center;
@@ -239,16 +266,74 @@ component OutEditor inherits Rectangle {
                         height: parent.height;
                         enabled: Out.has-sel;
                         pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down) { fs.focus(); Out.ed-pointer(0, self.mouse-x / self.width, self.mouse-y / self.height); }
-                            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { Out.ed-pointer(2, 0, 0); }
+                            if (e.kind == PointerEventKind.down) { fs.focus(); Out.ed-pointer(0, self.mouse-x / self.width, self.mouse-y / self.height, e.modifiers.shift, e.modifiers.control); }
+                            if (e.kind == PointerEventKind.move && self.pressed) { Out.ed-pointer(1, self.mouse-x / self.width, self.mouse-y / self.height, e.modifiers.shift, e.modifiers.control); }
+                            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { Out.ed-pointer(2, 0, 0, false, false); }
                         }
-                        moved => { Out.ed-pointer(1, self.mouse-x / self.width, self.mouse-y / self.height); }
                     }
                 }
             }
         }
-        Text { text: Out.point-info; color: Theme.warn; font-size: 12px; height: 18px; }
+        Text { text: Out.point-info; color: Theme.warn; font-size: 12px; height: 18px; min-width: 0; overflow: elide; }
     }
+}
+
+// riga dell'elenco di slice e maschere: nome (Maiusc o Ctrl = piu' maschere insieme), accesa, inversa, elimina
+component ElLine inherits Rectangle {
+    in property <ElRow> e;
+    height: 28px;
+    HorizontalLayout {
+        spacing: 3px;
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: root.e.selected ? (root.e.mk ? #38bdf8 : Theme.warn) : Theme.line;
+            background: ta.has-hover ? Theme.line2 : #111419;
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 4px;
+                spacing: 7px;
+                // tondo = maschera, rettangolo = slice
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 13px;
+                        height: root.e.mk ? 13px : 9px;
+                        border-radius: root.e.mk ? 6.5px : 1px;
+                        border-width: 1.5px;
+                        border-color: !root.e.on ? Theme.dim : root.e.mk ? #38bdf8 : Theme.warn;
+                    }
+                }
+                Text {
+                    text: root.e.name;
+                    color: root.e.on ? Theme.fg : Theme.dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                }
+            }
+            ta := TouchArea {
+                pointer-event(p) => {
+                    if (p.kind == PointerEventKind.down && p.button == PointerEventButton.left) { Out.el-select(root.e.mk, root.e.i, p.modifiers.shift || p.modifiers.control); }
+                }
+            }
+        }
+        if root.e.mk: Btn { text: root.e.inv ? "dentro" : "copre"; width: 50px; font-size: 10px; on: root.e.inv; on-color: Theme.a; clicked => { Out.el-inv(root.e.i); } }
+        Btn { text: root.e.on ? "ON" : "off"; width: 32px; font-size: 10px; on: root.e.on; on-color: Theme.ok; clicked => { Out.el-on(root.e.mk, root.e.i); } }
+        if root.e.i >= 0: ConfirmBtn { label: "×"; ask: "Sì?"; width: 30px; font-size: 10px; confirmed => { Out.el-del(root.e.mk, root.e.i); } }
+        if root.e.i < 0: Rectangle { width: 30px; }
+    }
+}
+
+// fila di tasti che mandano un comando alle forme scelte
+component OpRow inherits HorizontalLayout {
+    in property <[{t: string, op: string}]> ops;
+    spacing: 3px;
+    height: 30px;
+    for o in root.ops: Btn { text: o.t; horizontal-stretch: 1; min-width: 20px; font-size: 11px; enabled: Out.has-sel; clicked => { Out.el-op(o.op); } }
 }
 
 // comandi del mapping
@@ -267,6 +352,54 @@ component OutControls inherits Rectangle {
         height: max(sv.visible-height, self.preferred-height);
         padding: 8px;
         spacing: 6px;
+        Text { text: "Slice e maschere"; color: Theme.dim; font-size: 11px; }
+        VerticalLayout {
+            spacing: 3px;
+            for e in Out.els: ElLine { e: e; }
+        }
+        OpRow { ops: [{t: "+ Slice", op: "slice"}, {t: "+ Ovale", op: "ovale"}, {t: "+ Rettangolo", op: "rettangolo"}]; }
+        HorizontalLayout {
+            spacing: 3px;
+            height: 30px;
+            Btn { text: "Importa da Resolume…"; horizontal-stretch: 1; font-size: 11px; enabled: Out.has-sel; clicked => { Out.res-import(); } }
+            if Out.masks > 1: Btn { text: Out.el-kind == 3 ? "Una sola" : "Tutte insieme"; horizontal-stretch: 1; font-size: 11px; on: Out.el-kind == 3; on-color: #38bdf8; clicked => { Out.el-op(Out.el-kind == 3 ? "nessuna" : "tutte"); } }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        if Out.el-kind == 1 || Out.el-kind == 2: HorizontalLayout {
+            spacing: 4px;
+            nome := LineEdit {
+                // un altro elemento: il nome si riscrive (scrivendoci il campo si stacca dallo stato)
+                property <string> quale: Out.el-id;
+                changed quale => { self.text = Out.el-name; }
+                init => { self.text = Out.el-name; }
+                horizontal-stretch: 1;
+                edited(t) => { Out.el-rename(t); }
+            }
+            Btn { text: "Duplica"; width: 66px; min-height: 28px; font-size: 11px; clicked => { Out.el-op("dup"); } }
+        }
+        if Out.el-kind == 2: VerticalLayout {
+            spacing: 6px;
+            NumBox { label: "Sfum."; value: Out.mask-fe; hi: 10; changed(v) => { Out.num("fe", v); } }
+            OpRow { ops: [{t: "+ vertice", op: "add"}, {t: "− vertice", op: "del"}, {t: "Centra", op: "center"}]; }
+            OpRow { ops: [{t: "Angolo", op: "corner"}, {t: "Curva", op: "smooth"}, {t: "Tutti angoli", op: "all"}]; }
+            OpRow { ops: [{t: "Specchia ↔", op: "fliph"}, {t: "Specchia ↕", op: "flipv"}]; }
+            Text { text: "Quadrati = vertici, tondi = curve. «dentro»: si vede solo dentro la forma. «copre»: dentro la forma è nero."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+        }
+        if Out.el-kind == 3: VerticalLayout {
+            spacing: 6px;
+            Text { text: Out.group-n + " maschere insieme (Maiusc + clic per aggiungere o togliere)"; color: #38bdf8; font-size: 11px; wrap: word-wrap; }
+            NumBox { label: "Sfum."; value: Out.mask-fe; hi: 10; changed(v) => { Out.num("fe", v); } }
+            OpRow { ops: [{t: "Accendi", op: "on"}, {t: "Spegni", op: "off"}, {t: "Dentro", op: "inv"}, {t: "Coprono", op: "norm"}]; }
+            OpRow { ops: [{t: "Specchia ↔", op: "fliph"}, {t: "Specchia ↕", op: "flipv"}, {t: "Centra", op: "center"}]; }
+            HorizontalLayout {
+                spacing: 3px;
+                height: 30px;
+                Btn { text: "Duplica"; horizontal-stretch: 1; font-size: 11px; clicked => { Out.el-op("dup"); } }
+                ConfirmBtn { label: "Elimina"; horizontal-stretch: 1; font-size: 11px; confirmed => { Out.el-op("elimina"); } }
+            }
+        }
+        if Out.el-kind < 2: VerticalLayout {
+            spacing: 6px;
         HorizontalLayout {
             spacing: 4px;
             height: 34px;
@@ -287,7 +420,6 @@ component OutControls inherits Rectangle {
                 clicked => { Out.set-n(n); }
             }
         }
-        Btn { text: Out.show-grid ? "Griglia sull'uscita: ACCESA (G)" : "Griglia sull'uscita: spenta (G)"; height: 34px; font-size: 12px; on: Out.show-grid; on-color: Theme.warn; clicked => { Out.toggle-show(); } }
         HorizontalLayout {
             spacing: 4px;
             height: 34px;
@@ -305,8 +437,17 @@ component OutControls inherits Rectangle {
         NumBox { label: "Dx"; value: Out.fr; step: 0.5; hi: 50; changed(v) => { Out.num("fr", v); } }
         NumBox { label: "Su"; value: Out.ft; step: 0.5; hi: 50; changed(v) => { Out.num("ft", v); } }
         NumBox { label: "Giù"; value: Out.fb; step: 0.5; hi: 50; changed(v) => { Out.num("fb", v); } }
+        }
+        Text { text: "Tutta l'uscita"; color: Theme.dim; font-size: 11px; }
+        Btn { text: Out.show-grid ? "Griglia sull'uscita: ACCESA (G)" : "Griglia sull'uscita: spenta (G)"; height: 34px; font-size: 12px; on: Out.show-grid; on-color: Theme.warn; clicked => { Out.toggle-show(); } }
         NumBox { label: "Luce"; value: Out.bri * 100; step: 1; hi: 150; home: 100; decimals: 0; unit: " %"; changed(v) => { Out.num("bri", v / 100); } }
-        Btn { text: Out.mirror ? "Specchiata (retroproiezione)" : "Non specchiata"; height: 34px; font-size: 12px; on: Out.mirror; on-color: Theme.a; clicked => { Out.toggle-mirror(); } }
+        NumBox { label: "Contr."; value: Out.con * 100; step: 1; hi: 200; home: 100; decimals: 0; unit: " %"; changed(v) => { Out.num("con", v / 100); } }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 34px;
+            Btn { text: Out.mirror ? "Specchiata" : "Non specchiata"; horizontal-stretch: 1; font-size: 11px; on: Out.mirror; on-color: Theme.a; clicked => { Out.toggle-mirror(); } }
+            ConfirmBtn { label: "Reset tutto"; ask: "Tutto?"; horizontal-stretch: 1; font-size: 11px; enabled: Out.has-sel; confirmed => { Out.reset-all(); } }
+        }
         Text { text: "Mapping · " + Out.saved-when; color: Theme.dim; font-size: 11px; overflow: elide; }
         HorizontalLayout {
             spacing: 4px;

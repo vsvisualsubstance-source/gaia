@@ -2579,7 +2579,8 @@ function engSrc(i){const c=S.ch[i],r=RT[i];
   return 'x:'+c.src}
 function engModel(){return {res:S.res,trans:S.trans,transBlend:S.transBlend,
   outputs:S.outputs.map((o,k)=>({id:o.id,name:o.name,src:o.src,x:o.x,y:o.y,w:o.w,h:o.h,fl:o.fl,fr:o.fr,ft:o.ft,fb:o.fb,mirror:!!o.mirror,bri:o.bri,mon:o.emon??(k===0?'*':''),map:{corners:o.map.corners,n:o.map.n,off:o.map.off},
-    show:!!o.map.show||performance.now()<identUntil,mode:o.map.mode,sel:SELH.get(o.id)??0})),
+    show:!!o.map.show||performance.now()<identUntil,mode:o.map.mode,sel:SELH.get(tSelId(o))??0,
+    con:o.con??1,mainOn:o.mainOn!==false,sl:o.sl||[],mk:o.mk||[],el:(s=>[s.t,s.i])(edSel(o))})),
   ch:S.ch.map((c,i)=>({src:engSrc(i),ab:c.ab,blend:c.blend,fit:c.fit,crop:c.crop||CROP0,loop:!(RT[i].mtype==='video'&&RT[i].media&&!RT[i].media.loop)}))}}
 function engFrame(){const q=x=>Math.round(x*1e4)/1e4;
   return {xf:q(S.xf),master:q(S.master),ch:S.ch.map((c,i)=>{const r=RT[i],e=r.eff,f=c.fx,m=r.media,v=c.src==='video'&&r.mtype==='video'&&m;

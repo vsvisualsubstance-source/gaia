@@ -10,6 +10,7 @@ midir = "0.11.2"   # controller MIDI della Standalone (28/12/2026, midi.rs)
 rfd = { version = "0.15", default-features = false }
 serde_json.workspace = true
 raw-window-handle = "0.6"
+roxmltree = "0.21"   # import dell'Advanced Output di Resolume (forme.rs)
 slint = { workspace = true, features = ["raw-window-handle-06"] }
 tungstenite.workspace = true
 

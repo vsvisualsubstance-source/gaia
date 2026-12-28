@@ -1783,6 +1783,7 @@ dependencies = [
  "midir",
  "raw-window-handle",
  "rfd",
+ "roxmltree",
  "serde_json",
  "slint",
  "slint-build",

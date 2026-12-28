@@ -10,6 +10,7 @@ pub struct Look {
     pub feather: [f64; 4], // sx, dx, su, giu  0..1
     pub mirror: bool,
     pub bri: f64,
+    pub con: f64,
 }
 
 /// immagine RGBA (w x h)
@@ -26,11 +27,24 @@ fn ramp(x: f64, w: f64) -> f64 {
     if w <= 0.0 { 1.0 } else { (x / w).clamp(0.0, 1.0).powf(1.0 / 2.2) }
 }
 
-/// sorgente deformata in `out` (RGBA w x h, gia' allocato): nero dove non arriva niente
-pub fn warp(out: &mut [u8], w: usize, h: usize, src: Option<&Img>, map: &Map, look: &Look) {
+/// tutto nero, prima delle slice
+pub fn nero(out: &mut [u8]) {
     for p in out.chunks_exact_mut(4) {
         p.copy_from_slice(&[0, 0, 0, 255]);
     }
+}
+
+/// maschera dell'uscita sopra a tutte le slice (255 = si vede)
+pub fn maschera(out: &mut [u8], mk: &[u8]) {
+    for (p, m) in out.chunks_exact_mut(4).zip(mk).filter(|(_, m)| **m < 255) {
+        for v in &mut p[..3] {
+            *v = (*v as u16 * *m as u16 / 255) as u8;
+        }
+    }
+}
+
+/// una slice: sorgente deformata sopra a quello che c'e' in `out` (RGBA w x h)
+pub fn warp(out: &mut [u8], w: usize, h: usize, src: Option<&Img>, map: &Map, look: &Look) {
     let hm = homog(&map.corners);
     let n = T + 1;
     // vertici della maglia in pixel dell'uscita, con (u, v) della sorgente
@@ -59,7 +73,7 @@ pub fn warp(out: &mut [u8], w: usize, h: usize, src: Option<&Img>, map: &Map, lo
                 if ch { [70.0, 74.0, 82.0] } else { [40.0, 43.0, 50.0] }
             }
         };
-        [(c[0] * a).min(255.0) as u8, (c[1] * a).min(255.0) as u8, (c[2] * a).min(255.0) as u8]
+        c.map(|x| (((x - 127.5) * look.con + 127.5).clamp(0.0, 255.0) * a).min(255.0) as u8)
     };
     let mut tri = |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64), c: (f64, f64, f64, f64)| {
         let (x0, x1) = (a.0.min(b.0).min(c.0).floor().max(0.0) as i64, a.0.max(b.0).max(c.0).ceil().min(w as f64 - 1.0) as i64);
@@ -128,6 +142,80 @@ fn disc(out: &mut [u8], w: usize, h: usize, cx: f64, cy: f64, r: f64, fill: [u8;
 }
 
 pub const ORANGE: [u8; 3] = [255, 176, 32];
+pub const AZZURRO: [u8; 3] = [56, 189, 248];
+pub const GRIGIO: [u8; 3] = [150, 150, 150];
+pub const BIANCO: [u8; 3] = [255, 255, 255];
+
+/// contorno chiuso (coordinate 0..1); `tratti` = tratteggiato, `spesso` = 2 punti
+pub fn contorno(out: &mut [u8], w: usize, h: usize, p: &[[f64; 2]], c: [u8; 3], a: f32, tratti: bool, spesso: bool) {
+    let mut s = 0.0; // strada fatta, per il tratteggio
+    for k in 0..p.len() {
+        let (a0, b0) = (p[k], p[(k + 1) % p.len()]);
+        let (x, y) = ([a0[0] * w as f64, a0[1] * h as f64], [b0[0] * w as f64, b0[1] * h as f64]);
+        let l = (y[0] - x[0]).abs().max((y[1] - x[1]).abs()).ceil().clamp(1.0, 20000.0);
+        for i in 0..l as usize {
+            if tratti && (s + i as f64) % 9.0 >= 5.0 {
+                continue;
+            }
+            let t = i as f64 / l;
+            let (px, py) = ((x[0] + (y[0] - x[0]) * t) as i64, (x[1] + (y[1] - x[1]) * t) as i64);
+            blend(out, w, h, px, py, c, a);
+            if spesso {
+                blend(out, w, h, px + 1, py, c, a);
+                blend(out, w, h, px, py + 1, c, a);
+            }
+        }
+        s += l;
+    }
+}
+
+fn quadro(out: &mut [u8], w: usize, h: usize, p: [f64; 2], r: f64, fill: [u8; 3], fa: f32, ring: [u8; 3]) {
+    let (cx, cy, r) = ((p[0] * w as f64) as i64, (p[1] * h as f64) as i64, r as i64);
+    for y in -r..=r {
+        for x in -r..=r {
+            let bordo = x.abs().max(y.abs()) > r - 2;
+            blend(out, w, h, cx + x, cy + y, if bordo { ring } else { fill }, if bordo { 1.0 } else { fa });
+        }
+    }
+}
+
+fn raggio(w: usize, h: usize) -> f64 {
+    (w.min(h) as f64 / 90.0).clamp(5.0, 9.0)
+}
+
+/// la maschera nell'editor: contorno, maniglie delle curve (tondi) e vertici (quadrati)
+pub fn maschera_scelta(out: &mut [u8], w: usize, h: usize, m: &gaia_link::maschere::Maschera, sel: usize) {
+    contorno(out, w, h, &m.contorno(24), AZZURRO, 1.0, false, true);
+    let r = raggio(w, h);
+    let px = |p: [f64; 2]| [p[0] * w as f64, p[1] * h as f64];
+    for (j, n) in m.nodi.iter().enumerate() {
+        for (q, c) in [(1, n.i), (2, n.o)] {
+            if c == n.p {
+                continue;
+            }
+            line(out, w, h, px(n.p), px(c), AZZURRO, 0.7);
+            let on = sel == 3 * j + q;
+            disc(out, w, h, px(c)[0], px(c)[1], if on { r * 0.9 } else { r * 0.7 }, if on { AZZURRO } else { [0, 0, 0] }, if on { 1.0 } else { 0.7 }, AZZURRO);
+        }
+        let on = sel / 3 == j;
+        quadro(out, w, h, n.p, if on && sel % 3 == 0 { r * 1.2 } else { r * 0.9 }, if on { AZZURRO } else { [0, 0, 0] }, if on { 1.0 } else { 0.7 }, AZZURRO);
+    }
+}
+
+/// piu' maschere insieme: contorni pieni, riquadro, angoli per scalare e tondo per ruotare
+pub fn gruppo(out: &mut [u8], w: usize, h: usize, ms: &[&gaia_link::maschere::Maschera], b: [f64; 4], man: &[[f64; 2]; 5]) {
+    for m in ms {
+        contorno(out, w, h, &m.contorno(24), AZZURRO, 1.0, false, true);
+    }
+    contorno(out, w, h, &man[..4], BIANCO, 1.0, true, false);
+    let px = |p: [f64; 2]| [p[0] * w as f64, p[1] * h as f64];
+    line(out, w, h, px(man[4]), px([man[4][0], b[1]]), BIANCO, 1.0);
+    let r = raggio(w, h);
+    for p in &man[..4] {
+        quadro(out, w, h, *p, r, AZZURRO, 1.0, BIANCO);
+    }
+    disc(out, w, h, px(man[4])[0], px(man[4])[1], r, AZZURRO, 1.0, BIANCO);
+}
 
 /// griglia deformata (8 x 8 linee) e punti da regolare, il selezionato piu' grande e pieno
 pub fn overlay(out: &mut [u8], w: usize, h: usize, map: &Map, sel: usize) {
@@ -145,7 +233,7 @@ pub fn overlay(out: &mut [u8], w: usize, h: usize, map: &Map, sel: usize) {
             line(out, w, h, pt(s0, fa), pt(s1, fa), ORANGE, 0.75);
         }
     }
-    let r = (w.min(h) as f64 / 90.0).clamp(5.0, 9.0);
+    let r = raggio(w, h);
     for (k, p) in map.handles().iter().enumerate() {
         let on = k == sel;
         disc(out, w, h, p[0] * w as f64, p[1] * h as f64, if on { r * 1.4 } else { r }, if on { ORANGE } else { [0, 0, 0] }, if on { 1.0 } else { 0.6 }, ORANGE);
@@ -157,7 +245,7 @@ mod tests {
     use super::*;
 
     fn look() -> Look {
-        Look { crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0 }
+        Look { crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, con: 1.0 }
     }
 
     #[test]
@@ -192,6 +280,14 @@ mod tests {
         let mut o3 = vec![0u8; w * h * 4];
         warp(&mut o3, w, h, Some(&src), &Map::default(), &Look { feather: [0.5, 0.0, 0.0, 0.0], ..look() });
         assert!(o3[(20 * w + 1) * 4] < o3[(20 * w + 30) * 4]);
+        // contrasto 0 = grigio a meta'; la maschera copre
+        let mut o4 = vec![0u8; w * h * 4];
+        warp(&mut o4, w, h, Some(&src), &Map::default(), &Look { con: 0.0, ..look() });
+        assert_eq!(o4[(20 * w + 30) * 4], 127);
+        let mut mk = vec![255u8; w * h];
+        mk[20 * w + 30] = 0;
+        maschera(&mut o4, &mk);
+        assert_eq!((o4[(20 * w + 30) * 4], o4[(20 * w + 31) * 4]), (0, 127));
         // griglia e punti: disegnati sopra
         overlay(&mut o3, w, h, &Map::default(), 0);
         assert_eq!([o3[0], o3[1], o3[2]], ORANGE);

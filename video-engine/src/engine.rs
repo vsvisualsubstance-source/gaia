@@ -13,6 +13,7 @@ mod vtl;
 mod acue;
 mod link;
 use crate::mapping::Map;
+use gaia_link::maschere::Maschera;
 use crate::player::{Frame, Player};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -413,6 +414,49 @@ pub struct OutCfg {
     pub show: bool, // griglia e punti del mapping sull'uscita (tasto G, Identifica)
     pub mesh: bool, // modo mesh (punti della griglia) invece del corner pin
     pub sel: usize, // punto selezionato nell'editor della Regia
+    // Regia v56 (28/12/2026): contrasto, slice (altre parti della sorgente su altre zone), maschere
+    pub con: f32,
+    pub main_on: bool, // la slice principale (i campi qui sopra) e' accesa
+    pub slice: Vec<Slice>,
+    pub mk: Vec<Maschera>,
+    pub el: (bool, i64), // elemento nell'editor: (e' una maschera, indice; -1 = slice principale)
+}
+
+/// una slice in piu' (`sl` della Regia): ritaglio, bordi e mapping suoi; il resto e' dell'uscita
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slice {
+    pub on: bool,
+    pub crop: [f32; 4],
+    pub feather: [f32; 4],
+    pub map: Map,
+    pub mesh: bool,
+}
+
+impl Slice {
+    fn from_json(o: &Value) -> Slice {
+        let f = |k: &str, d: f64| (o[k].as_f64().unwrap_or(d) / 100.0) as f32;
+        // il modo sta accanto a map nell'uscita (engModel), dentro nelle slice (formato del set)
+        let mode = o["mode"].as_str().or(o["map"]["mode"].as_str());
+        Slice { on: o["on"].as_bool().unwrap_or(true), crop: [f("x", 0.0), f("y", 0.0), f("w", 100.0), f("h", 100.0)],
+                feather: [f("fl", 0.0), f("fr", 0.0), f("ft", 0.0), f("fb", 0.0)], map: Map::from_json(&o["map"]), mesh: mode == Some("mesh") }
+    }
+}
+
+impl Default for OutCfg {
+    fn default() -> Self {
+        OutCfg { id: 0, name: String::new(), src: "pgm".into(), crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, mon: "*".into(),
+                 map: Map::default(), show: false, mesh: false, sel: 0, con: 1.0, main_on: true, slice: Vec::new(), mk: Vec::new(), el: (false, -1) }
+    }
+}
+
+impl OutCfg {
+    /// quello che si disegna, dal basso: slice principale e slice accese, con l'indice (-1 = principale)
+    pub fn parti(&self) -> Vec<(i64, [f32; 4], [f32; 4], &Map, bool)> {
+        let mut v = Vec::with_capacity(1 + self.slice.len());
+        if self.main_on { v.push((-1, self.crop, self.feather, &self.map, self.mesh)); }
+        v.extend(self.slice.iter().enumerate().filter(|(_, s)| s.on).map(|(i, s)| (i as i64, s.crop, s.feather, &s.map, s.mesh)));
+        v
+    }
 }
 
 /// ritaglio (19/12): {l, t, r, b} in frazioni (solo le chiavi date), "reset" = niente ritaglio.
@@ -1760,13 +1804,16 @@ impl Engine {
         if let Some(c) = v.get("comp") { self.prog.apply(&json!("reset")); self.prog.apply(c); }
         if let Some(outs) = v["outputs"].as_array() {
             let n: Vec<OutCfg> = outs.iter().map(|o| {
-                let f = |k: &str, d: f64| o[k].as_f64().unwrap_or(d) as f32;
+                let m = Slice::from_json(o);
                 OutCfg {
                     id: o["id"].as_i64().unwrap_or(0), name: o["name"].as_str().unwrap_or("").into(), src: o["src"].as_str().unwrap_or("pgm").into(),
-                    crop: [f("x", 0.0) / 100.0, f("y", 0.0) / 100.0, f("w", 100.0) / 100.0, f("h", 100.0) / 100.0],
-                    feather: [f("fl", 0.0) / 100.0, f("fr", 0.0) / 100.0, f("ft", 0.0) / 100.0, f("fb", 0.0) / 100.0],
-                    mirror: o["mirror"].as_bool().unwrap_or(false), bri: f("bri", 1.0), mon: o["mon"].as_str().unwrap_or("").into(), map: Map::from_json(&o["map"]),
-                    show: o["show"].as_bool().unwrap_or(false), mesh: o["mode"].as_str() == Some("mesh"), sel: o["sel"].as_u64().unwrap_or(0) as usize,
+                    crop: m.crop, feather: m.feather, map: m.map, mesh: m.mesh,
+                    mirror: o["mirror"].as_bool().unwrap_or(false), bri: o["bri"].as_f64().unwrap_or(1.0) as f32, mon: o["mon"].as_str().unwrap_or("").into(),
+                    show: o["show"].as_bool().unwrap_or(false), sel: o["sel"].as_u64().unwrap_or(0) as usize,
+                    con: o["con"].as_f64().unwrap_or(1.0).clamp(0.0, 4.0) as f32, main_on: o["mainOn"].as_bool().unwrap_or(true),
+                    slice: o["sl"].as_array().into_iter().flatten().filter(|x| x.is_object()).take(100).map(Slice::from_json).collect(),
+                    mk: gaia_link::maschere::da_json(&o["mk"]),
+                    el: (o["el"][0].as_str() == Some("m"), o["el"][1].as_i64().unwrap_or(-1)),
                 }
             }).collect();
             let key = |o: &Vec<OutCfg>| o.iter().map(|x| format!("{}|{}", x.id, x.mon)).collect::<Vec<_>>().join(",");
@@ -2205,6 +2252,8 @@ mod tests {
         assert_eq!((e.trans, e.tblend), (6, 2));
         assert_eq!(e.outputs.len(), 1);
         assert!((e.outputs[0].crop[0] - 0.5).abs() < 1e-6 && e.outputs[0].map.n == 2);
+        // slice, maschere e contrasto (v56); chi non li manda ha l'uscita di prima
+        assert_eq!((e.outputs[0].con, e.outputs[0].parti().len(), e.outputs[0].mk.len()), (1.0, 1, 0));
         e.handle(&json!({ "cmd": "regia.frame", "xf": 0.3, "master": 0.9, "ch": [
             [1, 1.5, 10, 0, 0, 0, 100, 100, 100, 0, 0, 4, 12.5, null, false, 200, 1],
             [0.5, 1, 0, 0, 0, 0, 100, 100, 100, 0, 0, 4, 0, 3.0, false, 0, 1],

@@ -11,6 +11,7 @@
 //! dissolvenze vengono uguali alla Regia. Le superfici delle finestre sono non sRGB per lo stesso motivo.
 
 use crate::engine::{ChanDraw, OutCfg, Scene, hsl};
+use gaia_link::maschere::Maschera;
 use crate::mapping::{self, Map};
 use crate::player::Frame;
 use std::collections::HashMap;
@@ -620,7 +621,8 @@ struct U { a: vec4<f32> };
 
 const SH_OUT: &str = r#"
 // crop: x, y, w, h | feather: sinistra, destra, alto, basso | misc: specchio, luminosita', nero, griglia
-struct U { crop: vec4<f32>, feather: vec4<f32>, misc: vec4<f32> };
+// fin: larghezza e altezza dell'uscita, contrasto, 1 = maschera in t1
+struct U { crop: vec4<f32>, feather: vec4<f32>, misc: vec4<f32>, fin: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
 struct VI { @location(0) pos: vec4<f32>, @location(1) uv: vec2<f32> };
 @vertex fn vs_out(v: VI) -> VOut {
@@ -636,9 +638,12 @@ fn rp(x: f32, w: f32) -> f32 {
 @fragment fn fs_out(i: VOut) -> @location(0) vec4<f32> {
     var uu = i.uv;
     if (u.misc.x > 0.5) { uu.x = 1.0 - uu.x; }
-    let c = textureSampleLevel(t0, smp, u.crop.xy + uu * u.crop.zw, 0.0).rgb;
+    var c = textureSampleLevel(t0, smp, u.crop.xy + uu * u.crop.zw, 0.0).rgb;
+    c = clamp((c - 0.5) * u.fin.z + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
     let a = rp(i.uv.x, u.feather.x) * rp(1.0 - i.uv.x, u.feather.y) * rp(i.uv.y, u.feather.z) * rp(1.0 - i.uv.y, u.feather.w);
     var col = c * a * u.misc.y * (1.0 - u.misc.z);
+    // maschera: nelle coordinate dell'uscita, sopra a tutte le slice
+    if (u.fin.w > 0.5) { col *= textureSampleLevel(t1, smp, i.pos.xy / u.fin.xy, 0.0).r; }
     // griglia del mapping (8 divisioni come la Regia): linee nelle coordinate della maglia, quindi
     // seguono prospettiva e deformazioni; spessore di circa 1 pixel sullo schermo
     let gu = i.uv * 8.0;
@@ -651,12 +656,18 @@ fn rp(x: f32, w: f32) -> f32 {
 
 const SH_HND: &str = r#"
 // punti del mapping: cerchi in pixel dello schermo. px: larghezza, altezza, raggio
+// sel: 0 punto, 1 punto scelto; maschere in azzurro: 2 vertice, 3 scelto, 4 contorno, 5 maniglia
+fn scala(s: f32) -> f32 {
+    if (s > 4.5) { return 0.7; }
+    if (s > 3.5) { return 0.3; }
+    return select(1.0, 1.5, abs(s - 1.0) < 0.5 || abs(s - 3.0) < 0.5);
+}
 struct U { px: vec4<f32> };
 @group(0) @binding(3) var<uniform> u: U;
 struct HO { @builtin(position) pos: vec4<f32>, @location(0) q: vec2<f32>, @location(1) sel: f32 };
 @vertex fn vs_h(@builtin(vertex_index) vi: u32, @location(0) p: vec2<f32>, @location(1) sel: f32) -> HO {
     let c = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u)) * 2.0 - 1.0;
-    let r = u.px.z * select(1.0, 1.5, sel > 0.5) + 2.0;
+    let r = u.px.z * scala(sel) + 2.0;
     let off = c * r / u.px.xy * 2.0;
     var o: HO;
     o.pos = vec4<f32>(p.x * 2.0 - 1.0 + off.x, 1.0 - p.y * 2.0 - off.y, 0.0, 1.0);
@@ -665,12 +676,13 @@ struct HO { @builtin(position) pos: vec4<f32>, @location(0) q: vec2<f32>, @locat
     return o;
 }
 @fragment fn fs_h(i: HO) -> @location(0) vec4<f32> {
-    let r = u.px.z * select(1.0, 1.5, i.sel > 0.5);
+    let r = u.px.z * scala(i.sel);
     let d = length(i.q);
     let ring = clamp(1.5 - abs(d - (r - 1.0)), 0.0, 1.0);
     let inside = clamp(r - d, 0.0, 1.0);
-    let orange = vec3<f32>(1.0, 0.69, 0.125);
-    let fill = select(vec4<f32>(0.0, 0.0, 0.0, 0.6), vec4<f32>(orange, 1.0), i.sel > 0.5);
+    let orange = select(vec3<f32>(1.0, 0.69, 0.125), vec3<f32>(0.22, 0.74, 0.97), i.sel > 1.5);
+    let pieno = abs(i.sel - 1.0) < 0.5 || abs(i.sel - 3.0) < 0.5 || abs(i.sel - 4.0) < 0.5;
+    let fill = select(vec4<f32>(0.0, 0.0, 0.0, 0.6), vec4<f32>(orange, 1.0), pieno);
     return vec4<f32>(mix(fill.rgb, orange, ring), max(fill.a * inside, ring));
 }
 "#;
@@ -734,6 +746,48 @@ fn fit_scale(ao: f32, vw: u32, vh: u32, fit: u32, crop: [f32; 4]) -> [f32; 2] {
 /// larghezza e altezza rimaste dopo il ritaglio (frazioni del frame)
 fn crop_wh(c: [f32; 4]) -> (f32, f32) { ((1.0 - c[0] - c[2]).max(0.1), (1.0 - c[1] - c[3]).max(0.1)) }
 
+type Chiave = ((u32, u32), Vec<Maschera>);
+
+/// quello che resta sulla scheda per ogni uscita: maglie delle slice e texture delle maschere.
+/// Le maschere le disegna un filo a parte (fino a 30 ms): intanto l'uscita tiene quella di prima
+#[derive(Default)]
+struct UscGpu {
+    maglie: Vec<(Map, wgpu::Buffer)>,
+    mk: Option<Tex>,
+    chiesta: Option<Chiave>,
+    /// com'era l'ultima volta che si e' disegnata: resta cosi' finche' la prima maschera non e' pronta
+    vista: Option<OutCfg>,
+}
+
+/// il filo che disegna le maschere: chiede (uscita, chiave), risponde coi punti. Se trascinando ne
+/// arrivano piu' d'una, conta l'ultima di ogni uscita
+struct Mascheraio {
+    chiedi: std::sync::mpsc::Sender<(i64, Chiave)>,
+    pronte: std::sync::mpsc::Receiver<(i64, (u32, u32), Vec<u8>)>,
+}
+
+impl Mascheraio {
+    fn new() -> Self {
+        let (chiedi, da_fare) = std::sync::mpsc::channel::<(i64, Chiave)>();
+        let (manda, pronte) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("maschere".into()).spawn(move || {
+            while let Ok(prima) = da_fare.recv() {
+                let mut coda = vec![prima];
+                for (id, k) in da_fare.try_iter() {
+                    coda.retain(|c| c.0 != id);
+                    coda.push((id, k));
+                }
+                for (id, ((w, h), mk)) in coda {
+                    if let Some(px) = gaia_link::maschere::disegna(&mk, w as usize, h as usize) {
+                        if manda.send((id, (w, h), px)).is_err() { return; }
+                    }
+                }
+            }
+        });
+        Mascheraio { chiedi, pronte }
+    }
+}
+
 /// una finestra d'uscita (un monitor)
 pub struct Win {
     pub id: i64,
@@ -741,8 +795,6 @@ pub struct Win {
     pub window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    vbuf: Option<wgpu::Buffer>,
-    map: Option<Map>,
     /// righe della finestra sotto il bordo dello schermo (`SBORDO` a tutto schermo): non si disegnano
     sbordo: u32,
 }
@@ -861,6 +913,8 @@ pub struct Comp {
     hnd_shader: wgpu::ShaderModule,
     p_hnd: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     p_out: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    usc: HashMap<i64, UscGpu>,
+    mascheraio: Mascheraio,
     ibuf: wgpu::Buffer,
     icount: u32,
     dummy: (Tex, Tex),
@@ -1054,7 +1108,7 @@ impl Comp {
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), usc: HashMap::new(), mascheraio: Mascheraio::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1072,7 +1126,7 @@ impl Comp {
         // solo oltre 1080p: a 1080p due bastano, e il terzo costa 17 ms
         config.desired_maximum_frame_latency = if sbordo > 0 { 3 } else { 2 };
         surface.configure(&self.device, &config);
-        self.wins.push(Win { id, mon: mon.to_string(), window, surface, config, vbuf: None, map: None, sbordo });
+        self.wins.push(Win { id, mon: mon.to_string(), window, surface, config, sbordo });
     }
 
     pub fn add_window(&mut self, window: Arc<Window>, id: i64, mon: &str) -> anyhow::Result<()> {
@@ -1362,6 +1416,91 @@ impl Comp {
             cache: None,
         });
         self.p_out.insert(fmt, p);
+    }
+
+    /// maschere arrivate dal filo che le disegna: sulla scheda video
+    fn maschere_pronte(&mut self) {
+        while let Ok((id, (w, h), px)) = self.mascheraio.pronte.try_recv() {
+            let Some(g) = self.usc.get_mut(&id) else { continue };
+            if g.chiesta.is_none() { continue; } // tolte nel frattempo
+            if g.mk.as_ref().is_none_or(|t| (t.tex.width(), t.tex.height()) != (w, h)) {
+                g.mk = Some(mk_tex(&self.device, w, h, wgpu::TextureFormat::R8Unorm, false));
+            }
+            self.queue.write_texture(g.mk.as_ref().unwrap().tex.as_image_copy(), &px,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        }
+    }
+
+    /// cosa disegnare per un'uscita `w` x `h`: slice principale e slice accese (dal basso), ognuna con
+    /// i suoi dati e la sua maglia. `mis` = misura per la maschera, `griglia` = col mapping (tasto G)
+    fn parti_uscita(&mut self, o: &OutCfg, (w, h): (u32, u32), mis: (u32, u32), nero: bool, griglia: bool, fin: (Src, Src, Src)) -> Vec<(wgpu::BindGroup, wgpu::Buffer)> {
+        let mut g = self.usc.remove(&o.id).unwrap_or_default();
+        let vuole = o.mk.iter().any(|m| m.on);
+        if !vuole {
+            (g.mk, g.chiesta) = (None, None);
+        } else if g.chiesta.as_ref().is_none_or(|c| c.0 != mis || c.1 != o.mk) {
+            let k = (mis, o.mk.clone());
+            let _ = self.mascheraio.chiedi.send((o.id, k.clone()));
+            g.chiesta = Some(k);
+        }
+        // la prima maschera non e' ancora pronta: l'uscita resta com'era (mai un lampo senza maschera);
+        // se non si e' mai vista, nero
+        let manca = vuole && g.mk.is_none();
+        let cfg = match &g.vista {
+            Some(v) if manca => v.clone(),
+            _ => o.clone(),
+        };
+        let nero = nero || (manca && g.vista.is_none());
+        let (mut out, mut dati) = (Vec::new(), Vec::new());
+        for (n, (i, crop, fe, map, _)) in cfg.parti().into_iter().enumerate() {
+            if g.maglie.get(n).is_none_or(|m| m.0 != *map) {
+                let v = map.mesh();
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                self.queue.write_buffer(&buf, 0, bytemuck::cast_slice(&v));
+                if n < g.maglie.len() { g.maglie[n] = (map.clone(), buf); } else { g.maglie.push((map.clone(), buf)); }
+            }
+            let scelta = !cfg.el.0 && cfg.el.1 == i;
+            dati.push((n, [crop[0], crop[1], crop[2], crop[3], fe[0], fe[1], fe[2], fe[3],
+                       if cfg.mirror { 1.0 } else { 0.0 }, cfg.bri, if nero { 1.0 } else { 0.0 }, if griglia && cfg.show && scelta { 1.0 } else { 0.0 },
+                       w as f32, h as f32, cfg.con, if g.mk.is_some() { 1.0 } else { 0.0 }]));
+        }
+        for (n, d) in dati {
+            let u = self.ubuf(&d);
+            let bg = self.bind(self.view(Self::src_of(&cfg.src, fin.0, fin.1, fin.2)), g.mk.as_ref().map_or(&self.dummy.1.view, |t| &t.view), u);
+            out.push((bg, g.maglie[n].1.clone()));
+        }
+        if !manca { g.vista = Some(cfg); }
+        self.usc.insert(o.id, g);
+        out
+    }
+
+    /// punti dell'elemento nell'editor: (x, y, tipo) come li vuole lo shader dei punti
+    fn punti_uscita(o: &OutCfg) -> Vec<f32> {
+        let mut v = Vec::new();
+        if !o.el.0 {
+            let (map, mesh) = match o.slice.get(o.el.1.max(-1) as usize) {
+                Some(s) if o.el.1 >= 0 => (&s.map, s.mesh),
+                _ => (&o.map, o.mesh),
+            };
+            for (i, p) in map.handles(mesh).iter().enumerate() { v.extend([p[0] as f32, p[1] as f32, if i == o.sel { 1.0 } else { 0.0 }]); }
+            return v;
+        }
+        let Some(m) = o.mk.get(o.el.1.max(0) as usize) else { return v };
+        let c = m.contorno(24);
+        for k in 0..c.len() {
+            let (a, b) = (c[k], c[(k + 1) % c.len()]);
+            let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 0.008).ceil().clamp(1.0, 125.0) as usize;
+            for s in 0..n {
+                let t = s as f64 / n as f64;
+                v.extend([(a[0] + (b[0] - a[0]) * t) as f32, (a[1] + (b[1] - a[1]) * t) as f32, 4.0]);
+            }
+        }
+        for (k, n) in m.nodi.iter().enumerate() {
+            for q in [n.i, n.o] { if q != n.p { v.extend([q[0] as f32, q[1] as f32, 5.0]); } }
+            v.extend([n.p[0] as f32, n.p[1] as f32, if k == o.sel / 3 { 3.0 } else { 2.0 }]);
+        }
+        v
     }
 
     /// disegna la scena in tutte le finestre e le presenta al prossimo refresh.
@@ -1708,7 +1847,9 @@ impl Comp {
             copied.push(key.clone());
         }
 
-        let default_out = OutCfg { id: 0, name: String::new(), src: "pgm".into(), crop: [0.0, 0.0, 1.0, 1.0], feather: [0.0; 4], mirror: false, bri: 1.0, mon: "*".into(), map: Map::default(), show: false, mesh: false, sel: 0 };
+        let default_out = OutCfg::default();
+        self.maschere_pronte();
+        self.usc.retain(|id, _| *id == 0 || outs.iter().any(|o| o.id == *id));
 
         // registrazione: sorgente alla risoluzione del file -> NV12 sulla GPU -> copia in un buffer
         // libero (3 al massimo, letti ai frame dopo). Nessun buffer libero: il frame si perde.
@@ -1746,12 +1887,9 @@ impl Comp {
                         // un'uscita come esce: ritaglio, bordi, specchio, luminosita' e mapping
                         let o = outs.iter().find(|o| o.id == id).cloned().unwrap_or_else(|| default_out.clone());
                         self.out_pipeline(FMT);
-                        let v = o.map.mesh();
-                        let vb = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-                        self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&v));
-                        let u = self.ubuf(&[o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
-                                            if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, 0.0]); // la registrazione non ha la griglia
-                        let bg = self.bind(self.view(Self::src_of(&o.src, a_fin, b_fin, p_fin)), &self.dummy.1.view, u);
+                        // la maschera ha la misura della finestra, se c'e' (la stessa texture per tutte e due)
+                        let mis = self.wins.iter().find(|w| w.id == o.id).map_or((rw, rh), |w| w.size());
+                        let parti = self.parti_uscita(&o, (rw, rh), gaia_link::maschere::misura(mis.0, mis.1), sc.blackout, false, (a_fin, b_fin, p_fin)); // senza griglia
                         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: None,
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1761,10 +1899,12 @@ impl Comp {
                             ..Default::default()
                         });
                         p.set_pipeline(&self.p_out[&FMT]);
-                        p.set_bind_group(0, &bg, &[]);
-                        p.set_vertex_buffer(0, vb.slice(..));
                         p.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-                        p.draw_indexed(0..self.icount, 0, 0..1);
+                        for (bg, vb) in &parti {
+                            p.set_bind_group(0, bg, &[]);
+                            p.set_vertex_buffer(0, vb.slice(..));
+                            p.draw_indexed(0..self.icount, 0, 0..1);
+                        }
                     } else {
                         let sv = Self::src_of(&rq.src, a_fin, b_fin, p_fin);
                         let u = self.ubuf(&[0.0, 1.0, self.solid(sv), 0.0]);
@@ -1796,13 +1936,6 @@ impl Comp {
             let o = outs.iter().find(|o| o.id == self.wins[k].id).unwrap_or(&default_out).clone();
             let fmt = self.wins[k].config.format;
             self.out_pipeline(fmt);
-            if self.wins[k].map.as_ref() != Some(&o.map) {
-                let v = o.map.mesh();
-                let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-                self.queue.write_buffer(&buf, 0, bytemuck::cast_slice(&v));
-                self.wins[k].vbuf = Some(buf);
-                self.wins[k].map = Some(o.map.clone());
-            }
             let t0 = std::time::Instant::now();
             let preso = self.wins[k].surface.get_current_texture();
             self.attesa += t0.elapsed().as_secs_f64();
@@ -1818,21 +1951,19 @@ impl Comp {
                     continue;
                 }
             };
-            let data = [o.crop[0], o.crop[1], o.crop[2], o.crop[3], o.feather[0], o.feather[1], o.feather[2], o.feather[3],
-                        if o.mirror { 1.0 } else { 0.0 }, o.bri, if sc.blackout { 1.0 } else { 0.0 }, if o.show { 1.0 } else { 0.0 }];
-            let u = self.ubuf(&data);
+            let mis = self.wins[k].size();
+            let parti = self.parti_uscita(&o, mis, gaia_link::maschere::misura(mis.0, mis.1), sc.blackout, true, (a_fin, b_fin, p_fin));
             // punti da regolare (solo con la griglia accesa)
             let hnd = if o.show {
                 self.hnd_pipeline(fmt);
                 let (ww, wh) = self.wins[k].size();
-                let inst: Vec<f32> = o.map.handles(o.mesh).iter().enumerate().flat_map(|(i, p)| [p[0] as f32, p[1] as f32, if i == o.sel { 1.0 } else { 0.0 }]).collect();
+                let inst = Self::punti_uscita(&o);
                 let vb = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (inst.len() * 4).max(12) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
                 self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&inst));
                 let hu = self.ubuf(&[ww as f32, wh as f32, 6.0 * (wh as f32 / 1080.0).max(1.0), 0.0]);
                 Some((vb, (inst.len() / 3) as u32, hu))
             } else { None };
             let hbg = hnd.as_ref().map(|h| self.bind(&self.dummy.0.view, &self.dummy.1.view, h.2));
-            let bg = self.bind(self.view(Self::src_of(&o.src, a_fin, b_fin, p_fin)), &self.dummy.1.view, u);
             let view = frame.texture.create_view(&Default::default());
             {
                 let (vw, vh) = self.wins[k].size();
@@ -1848,10 +1979,12 @@ impl Comp {
                 });
                 p.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
                 p.set_pipeline(&self.p_out[&fmt]);
-                p.set_bind_group(0, &bg, &[]);
-                p.set_vertex_buffer(0, self.wins[k].vbuf.as_ref().unwrap().slice(..));
                 p.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-                p.draw_indexed(0..self.icount, 0, 0..1);
+                for (bg, vb) in &parti {
+                    p.set_bind_group(0, bg, &[]);
+                    p.set_vertex_buffer(0, vb.slice(..));
+                    p.draw_indexed(0..self.icount, 0, 0..1);
+                }
                 if let (Some((vb, n, _)), Some(hbg)) = (&hnd, &hbg) {
                     p.set_pipeline(&self.p_hnd[&fmt]);
                     p.set_bind_group(0, hbg, &[]);
@@ -2190,6 +2323,57 @@ mod tests {
         ok(foto(&mut e, 0.5), [128, 128, 128]);
         e.handle(&json!({ "cmd": "vj" })).unwrap();
         ok(foto(&mut e, 0.5), [64, 64, 64]);
+    }
+
+    /// slice, maschere, contrasto: l'uscita registrata punto per punto
+    /// cargo test --release -p gaia-video slice_e_maschere -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn slice_e_maschere() {
+        use serde_json::json;
+        let mut c = comp();
+        let mut e = eng(&json!({ "ch": [json!({ "ch": 0, "src": "solid", "color": "#c0c0c0", "bus": "A", "fader": 1 })] }), (640, 360));
+        let mut t = 10.0;
+        // luce (0..255) nei punti chiesti; `n` fotogrammi, con una pausa per il filo delle maschere
+        let mut foto = |e: &mut crate::engine::Engine, o: serde_json::Value, n: usize, pt: &[(f64, f64)]| {
+            e.handle(&json!({ "cmd": "regia.model", "outputs": [o] })).unwrap();
+            let rq = RecReq { src: "o1".into(), w: 640, h: 360, pts: 0.0 };
+            for k in 0..n {
+                t += 1.0 / 30.0;
+                e.tick(t, 1.0 / 30.0, (0.0, false));
+                let mut sc = e.scene(&[]);
+                sc.lighten(&Default::default(), &[]);
+                c.render(&sc, &e.outputs.clone(), &[], if k + 1 == n { Some(&rq) } else { None });
+                // senza finestre l'uscita si disegna solo registrando: un giro in piu' chiede la maschera
+                if k + 2 >= n { std::thread::sleep(std::time::Duration::from_millis(60)); }
+            }
+            let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+            c.collect_previews();
+            let y = c.take_rec().pop().unwrap().0;
+            let v: Vec<i32> = pt.iter().map(|p| ((y[(p.1 * 360.0) as usize * 640 + (p.0 * 640.0) as usize] as f64 - 16.0) * 255.0 / 219.0).round() as i32).collect();
+            eprintln!("{v:?}");
+            v
+        };
+        let mezza = |x0: f64, x1: f64| json!({ "corners": [[x0, 0], [x1, 0], [x1, 1], [x0, 1]], "n": 2, "off": [[0,0],[0,0],[0,0],[0,0]] });
+        let pt = [(0.25, 0.5), (0.75, 0.5), (0.02, 0.02)];
+        let ok = |a: Vec<i32>, b: [i32; 3]| assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 6), "{a:?} invece di {b:?}");
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "" }), 2, &pt), [192, 192, 192]);
+        // principale spenta, una slice a destra
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mainOn": false, "sl": [{ "on": true, "map": mezza(0.5, 1.0) }, { "on": false, "map": mezza(0.0, 0.5) }] }), 2, &pt), [0, 192, 0]);
+        // contrasto 0 = grigio a meta', solo dove c'e' immagine
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "con": 0, "map": mezza(0.0, 0.5) }), 2, &pt), [128, 0, 128]);
+        // maschera inversa a sinistra: il primo fotogramma resta com'era, poi si vede solo dentro
+        let q = |x0: f64, x1: f64, inv: bool| json!({ "on": true, "inv": inv, "fe": 0, "nodes": [{ "p": [x0, 0.2] }, { "p": [x1, 0.2] }, { "p": [x1, 0.8] }, { "p": [x0, 0.8] }] });
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "" }), 1, &pt), [192, 192, 192]);
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mk": [q(0.1, 0.4, true)] }), 1, &pt), [192, 192, 192]);
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mk": [q(0.1, 0.4, true)] }), 1, &pt), [192, 0, 0]);
+        // normale: nero dentro; cambiata, per un fotogramma resta quella di prima
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mk": [q(0.6, 0.9, false)] }), 1, &pt), [192, 0, 0]);
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mk": [q(0.6, 0.9, false)] }), 1, &pt), [192, 0, 192]);
+        // uscita mai vista con una maschera: nero finche' non e' pronta
+        ok(foto(&mut e, json!({ "id": 9, "src": "pgm", "mon": "" }), 1, &pt), [192, 192, 192]);
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mk": [q(0.6, 0.9, false)] }), 1, &pt), [0, 0, 0]);
+        ok(foto(&mut e, json!({ "id": 1, "src": "pgm", "mon": "", "mk": [q(0.6, 0.9, false)] }), 1, &pt), [192, 0, 192]);
     }
 
     /// il Blob guarda il master o un canale, anche col fader giu', e ci trova le macchie
