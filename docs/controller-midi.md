@@ -77,9 +77,12 @@ pulsanti sono momentanei e tutti i LED li comanda Gaia.
 
 **Non verificato:**
 - il product id dell'APC20 (0x7B);
-- l'orientamento della griglia di APC40 mkII e APC mini (riga in basso = note 0-7);
+- l'orientamento della griglia dell'APC mini (riga in basso = note 0-7);
 - i CC dei fader della mini (48-56);
-- i nomi delle porte su Windows.
+- i nomi delle porte su Windows, tranne l'APC40 mkII.
+
+**Verificato** con la Regia Standalone su msi (28/12/2026): APC40 mkII, porta "APC40 mkII", griglia,
+manopole e LED.
 
 Se qualcosa non torna, **Impara** funziona lo stesso: il messaggio vero viene salvato e la riga
 porta il nome corretto appena il profilo è corretto.
