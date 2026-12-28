@@ -93,10 +93,8 @@ pub(crate) fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<
     std::thread::Builder::new()
         .name("bridge".into())
         .spawn(move || loop {
-            if let Ok((mut ws, _)) = tungstenite::connect(&url) {
-                if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
-                    let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
-                }
+            if let Some(mut ws) = gaia_link::link::ws_connect(&url) {
+                let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
                 let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(true));
                 fetch_library(&host, &ui);
                 let mut was_running = false;

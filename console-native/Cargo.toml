@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+# letture ws con attesa (attesa.rs): con set_read_timeout su Windows il collegamento cadeva da solo
+gaia-link = { path = "../gaia-link" }
 serde_json.workspace = true
 slint.workspace = true
 tungstenite.workspace = true

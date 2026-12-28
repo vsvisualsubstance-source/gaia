@@ -787,5 +787,5 @@ Il motore era acceso: cadeva il collegamento con la Regia, circa una volta al mi
 riagganciava dopo 2 secondi (nel log `model.set` + `vtl.set` insieme, senza un avvio prima).
 Su Windows una lettura con `set_read_timeout` può tornare l'errore 997 se i dati arrivano proprio quando
 l'attesa scade, e veniva presa per un guasto. Ora si usa `gaia_link::attesa::Attesa` (WSAPoll, poi lettura):
-motore video, Regia, app Show, gaia-mcp. Prova: `cargo test --release collegamento -- --ignored`, da 13
-cadute in 50 s a 0. **Hanno ancora la lettura di prima** gaia-audio (`serve.rs`) e la Console nativa.
+motore video, motore audio, Regia, app Show, Console nativa, gaia-mcp. Prova: `cargo test --release collegamento -- --ignored`, da 13
+cadute in 50 s a 0.

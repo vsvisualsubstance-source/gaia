@@ -15,12 +15,10 @@ pub(crate) fn link(url: String, cache: PathBuf, ui: slint::Weak<AppWindow>, rx: 
         .spawn(move || {
             let mut err_at: Option<Instant> = None;
             loop {
-                if let Ok((mut ws, _)) = tungstenite::connect(&url) {
-                    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
-                        // lettura breve: i comandi (scrub, nudge) partono entro pochi ms
-                        let _ = s.set_read_timeout(Some(Duration::from_millis(3)));
-                        let _ = s.set_nodelay(true);
-                    }
+                if let Some(mut ws) = gaia_link::link::ws_connect(&url) {
+                    // lettura breve: i comandi (scrub, nudge) partono entro pochi ms
+                    let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(3)));
+                    let _ = ws.get_mut().set_nodelay(true);
                     // a ogni collegamento si rileggono titoli e forme d'onda
                     let mut loaded: [Option<Cur>; 2] = [None, None];
                     loop {

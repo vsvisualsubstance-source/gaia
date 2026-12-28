@@ -1729,6 +1729,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "ebur128",
+ "gaia-link",
  "midir",
  "rayon",
  "rumqttc",
@@ -1745,6 +1746,7 @@ dependencies = [
 name = "gaia-console"
 version = "0.1.0"
 dependencies = [
+ "gaia-link",
  "serde_json",
  "slint",
  "slint-build",

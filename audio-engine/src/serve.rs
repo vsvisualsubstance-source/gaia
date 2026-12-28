@@ -470,6 +470,8 @@ fn handle_text(ctx: &Arc<Ctx>, text: &str) {
 
 fn client(ctx: Arc<Ctx>, stream: TcpStream) {
     let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+    // Attesa invece di set_read_timeout: su Windows chiudeva i collegamenti da solo (gaia-link/src/attesa.rs)
+    let Ok(stream) = gaia_link::attesa::Attesa::new(stream, None) else { return };
     let mut ws = match tungstenite::accept(stream) {
         Ok(ws) => ws,
         Err(e) => {
@@ -477,7 +479,7 @@ fn client(ctx: Arc<Ctx>, stream: TcpStream) {
             return;
         }
     };
-    let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(10)));
+    let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(10)));
     let (otx, orx) = mpsc::channel::<String>();
     if let Ok(mut c) = ctx.clients.lock() {
         c.push(otx);
