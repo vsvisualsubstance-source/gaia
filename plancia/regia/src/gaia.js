@@ -1,88 +1,53 @@
 // Regia web: lo strato Gaia (cartella video, NDI, motore video, orologio dello show, Tessuto,
 // generatori-pagina). regia/build.js mette ogni sezione al posto del suo /*@gaia nome*/ in
 // src/regia.html, nello stesso <script>: le sezioni vedono tutto quello della pagina e viceversa.
+//@@ vecchi
+/* ---------- set di prima della v56 (Regia web v15, Regia App e Standalone) ----------
+   I Tessuti si chiamavano senza "tes_". I valori che la Regia App salva nel canale (c.lava, c.linee...)
+   hanno gli stessi nomi di quelli delle pagine: diventano lo stato del Tessuto nuovo, colori compresi.
+   Il vecchio c.tes erano i parametri del Tessuto del motore, ora c.etes. "spectra" esiste ancora. */
+const VECCHI={tessuto:'tes_v8',cellule:'tes_cellule',lava:'tes_lava',linee:'tes_curve',tes_linee:'tes_curve',veli:'tes_veli',testi:'tes_testi',rilievo:'tes_rilievo',creste:'tes_creste',creste2:'tes_creste',corde:'tes_corde',corde2:'tes_corde'};
+function nomiVecchi(o){if(!o||typeof o!=='object')return o;
+  const nome=x=>{if(x&&typeof x==='object'&&typeof x.src==='string'&&Object.hasOwn(VECCHI,x.src))x.src=VECCHI[x.src]};
+  const canale=c=>{if(!c||typeof c!=='object')return;
+    const t=c.tes&&typeof c.tes==='object'?c.tes:null,piatto=t&&typeof t.speed==='number';
+    if(piatto){if(!c.etes)c.etes=t;c.tes={}}
+    if(c.tes56&&typeof c.tes56==='object'){c.tes={...(c.tes||{}),...c.tes56};delete c.tes56}
+    if(c.src==='tessuto'&&piatto)c.tes.tes_v8=JSON.stringify(t);
+    for(const k of['cellule','lava','linee','veli','testi','rilievo','creste2','corde2']){const p=c[k];if(!p||typeof p!=='object')continue;
+      const n=VECCHI[k];c.tes=c.tes||{};if(!c.tes[n])c.tes[n]=JSON.stringify(p);delete c[k]}
+    nome(c)};
+  if(Array.isArray(o.ch))o.ch.forEach(canale);
+  if(Array.isArray(o.scenes))o.scenes.forEach(s=>{if(s&&Array.isArray(s.ch))s.ch.forEach(nome)});
+  if(o.show&&Array.isArray(o.show.cues))o.show.cues.forEach(nome);
+  if(o.tl&&Array.isArray(o.tl.tracks))o.tl.tracks.forEach(t=>{if(t&&Array.isArray(t.items))t.items.forEach(nome)});
+  return o}
+
 //@@ tessuto
 /* ---------- TESSUTO (22/12, generatore del motore: video-engine/src/tessuto.rs) ----------
-   La materia che cresce di Tessuto v8 la simula il motore sulla GPU: qui i parametri (stessi nomi e
+   La materia che cresce di Tessuto v5 la simula il motore sulla GPU: qui i parametri (stessi nomi e
    limiti della Regia nativa, regia-native/src/mixer.rs TES), mandati al motore con ch.set "tes".
    Senza motore l'anteprima del canale e' solo un'idea del tessuto, disegnata qui. */
-const TES=[['Movimento',[['speed','Velocità',0,3,1],['zoom','Zoom',-1,1,.35],['rot','Rotazione',0,1,.3],['drift','Deriva del centro',0,1,.5],['flow','Flusso',0,1,.12]]],
+const ETES=[['Movimento',[['speed','Velocità',0,3,1],['zoom','Zoom',-1,1,.35],['rot','Rotazione',0,1,.3],['drift','Deriva del centro',0,1,.5],['flow','Flusso',0,1,.12]]],
   ['Struttura',[['min','Dettaglio minimo',0,5,0],['max','Dettaglio massimo',2,7,4],['bal','Celle piccole / masse grandi',0,1,.5],['zone','Separazione tra zone',0,1,1],['grain','Grana',0,1,.5]]],
   ['Luce',[['relief','Contrasto rilievo',0,1,.5],['height','Altezza rilievo',0,1.5,.45],['mass','Ombre grandi',0,1,.5],['angle','Direzione della luce',0,360,180],['lum','Luminosità',0,1,.55],['vig','Caduta della luce',0,1,.5]]],
   ['Colore',[['inten','Intensità colore',0,1,.4],['tri','Mix dei tre colori',0,1,0]]],
   ['Particelle',[['parts','Quantità particelle',0,1,.55],['psize','Dimensione particelle',0,1,.15],['dep','Deposito nei solchi',0,1,.25],['pag','Agitazione particelle',0,1,.35]]],
   ['Texture',[['txa','Rilievo texture',0,1,.5],['txd','Chiaroscuro texture',0,1,.35],['tsc','Finezza texture',.4,5,1.6],['tso','Texture solo sulle zone lisce',0,1,.5],['tfl','Texture segue la materia',0,1,1]]],
-  ['Granuli',[['gran','Granulosità',0,1,0],['gsize','Dimensione granuli',0,1,.25]]],
-  ['Audio',[['abass','Bassi: quantità',0,1,0],['amid','Medi: quantità',0,1,0],['ahigh','Alti: quantità',0,1,0],['akick','Kick: quantità',0,1,0]]]];
-// bersagli dell'audio (dbass...), nell'ordine del motore; valori iniziali della pagina
-const TES_TGT=['Nessuno','Spinta','Altezza rilievo','Contrasto rilievo','Granuli','Particelle','Texture','Rotazione','Luminosità','Mix colori'];
-const TES_AUD=[['dbass','Bassi',1],['dmid','Medi',2],['dhigh','Alti',4],['dkick','Kick',1]];
-const TES_TEX=['Nessuna','Pietra','Carta','Tela','Crepe','Pori','Fibre','Metallo spazzolato'];
-const TES_PRE=[['Base',{}],['Cellule',{min:2.2,max:4.6,bal:.45,zoom:.2,flow:.2,relief:.6,tex:2}],['Pelle',{min:0,max:6.5,bal:.75,zoom:.12,speed:.5,relief:.38,flow:.5,tex:5,tsc:2}],
-  ['Lava',{min:1.4,max:6,bal:.6,zoom:.6,flow:.9,relief:.62,speed:.8,height:1,tex:4,txd:.6}],['Polvere',{min:0,max:3.6,bal:.25,zoom:.5,relief:.55,flow:.4,tex:1,tsc:3,parts:1,psize:.2,pag:.7,gran:.8,gsize:.15}],['Risucchio',{zoom:-.6,rot:.8,flow:.3}]];
-function defTes(){const o={res:0,tex:1};for(const[k,,d]of TES_AUD)o[k]=d;for(const[,l]of TES)for(const[k,,,,d]of l)o[k]=d;return o}
+  ['Audio',[['abass','Audio bassi: spinta',0,1,0],['amid','Audio medi: rilievo',0,1,0],['ahigh','Audio alti: grana e particelle',0,1,0]]]];
+const ETES_TEX=['Nessuna','Pietra','Carta','Tela','Crepe','Pori','Fibre','Metallo spazzolato'];
+const ETES_PRE=[['Base',{}],['Cellule',{min:2.2,max:4.6,bal:.45,zoom:.2,flow:.2,relief:.6,tex:2}],['Pelle',{min:0,max:6.5,bal:.75,zoom:.12,speed:.5,relief:.38,flow:.5,tex:5,tsc:2}],
+  ['Lava',{min:1.4,max:6,bal:.6,zoom:.6,flow:.9,relief:.62,speed:.8,height:1,tex:4,txd:.6}],['Polvere',{min:0,max:3.6,bal:.25,zoom:.5,relief:.55,flow:.4,tex:1,tsc:3,parts:1,psize:.2,pag:.7}],['Risucchio',{zoom:-.6,rot:.8,flow:.3}]];
+function defETes(){const o={res:0,tex:1};for(const[,l]of ETES)for(const[k,,,,d]of l)o[k]=d;return o}
 // un preset: tutto ai valori iniziali, poi quelli del preset; qualita' e audio restano come sono
-function tesPreset(i,k){const c=S.ch[i],old=c.tes||defTes();c.tes={...defTes(),gran:.4,...TES_PRE[k][1]};for(const q of['res','abass','amid','ahigh','akick',...TES_AUD.map(x=>x[0])])if(old[q]!=null)c.tes[q]=old[q];dirty();buildInsp()}
-function tesPanel(i){const p=`ch.${i}.tes`,eng=!!(S.eng.on&&ENG.st);
+function engTesPreset(i,k){const c=S.ch[i],old=c.etes||defETes();c.etes={...defETes(),...ETES_PRE[k][1],res:old.res,abass:old.abass,amid:old.amid,ahigh:old.ahigh};dirty();buildInsp()}
+function engTesPanel(i){const p=`ch.${i}.etes`,eng=!!(S.eng.on&&ENG.st);
   return `<div class="sect">CH${i+1} · Tessuto <span class="hint">${eng?'lo simula il motore sulla GPU; colori dalla tinta del canale (Mix dei tre colori: tinta, +120°, +240°)':'lo simula il motore: accendi "Uscite dal motore" per vederlo vero, qui c\'è solo un\'idea'}</span></div>
-  <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px">${TES_PRE.map(([n],k)=>`<button class="btn sm" data-act="tespre" data-ch="${i}" data-k="${k}">${n}</button>`).join('')}</div>
-  <div class="tfields" style="margin-bottom:6px"><label>Texture della materia<select data-path="${p}.tex" data-num>${TES_TEX.map((n,k)=>`<option value="${k}">${n}</option>`).join('')}</select></label>
+  <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px">${ETES_PRE.map(([n],k)=>`<button class="btn sm" data-act="etespre" data-ch="${i}" data-k="${k}">${n}</button>`).join('')}</div>
+  <div class="tfields" style="margin-bottom:6px"><label>Texture della materia<select data-path="${p}.tex" data-num>${ETES_TEX.map((n,k)=>`<option value="${k}">${n}</option>`).join('')}</select></label>
   <label>Qualità<select data-path="${p}.res" data-num><option value="0">540 righe (leggera)</option><option value="1">720 righe</option></select></label></div>
-  <div class="tfields" style="margin-bottom:6px">${TES_AUD.map(([k,n])=>`<label>Audio ${n.toLowerCase()}: agisce su<select data-path="${p}.${k}" data-num>${TES_TGT.map((x,j)=>`<option value="${j}">${x}</option>`).join('')}</select></label>`).join('')}</div>
-  ${TES.map(([g,l])=>`<div class="hint" style="margin:6px 0 2px">${g}</div><div class="pgrid">${l.map(([k,n,mn,mx,d])=>`<label class="prow"><span>${n}</span><input type="range" min="${mn}" max="${mx}" step="${k==='angle'?1:(mx-mn)/200}" data-path="${p}.${k}" data-def="${d}"><output data-out="${p}.${k}" data-fmt="${k==='angle'?'deg':'f2'}"></output></label>`).join('')}</div>`).join('')}`}
+  ${ETES.map(([g,l])=>`<div class="hint" style="margin:6px 0 2px">${g}</div><div class="pgrid">${l.map(([k,n,mn,mx,d])=>`<label class="prow"><span>${n}</span><input type="range" min="${mn}" max="${mx}" step="${k==='angle'?1:(mx-mn)/200}" data-path="${p}.${k}" data-def="${d}"><output data-out="${p}.${k}" data-fmt="${k==='angle'?'deg':'f2'}"></output></label>`).join('')}</div>`).join('')}`}
 
-
-//@@ pagegen
-/* ---------- generatori-pagina (23/12): Tessuto v5, Corde cinetiche, Creste V13 ----------
-   Le pagine dell'utente, intatte, in gen/: la Regia le apre fuori vista (1280x720, sempre la stessa misura
-   cosi' la simulazione non riparte) e ne copia la tela nel canale a ogni frame. I controlli sono quelli della
-   pagina: "Controlli" la mostra in primo piano, scalata. Vanno anche senza bridge e senza motore (sito web);
-   col motore il frame va al motore come Testo e Spectra (canvas:). Tessuto col motore lo disegna il motore. */
-const PAGEGEN={tessuto:'gen/tessuto.html',corde:'gen/corde.html',creste:'gen/creste.html',lava:'gen/lava.html',cellule:'gen/cellule.html',linee:'gen/linee.html',rilievo:'gen/rilievo.html',testi:'gen/testi.html',veli:'gen/veli.html'};
-/* Un generatore di pagina si aggiunge qui e basta: etichetta in GENS, voce in
-   PAGEGEN, riga in GEN, e il file in private/gen/ piu' la chiave in $GEN di
-   tools/regia-assembla.php. Tutto il resto del programma chiede a PAGEGEN,
-   non ha piu' elenchi di nomi scritti a mano. */
-const pgIspeziona = s => s==='text' || s==='spectra' || !!PAGEGEN[s];   // ha un suo pannello
-const pgTela      = s => s==='text' || s==='spectra' || (!!PAGEGEN[s] && s!=='tessuto'); // disegna in una tela propria
-                                      // (Tessuto no: col motore acceso lo disegna il motore)
-const PG_W=1280,PG_H=720;
-function pgHost(){let h=document.getElementById('pgHost');if(!h){h=document.createElement('div');h.id='pgHost';document.body.appendChild(h)}return h}
-function pgEnsure(i,key){const r=RT[i];if(r.pg&&r.pgKey===key)return r.pg;pgDrop(i);
-  const w=document.createElement('div');w.className='pgw';w.dataset.ch=i;
-  w.innerHTML=`<div class="pgbar"><b>CH${i+1} · ${esc(GENS[key]||key)}</b><span>i controlli sono quelli della pagina · Esc chiude</span><button class="btn" data-act="pgclose" data-ch="${i}">Chiudi</button></div>`;
-  const f=document.createElement('iframe');f.src=PAGEGEN[key];f.width=PG_W;f.height=PG_H;f.setAttribute('allow','microphone; autoplay; fullscreen');f.title=GENS[key]||key;
-  w.appendChild(f);pgHost().appendChild(w);r.pg={w,f,cv:null,at:0};r.pgKey=key;return r.pg}
-function pgDrop(i){const r=RT[i];if(!r||!r.pg)return;r.pg.w.remove();r.pg=null;r.pgKey=null}
-// la tela della pagina: la piu' grande (le pagine hanno anche tele piccole per i livelli audio)
-function pgCanvas(pg){if(pg.cv&&pg.cv.isConnected&&performance.now()-pg.at<3000)return pg.cv;pg.at=performance.now();
-  try{const d=pg.f.contentDocument;if(!d)return null;let best=null,a=0;for(const c of d.querySelectorAll('canvas')){const k=c.width*c.height;if(k>a){a=k;best=c}}pg.cv=best}catch(e){pg.cv=null}return pg.cv}
-function pgOpen(i){const r=RT[i];if(!r.pg)return;document.querySelectorAll('.pgw.open').forEach(x=>x.classList.remove('open'));r.pg.w.classList.add('open');pgFit();try{r.pg.f.focus()}catch(e){}}
-function pgClose(){document.querySelectorAll('.pgw.open').forEach(x=>x.classList.remove('open'))}
-function pgFit(){const w=document.querySelector('.pgw.open');if(!w)return;const k=Math.min(innerWidth*.94/PG_W,(innerHeight*.9-40)/PG_H,1.5);w.style.setProperty('--k',k.toFixed(3))}
-addEventListener('resize',pgFit);addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.pgw.open'))pgClose()});
-function pageGen(key){return function(g,W,H,t,c,r){const i=RT.indexOf(r),pg=pgEnsure(i,key),cv=pgCanvas(pg);
-  g.fillStyle='#000';g.fillRect(0,0,W,H);
-  if(!cv||!cv.width){g.fillStyle='rgba(207,214,224,.7)';g.font=`600 ${H*.05}px sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(`${GENS[key]} · carico la pagina…`,W/2,H/2);return}
-  const fw=cv.width,fh=cv.height,f=c.fit||'cover';let dw=W,dh=H;
-  if(f!=='stretch'){const k=f==='contain'?Math.min(W/fw,H/fh):Math.max(W/fw,H/fh);dw=fw*k;dh=fh*k}
-  try{g.drawImage(cv,(W-dw)/2,(H-dh)/2,dw,dh)}catch(e){}}}
-function pgPanel(i){const k=S.ch[i].src;return `<div class="sect">CH${i+1} · ${esc(GENS[k])} <span class="hint">la pagina gira qui nel browser, senza motore; i suoi controlli (preset, cursori, microfono) sono nella pagina</span><button class="btn sm" data-act="pgopen" data-ch="${i}">Controlli</button></div>`}
-
-//@@ gen
-  corde:pageGen('corde'),creste:pageGen('creste'),lava:pageGen('lava'),
-  cellule:pageGen('cellule'),linee:pageGen('linee'),rilievo:pageGen('rilievo'),
-  testi:pageGen('testi'),veli:pageGen('veli'),_tesPage:pageGen('tessuto'),
-  // Tessuto: la simulazione vera e' nel motore; qui rilievo finto (onde a piu' scale con luce radente)
-  tessuto(g,W,H,t,c,r){if(!(S.eng.on&&ENG.st))return GEN._tesPage(g,W,H,t,c,r);const s=r.scr,o={...defTes(),...(c.tes||{})},w=112,h=63;if(!s.tc){s.tc=mk(w,h);s.tx=s.tc.getContext('2d');s.ti=s.tx.createImageData(w,h);s.f=new Float32Array(w*h)}
-    const f=s.f,d=s.ti.data,sp=t*(.2+.5*o.speed),sc=.05+.03*(7-o.max)+.02*o.min,la=o.angle*Math.PI/180,lx=Math.cos(la),ly=Math.sin(la);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const u=x*sc,v=y*sc;f[y*w+x]=Math.sin(u+sp)*Math.cos(v-sp*.7)+.5*Math.sin(u*2.1-v*1.7+sp*1.3)+.25*Math.sin(u*4.3+v*3.9-sp)*o.grain*2}
-    const [R,G,B]=hslRgb(c.hue,.35+.6*o.inten,.5);let i=0;
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const a=f[y*w+Math.min(w-1,x+1)]-f[y*w+Math.max(0,x-1)],b=f[Math.min(h-1,y+1)*w+x]-f[Math.max(0,y-1)*w+x];
-      const sh=Math.max(0,Math.min(1,.5+(a*lx+b*ly)*(1+2*o.relief)*o.height*2)),vg=1-o.vig*.6*Math.hypot(x/w-.5,y/h-.5)*2,L=sh*vg*(.5+o.lum);
-      d[i++]=255*Math.min(1,R*L*1.6);d[i++]=255*Math.min(1,G*L*1.6);d[i++]=255*Math.min(1,B*L*1.6);d[i++]=255}
-    s.tx.putImageData(s.ti,0,0);g.imageSmoothingEnabled=true;g.drawImage(s.tc,0,0,W,H);
-    if(!(S.eng.on&&ENG.st)){g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,H-H*.11,W,H*.11);g.fillStyle='#cfd6e0';g.font=`600 ${H*.05}px sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText('TESSUTO · anteprima: quello vero lo disegna il motore',W/2,H-H*.055)}},
 
 //@@ gaia
 /* ---------- Gaia: cartella video, NDI, orologio dello show (docs/regia.md) ---------- */
@@ -209,9 +174,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   else if(a==='libref')libLoad(true).then(libRender);
   else if(a==='libch'||a==='libcue'||a==='libtl')libAct(a,el.dataset.rel);
   else if(a==='libdir')libAddDir(el.dataset.dir);
-  else if(a==='pgopen')pgOpen(+el.dataset.ch);
-  else if(a==='pgclose')pgClose();
-  else if(a==='tespre')tesPreset(+el.dataset.ch,+el.dataset.k);
+  else if(a==='etespre')engTesPreset(+el.dataset.ch,+el.dataset.k);
   else if(a==='libbrowse')libBrowse(el.dataset.path);
   else if(a==='libopen')openLib();
   else if(a==='librootpick'){const p=el.dataset.path,n=p.replace(/\/+$/,'').split('/').pop();
@@ -232,6 +195,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#rgModal')&&!$('
    generatori e posizione dei video). Le finestre di uscita del browser restano chiuse. Se la Regia
    si chiude il motore tiene l'ultimo stato: le uscite non si fermano. */
 const ENG={ws:null,st:null,last:'',tes:{},warned:new Set(),monSig:'',img:{},ver:{},drawn:{},imgAt:0,pvAt:0,snapAsk:{},snap:{}};
+/* tes_v8 lo fa il motore; gli altri Tessuti, il testo e spectra li disegna la Regia e glieli manda */
+const engNative=k=>k==='tes_v8';
+const engCanvas=k=>k==='text'||k==='spectra'||(TESKEYS.includes(k)&&!engNative(k));
 const EGENS=new Set(['black','solid','testcard','bars','gradient','plasma','tunnel','grid','noise','strobe','particles','tessuto']);
 /* testo: lo disegna la Regia (font e animazioni sono suoi) e lo manda al motore come WebP con la
    trasparenza: fino a 30 al secondo se e' animato, solo quando cambia (e ogni 2 s) se e' fermo.
@@ -251,10 +217,14 @@ function engMonOpts(){const st=ENG.st,ms=(st&&st.monitors)||[],def=st?st.default
   const defOn=def==='esterno'?ms.find(m=>!m.primary):ms.find(m=>val(m)===def||m.name===def);
   return `<option value="">— nessuno —</option><option value="*">predefinito (${esc(def||'?')}${defOn?' → '+esc(defOn.label||monName(defOn.name)):''})</option>`+
     ms.map(m=>`<option value="${esc(val(m))}">${esc(m.label||monName(m.name))} ${m.w}×${m.h} · ${esc(monName(m.name))}${m.primary?' · principale':''}</option>`).join('')}
-function engSrc(i){const c=S.ch[i],r=RT[i];if(EGENS.has(c.src))return c.src;
+function engSrc(i){const c=S.ch[i],r=RT[i];
+  /* sul filo verso il motore il Tessuto si chiama ancora 'tessuto' (video-engine/src/tessuto.rs):
+     dal v16 in Regia la chiave e' tes_v8, e gli altri 17 Tessuti li disegna la Regia. */
+  if(c.src==='tes_v8')return 'tessuto';
+  if(EGENS.has(c.src))return c.src;
   if(c.src==='text')return 'canvas:text';
   if(c.src==='spectra')return 'canvas:spectra';
-  if(PAGEGEN[c.src])return 'canvas:'+c.src;   // Tessuto e' gia' uscito sopra con EGENS
+  if(TESKEYS.includes(c.src))return 'canvas:'+c.src;   // tes_v8 e' gia' uscito sopra, lo fa il motore
   if(c.src==='webcam')return 'cam:'+(r.camLabel||'');
   if(c.src==='ndi'){const n=r.ndiName||c.ndi;return n?'ndi:'+n:'x:ndi'}
   if((c.src==='video'||c.src==='image')&&r.mname)return LIB.files.some(f=>f.rel===r.mname)?'m:'+r.mname:'x:file';
@@ -271,7 +241,7 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   const m=engModel(),js=JSON.stringify(m);if(js!==ENG.last&&engSend({cmd:'regia.model',...m}))ENG.last=js;
   engSend({cmd:'regia.frame',...engFrame()});
   // Tessuto: parametri al motore quando cambiano (e alla riconnessione)
-  S.ch.forEach((c,i)=>{if(c.src!=='tessuto')return;const t=c.tes||defTes(),js=JSON.stringify(t);if(ENG.tes[i]!==js&&engSend({cmd:'ch.set',ch:i,tes:t}))ENG.tes[i]=js});
+  S.ch.forEach((c,i)=>{if(c.src!=='tes_v8')return;const t=c.etes||defETes(),js=JSON.stringify(t);if(ENG.tes[i]!==js&&engSend({cmd:'ch.set',ch:i,tes:t}))ENG.tes[i]=js});
   /* webcam: su Windows di solito la usa un programma alla volta. Con il motore collegato la Regia la
      rilascia (il nome resta in camLabel) e la apre il motore; spegnendo "Uscite dal motore" la riprende. */
   if(ENG.st)RT.forEach((r,i)=>{if(S.ch[i].src==='webcam'&&r.stream){r.stream.getTracks().forEach(t=>t.stop());r.stream=null}});
@@ -283,14 +253,15 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
       if(!s||s.src!==c.src||now-s.at>30000){want[k]=[2,240];ENG.snapAsk[k]=c.src}});engSend({cmd:'preview',from:'regia-web',want})}
   m.ch.forEach((c,i)=>{if(!c.src.startsWith('x:')||S.ch[i].fader<=.001)return;const k=i+'|'+c.src;if(ENG.warned.has(k))return;ENG.warned.add(k);
     toast(c.src==='x:file'?`CH${i+1}: il file non è nella cartella video, sul motore resta nero. Caricalo dalla cartella video.`:`CH${i+1}: "${c.src.slice(2)}" non c'è ancora nel motore, sull'uscita resta nero.`)})}
+const engInsp=()=>{const c=S.ch[S.sel];if(c&&engNative(c.src))buildInsp()};
 function engConnect(){if(!onBridge||ENG.ws)return;let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/video-engine`)}catch(e){return}
   ENG.ws=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{ENG.last='';ENG.tes={};ENG.pvAt=0;ENG.snap={};if(S.eng.on)engSend({cmd:'blackout',on:false})};
   ws.onmessage=e=>{if(e.data instanceof ArrayBuffer){const u=new Uint8Array(e.data),n=u[0],key=new TextDecoder().decode(u.subarray(1,1+n));
       createImageBitmap(new Blob([u.subarray(1+n)],{type:'image/jpeg'})).then(b=>{const o=ENG.img[key];if(o&&o.close)o.close();ENG.img[key]=b;ENG.ver[key]=(ENG.ver[key]||0)+1;ENG.imgAt=performance.now();if(key in ENG.snapAsk)ENG.snap[key]={src:ENG.snapAsk[key],at:ENG.imgAt}}).catch(()=>{});return}
-    let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){ENG.st=m;const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
+    let m;try{m=JSON.parse(e.data)}catch(_){return}if(m.type==='state'){const nuovo=!ENG.st;ENG.st=m;if(nuovo)engInsp();const sig=(m.monitors||[]).map(x=>x.name).join('|')+'#'+m.default_monitor;if(sig!==ENG.monSig){ENG.monSig=sig;if(S.eng.on)buildOuts()}}
     else if(m.type==='error'){toast('Motore video: '+m.error);if(m.cmd==='rec.start'&&REC.eng){REC.active=false;REC.eng=false;for(const id of ['recSrc','recFmt'])$('#'+id).disabled=false}}
     else if(m.type==='ok'&&m.cmd==='rec.start')REC.file=m.file};
-  ws.onclose=()=>{ENG.ws=null;ENG.st=null;if(S.eng.on)setTimeout(engConnect,2000)}}
+  ws.onclose=()=>{ENG.ws=null;ENG.st=null;engInsp();if(S.eng.on)setTimeout(engConnect,2000)}}
 /* con le anteprime del motore la Regia non compone piu' niente da sola: programma, bus e canali
    sono le immagini del motore (le miniature delle uscite e l'editor del mapping partono dal programma).
    Senza anteprime da 1,5 s (motore lento o spento) torna a comporre nel browser. */
@@ -330,7 +301,7 @@ function engToggle(){S.eng.on=!S.eng.on;dirty();ENG.warned.clear();
     toast(onBridge?'Uscite dal motore video nativo: scegli il monitor di ogni uscita':'Il motore si raggiunge solo aprendo la Regia dalla Plancia')}
   else{engSend({cmd:'blackout',on:true});toast('Motore a nero: ora le uscite si aprono nel browser');
     S.ch.forEach((c,i)=>{const r=RT[i];if(c.src==='webcam'&&!r.stream)startCam(i,r.camDev||undefined)})}
-  buildOuts();engStatus()}
+  buildOuts();engInsp();engStatus()}
 /* finestra nascosta o ridotta: requestAnimationFrame si ferma, ma il motore deve continuare a ricevere
    dissolvenze e scaletta. Il launcher della Regia (tools/regia-chrome.js) toglie il rallentamento dei timer. */
 setInterval(()=>{if(S.eng.on&&document.hidden)frame(performance.now())},16);

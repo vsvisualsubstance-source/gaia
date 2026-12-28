@@ -815,6 +815,15 @@ colonne strette sta in fondo) e la riga in basso dice quali sono. Nato da un Ril
 Da MIDI: funzione `fxz` "Azzera gli effetti del canale"; il tasto è acceso solo se c'è qualcosa da azzerare.
 Non è nelle mappe di partenza: si assegna con Impara o dalla tabella.
 
+## Set della Regia web v56 (28/12/2026)
+
+La v56 chiama i Tessuti `tes_*` e tiene i loro valori come testo JSON in `ch.tes.<nome>`.
+`gaia_link::regia::da_v56` riporta il set ai nomi nostri quando si apre (Regia App, Standalone, app Show,
+server MCP), valori e colori compresi; al contrario lo fa la pagina (`nomiVecchi`). I nove Tessuti che il motore
+non fa ancora (`V56_NUOVI`: Spectra, Rette, Tavole, Blob, Fluido, Cristalli, Plexus, Wireframe, Micelio) si vedono
+come "solo Regia web", il canale è nero e i loro valori restano nel set (`ch.tes56`). Quando uno entra nel motore:
+via da `V56_NUOVI`, dentro `V56`, `GENS` e `CH_PARTS`.
+
 ## Controller MIDI (0.9.5, 28/12/2026)
 
 Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella

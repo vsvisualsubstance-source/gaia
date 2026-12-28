@@ -14,6 +14,87 @@ pub const GENS: [&str; 24] = ["spectra", "plasma", "tessuto", "corde", "corde2",
 /// generatori. Un generatore nuovo si aggiunge qui e in GENS
 pub const CH_PARTS: [&str; 15] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee"];
 
+/// i Tessuti della Regia web v56 (28/12/2026) che il motore sa gia' fare: nome della v56, nome nostro
+pub const V56: [(&str, &str); 10] = [
+    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"),
+    ("tes_veli", "veli"), ("tes_testi", "testi"), ("tes_rilievo", "rilievo"), ("tes_creste", "creste2"), ("tes_corde", "corde2"),
+];
+/// quelli che il motore non fa ancora: restano nel set col loro nome e i loro valori (`tes56` del canale).
+/// Quando uno entra nel motore passa in V56, GENS e CH_PARTS
+pub const V56_NUOVI: [(&str, &str); 9] = [
+    ("tes_spectra", "Tessuto Spectra"), ("tes_rette", "Tessuto Rette"), ("tes_tavole", "Tessuto Tavole"), ("tes_blob", "Tessuto Blob"),
+    ("tes_fluido", "Tessuto Fluido"), ("tes_cristalli", "Tessuto Cristalli"), ("tes_plexus", "Tessuto Plexus"),
+    ("tes_wireframe", "Tessuto Wireframe"), ("tes_micelio", "Tessuto Micelio"),
+];
+
+/// un set della Regia web v56 coi nomi nostri: sorgenti di canali, scene, cue e clip, e i valori dei
+/// Tessuti (`c.tes.tes_lava` = testo JSON della pagina -> `c.lava`; `c.etes` -> `c.tes`). I set di prima
+/// restano com'erano. Il contrario lo fa la pagina (plancia/regia/src/gaia.js, nomiVecchi)
+pub fn da_v56(set: &Value) -> Value {
+    let mut set = set.clone();
+    let nome = |o: &mut Value| {
+        if let Some((_, n)) = o["src"].as_str().and_then(|s| V56.iter().find(|x| x.0 == s)) {
+            o["src"] = json!(n);
+        }
+    };
+    let ogni = |v: &mut Value, f: &dyn Fn(&mut Value)| {
+        for o in v.as_array_mut().into_iter().flatten().filter(|o| o.is_object()) {
+            f(o);
+        }
+    };
+    // IndexMut su un campo che manca lo creerebbe: si entra solo dove c'e'
+    if let Some(chs) = set.get_mut("ch") {
+        ogni(chs, &|c| {
+            canale_v56(c);
+            nome(c);
+        });
+    }
+    if let Some(sc) = set.get_mut("scenes") {
+        ogni(sc, &|s| if let Some(chs) = s.get_mut("ch") { ogni(chs, &nome) });
+    }
+    if let Some(q) = set.get_mut("show").and_then(|s| s.get_mut("cues")) {
+        ogni(q, &nome);
+    }
+    if let Some(t) = set.get_mut("tl").and_then(|t| t.get_mut("tracks")) {
+        ogni(t, &|t| if let Some(i) = t.get_mut("items") { ogni(i, &nome) });
+    }
+    set
+}
+
+fn canale_v56(c: &mut Value) {
+    let web = c["etes"].is_object() || c["tes"].as_object().is_some_and(|t| t.keys().any(|k| k.starts_with("tes_")));
+    if !web {
+        return;
+    }
+    let o = c.as_object_mut().unwrap();
+    let stati = o.remove("tes").and_then(|t| t.as_object().cloned()).unwrap_or_default();
+    let etes = o.remove("etes").filter(|e| e.is_object());
+    let mut resto = serde_json::Map::new();
+    for (k, v) in stati {
+        let letto = match &v {
+            Value::String(s) => serde_json::from_str::<Value>(s).ok().filter(|x| x.is_object()),
+            Value::Object(_) => Some(v.clone()),
+            _ => None,
+        };
+        match (V56.iter().find(|x| x.0 == k), letto) {
+            (Some((_, n)), Some(p)) => {
+                o.insert((if *n == "tessuto" { "tes" } else { n }).to_string(), p);
+            }
+            (None, _) if k.starts_with("tes_") => {
+                resto.insert(k, v);
+            }
+            _ => {}
+        }
+    }
+    // i valori scelti per il motore vincono su quelli della pagina
+    if let Some(e) = etes {
+        o.insert("tes".into(), e);
+    }
+    if !resto.is_empty() {
+        o.insert("tes56".into(), Value::Object(resto));
+    }
+}
+
 fn base(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)
 }
@@ -29,7 +110,7 @@ pub fn chan_src(c: &Value) -> String {
         return format!("m:{f}");
     }
     match c["src"].as_str().unwrap_or("") {
-        s if GENS.contains(&s) => s.into(),
+        s if GENS.contains(&s) || s.starts_with("tes_") => s.into(),
         "webcam" => format!("cam:{}", c["dev"].as_str().unwrap_or("")),
         s if s.starts_with("ndi:") || s.starts_with("cam:") || s.starts_with("m:") => s.into(),
         _ => String::new(),
@@ -126,6 +207,7 @@ pub fn console_cmd(set: &Value) -> Value {
 
 /// i comandi per il motore, in ordine: canali, mix, transizione, scene, timeline
 pub fn engine_commands(set: &Value) -> Vec<Value> {
+    let set = &da_v56(set);
     let mut out = Vec::new();
     if let Some(chs) = set["ch"].as_array().filter(|a| !a.is_empty()) {
         let n = chs.len().min(16);
@@ -157,6 +239,7 @@ pub fn engine_commands(set: &Value) -> Vec<Value> {
 /// clip della timeline della Regia per la traccia REGIA dello show: (inizio, fine, etichetta),
 /// in ordine di tempo, con il canale davanti
 pub fn blocks(set: &Value) -> Vec<(f64, f64, String)> {
+    let set = &da_v56(set);
     let mut v = Vec::new();
     for tr in set["tl"]["tracks"].as_array().into_iter().flatten() {
         let ty = tr["type"].as_str().unwrap_or("");
@@ -184,6 +267,41 @@ pub fn blocks(set: &Value) -> Vec<(f64, f64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_della_web_v56() {
+        let set = json!({
+            "ch": [
+                { "src": "tes_lava", "tes": { "tes_lava": "{\"contr\":1.5,\"col\":[\"#ff0000\"]}", "tes_blob": "{\"a\":1}" } },
+                { "src": "tes_v8", "etes": { "speed": 0.5 }, "tes": { "tes_v8": "{\"speed\":2}" } },
+                { "src": "tes_v8", "tes": { "tes_v8": "{\"speed\":2}" } },
+                { "src": "tes_blob", "tes": { "tes_blob": "{\"a\":2}", "tes_curve": "non json" } },
+                { "src": "linee", "linee": { "forma": 2 }, "tes": { "speed": 1 } }, null
+            ],
+            "scenes": [null, { "ch": [{ "src": "tes_corde" }] }],
+            "show": { "cues": [{ "src": "tes_creste" }, { "src": "a:x.wav" }] },
+            "tl": { "tracks": [{ "type": "clip", "ch": 0, "items": [{ "t": 0, "d": 1, "src": "tes_curve" }, { "t": 2, "d": 1, "src": "tes_micelio" }] }] }
+        });
+        let v = da_v56(&set);
+        let src: Vec<&str> = v["ch"].as_array().unwrap().iter().map(|c| c["src"].as_str().unwrap_or("-")).collect();
+        assert_eq!(src, ["lava", "tessuto", "tessuto", "tes_blob", "linee", "-"]);
+        assert_eq!(v["ch"][0]["lava"], json!({ "contr": 1.5, "col": ["#ff0000"] }));
+        assert_eq!((&v["ch"][1]["tes"]["speed"], &v["ch"][2]["tes"]["speed"]), (&json!(0.5), &json!(2)));
+        assert!(v["ch"][0].get("tes").is_none() && v["ch"][3].get("linee").is_none());
+        assert_eq!((&v["ch"][0]["tes56"]["tes_blob"], &v["ch"][3]["tes56"]["tes_blob"]), (&json!("{\"a\":1}"), &json!("{\"a\":2}")));
+        assert_eq!(v["ch"][4], set["ch"][4]);
+        assert_eq!((&v["scenes"][1]["ch"][0]["src"], &v["show"]["cues"][0]["src"], &v["show"]["cues"][1]["src"]), (&json!("corde2"), &json!("creste2"), &json!("a:x.wav")));
+        assert_eq!((&v["tl"]["tracks"][0]["items"][0]["src"], &v["tl"]["tracks"][0]["items"][1]["src"]), (&json!("linee"), &json!("tes_micelio")));
+        // la seconda volta non cambia niente, un set vuoto resta vuoto
+        assert_eq!(da_v56(&v), v);
+        assert_eq!(da_v56(&json!({})), json!({}));
+        // al motore: valori compresi, e il nuovo col suo nome (non un canale vuoto)
+        let c = engine_commands(&set);
+        assert_eq!((&c[1]["src"], &c[1]["lava"]["contr"], &c[4]["src"]), (&json!("lava"), &json!(1.5), &json!("tes_blob")));
+        assert_eq!(blocks(&set)[1].2, "CH1 · Tessuto Micelio");
+        for (_, n) in V56 { assert!(GENS.contains(&n), "{n}"); }
+        for (n, _) in V56_NUOVI { assert!(!GENS.contains(&n) && !V56.iter().any(|x| x.0 == n), "{n}"); }
+    }
 
     fn set() -> Value {
         json!({

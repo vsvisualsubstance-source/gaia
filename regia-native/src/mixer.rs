@@ -515,6 +515,10 @@ pub fn src_label(s: &str) -> String {
     if let Some(n) = s.strip_prefix("cam:") {
         return if n.is_empty() { "Webcam".into() } else { format!("Webcam {n}") };
     }
+    // Tessuti della Regia web v56 che il motore non fa ancora
+    if let Some(n) = gaia_link::regia::V56_NUOVI.iter().find(|x| x.0 == s) {
+        return format!("{} (solo Regia web)", n.1);
+    }
     match s {
         "live:test" => "Prova dal vivo".into(),
         "test" => "Test card".into(),

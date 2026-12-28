@@ -115,6 +115,9 @@ pub fn src_label(src: &str) -> String {
     if src == "stop" || src.is_empty() {
         return "■ Nero".into();
     }
+    if let Some(n) = crate::regia::V56_NUOVI.iter().find(|x| x.0 == src) {
+        return n.1.into();
+    }
     let mut c = src.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }

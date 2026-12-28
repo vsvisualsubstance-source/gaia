@@ -11,11 +11,3 @@
 .lbr .lbn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lbr small{display:block;color:var(--dim)}
 .lbf{color:var(--acc);font:600 12px var(--f-label);letter-spacing:.06em;text-transform:uppercase;margin-top:8px}
 #tlClk{color:var(--dim)}#tlClk.on{color:var(--ok)}#tlClk.warn{color:var(--acc)}
-
-/*@@ css-pagegen */
-#pgHost .pgw{position:fixed;left:-20000px;top:0;width:1280px;z-index:-1;pointer-events:none}
-#pgHost .pgw iframe{display:block;border:0;background:#000}
-#pgHost .pgw .pgbar{display:none}
-#pgHost .pgw.open{left:50%;top:50%;z-index:9999;pointer-events:auto;transform:translate(-50%,-50%) scale(var(--k,1));box-shadow:0 0 0 100vmax rgba(0,0,0,.7);border-radius:6px;overflow:hidden}
-#pgHost .pgw.open .pgbar{display:flex;align-items:center;gap:14px;padding:8px 12px;background:#14171c;color:#cfd6e0;font:600 15px system-ui}
-#pgHost .pgw.open .pgbar span{flex:1;font-weight:400;opacity:.7}

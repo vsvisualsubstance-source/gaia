@@ -1,11 +1,11 @@
 # Regia video (web)
 
-> **Stato al 24/12/2026.** La Regia web (`plancia/regia/index.html`) è attiva e vive in tre modi:
+> **Stato al 28/12/2026.** La Regia web (`plancia/regia/index.html`) è attiva e vive in tre modi:
 >
 > 1. **Sul sito, da sola** (dal 23/12): `node plancia/regia/build-web.js` scrive
->    `dist/avtools/regia/private/` (`regia.html`, `fonts/`, `gen/`), da pubblicare via FTP così
+>    `dist/avtools/regia/private/` (`regia.html`, `fonts/`), da pubblicare via FTP così
 >    com'è. Niente bridge e niente motore: file locali, set salvati su disco, generatori nel browser.
->    Questa `regia.html` ha i generatori-pagina dentro il file e funziona anche con un doppio clic.
+>    Questa `regia.html` ha i Tessuti dentro il file e funziona anche con un doppio clic.
 > 2. **Servita dal bridge** (`http://<macchina>:8080/regia/`): in più cartella video, NDI,
 >    orologio dello show e, se c'è, il **motore video** (WS `/video-engine` del bridge → gaia-video
 >    :8791). Con il motore collegato il video vero lo fa il motore, la pagina comanda e mostra.
@@ -15,8 +15,8 @@
 > `?standalone` la forza da sola anche sotto il bridge. Ogni chiamata al bridge o al motore passa da
 > `onBridge` / `ENG.st`: una funzione nuova deve funzionare anche senza.
 >
-> È la **v15 di Nicola + lo strato Gaia** (motore, NDI, libreria, orologio dello show), unite il 22/12
-> con un merge a tre vie sulla base del 16/11. La Regia di Gaia Show resta quella nativa
+> È la **v56 di Nicola (28/12) + lo strato Gaia** (motore, NDI, libreria, orologio dello show), unite con un
+> merge a tre vie sulla base della v15. La Regia di Gaia Show resta quella nativa
 > (`gaia-regia`, `docs/regia-standalone.md`); questa è la stessa idea nel browser e il riferimento
 > dell'interfaccia.
 >
@@ -33,8 +33,14 @@ timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
 | Plasma, Tunnel, Barre, Particelle, Rumore, Gradiente, Griglia, Test card, Colore, Nero, Strobo | nel browser (shader); con il motore, nel motore |
 | Testo | canvas nel browser; con il motore, mandato come sorgente `canvas:` |
 | Spectra (analisi audio, 11 viste) | nel browser dall'audio della pagina; con il motore lo disegna il motore (`spectra.rs`, `ch.set {spx}`) |
-| **Tessuto** | pagina `gen/tessuto.html`; con il motore lo disegna il motore (`tessuto.rs`, pannello parametri, `ch.set {tes}`) |
-| **Tessuto Corde, Creste, Lava, Cellule, Linee, Rilievo, Testi, Veli** | pagine `gen/<chiave>.html`; con il motore la pagina viene mandata come sorgente `canvas:` |
+| **Tessuto** (`tes_v8`) | nella pagina; con il motore lo disegna il motore (`tessuto.rs`, pannello parametri, `ch.set {tes}`, valori in `ch.etes`) |
+| **Gli altri 17 Tessuti** (`tes_*`: Spectra, Cellule, Lava, Curve, Rette, Tavole, Veli, Testi, Rilievo, Creste, Corde, Blob, Fluido, Cristalli, Plexus, Wireframe, Micelio) | nella pagina, compressi nel blocco `tesdata`; con il motore il fotogramma va come sorgente `canvas:` |
+
+**Dalla v56 i generatori-pagina di `gen/` non si usano più** (`PAGEGEN` e la sua descrizione qui sotto valgono come
+storia): la cartella resta come riferimento per i generatori del motore. I set di prima si aprono lo stesso:
+`nomiVecchi` (`src/gaia.js`) converte nomi e valori, anche quelli salvati da Regia App e Standalone; il contrario
+lo fa `gaia_link::regia::da_v56` (`docs/regia-standalone.md`). Linee è diventata Curve + Rette: la forma "Piani a
+griglia" si apre come "Nastro d'onda".
 
 Le pagine sono quelle consegnate da Mauro il 24/12 (TD4Gaia `docs/regia/`, spiegate in `docs/REGIA.md`).
 La Regia nativa usa invece i generatori del motore, riscritti uno per uno dalle stesse pagine (finiti il 26/12):
@@ -89,24 +95,24 @@ copia la pagina stessa), ma si costruisce da `plancia/regia/src/` con `node plan
 
 | File | Cosa |
 |---|---|
-| `src/regia.html` | la v15 di Nicola con i piccoli agganci di Gaia (55 punti, ~100 righe: una sorgente in più in un menu, un `if(S.eng.on)` in una funzione...) e 6 segnaposto `/*@gaia nome*/` |
-| `src/gaia.js` | i blocchi JS di Gaia, sezioni `//@@ nome`: `tessuto`, `pagegen`, `gen` (voci in più del `GEN`), `gaia` (cartella video, NDI, motore, orologio dello show) |
-| `src/gaia.css` | i blocchi CSS di Gaia: `css-modal`, `css-pagegen` |
-| `src/v15-nicola.html` | la v15 com'è arrivata (17/12): la base per unire la prossima |
+| `src/regia.html` | la v56 di Nicola con i piccoli agganci di Gaia (55 punti, ~100 righe: una sorgente in più in un menu, un `if(S.eng.on)` in una funzione...) e 4 segnaposto `/*@gaia nome*/` |
+| `src/gaia.js` | i blocchi JS di Gaia, sezioni `//@@ nome`: `vecchi` (set di prima della v56), `tessuto`, `gaia` (cartella video, NDI, motore, orologio dello show) |
+| `src/gaia.css` | i blocchi CSS di Gaia: `css-modal` |
+| `src/v56-nicola.html` | la v56 com'è arrivata (28/12): la base per unire la prossima |
 
 Il build è testo per testo: ogni segnaposto (una riga intera) diventa la sua sezione, nello stesso
 `<script>`; `--check` esce con 1 se `index.html` non è quella di `src/` (`test/regia-build.test.js`).
 
-**Nuova versione di Nicola** (es. `v16.html`):
+**Nuova versione di Nicola** (es. `v57.html`):
 
 ```
 cd plancia/regia/src
-git merge-file -p regia.html v15-nicola.html v16.html > regia.new.html   # conflitti solo sugli agganci
-# risolti i conflitti: regia.new.html -> regia.html, v16.html -> v15-nicola.html (nuova base)
+git merge-file -p regia.html v56-nicola.html v57.html > regia.new.html   # conflitti solo sugli agganci
+# risolti i conflitti: regia.new.html -> regia.html, v57.html -> v56-nicola.html (nuova base)
 node ../build.js
 ```
 
-Gli agganci si vedono con `git diff --no-index src/v15-nicola.html src/regia.html`.
+Gli agganci si vedono con `git diff --no-index src/v56-nicola.html src/regia.html`.
 
 ## Sorgenti
 

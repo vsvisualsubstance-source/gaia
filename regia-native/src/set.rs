@@ -380,7 +380,8 @@ pub fn now_local() -> (u16, u16, u16, u16) {
 pub fn open(ui: &AppWindow) {
     let Some(path) = dialog().pick_file() else { return };
     let v: Value = match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
-        Ok(v) => v,
+        // anche i set della Regia web v56, coi nomi nuovi dei Tessuti
+        Ok(v) => gaia_link::regia::da_v56(&v),
         Err(e) => {
             common::err(ui, format!("Set non valido: {e}"));
             return;
@@ -442,7 +443,7 @@ fn project_loaded(ui: &AppWindow, r: Option<Value>, host: &str) {
         s.path = None;
         s.saved_at.clear();
     });
-    let set = &r["set"];
+    let set = &gaia_link::regia::da_v56(&r["set"]);
     if set.is_object() && (set["ch"].is_array() || set["tl"].is_object()) {
         load(set);
         SET.with(|s| s.borrow_mut().base = set.clone());
@@ -755,6 +756,10 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });
+                    // valori dei Tessuti che il motore non fa ancora: li ritrova la Regia web
+                    if old["tes56"].is_object() {
+                        ch["tes56"] = old["tes56"].clone();
+                    }
                     if let Some(f) = file {
                         ch["file"] = json!(f);
                     }
@@ -886,6 +891,14 @@ mod tests {
         let s = to_v8(&json!({ "aout": { "device": "", "vol": 1.0, "mon": false } }), &o, "x");
         assert_eq!((s["ao"]["vol"].as_f64(), &s["ao"]["con"]["clips"]), (Some(1.0), &json!(true)));
         assert_eq!(gaia_link::regia::console_cmd(&s)["con"]["clips"], true);
+    }
+
+    #[test]
+    fn set_della_web_e_ritorno() {
+        let base = gaia_link::regia::da_v56(&json!({ "vj": { "on": true }, "ch": [{ "src": "tes_blob", "tes": { "tes_blob": "{}" } }], "outputs": [] }));
+        let o = to_v8(&json!({ "channels": [{ "src": "tes_blob" }] }), &base, "x");
+        assert_eq!((&o["ch"][0]["src"], &o["ch"][0]["tes56"]["tes_blob"], &o["vj"]["on"]), (&json!("tes_blob"), &json!("{}"), &json!(true)));
+        assert_eq!(crate::mixer::src_label("tes_blob"), "Tessuto Blob (solo Regia web)");
     }
 
     #[test]
