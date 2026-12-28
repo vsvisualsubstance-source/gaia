@@ -3,6 +3,7 @@
 //! client; lo stato va a tutti con `broadcast`. Le anteprime (JPEG) sono messaggi binari e vanno solo
 //! ai client che le hanno chieste con il comando `preview`.
 
+use gaia_link::attesa::Attesa;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -65,6 +66,8 @@ pub fn start(addr: &str) -> anyhow::Result<(Receiver<In>, Clients)> {
 fn client(stream: TcpStream, tx: Sender<In>, clients: Clients) {
     let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
     let _ = stream.set_nodelay(true);
+    // Attesa invece di set_read_timeout: su Windows chiudeva i collegamenti da solo (gaia-link/src/attesa.rs)
+    let Ok(stream) = Attesa::new(stream, None) else { return };
     let mut ws = match tungstenite::accept(stream) {
         Ok(ws) => ws,
         Err(e) => {
@@ -72,7 +75,7 @@ fn client(stream: TcpStream, tx: Sender<In>, clients: Clients) {
             return;
         }
     };
-    let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(10)));
+    let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(10)));
     let (otx, orx) = mpsc::channel::<Out>();
     let mut wants_bin = false;
     if let Ok(mut c) = clients.0.lock() {
@@ -93,7 +96,7 @@ fn client(stream: TcpStream, tx: Sender<In>, clients: Clients) {
             Ok(Message::Close(_)) => break,
             Ok(_) => {}
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-            Err(_) => break,
+            Err(e) => { println!("lettura da {peer}: {e:?}"); break; }
         }
         // tutto quello che c'e' in coda; delle anteprime solo l'ultima per chiave (client lento: le
         // vecchie si scartano invece di accumularsi)
@@ -117,4 +120,62 @@ fn client(stream: TcpStream, tx: Sender<In>, clients: Clients) {
         }
     }
     println!("scollegato: {peer}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// il collegamento della Regia (regia-native/src/engine.rs): letture brevi, comandi fitti, stato e anteprime.
+    /// `cargo test --release collegamento -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn collegamento_regge() {
+        let (rx, cl) = start("127.0.0.1:18799").unwrap();
+        let c2 = cl.clone();
+        std::thread::spawn(move || {
+            let stato = "x".repeat(48_000);
+            let foto = { let mut b = vec![3u8, b'p', b'g', b'm']; b.resize(60_000, 7); b };
+            let mut n = 0u64;
+            loop {
+                while rx.try_recv().is_ok() {}
+                n += 1;
+                // tempi qualsiasi: i dati devono poter arrivare proprio quando scade una lettura
+                std::thread::sleep(Duration::from_micros(3000 + (n * 7919) % 9000));
+                if n % 15 == 0 { c2.broadcast(&stato); }
+                c2.broadcast_bin(foto.clone());
+            }
+        });
+        let fine = std::time::Instant::now() + Duration::from_secs(50);
+        let hs: Vec<_> = (0..6).map(|k| std::thread::spawn(move || {
+            let (mut cadute, mut letti) = (0, 0u64);
+            while std::time::Instant::now() < fine {
+                let s = TcpStream::connect("127.0.0.1:18799").unwrap();
+                let _ = s.set_nodelay(true);
+                let (mut ws, _) = tungstenite::client("ws://127.0.0.1:18799", Attesa::new(s, Some(Duration::from_secs(3))).unwrap()).unwrap();
+                let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(5)));
+                let da = std::time::Instant::now();
+                let mut prossimo = std::time::Instant::now();
+                let mut n = k as u64 * 1301;
+                let perche = loop {
+                    if std::time::Instant::now() > fine { break None; }
+                    if std::time::Instant::now() >= prossimo {
+                        n += 1;
+                        prossimo += Duration::from_micros(4000 + (n * 6151) % 23000);
+                        if let Err(e) = ws.send(Message::text(r#"{"cmd":"preview","want":{"pgm":30}}"#)) { break Some(format!("invio: {e:?}")); }
+                    }
+                    match ws.read() {
+                        Ok(_) => letti += 1,
+                        Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                        Err(e) => break Some(format!("lettura: {e:?}")),
+                    }
+                };
+                if let Some(p) = perche { cadute += 1; println!("client {k} caduto dopo {:.1} s: {p}", da.elapsed().as_secs_f64()); }
+            }
+            (cadute, letti)
+        })).collect();
+        let r: Vec<(i32, u64)> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+        println!("cadute e messaggi letti: {r:?}");
+        assert!(r.iter().all(|x| x.0 == 0));
+    }
 }

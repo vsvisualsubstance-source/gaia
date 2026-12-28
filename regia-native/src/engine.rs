@@ -86,10 +86,8 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
         .name("motore video".into())
         .spawn(move || loop {
             if let Some(mut ws) = link::ws_connect(&url) {
-                if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
-                    let _ = s.set_read_timeout(Some(Duration::from_millis(5)));
-                    let _ = s.set_nodelay(true);
-                }
+                let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(5)));
+                let _ = ws.get_mut().set_nodelay(true);
                 let _ = ws.send(tungstenite::Message::text(json!({"cmd": "state"}).to_string()));
                 loop {
                     let mut dead = false;

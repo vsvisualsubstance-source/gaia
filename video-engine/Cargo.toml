@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+# letture ws con attesa (attesa.rs); nelle prove anche il montaggio della Regia (regia.rs)
+gaia-link = { path = "../gaia-link" }
 ab_glyph = "0.2"
 anyhow = "1.0.105"
 bytemuck = "1.25.2"
@@ -37,5 +39,3 @@ cc = "1"
 [dev-dependencies]
 # prova: gli shader del Tessuto si validano senza GPU
 naga = { version = "30.0.2", features = ["wgsl-in"] }
-# prova: il montaggio della Regia come lo manda l'app Show (gaia-link/src/regia.rs)
-gaia-link = { path = "../gaia-link" }

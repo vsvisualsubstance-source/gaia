@@ -490,14 +490,13 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
 /// collegamento websocket con tempi massimi: 2 s per la connessione e 3 s per il saluto iniziale.
 /// Con tungstenite::connect un motore che accetta la connessione mentre riparte ma non risponde
 /// lasciava la Regia ferma per sempre su "Collegamento..." (2/12/2026)
-pub fn ws_connect(url: &str) -> Option<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>> {
+pub fn ws_connect(url: &str) -> Option<tungstenite::WebSocket<crate::attesa::Attesa>> {
     use std::net::ToSocketAddrs;
     let host = url.split("://").nth(1)?.split('/').next()?;
     let addr = host.to_socket_addrs().ok()?.next()?;
     let tcp = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).ok()?;
-    tcp.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
     tcp.set_write_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
-    let (ws, _) = tungstenite::client::client(url, tungstenite::stream::MaybeTlsStream::Plain(tcp)).ok()?;
+    let (ws, _) = tungstenite::client::client(url, crate::attesa::Attesa::new(tcp, Some(std::time::Duration::from_secs(3))).ok()?).ok()?;
     Some(ws)
 }
 
@@ -558,9 +557,7 @@ fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>)
         .name("plancia".into())
         .spawn(move || loop {
             if let Some(mut ws) = ws_connect(&format!("ws://{addr}/")) {
-                if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
-                    let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
-                }
+                let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
                 sh.lock().unwrap().bridge_ok = true;
                 loop {
                     let mut dead = false;

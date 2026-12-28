@@ -780,3 +780,12 @@ massimo della scheda. Se Windows non accetta la misura si usa il tutto schermo n
   fotogramma perso ogni 1,06 s (vedi sopra) non si conta.
 - Prova su touring congelando il processo: 35 ms = 0 persi, 107 ms = 5, 250 ms = 13; nel minuto 23 persi e
   59,6 fotogrammi al secondo, cioè gli stessi 23.
+
+### "Motore spento" per un attimo (28/12/2026)
+
+Il motore era acceso: cadeva il collegamento con la Regia, circa una volta al minuto mentre si lavora, e si
+riagganciava dopo 2 secondi (nel log `model.set` + `vtl.set` insieme, senza un avvio prima).
+Su Windows una lettura con `set_read_timeout` può tornare l'errore 997 se i dati arrivano proprio quando
+l'attesa scade, e veniva presa per un guasto. Ora si usa `gaia_link::attesa::Attesa` (WSAPoll, poi lettura):
+motore video, Regia, app Show, gaia-mcp. Prova: `cargo test --release collegamento -- --ignored`, da 13
+cadute in 50 s a 0. **Hanno ancora la lettura di prima** gaia-audio (`serve.rs`) e la Console nativa.

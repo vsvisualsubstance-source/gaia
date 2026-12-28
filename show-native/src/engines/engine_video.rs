@@ -56,9 +56,7 @@ impl EngineVideo {
                     if ws.is_none() && Instant::now() >= next_try {
                         ws = gaia_link::link::ws_connect(&url);
                         if let Some(w) = ws.as_mut() {
-                            if let tungstenite::stream::MaybeTlsStream::Plain(s) = w.get_mut() {
-                                let _ = s.set_read_timeout(Some(Duration::from_millis(5)));
-                            }
+                            let _ = w.get_mut().set_read_timeout(Some(Duration::from_millis(5)));
                             sent = None; // motore nuovo o riavviato: si rimanda tutto
                         } else {
                             next_try = Instant::now() + Duration::from_secs(2);

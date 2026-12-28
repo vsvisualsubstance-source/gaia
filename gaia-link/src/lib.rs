@@ -4,6 +4,7 @@
 //! - `regia`: montaggio della Regia (set v8) -> comandi del motore e blocchi della traccia REGIA.
 //! Lo usano l'app Show e la Regia (vista SHOW).
 
+pub mod attesa;
 pub mod link;
 pub mod regia;
 pub mod timeline;
