@@ -76,7 +76,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Fullscreen, WindowId};
+use winit::window::WindowId;
 
 struct Opts {
     file: Option<String>,
@@ -186,6 +186,7 @@ struct App {
     load_tx: Sender<Loaded>,
     load_rx: Receiver<Loaded>,
     load_queue: Vec<engine::Load>,               // sorgenti che aspettano di aprirsi (open_next)
+    load_calm: Instant, // ultima richiesta o apertura finita: prima della prossima fuori onda si aspetta un attimo
     load_slow: Option<(usize, u64, Instant)>,    // file fuori onda in apertura: canale, serie, da quando
     /// l'ultimo giro in ritardo: per un po' le anteprime pesanti si fanno da parte
     late_at: Option<Instant>,
@@ -288,6 +289,7 @@ impl App {
 
     /// sorgenti da aprire: in coda, le apre `open_next`
     fn spawn_loads(&mut self, loads: Vec<engine::Load>) {
+        if !loads.is_empty() { self.load_calm = Instant::now(); }
         self.load_queue.extend(loads);
         self.open_next();
     }
@@ -312,7 +314,8 @@ impl App {
             .partition(|l| l.live || if l.ch == engine::PRE_ID { self.engine.pre_urgent() } else { self.engine.on_air(l.ch, &need) });
         for l in now { self.open(l, false); }
         let busy = self.load_slow.is_some_and(|(_, _, t)| t.elapsed().as_secs_f64() < 2.0);
-        if !busy && !later.is_empty() {
+        // un quarto di secondo di calma: scorrendo i file si apre solo quello su cui ci si ferma
+        if !busy && !later.is_empty() && self.load_calm.elapsed().as_millis() >= 250 {
             let k = later.iter().position(|l| l.ch == engine::PRE_ID).unwrap_or(0);
             let l = later.remove(k);
             self.load_slow = Some((l.ch, l.serial, Instant::now()));
@@ -333,7 +336,7 @@ impl App {
                         .map(|s| match s { player::LiveSrc::Ndi(n, _) => player::LiveSrc::Ndi(n, url), o => o })
                         .and_then(player::Player::open_live)
                 } else {
-                    player::Player::open(&l.path, l.looping, l.start)
+                    player::Player::open(&l.path, l.looping, l.start, slow)
                 };
                 let _ = tx.send((l.ch, l.serial, r));
             });
@@ -773,7 +776,7 @@ impl App {
             if self.engine.canvas_ready(ch) { if let Some(c) = self.comp.as_mut() { c.upload_canvas(ch, w, h, &rgba); } }
         }
         while let Ok((ch, serial, r)) = self.load_rx.try_recv() {
-            if self.load_slow.is_some_and(|x| (x.0, x.1) == (ch, serial)) { self.load_slow = None; }
+            if self.load_slow.is_some_and(|x| (x.0, x.1) == (ch, serial)) { self.load_slow = None; self.load_calm = Instant::now(); }
             if let Some(s) = self.engine.loaded(ch, serial, r) { self.line(&s); }
         }
         for s in std::mem::take(&mut self.engine.notes) { self.line(&s); }
@@ -922,7 +925,20 @@ impl App {
                 self.monitor = m.name().unwrap_or_default();
                 self.refresh = m.refresh_rate_millihertz().map(|r| r as f64 / 1000.0).unwrap_or(60.0);
             }
-            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(m))));
+            let (z, p) = (m.size(), m.position());
+            // fino a 1920x1200 il tutto schermo normale non perde refresh (prova del 28/12): resta quello
+            if z.width * z.height <= 1920 * 1200 || monitors::taskbar_on(p.x, p.y, z.width, z.height) {
+                attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(m))));
+            } else {
+                // senza bordi e un pixel piu' alta dello schermo, non "schermo intero": vedi comp::SBORDO
+                attrs = attrs.with_decorations(false).with_resizable(false).with_position(p)
+                    .with_inner_size(winit::dpi::PhysicalSize::new(z.width, z.height + comp::SBORDO));
+                #[cfg(windows)]
+                {
+                    use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
+                    attrs = attrs.with_corner_preference(CornerPreference::DoNotRound).with_border_color(None);
+                }
+            }
         }
         let w = Arc::new(el.create_window(attrs).ok()?);
         w.set_cursor_visible(false);
@@ -1064,7 +1080,11 @@ impl ApplicationHandler for App {
                             None => gone = true,
                             // 19/12: anche risoluzione cambiata (es. 1080p -> 4K in Windows): la finestra a
                             // schermo intero restava grande quanto all'apertura, un quarto dello schermo
-                            Some(t) => if x.window.current_monitor().as_ref() != Some(&t) || x.window.inner_size() != t.size() { moved = true; },
+                            Some(t) => {
+                                let (z, t_) = (x.window.inner_size(), t.size());
+                                let fits = z.width == t_.width && (z.height == t_.height || z.height == t_.height + comp::SBORDO);
+                                if x.window.current_monitor().as_ref() != Some(&t) || !fits { moved = true; }
+                            },
                         }
                     }
                 }
@@ -1304,7 +1324,7 @@ fn main() -> anyhow::Result<()> {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, ndi_ips: ndi_ips.clone().unwrap_or_default(), sources: devices::start(),
         text_tx, text_last: HashMap::new(), spx_tx, spx_last: HashMap::new(),
-        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_slow: None, late_at: None, lates: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,
+        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_calm: now, load_slow: None, late_at: None, lates: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now, quit: false,
         health_packets: 0, last_redraw: None, refresh: 60.0, log,

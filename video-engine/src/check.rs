@@ -95,7 +95,7 @@ pub fn probe(p: &Path, audio: bool) -> Value {
     }
     let t = Instant::now();
     let path = p.to_string_lossy();
-    match Player::open(&path, false, 0.0) {
+    match Player::open(&path, false, 0.0, true) {
         Err(e) => {
             let m = e.to_string();
             let msg = if m.contains("missing a plug-in") { "formato non supportato dal motore: convertilo in H.264".to_string() } else { format!("non si apre: {m}") };

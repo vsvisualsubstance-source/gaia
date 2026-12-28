@@ -726,3 +726,31 @@ oppure un'uscita o la registrazione che mostra il canale (`Engine::on_air`).
 
 Touring, uscita in finestra, 4K60 + Lava in onda e due 4K60 in anteprima: da 67 ritardi e 40 fps a 0-1
 ritardi e 59-60 fps.
+
+### Prova a schermo intero sul proiettore (28/12/2026)
+
+Touring, proiettore 4K a 59,94 Hz, programma 4K60 + Lava a 1080p. In finestra andava tutto bene, sul
+proiettore no. Ritardi per fase di 4-5 s, motore del 27/12 -> ora (due avvii):
+
+| Fase | 27/12 | ora |
+|---|---|---|
+| riposo | 1 | 0 / 0 |
+| due file 4K fuori onda | 12 | 0 / 0 |
+| dieci cambi rapidi | 70 | 1 / 1 |
+| un 4K in anteprima | 9 | 1 / 1 |
+| due 4K in anteprima | 23 | 9 / 2 |
+| Tessuto in anteprima | 14 | 0 / 1 |
+
+- **Aperto fuori onda e mai mostrato** (`Pace::Ready`): un solo frame pronto e decoder fermo. I file fuori
+  onda si aprono dopo 250 ms senza altre richieste (`load_calm`).
+- **Un refresh perso ogni 1,06 s, anche a riposo**: 59,94 - 59,00. Windows dichiara 59 Hz tondi e in certi
+  avvii il motore consegna 59,0 frame al secondo invece di 59,94. Succede quasi sempre con la finestra
+  che copre esatta lo schermo; ora è un pixel più alta (`comp::SBORDO`, la riga in più non si disegna).
+  Non è una garanzia: 1 avvio su 12 è rimasto a 59,0. Il perché esatto (consegna diretta) è un'ipotesi.
+- Sugli schermi con la barra delle applicazioni resta il tutto schermo di prima, senza questo rimedio:
+  la barra starebbe davanti alla finestra.
+- **Tre frame in coda** invece di due: con due, dopo un intoppo da anteprime 4K, restava a circa 51 fps
+  (2 giri su 5). Costa fino a 17 ms di ritardo in più sull'immagine.
+- **Monitor a 1920x1080**: anche il motore del 27/12 va bene (0 ritardi, 2 con due 4K in anteprima). Finestra
+  più alta e terzo frame in coda valgono quindi solo sopra 1920x1200.
+- Quadro 4K con 4K60 + Lava: a riposo regge, ma la 780M è al 96% e caricando altro si perdono frame.

@@ -106,6 +106,8 @@ fn cam_key(s: &str) -> String {
 pub enum Pace {
     #[default]
     Full,
+    /// aperto fuori onda e mai mostrato: un frame pronto e il decoder fermo
+    Ready,
     /// passa un frame ogni 1/SLOW_FPS: la decodifica resta, copie e conversioni no
     Thin,
     /// un fotogramma chiave al secondo, niente decodifica continua: per chi non ci sta nel decoder
@@ -262,7 +264,9 @@ impl Player {
 
     /// Apre il file e prepara il primo frame (bloccante: va chiamata fuori dal thread di render).
     /// `start`: tempo del canale da cui parte (secondi, oltre la durata = giri del loop).
-    pub fn open(path: &str, looping: bool, start: f64) -> anyhow::Result<Self> {
+    /// `ready`: fuori onda, si prepara il minimo (Pace::Ready): dieci frame 4K decodificati di corsa a
+    /// ogni apertura disturbavano il programma sul proiettore (28/12)
+    pub fn open(path: &str, looping: bool, start: f64, ready: bool) -> anyhow::Result<Self> {
         gst::init()?;
         if !std::path::Path::new(path).is_file() {
             return Err(anyhow!("file non trovato"));
@@ -283,7 +287,7 @@ impl Player {
         let desc = if image {
             format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=1 drop=false")
         } else {
-            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} name=dl ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers=4 drop=false{abranch}")
+            format!("filesrc location=\"{loc}\" ! decodebin3 name=dec ! {dl} name=dl ! videoconvert ! video/x-raw,format=NV12 ! appsink name=sink sync=false max-buffers={} drop=false{abranch}", if ready { 1 } else { 4 })
         };
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().map_err(|_| anyhow!("non e' una pipeline"))?;
         let sink = pipeline.by_name("sink").context("appsink")?.downcast::<gst_app::AppSink>().map_err(|_| anyhow!("appsink"))?;
@@ -357,7 +361,7 @@ impl Player {
             offset.store((lap * duration).to_bits(), std::sync::atomic::Ordering::Relaxed);
             let _ = pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_seconds_f64(inner));
         }
-        let shared = Arc::new((Mutex::new(Shared { looping, ..Default::default() }), Condvar::new()));
+        let shared = Arc::new((Mutex::new(Shared { looping, pace: if ready { Pace::Ready } else { Pace::Full }, ..Default::default() }), Condvar::new()));
         pipeline.set_state(gst::State::Playing)?;
         let keep = sink.clone();
         let sh = shared.clone();
@@ -574,7 +578,7 @@ fn decode_loop(pipeline: gst::Pipeline, sink: gst_app::AppSink, info: gst_video:
                 if let (Some(f), Pace::Photo) = (f, s.pace) { s.queue.clear(); s.queue.push_back(f); s.decoded += 1; }
             }
             // coda piena o file finito: aspetta che il render consumi (o chieda un seek)
-            while (s.queue.len() >= if s.pace == Pace::Thin { SLOW_QUEUE } else { QUEUE } || (s.ended && !s.looping)) && s.seek_to.is_none() && !s.stop {
+            while (s.queue.len() >= if matches!(s.pace, Pace::Thin | Pace::Ready) { SLOW_QUEUE } else { QUEUE } || (s.ended && !s.looping)) && s.seek_to.is_none() && !s.stop {
                 s = cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
             }
             if s.stop { break; }

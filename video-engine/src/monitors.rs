@@ -140,3 +140,43 @@ pub fn pick(el: &winit::event_loop::ActiveEventLoop, want: &str) -> Option<winit
 
 #[cfg(not(windows))]
 pub fn list() -> Vec<MonInfo> { Vec::new() }
+
+/// c'e' una barra delle applicazioni su questo schermo? Sta sempre davanti: la copre solo una finestra
+/// a tutto schermo vera, non quella un pixel piu' alta (comp::SBORDO)
+#[cfg(windows)]
+pub fn taskbar_on(x: i32, y: i32, w: u32, h: u32) -> bool {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect { l: i32, t: i32, r: i32, b: i32 }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowExW(parent: isize, after: isize, class: *const u16, name: *const u16) -> isize;
+        fn GetWindowRect(h: isize, r: *mut Rect) -> i32;
+        fn IsWindowVisible(h: isize) -> i32;
+    }
+    ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"].iter().any(|c| {
+        let c: Vec<u16> = c.encode_utf16().chain([0]).collect();
+        let mut win = 0;
+        loop {
+            // SAFETY: stringa terminata da zero e rettangolo locale validi per tutta la chiamata
+            win = unsafe { FindWindowExW(0, win, c.as_ptr(), std::ptr::null()) };
+            if win == 0 { return false; }
+            let mut r = Rect::default();
+            if unsafe { IsWindowVisible(win) != 0 && GetWindowRect(win, &mut r) != 0 }
+                && r.l < x + w as i32 && r.r > x && r.t < y + h as i32 && r.b > y { return true; }
+        }
+    })
+}
+#[cfg(not(windows))]
+pub fn taskbar_on(_: i32, _: i32, _: u32, _: u32) -> bool { false }
+
+#[cfg(test)]
+mod tests {
+    /// su questo PC: barra solo sul principale (0,0), non fuori da ogni schermo
+    #[test]
+    #[ignore]
+    fn barra() {
+        assert!(super::taskbar_on(0, 0, 1920, 1080));
+        assert!(!super::taskbar_on(1920, -1080, 3840, 2160));
+    }
+}

@@ -721,10 +721,19 @@ pub struct Win {
     config: wgpu::SurfaceConfiguration,
     vbuf: Option<wgpu::Buffer>,
     map: Option<Map>,
+    /// righe della finestra sotto il bordo dello schermo (`SBORDO` a tutto schermo): non si disegnano
+    sbordo: u32,
 }
 
+/// La finestra a tutto schermo e' un pixel piu' alta del monitor. Se lo copre esatto Windows consegna i
+/// frame diretti e segue i "59 Hz" tondi che dichiara, non i 59,94 veri: un refresh perso ogni 1,06 s
+/// anche a riposo (prova sul proiettore, 28/12/2026). Cosi' di solito passa dal compositore e non ne
+/// perde; non e' una garanzia: 1 avvio su 10 e' rimasto a 59,0 (Windows sceglie da solo).
+pub const SBORDO: u32 = 1;
+
 impl Win {
-    pub fn size(&self) -> (u32, u32) { (self.config.width, self.config.height) }
+    /// parte che si vede sullo schermo
+    pub fn size(&self) -> (u32, u32) { (self.config.width, self.config.height.saturating_sub(self.sbordo).max(1)) }
 }
 
 /// tempi della scheda video per tappa di un frame (generatori, canali, mix, anteprime, uscite)
@@ -1002,13 +1011,16 @@ impl Comp {
 
     fn add_surface(&mut self, window: Arc<Window>, surface: wgpu::Surface<'static>, id: i64, mon: &str) {
         let size = window.inner_size();
+        let sbordo = if window.current_monitor().is_some_and(|m| !window.is_decorated() && size.height == m.size().height + SBORDO) { SBORDO } else { 0 };
         let mut config = surface.get_default_config(&self.adapter, size.width.max(1), size.height.max(1)).expect("superficie non configurabile");
         // non sRGB: i valori sono gia' in gamma come nei canvas (vedi sopra)
         if let Some(f) = surface.get_capabilities(&self.adapter).formats.iter().find(|f| !f.is_srgb()) { config.format = *f; }
         config.present_mode = wgpu::PresentMode::Fifo;
-        config.desired_maximum_frame_latency = 2;
+        // tre in coda: con due, dopo un intoppo da anteprime 4K restava a ~51 fps (2 giri su 5, 28/12)
+        // solo oltre 1080p: a 1080p due bastano, e il terzo costa 17 ms
+        config.desired_maximum_frame_latency = if sbordo > 0 { 3 } else { 2 };
         surface.configure(&self.device, &config);
-        self.wins.push(Win { id, mon: mon.to_string(), window, surface, config, vbuf: None, map: None });
+        self.wins.push(Win { id, mon: mon.to_string(), window, surface, config, vbuf: None, map: None, sbordo });
     }
 
     pub fn add_window(&mut self, window: Arc<Window>, id: i64, mon: &str) -> anyhow::Result<()> {
@@ -1713,6 +1725,7 @@ impl Comp {
             let bg = self.bind(self.view(Self::src_of(&o.src, a_fin, b_fin, p_fin)), &self.dummy.1.view, u);
             let view = frame.texture.create_view(&Default::default());
             {
+                let (vw, vh) = self.wins[k].size();
                 let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: None,
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1723,6 +1736,7 @@ impl Comp {
                     })],
                     ..Default::default()
                 });
+                p.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
                 p.set_pipeline(&self.p_out[&fmt]);
                 p.set_bind_group(0, &bg, &[]);
                 p.set_vertex_buffer(0, self.wins[k].vbuf.as_ref().unwrap().slice(..));
