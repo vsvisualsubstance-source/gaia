@@ -138,6 +138,8 @@ impl Tinte {
             }
         }
     }
+    /// il colore piu' vivo della palette A, a piena luce
+    pub fn viva(&self) -> [f32; 3] { viva(&self.0[0]) }
     /// un vec4 per colore, col mix A/B
     pub fn mix(&self, m: f32) -> [f32; MAXC * 4] {
         let mut o = [0f32; MAXC * 4];
@@ -146,6 +148,18 @@ impl Tinte {
         }
         o
     }
+}
+
+/// il colore piu' vivo di una palette, a piena luce e senza grigio (la TCOL della pagina)
+pub fn viva(col: &[[f32; 3]]) -> [f32; 3] {
+    let (mut b, mut m) = ([1.0, 0.0, 0.0], -1.0);
+    for v in col {
+        let a = v[0].max(v[1]).max(v[2]);
+        let d = a - v[0].min(v[1]).min(v[2]);
+        if d > m { m = d; b = v.map(|x| x / a.max(0.001)); }
+    }
+    let n = b[0].min(b[1]).min(b[2]);
+    b.map(|x| (x - n) / (1.0 - n).max(0.001))
 }
 
 /// numeri a caso, 0..1
@@ -200,6 +214,14 @@ fn inverti(c0: vec3<f32>) -> vec3<f32> {
 fn hue(c: vec3<f32>, a: f32) -> vec3<f32> {
     let k = vec3<f32>(0.57735);
     return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
+}
+// limite dei bianchi (v66): il grigio in eccesso torna colore, della tinta vicina o della palette
+fn bia(c: vec3<f32>, lim: f32, tc: vec3<f32>) -> vec3<f32> {
+    let a = min(c.r, min(c.g, c.b));
+    let b = max(c.r, max(c.g, c.b));
+    let e = max(0.0, a - lim);
+    let d = mix(tc, (c - a) / max(b - a, 0.001), ss(0.05, 0.2, b - a));
+    return min(c - e + e * 0.75 * d, vec3<f32>(1.0));
 }
 "#;
 /// a meta' (o meno), quattro letture

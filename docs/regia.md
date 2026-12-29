@@ -15,8 +15,8 @@
 > `?standalone` la forza da sola anche sotto il bridge. Ogni chiamata al bridge o al motore passa da
 > `onBridge` / `ENG.st`: una funzione nuova deve funzionare anche senza.
 >
-> È la **v56 di Nicola (28/12) + lo strato Gaia** (motore, NDI, libreria, orologio dello show), unite con un
-> merge a tre vie sulla base della v15. La Regia di Gaia Show resta quella nativa
+> È la **v66 di Nicola (29/12) + lo strato Gaia** (motore, NDI, libreria, orologio dello show), unite con un
+> merge a tre vie sulla base della v56. La Regia di Gaia Show resta quella nativa
 > (`gaia-regia`, `docs/regia-standalone.md`); questa è la stessa idea nel browser e il riferimento
 > dell'interfaccia.
 >
@@ -34,7 +34,20 @@ timeline, uscite mappate sui proiettori, registrazione, annulla/ripeti.
 | Testo | canvas nel browser; con il motore, mandato come sorgente `canvas:` |
 | Spectra (analisi audio, 11 viste) | nel browser dall'audio della pagina; con il motore lo disegna il motore (`spectra.rs`, `ch.set {spx}`) |
 | **Tessuto** (`tes_v8`) | nella pagina; con il motore lo disegna il motore (`tessuto.rs`, pannello parametri, `ch.set {tes}`, valori in `ch.etes`) |
-| **Gli altri 17 Tessuti** (`tes_*`: Spectra, Cellule, Lava, Curve, Rette, Tavole, Veli, Testi, Rilievo, Creste, Corde, Blob, Fluido, Cristalli, Plexus, Wireframe, Micelio) | nella pagina, compressi nel blocco `tesdata`; con il motore il fotogramma va come sorgente `canvas:` |
+| **Gli altri 20 Tessuti** (`tes_*`: Griglie, Processi, Dati, Spectra, Cellule, Lava, Curve, Rette, Tavole, Veli, Testi, Rilievo, Creste, Corde, Blob, Fluido, Cristalli, Plexus, Wireframe, Micelio) | nella pagina, compressi nel blocco `tesdata`; con il motore il fotogramma va come sorgente `canvas:` |
+
+**Novità della v66** (29/12/2026), portate lo stesso giorno nel motore video, in Regia App e nella Standalone:
+
+| Cosa | Nel motore e nelle app |
+|---|---|
+| Tre Tessuti nuovi: Griglie, Processi, Dati | `griglie.rs`, `processi.rs`, `dati.rs` (coda comune in `trio.rs`), una pagina ciascuno nelle app. Questa pagina, col motore, manda ancora il suo disegno come `canvas:` |
+| Wireframe: pesce San Pietro, polpo, cavalluccio, medusa che nuotano | anche nel motore, forme 8-11 (`data/mari.bin`). `nuoto` sta in mezzo ai bersagli dell'audio: nei set di prima quelli dopo slittano di uno |
+| Tavole ridotto a PCB, città e città a volo d'uccello | "Tessuto PCB e città"; il motore tiene anche le forme della v56, per i set di prima |
+| "Limite dei bianchi" in Cellule, Creste, Lava, Micelio, Veli | anche nel motore (`lim`) |
+| Palette nei casuali: miste, predefinite, casuali, ferme, una per tutti i layer | anche nella griglia VJ delle app e nel pannello del Tessuto (`regia-native/src/tinte.rs`) |
+| Master: "Bianchi in colore", Shift Glitch rifatto sui valori di Resolume | anche nel motore (`programma.rs`, `docs/motore-video.md`) |
+
+Gli altri dodici Tessuti sono identici alla v56. I set salvati prima passano al nuovo Shift Glitch da soli.
 
 **Dalla v56 i generatori-pagina di `gen/` non si usano più** (`PAGEGEN` e la sua descrizione qui sotto valgono come
 storia): la cartella resta come riferimento per i generatori del motore. I set di prima si aprono lo stesso:
@@ -95,24 +108,24 @@ copia la pagina stessa), ma si costruisce da `plancia/regia/src/` con `node plan
 
 | File | Cosa |
 |---|---|
-| `src/regia.html` | la v56 di Nicola con i piccoli agganci di Gaia (55 punti, ~100 righe: una sorgente in più in un menu, un `if(S.eng.on)` in una funzione...) e 4 segnaposto `/*@gaia nome*/` |
+| `src/regia.html` | la v66 di Nicola con i piccoli agganci di Gaia (55 punti, ~100 righe: una sorgente in più in un menu, un `if(S.eng.on)` in una funzione...) e 4 segnaposto `/*@gaia nome*/` |
 | `src/gaia.js` | i blocchi JS di Gaia, sezioni `//@@ nome`: `vecchi` (set di prima della v56), `tessuto`, `gaia` (cartella video, NDI, motore, orologio dello show) |
 | `src/gaia.css` | i blocchi CSS di Gaia: `css-modal` |
-| `src/v56-nicola.html` | la v56 com'è arrivata (28/12): la base per unire la prossima |
+| `src/v66-arrivata.html` | la v66 com'è arrivata dal Mac (29/12), già con gli innesti Gaia: la base per unire la prossima |
 
 Il build è testo per testo: ogni segnaposto (una riga intera) diventa la sua sezione, nello stesso
 `<script>`; `--check` esce con 1 se `index.html` non è quella di `src/` (`test/regia-build.test.js`).
 
-**Nuova versione di Nicola** (es. `v57.html`):
+**Nuova versione di Nicola** (es. `v67.html`, come arriva dal Mac, già con gli innesti):
 
 ```
 cd plancia/regia/src
-git merge-file -p regia.html v56-nicola.html v57.html > regia.new.html   # conflitti solo sugli agganci
-# risolti i conflitti: regia.new.html -> regia.html, v57.html -> v56-nicola.html (nuova base)
+git merge-file -p regia.html v66-arrivata.html v67.html > regia.new.html   # conflitti: titolo, font, blocchi già in gaia.js (vale il nostro)
+# risolti i conflitti: regia.new.html -> regia.html, v67.html -> v67-arrivata.html (nuova base)
 node ../build.js
 ```
 
-Gli agganci si vedono con `git diff --no-index src/v56-nicola.html src/regia.html`.
+Gli agganci si vedono con `git diff --no-index src/v66-arrivata.html src/regia.html`.
 
 ## Sorgenti
 

@@ -36,6 +36,8 @@ struct St {
     celle: Vec<Rc<VecModel<VjCell>>>,
     compo: Rc<VecModel<VjChip>>,
     pre: Rc<VecModel<VjChip>>,
+    /// nome della palette comune in uso
+    pal_n: String,
     /// da quando l'immagine del layer e' tutta della clip nuova (dissolvenza finita)
     pulito: HashMap<usize, f64>,
     /// miniature gia' lette, per impronta
@@ -43,7 +45,7 @@ struct St {
 }
 thread_local! {
     static ST: RefCell<St> = RefCell::new(St { v: Vj::default(), t0: Instant::now(), kick: None, giri: 0, vis: vec![], gli: 0.0, mandato: 0.0, sporca: false, scritta: 0.0, righe: Rc::new(VecModel::default()), celle: vec![],
-        compo: Rc::new(VecModel::default()), pre: Rc::new(VecModel::default()), pulito: HashMap::new(), minia: HashMap::new() });
+        compo: Rc::new(VecModel::default()), pre: Rc::new(VecModel::default()), pal_n: String::new(), pulito: HashMap::new(), minia: HashMap::new() });
 }
 fn st<R>(f: impl FnOnce(&mut St) -> R) -> R { ST.with(|s| f(&mut s.borrow_mut())) }
 fn ora(s: &St) -> f64 { s.t0.elapsed().as_secs_f64() * 1000.0 + 1000.0 }
@@ -126,7 +128,8 @@ fn carica(m: &mut mixer::Mixer, l: usize, src: &str, par: &Value, dis: f64) -> O
     if src.starts_with("m:") {
         if let Some(c) = m.chans.get_mut(l) { c.looping = true; }
         msg = json!({ "cmd": "ch.load", "ch": l, "src": src, "loop": true, "start": 0 });
-    } else if par.is_object() {
+    } else if par.is_object() || m.pal_tema.is_some() && vj::tessuto(src) && src != "tessuto" {
+        let par = if par.is_object() { par } else { &json!({}) };
         for (k, x) in m.vj_aspetto(l, par.clone())?.as_object()? { msg[k] = x.clone(); }
     }
     con_dis(Some(msg), dis)
@@ -148,7 +151,7 @@ fn fai(ui: &AppWindow, a: Atto) {
         // solo se cambia: arriva a ogni lancio
         Atto::Bus { l, bus } => manda(mix(&mut |m| if m.chans.get(l)?.bus == bus { None } else { m.set_ch(l, "bus", json!(bus)) })),
         Atto::Fader { l, v } => manda(mix(&mut |m| m.set_fader(l, v))),
-        Atto::Visibili(v) => { engine::send_quiet(json!({ "cmd": "vj", "vis": v })); st(|s| s.vis = v); }
+        Atto::Visibili(v) => { engine::send_quiet(json!({ "cmd": "vj", "vis": v, "on": accesa() })); st(|s| s.vis = v); }
         Atto::Glitch(g) => { engine::send_quiet(json!({ "cmd": "vj", "gli": g })); st(|s| s.gli = g); }
         Atto::Caleido(k) => manda(mix(&mut |m| {
             let mut o = json!({ "cmd": "prog" });
@@ -158,8 +161,39 @@ fn fai(ui: &AppWindow, a: Atto) {
             }
             (o.as_object()?.len() > 1).then_some(o)
         })),
+        Atto::Palette { auto } => palette(ui, auto),
         Atto::Dico(t) => common::info(ui, t),
     }
+}
+
+/// il modo della palette nei casuali va al mixer; "una per tutti" vale solo a griglia accesa. Il tema che manca
+/// (Regia riaperta, set caricato) si sceglie senza ridipingere: quel che e' in onda non cambia da solo
+fn pal_modo() {
+    let (m, tut, k, prima) = st(|s| (s.v.pal_m.clone(), s.v.on && s.v.pal_m == "tut", s.v.pal_k.clone(), s.pal_n.clone()));
+    let manca = mixer_ui::with(|x| {
+        if x.pal_modo != m { x.pal_modo = m; }
+        if !tut { x.pal_tema = None; }
+        tut && (x.pal_tema.is_none() || !k.is_empty() && k != prima)
+    });
+    if manca {
+        let (t, n) = crate::tinte::comune(&k, &prima);
+        mixer_ui::with(|x| x.pal_tema = Some(t));
+        st(|s| s.pal_n = n);
+    }
+}
+/// palette nuova a tutti i Tessuti: la stessa, o ognuno la sua
+fn palette(ui: &AppWindow, auto: bool) {
+    let tut = st(|s| (s.v.on && s.v.pal_m == "tut").then(|| (s.v.pal_k.clone(), s.pal_n.clone())));
+    if let Some((k, prima)) = tut {
+        let (t, n) = crate::tinte::comune(&k, &prima);
+        mixer_ui::with(|m| m.pal_tema = Some(t));
+        st(|s| s.pal_n = n);
+    }
+    let fermi: Vec<usize> = if auto { vj(|v, t| v.tieni.iter().filter(|x| *x.1 > t).map(|x| *x.0).collect()) } else { Vec::new() };
+    let msg = mixer_ui::with(|m| (0..m.chans.len()).filter(|l| !fermi.contains(l)).filter_map(|l| m.pal_cambia(l)).collect::<Vec<_>>());
+    let n = msg.len();
+    for x in msg { manda(Some(x)); }
+    if !auto { common::info(ui, if n == 0 { "Nessun Tessuto sui layer".into() } else { match st(|s| s.pal_n.clone()) { p if st(|s| s.v.pal_m == "tut") => format!("Palette: {p}"), _ => format!("Nuova palette su {n} Tessuti") } }); }
 }
 
 const KAL: [&str; 4] = ["kal", "kseg", "krot", "kzoom"];
@@ -175,6 +209,7 @@ pub fn tick(ui: &AppWindow) {
          KAL.map(|k| mixer::PROG.iter().position(|p| p.0 == k).map_or(0.0, |i| m.prog[i])))
     });
     if web { return; }
+    pal_modo();
     let atti = vj(|v, t| {
         if let Some(a) = aspetti { v.aspetti = a; }
         v.vedi(canali, t);
@@ -189,11 +224,13 @@ pub fn tick(ui: &AppWindow) {
         let t = ora(s);
         if !s.v.on || t - s.mandato < 1000.0 { return None; }
         s.mandato = t;
-        let mut m = json!({ "cmd": "vj", "gli": s.gli });
+        let mut m = json!({ "cmd": "vj", "gli": s.gli, "on": true });
         if !s.vis.is_empty() { m["vis"] = json!(s.vis); }
         Some(m)
     });
     manda(ripeti);
+    // la scelta dei colori sta anche nel pannello del Tessuto
+    ui.global::<VjUi>().set_pal_m(st(|s| indice(&vj::PAL_MODI, &s.v.pal_m)));
     if layout::shown("vj") { refresh(ui); }
     // su disco quando le modifiche si calmano: al piu' una volta ogni due secondi
     let scrivi = st(|s| { let t = ora(s); let si = s.sporca && t - s.scritta > 2000.0; if si { s.sporca = false; s.scritta = t; } si });
@@ -265,6 +302,7 @@ pub fn refresh(ui: &AppWindow) {
     let g = ui.global::<VjUi>();
     let blend: Vec<i32> = mixer_ui::with(|m| m.chans.iter().map(|c| mixer::index_of(&mixer::BLENDS, &c.blend) as i32).collect());
     let audio = mixer_ui::with(|m| m.aud_src != "off");
+    let tema = mixer_ui::with(|m| m.pal_tema.clone()).unwrap_or_default();
     st(|s| {
         let t = ora(s);
         let v = &s.v;
@@ -321,6 +359,12 @@ pub fn refresh(ui: &AppWindow) {
         g.set_mx_ev(indice(&vj::EVS, &v.mx_ev));
         g.set_mx_s(v.mix_testo().into());
         g.set_xfd(indice(&vj::DISSOLVENZE, &v.xfd));
+        g.set_pal_m(indice(&vj::PAL_MODI, &v.pal_m));
+        g.set_pal_k(vj::PAL_LIB.iter().position(|x| x.0 == v.pal_k).map_or(0, |k| k as i32 + 1));
+        g.set_pal_ev(match v.pal_ev.as_str() { "" => 0, "mix" => 1, e => indice(&vj::EVS, e) + 2 });
+        let tinte = tema.iter().map(|h| { let c = mixer::hex_rgb(h); slint::Color::from_rgb_u8(c[0], c[1], c[2]) }).collect::<Vec<_>>();
+        g.set_pal_t(ModelRc::new(VecModel::from(tinte)));
+        g.set_pal_n(if tema.is_empty() { "" } else { s.pal_n.as_str() }.into());
         g.set_genere(vj::GENERI.iter().position(|x| x.k == v.gen_k).map_or(-1, |k| k as i32));
         g.set_gl(vj::GLITCH.iter().position(|x| x.0 == v.gl_m).unwrap_or(0) as i32);
         g.set_gl_max(v.gl_max as f32);
@@ -421,6 +465,15 @@ pub fn act(ui: &AppWindow, k: &str, a: i32, b: i32) {
         "xfd" => cambia(|v, _| v.xfd = nome(&vj::DISSOLVENZE, i)),
         // con delle composizioni salvate serve il Mix che le fa girare
         "uso" => cambia(|v, t| { v.uso = nome(&vj::USI, i); if i > 0 && !v.compo.is_empty() && !v.mx_on { v.mx_on = true; if v.on { v.mix_nuovo(true, t); } } }),
+        "pal-m" => { cambia(|v, _| v.pal_m = nome(&vj::PAL_MODI, i)); pal_modo(); if mixer_ui::with(|m| m.pal_tema.is_some()) { palette(ui, true); } }
+        "pal-k" => { cambia(|v, _| v.pal_k = i.checked_sub(1).and_then(|i| vj::PAL_LIB.get(i)).map_or("", |x| x.0).into()); pal_modo(); if mixer_ui::with(|m| m.pal_tema.is_some()) { palette(ui, true); } }
+        "pal-ev" => cambia(|v, _| v.pal_ev = match i { 0 => String::new(), 1 => "mix".into(), _ => nome(&vj::EVS, i - 2) }),
+        "pal" => palette(ui, false),
+        "pal-l" => {
+            let r = mixer_ui::with(|m| m.pal_cambia(l));
+            common::info(ui, if r.is_some() { format!("L{}: nuova palette", l + 1) } else { format!("L{}: la palette si cambia solo sui Tessuti", l + 1) });
+            manda(r);
+        }
         "genere" => cambia(|v, t| if let Some(g) = vj::GENERI.get(i) { v.genere(g.k, t) }),
         "preset" => cambia(|v, _| v.preset(i)),
         "gl" => cambia(|v, _| v.gl_m = vj::GLITCH.get(i).map_or("", |x| x.0).into()),
@@ -560,6 +613,9 @@ pub fn wire(ui: &AppWindow) {
     g.set_rotazioni(voci(&vj::ROTAZIONI));
     g.set_cosa(voci(&vj::MIX_COSA));
     g.set_dissolvenze(voci(&vj::DISSOLVENZE));
+    g.set_pal_modi(voci(&vj::PAL_MODI));
+    g.set_pal_lib(nomi(["a caso"].into_iter().chain(vj::PAL_LIB.iter().map(|x| x.0)).collect()));
+    g.set_pal_evs(nomi(["solo a mano", "a ogni Mix"].into_iter().chain(vj::EVS.iter().map(|x| x.1)).collect()));
     g.set_glitch(nomi(vj::GLITCH.iter().map(|x| x.1).collect()));
     g.set_generi(nomi(vj::GENERI.iter().map(|x| x.n).collect()));
     g.set_preset(nomi(vj::PRESET.iter().map(|x| x.0).collect()));

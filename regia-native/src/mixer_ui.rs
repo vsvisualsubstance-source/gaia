@@ -455,8 +455,11 @@ pub fn refresh(ui: &AppWindow) {
         g.set_prog_ok(m.prog_ok);
         g.set_prog_n(m.prog_n() as i32);
         g.set_prog_giu(m.prog_giu as f32);
-        g.set_prog_dir(m.prog[8] as i32);
-        PROG_MODEL.with(|pm| common::model_sync(pm, mixer::PROG[..8].iter().zip(m.prog).enumerate()
+        g.set_prog_dir(m.prog[mixer::PROG_MODO] as i32);
+        g.set_prog_uni(m.prog[mixer::PROG_MODO + 1] as i32);
+        g.set_prog_nero(m.prog[mixer::PROG_MODO + 2] > 0.5);
+        let fin = if m.prog[mixer::PROG_MODO] == 3.0 { mixer::PROG_MODO } else { mixer::PROG_SHIFT };
+        PROG_MODEL.with(|pm| common::model_sync(pm, mixer::PROG[..fin].iter().zip(m.prog).enumerate()
             .map(|(k, (f, v))| FxRow { label: f.1.into(), lo: f.2 as f32, hi: f.3 as f32, home: f.4 as f32, value: v as f32, text: mixer::prog_text(k, v).into() }).collect()));
         g.set_master_fading(m.master_to.is_some());
         g.set_blackout(m.blackout);

@@ -260,9 +260,9 @@ fn step(ui: &AppWindow, dir: Then) {
 }
 
 /// campi di un canale della v8 che vanno al motore con ch.set (nome nel set, nome nel comando)
-const CH_KEYS: [(&str, &str); 31] = [
+const CH_KEYS: [(&str, &str); 34] = [
     ("ab", "bus"), ("fit", "fit"), ("blend", "blend"), ("loop", "loop"), ("fx", "fx"), ("aud", "aud"),
-    ("txt", "txt"), ("tes", "tes"), ("spx", "spx"), ("cde", "cde"), ("crs", "crs"), ("lava", "lava"), ("cellule", "cellule"), ("testi", "testi"), ("veli", "veli"), ("corde2", "corde2"), ("creste2", "creste2"), ("rilievo", "rilievo"), ("linee", "linee"), ("rette", "rette"), ("fluido", "fluido"), ("plexus", "plexus"), ("wireframe", "wireframe"), ("cristalli", "cristalli"), ("micelio", "micelio"), ("tavole", "tavole"), ("blob", "blob"), ("spectra2", "spectra2"), ("vol", "vol"), ("amute", "amute"), ("up", "up"),
+    ("txt", "txt"), ("tes", "tes"), ("spx", "spx"), ("cde", "cde"), ("crs", "crs"), ("lava", "lava"), ("cellule", "cellule"), ("testi", "testi"), ("veli", "veli"), ("corde2", "corde2"), ("creste2", "creste2"), ("rilievo", "rilievo"), ("linee", "linee"), ("rette", "rette"), ("fluido", "fluido"), ("plexus", "plexus"), ("wireframe", "wireframe"), ("cristalli", "cristalli"), ("micelio", "micelio"), ("tavole", "tavole"), ("blob", "blob"), ("spectra2", "spectra2"), ("griglie", "griglie"), ("processi", "processi"), ("dati", "dati"), ("vol", "vol"), ("amute", "amute"), ("up", "up"),
 ];
 
 /// comandi per un canale: solo quel che cambia da `cur` a `to` (None = niente da mandare)

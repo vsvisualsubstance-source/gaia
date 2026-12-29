@@ -7,7 +7,7 @@ use crate::pagina::{hsl, r, rnd, Act, Pagina, Par};
 use serde_json::{json, Map, Value};
 
 /// chiave del motore, etichetta, minimo, massimo, valore iniziale, unita'
-pub const VELI: [Par; 80] = [
+pub const VELI: [Par; 81] = [
     ("forma", "Generatore", 0.0, 7.0, 0.0, "forma"),
     ("formaB", "Generatore B", 0.0, 7.0, 2.0, "forma"),
     ("fus", "Fusione con B", 0.0, 1.0, 0.0, ""),
@@ -75,6 +75,7 @@ pub const VELI: [Par; 80] = [
     ("sat", "Colore · Saturazione", 0.0, 2.0, 1.15, ""),
     ("contr", "Colore · Contrasto", 0.5, 2.0, 1.0, ""),
     ("lum", "Colore · Luminosità", 0.2, 1.5, 1.0, ""),
+    ("lim", "Colore · Limite dei bianchi", 0.0, 1.0, 0.4, ""),
     ("tinta", "Colore · Rotazione tinta", 0.0, 360.0, 0.0, "°"),
     ("giro", "Colore · Giro tinta automatico", 0.0, 60.0, 0.0, ""),
     ("mix", "Palette · Mix A / B", 0.0, 1.0, 0.0, ""),

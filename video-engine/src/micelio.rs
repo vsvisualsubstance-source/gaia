@@ -21,7 +21,7 @@ use std::sync::{mpsc, Arc};
 const fn f(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, false) }
 const fn n(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, true) }
 
-pub const PARAMS: [Par; 112] = [
+pub const PARAMS: [Par; 113] = [
     // Forma
     n("vari", 0.0, 0.0, 11.0), n("num", 2.0, 0.0, 4.0), n("seme", 1.0, 0.0, 999.0), f("der", 0.35, 0.0, 1.0), n("auto", 0.0, 0.0, 1.0), n("autot", 40.0, 5.0, 180.0), f("pas", 2.5, 0.1, 20.0),
     // Velo
@@ -47,7 +47,7 @@ pub const PARAMS: [Par; 112] = [
     // Scia e bagliore
     f("scia", 0.0, 0.0, 0.99), f("sciaz", 1.0, 0.94, 1.06), f("sciar", 0.0, -3.0, 3.0), f("bag", 0.15, 0.0, 2.0), f("nucleo", 0.08, 0.0, 1.0), f("inte", 1.0, 0.1, 4.0), f("neb", 0.1, 0.0, 2.0),
     // Colore
-    n("inv", 0.0, 0.0, 3.0), f("invq", 1.0, 0.0, 1.0), f("sat", 1.15, 0.0, 2.0), f("contr", 1.05, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
+    n("inv", 0.0, 0.0, 3.0), f("invq", 1.0, 0.0, 1.0), f("sat", 1.15, 0.0, 2.0), f("contr", 1.05, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("lim", 0.4, 0.0, 1.0), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
     // palette, velocita' generale, forza dell'onda, quali varianti nel cambio automatico
     f("mix", 0.0, 0.0, 1.0), f("dis2", 0.6, 0.0, 10.0), f("speed", 0.9, 0.0, 3.0), f("peso", 0.35, 0.0, 1.5), n("tipo", 0.0, 0.0, 2.0),
     // spunte: blur, mosh, fondo nero
@@ -815,7 +815,11 @@ impl Gpu {
         fai(g, CORPO, &te.fin.s, &[&te.p, &te.k[0]], &u);
         let (im, iq) = p.inversione(mm("inv") as f32);
         let (sd, tcam, gt, z) = (c.caso.n() as f64 * 99.0, c.tcam, c.gt, c.z);
-        c.te.fin.finisci(kit, g, FINALE, None, &Fine { z: &|k| z[P::ix(k)] as f64, p: &|k| p.g(k) as f64, m: &mm, s: s0, tcam, gt, sd, fondo: fo, im: if nero { 2.0 } else { im as f64 }, iq: iq as f64 });
+        // con una palette chiara le varianti di cellule e ife restano come disegnate
+        let chiara = [2, 4, 5, 6].contains(&(p.g("vari") as usize)) && p.col[..5].iter().any(|c| c.iter().all(|x| *x > 140.0 / 255.0));
+        let tc = c.tinte.viva().map(|x| x as f64);
+        let bianchi = [tc[0], tc[1], tc[2], if chiara { p.g("lim").max(0.85) } else { p.g("lim") } as f64];
+        c.te.fin.finisci(kit, g, FINALE, None, &Fine { z: &|k| z[P::ix(k)] as f64, p: &|k| p.g(k) as f64, m: &mm, s: s0, tcam, gt, sd, fondo: fo, im: if nero { 2.0 } else { im as f64 }, iq: iq as f64, bianchi });
     }
 
     /// texture di uscita di un canale gia' preparato in questo frame

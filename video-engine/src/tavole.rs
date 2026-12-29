@@ -1,5 +1,6 @@
 //! Tessuto Tavole (28/12/2026): la pagina "Tessuto Tavole" della Regia web v56 (blocco tesdata, tes_tavole) portata
-//! nel motore come generatore "tavole". Undici disegni tecnici che si tracciano da soli: circuiti, piante, prospetti,
+//! nel motore come generatore "tavole". Dalla v66 (29/12/2026, "PCB e città") c'e' la città a volo d'uccello (11), le città stanno
+//! sul nero vero e i PCB su un fondo scuro; la pagina ha tolto piante, prospetti ed edifici, qui restano. Dodici disegni tecnici che si tracciano da soli: circuiti, piante, prospetti,
 //! sezioni, edifici, citta', tavola completa. La geometria e' in `tavole_geo.rs`.
 //!
 //! I parametri hanno nomi e limiti della pagina (oggetto "tavole" in ch.set). Se arriva `forma` senza la camera,
@@ -22,7 +23,7 @@ const fn n(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, true) 
 
 pub const PARAMS: [Par; 97] = [
     // Forma
-    n("forma", 0.0, 0.0, 10.0), n("seme", 1.0, 0.0, 999.0), f("gpro", 1.6, 0.5, 3.0), f("dens", 0.5, 0.0, 1.0), f("det", 0.5, 0.0, 1.0), f("alt", 1.0, 0.05, 4.0), f("stac", 0.45, 0.0, 1.5), n("copie", 1.0, 1.0, 8.0),
+    n("forma", 0.0, 0.0, 11.0), n("seme", 1.0, 0.0, 999.0), f("gpro", 1.6, 0.5, 3.0), f("dens", 0.5, 0.0, 1.0), f("det", 0.5, 0.0, 1.0), f("alt", 1.0, 0.05, 4.0), f("stac", 0.45, 0.0, 1.5), n("copie", 1.0, 1.0, 8.0),
     // Circuiti
     n("nic", 5.0, 0.0, 14.0), n("pas", 70.0, 0.0, 220.0), n("ram", 0.0, 0.0, 2.0), f("rams", 1.0, 0.2, 2.0), f("pour", 0.4, 0.0, 1.0), f("lam", 0.6, 0.0, 1.0),
     // Architettura
@@ -67,10 +68,15 @@ pub const SPE: usize = 3;
 const ONDA: usize = 5;
 /// cursori della camera: al cambio di generatore saltano, mentre il foglio e' vuoto
 const CAM: [&str; 10] = ["yaw", "pit", "rol", "dist", "fov", "orto", "mirx", "miry", "fuoco", "stac"];
-/// l'inquadratura di ogni generatore
-fn vista(forma: usize) -> [(&'static str, f32); 11] {
-    let v = |orto, yaw, pit, dist, orb, vaga| [("orto", orto), ("yaw", yaw), ("pit", pit), ("rol", 0.0), ("dist", dist), ("fuoco", dist), ("orb", orb), ("vaga", vaga), ("esp", 0.0), ("mirx", 0.0), ("miry", 0.0)];
-    if due(forma) { v(0.0, 0.0, 0.0, 2.6, 0.0, 0.08) } else if forma == 7 || forma == 8 { v(1.0, -45.0, 35.0, 3.2, 0.0, 0.0) } else { v(0.0, -32.0, 36.0, 3.1, 4.0, 0.2) }
+/// le citta': fatta di chip, vista da fuori, a volo d'uccello
+fn citta(f: usize) -> bool { matches!(f, 3 | 9 | 11) }
+/// l'inquadratura di ogni generatore; le citta' partono a sole linee, senza griglia
+fn vista(forma: usize) -> Vec<(&'static str, f32)> {
+    let v = |orto, yaw, pit, dist, orb, vaga| vec![("orto", orto), ("yaw", yaw), ("pit", pit), ("rol", 0.0), ("dist", dist), ("fuoco", dist), ("orb", orb), ("vaga", vaga), ("esp", 0.0), ("mirx", 0.0), ("miry", 0.0)];
+    let mut o = if due(forma) { v(0.0, 0.0, 0.0, 2.6, 0.0, 0.08) } else if forma == 7 || forma == 8 { v(1.0, -45.0, 35.0, 3.2, 0.0, 0.0) } else if forma == 11 { v(0.0, 20.0, 34.0, 1.7, 5.0, 0.2) } else { v(0.0, -32.0, 36.0, 3.1, 4.0, 0.2) };
+    if forma == 11 { o[8].1 = 0.7; }
+    if citta(forma) { o.extend([("riem", 0.0), ("nasc", 2.0), ("grig", 0.0)]); }
+    o
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -676,7 +682,7 @@ impl Gpu {
         let e = zg("esp");
         let mx = zg("mirx") + e * 1.05 * (tc * 0.17 + 1.3).sin() + e * 0.25 * (tc * 0.43).sin();
         let my = zg("miry") + e * 0.6 * (tc * 0.13 + 0.4).sin() + e * 0.15 * (tc * 0.37).sin();
-        let qz = if forma == 7 || forma == 9 { 0.22 } else { 0.0 };
+        let qz = if matches!(forma, 7 | 9 | 11) { 0.22 } else { 0.0 };
         let sco = mm("scossa") * 0.06;
         let eye: [f64; 3] = std::array::from_fn(|i| of[i] * dist + (c.caso.n() as f64 - 0.5) * sco + ex[i] * mx + ey[i] * my + up[i] * qz);
         let (wf, hf) = (dis.0 as f64, dis.1 as f64);
@@ -686,12 +692,15 @@ impl Gpu {
         let lu: [f64; 3] = std::array::from_fn(|i| v0[i] * sa * cl + v1[i] * sl + of[i] * ca * cl);
 
         // --- numeri ---
-        let col = c.tinte.mix((gp("mix") + mm("mix")).min(1.0) as f32);
+        let mut col = c.tinte.mix((gp("mix") + mm("mix")).min(1.0) as f32);
+        let m = if citta(forma) { 0.0 } else if forma < 3 { 0.1 / col[16].max(col[17]).max(col[18]).max(0.1) } else { 1.0 };
+        for x in &mut col[16..19] { *x *= m; }
         let px = wf.min(hf) / 1080.0 * 1.15;
         let mut u: Vec<f32> = CAMPI.iter().map(|k| match *k {
             "rx" => wf, "ry" => hf, "F" => ff, "asp" => asp, "dist" => dist, "spe" => if spe > 0.0 { 1.0 } else { 0.0 }, "gd" => mm("gdim") * 0.45, "ga" => mm("alt") * 1.5, "stac" => zg("stac") * (1.0 + mm("stac") * 1.1),
             "pr" => c.pr - mm("dis").min(0.95) * c.pr.min(1.0), "er" => c.er, "gcol" => mm("gcol"), "inte" => zg("inte") * (1.0 + mm("inte") * 1.2), "tt" => c.ts, "spess" => zg("spess") * (1.0 + mm("spess") * 2.5), "px" => px,
-            "imp" => (zg("imp") + mm("imp") * 0.6).min(1.0), "lun" => zg("impl"), "impf" => zg("impf") * (1.0 + mm("imp") * 1.2), "tp" => c.tp, "rams" => zg("rams") * (1.0 + mm("rams") * 1.2), "riem" => (zg("riem") + mm("riem") * 0.8).min(1.0),
+            "imp" => (zg("imp") + mm("imp") * 0.6).min(1.0), "lun" => zg("impl"), "impf" => zg("impf") * (1.0 + mm("imp") * 1.2), "tp" => c.tp, "rams" => zg("rams") * (1.0 + mm("rams") * 1.2), // citta' a sole linee: l'audio non riempie le facce
+            "riem" => if citta(forma) && gp("riem") < 0.01 { zg("riem") } else { (zg("riem") + mm("riem") * 0.8).min(1.0) },
             k => zg(k),
         } as f32).collect();
         let v4 = |v: [f64; 3]| [v[0] as f32, v[1] as f32, v[2] as f32, 0.0];
@@ -755,7 +764,7 @@ impl Gpu {
         let (im, iq) = p.inversione(mm("inv") as f32);
         let (sd, tcam, gt) = (c.caso.n() as f64 * 99.0, c.tcam, c.gt);
         let Tele { bg, fin, .. } = &mut c.te;
-        fin.finisci(kit, g, FINALE, Some(bg), &Fine { z: &zg, p: &gp, m: &mm, s: s0, tcam, gt, sd, fondo: [0.0; 4], im: im as f64, iq: iq as f64 });
+        fin.finisci(kit, g, FINALE, Some(bg), &Fine { z: &zg, p: &gp, m: &mm, s: s0, tcam, gt, sd, fondo: [0.0; 4], im: im as f64, iq: iq as f64, bianchi: [0.0, 0.0, 0.0, 1.0] });
     }
 
     /// texture di uscita di un canale gia' preparato in questo frame

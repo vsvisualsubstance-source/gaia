@@ -1000,7 +1000,7 @@ impl Gpu {
             }
         }
 
-        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: None, fondo: std::array::from_fn(|i| col[16 + i]), ginocchio: 0.6, linee: true };
+        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: None, fondo: std::array::from_fn(|i| col[16 + i]), ginocchio: 0.6, bianchi: [0.0, 0.0, 0.0, 1.0], linee: true };
         c.cat.finale(kit, g, p, &c.z, &|k| m[ti(k)], &d, &c.out.view);
     }
 

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 const fn f(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, false) }
 const fn n(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, true) }
 
-pub const PARAMS: [Par; 85] = [
+pub const PARAMS: [Par; 86] = [
     n("forma", 0.0, 0.0, 6.0), n("formaB", 2.0, 0.0, 6.0), f("fus", 0.12, 0.0, 1.0), f("morf", 2.0, 0.0, 10.0), f("cel", 0.8, 0.2, 4.0),
     f("ruv", 0.45, 0.0, 1.5), f("amp", 1.0, 0.0, 3.0), f("mor", 0.3, 0.0, 1.0), f("mem", 9.0, 1.0, 40.0), f("nit", 0.8, 0.0, 1.0),
     f("tw", 0.0, -2.0, 2.0), f("dis", 0.15, 0.0, 2.0),
@@ -45,7 +45,7 @@ pub const PARAMS: [Par; 85] = [
     f("scia", 0.0, 0.0, 0.99), f("sciaz", 1.004, 0.94, 1.06), f("sciar", 0.0, -3.0, 3.0), f("bag", 0.06, 0.0, 2.0), f("inte", 1.05, 0.1, 3.0),
     // Colore. inv: 0 nessuna, 1 negativo, 2 tinta complementare, 3 solo luce
     n("mis", 0.0, 0.0, 2.0), f("stac", 0.5, 0.0, 1.0), f("ban", 3.0, 1.0, 12.0), n("inv", 0.0, 0.0, 3.0), f("invq", 1.0, 0.0, 1.0),
-    f("sat", 1.1, 0.0, 2.0), f("contr", 1.05, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
+    f("sat", 1.1, 0.0, 2.0), f("contr", 1.05, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("lim", 0.22, 0.0, 1.0), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
     // Palette
     f("mix", 0.0, 0.0, 1.0), f("dis2", 0.6, 0.0, 10.0),
     // audio: bersaglio (indice di TARGETS) e quantita'
@@ -564,7 +564,7 @@ struct U { dec: f32, zo: f32, ro: f32, asp: f32 };
 }
 "#;
 const SH_SHOW: &str = r#"
-struct U { bag: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32 };
+struct U { bag: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, tl: vec4<f32> };
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     // la pagina ha la y in su
     let uv = vec2<f32>(i.uv.x, 1.0 - i.uv.y);
@@ -578,6 +578,7 @@ struct U { bag: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, i
     c = inverti(c);
     m = max(c.r, max(c.g, c.b));
     if (m > 1.0) { c /= m; }
+    c = bia(c, u.tl.w, u.tl.rgb);
     return vec4<f32>(c + (h1(dot(i.pos.xy, vec2<f32>(1.37, 113.7)) + u.sd) - 0.5) / 255.0, 1.0);
 }
 "#;
@@ -1007,7 +1008,8 @@ impl Gpu {
         }
         let (im, iq) = p.inversione(mm("inv"));
         let tin = ((p.g("tinta") as f64 + c.gt + mm("tinta") as f64 * 120.0).to_radians()) as f32;
-        let u = [if bag > 0.01 { bag } else { 0.0 }, z("sat"), z("contr"), z("lum"), tin, c.caso.n() * 99.0, im, iq];
+        let tc = c.tinte.viva();
+        let u = [if bag > 0.01 { bag } else { 0.0 }, z("sat"), z("contr"), z("lum"), tin, c.caso.n() * 99.0, im, iq, tc[0], tc[1], tc[2], p.g("lim")];
         kit.pass(g, SHOW, &c.out.view, &[&src.0, &lu[0], &lu[1]], &u);
         if giri[0] { tex.swap(TM, TM1); }
         if giri[1] { tex.swap(TA, TB); }

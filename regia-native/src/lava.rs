@@ -6,7 +6,7 @@ use crate::pagina::{hsl, mono, r, Act, Pagina, Par};
 use serde_json::{json, Map, Value};
 
 /// chiave del motore, etichetta, minimo, massimo, valore iniziale, unita'
-pub const LAVA: [Par; 44] = [
+pub const LAVA: [Par; 45] = [
     ("vel", "Velocità", 0.0, 3.0, 1.0, ""),
     ("spinta", "Spinta delle bolle", 0.0, 8.0, 3.6, ""),
     ("deriva", "Deriva verticale", -3.0, 3.0, 0.5, ""),
@@ -31,6 +31,7 @@ pub const LAVA: [Par; 44] = [
     ("sat", "Colore · Saturazione", 0.0, 2.0, 1.1, ""),
     ("contr", "Colore · Contrasto", 0.5, 2.0, 1.05, ""),
     ("lum", "Colore · Luminosità", 0.2, 1.5, 1.0, ""),
+    ("lim", "Colore · Limite dei bianchi", 0.0, 1.0, 0.22, ""),
     ("tinta", "Colore · Rotazione tinta", 0.0, 360.0, 0.0, "°"),
     ("giro", "Colore · Giro tinta automatico", 0.0, 60.0, 0.0, "°/s"),
     ("luce", "Colore · Rotazione della luce", 0.0, 360.0, 0.0, "°"),

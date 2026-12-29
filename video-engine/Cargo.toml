@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+# i modelli marini di Tessuto Wireframe (data/mari.bin)
+flate2 = "1"
 # letture ws con attesa (attesa.rs); nelle prove anche il montaggio della Regia (regia.rs)
 gaia-link = { path = "../gaia-link" }
 ab_glyph = "0.2"

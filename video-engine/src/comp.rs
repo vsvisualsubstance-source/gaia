@@ -898,6 +898,9 @@ pub struct Comp {
     pub lne: crate::linee::Gpu,
     pub rtt: crate::rette::Gpu,
     pub flu: crate::fluido::Gpu,
+    pub dat: crate::dati::Gpu,
+    pub prc: crate::processi::Gpu,
+    pub gri: crate::griglie::Gpu,
     pub plx: crate::plexus::Gpu,
     pub wfr: crate::wireframe::Gpu,
     pub cri: crate::cristalli::Gpu,
@@ -1026,7 +1029,7 @@ impl Comp {
         let p_tr0 = full(&m_bl0, "fs_tr0");
         let p_dis = full(&module("dissolvenza", SH_DIS), "fs_dis");
         let m_prog = module("programma", crate::programma::WGSL);
-        let prg = crate::programma::Gpu::new(&device, full(&m_prog, "fs_prog"), full(&m_prog, "fs_misura"));
+        let prg = crate::programma::Gpu::new(&device, full(&m_prog, "fs_prog"), full(&m_prog, "fs_misura"), full(&m_prog, "fs_grosso"), full(&m_prog, "fs_bianchi"));
         let p_blur = full(&module("blur", SH_BLUR), "fs_blur");
         let m_depth = module("profondita", SH_DEPTH);
         let p_depth = full(&m_depth, "fs_depth");
@@ -1096,6 +1099,9 @@ impl Comp {
         let lne = crate::linee::Gpu::new(&device);
         let rtt = crate::rette::Gpu::new(&device);
         let flu = crate::fluido::Gpu::new(&device);
+        let dat = crate::dati::Gpu::new(&device);
+        let prc = crate::processi::Gpu::new(&device);
+        let gri = crate::griglie::Gpu::new(&device);
         let plx = crate::plexus::Gpu::new(&device);
         let wfr = crate::wireframe::Gpu::new(&device);
         let cri = crate::cristalli::Gpu::new(&device);
@@ -1108,7 +1114,7 @@ impl Comp {
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), usc: HashMap::new(), mascheraio: Mascheraio::new(), ibuf, icount: idx.len() as u32,
+            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, dat, prc, gri, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), usc: HashMap::new(), mascheraio: Mascheraio::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1582,6 +1588,9 @@ impl Comp {
         self.lne.begin();
         self.rtt.begin();
         self.flu.begin();
+        self.dat.begin();
+        self.prc.begin();
+        self.gri.begin();
         self.plx.begin();
         self.wfr.begin();
         self.cri.begin();
@@ -1626,6 +1635,9 @@ impl Comp {
             if cd.gk == crate::engine::GK_LINEE { self.lne.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.lne, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_RETTE { self.rtt.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.rtt, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_FLUIDO { self.flu.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.flu, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_DATI { self.dat.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.dat, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_PROCESSI { self.prc.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.prc, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_GRIGLIE { self.gri.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.gri, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_PLEXUS { self.plx.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.plx, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_WIREFRAME { self.wfr.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.wfr, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CRISTALLI { self.cri.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cri, &cd.ear, cd.t, (gw, gh)); }
@@ -1664,6 +1676,9 @@ impl Comp {
                 crate::engine::GK_LINEE => self.lne.out(cd.ch),
                 crate::engine::GK_RETTE => self.rtt.out(cd.ch),
                 crate::engine::GK_FLUIDO => self.flu.out(cd.ch),
+                crate::engine::GK_DATI => self.dat.out(cd.ch),
+                crate::engine::GK_PROCESSI => self.prc.out(cd.ch),
+                crate::engine::GK_GRIGLIE => self.gri.out(cd.ch),
                 crate::engine::GK_PLEXUS => self.plx.out(cd.ch),
                 crate::engine::GK_WIREFRAME => self.wfr.out(cd.ch),
                 crate::engine::GK_CRISTALLI => self.cri.out(cd.ch),
@@ -1788,13 +1803,29 @@ impl Comp {
         };
         let mut p_fin = self.compose(&mut enc, sc, 2, Src::Bus(4), p0);
         // effetti sul programma: un passaggio solo, prima del master come nella pagina
-        if sc.prog.acceso() && !sc.blackout {
+        if (sc.prog.acceso() || sc.prog.wht > 0.0) && !sc.blackout {
             self.prg.prepara(&self.queue, &sc.prog);
+            if sc.prog.acceso() {
             let u = self.ubuf(&self.prg.uniform(&sc.prog, ao));
             let bg = self.bind(self.view(p_fin), &self.prg.lut_v, u);
             let dst = if p_fin == Src::Bus(4) { 5 } else { 4 };
             Self::pass(&mut enc, &self.bus[dst].view, &self.prg.p_prog, Some(&bg));
             p_fin = Src::Bus(dst);
+            }
+            // bianchi in colore: senza bianco nel quadro si fa solo la misura, ogni tanto
+            if self.prg.riduci(&sc.prog) {
+                let u = self.ubuf(&[0.0; 12]);
+                let bg = self.bind(self.view(p_fin), &self.dummy.1.view, u);
+                Self::pass(&mut enc, &self.prg.grosso_v, &self.prg.p_grosso, Some(&bg));
+                self.prg.copia_grosso(&mut enc);
+            }
+            if self.prg.bianchi(&sc.prog) {
+                let u = self.ubuf(&self.prg.uniform_bianchi(&sc.prog, ao));
+                let bg = self.bind(self.view(p_fin), &self.prg.grosso_v, u);
+                let dst = if p_fin == Src::Bus(4) { 5 } else { 4 };
+                Self::pass(&mut enc, &self.bus[dst].view, &self.prg.p_bianchi, Some(&bg));
+                p_fin = Src::Bus(dst);
+            }
             if self.prg.misura(&sc.prog) {
                 let u = self.ubuf(&[self.prg.guad, 0.0, 0.0, 0.0]);
                 let bg = self.bind(self.view(p_fin), &self.dummy.1.view, u);
@@ -2248,7 +2279,7 @@ mod tests {
     fn effetti_su_ogni_generatore() {
         use serde_json::json;
         let mut c = comp();
-        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.dat.aspetta(); c.prc.aspetta(); c.gri.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
         let mut vuoti = Vec::new();
         for src in gaia_link::regia::GENS {
             // testi e creste (quelle vecchie) si preparano in un altro thread: provati col motore intero
@@ -2420,9 +2451,9 @@ mod tests {
         let env = |k: &str| std::env::var(k).ok();
         let (da, n) = (env("CAT_DA").and_then(|x| x.parse().ok()).unwrap_or(0usize), env("CAT_N").and_then(|x| x.parse().ok()).unwrap_or(3usize));
         let out = std::path::PathBuf::from(env("CAT_OUT").expect("CAT_OUT"));
-        let cat: Value = serde_json::from_str(include_str!("../../plancia/catalogo/regia.json")).unwrap();
+        let cat: Value = serde_json::from_str(&catalogo_testo()).unwrap();
         let mut c = comp();
-        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.dat.aspetta(); c.prc.aspetta(); c.gri.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
         const DT: f64 = 1.0 / 20.0;
         let (mut t, mut righe) = (10.0, serde_json::Map::new());
         for l in cat["look"].as_array().unwrap().iter().skip(da).take(n) {
@@ -2431,6 +2462,8 @@ mod tests {
             let mut ch = json!({ "ch": 0, "src": g, "bus": "A", "fader": 1 });
             if let Some(k) = l["campo"].as_str().filter(|k| !k.is_empty()) { ch[k] = l["valori"].clone(); }
             if g == "blob" { ch["blob"]["can"] = json!(2); }
+            // le tavole si disegnano in 7-12 s: qui si guardano finite
+            if g == "tavole" { ch["tavole"]["cdur"] = json!(1.0); }
             let mut e = eng(&json!({ "ch": [ch, json!({ "ch": 1, "src": "plasma", "bus": "A", "fader": 0 })] }), (1920, 1080));
             e.audio_cfg.src = "in:".into();
             let (mut foto, mut ms) = (Vec::<Vec<u8>>::new(), Vec::new());
@@ -2509,11 +2542,16 @@ mod tests {
         std::fs::write(out.join(format!("misure-{da:03}.json")), Value::Object(righe).to_string()).unwrap();
     }
 
+    /// il catalogo della Regia, o un altro elenco di look dato da CAT_JSON (solo quelli nuovi, quello da installare)
+    fn catalogo_testo() -> String {
+        std::env::var("CAT_JSON").map(|f| std::fs::read_to_string(f).unwrap()).unwrap_or_else(|_| include_str!("../../plancia/catalogo/regia.json").into())
+    }
+
     /// i look del catalogo sono fatti per questo motore: ogni sorgente esiste, ogni valore c'e' ed e' nei limiti
     #[test]
     fn catalogo_e_motore() {
         use serde_json::{json, Value};
-        let cat: Value = serde_json::from_str(include_str!("../../plancia/catalogo/regia.json")).unwrap();
+        let cat: Value = serde_json::from_str(&catalogo_testo()).unwrap();
         for l in cat["look"].as_array().unwrap() {
             let (id, g, k) = (&l["id"], l["gen"].as_str().unwrap(), l["campo"].as_str().unwrap());
             let mut ch = json!({ "ch": 0, "src": g });

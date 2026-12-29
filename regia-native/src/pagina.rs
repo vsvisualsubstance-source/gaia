@@ -51,7 +51,7 @@ pub struct Pagina {
     pub format: &'static str,
 }
 
-pub static PAGINE: [&Pagina; 17] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA, &crate::linee::PAGINA, &crate::rette::PAGINA, &crate::fluido::PAGINA, &crate::plexus::PAGINA, &crate::wireframe::PAGINA, &crate::cristalli::PAGINA, &crate::micelio::PAGINA, &crate::tavole::PAGINA, &crate::blob::PAGINA, &crate::spectra2::PAGINA];
+pub static PAGINE: [&Pagina; 20] = [&crate::lava::PAGINA, &crate::cellule::PAGINA, &crate::testi::PAGINA, &crate::veli::PAGINA, &crate::corde2::PAGINA, &crate::creste2::PAGINA, &crate::rilievo::PAGINA, &crate::linee::PAGINA, &crate::rette::PAGINA, &crate::fluido::PAGINA, &crate::plexus::PAGINA, &crate::wireframe::PAGINA, &crate::cristalli::PAGINA, &crate::micelio::PAGINA, &crate::tavole::PAGINA, &crate::blob::PAGINA, &crate::spectra2::PAGINA, &crate::griglie::PAGINA, &crate::processi::PAGINA, &crate::dati::PAGINA];
 pub const NPAG: usize = PAGINE.len();
 /// posizione della pagina di una sorgente
 pub fn di(src: &str) -> Option<usize> {
@@ -149,7 +149,8 @@ impl Pagina {
             "°/s" => format!("{v:.1}°/s"),
             "s" => format!("{v:.1} s"),
             "px" => format!("{v:.1} px"),
-            "Hz" | "dB" => format!("{v:.0} {u}"),
+            "Hz" | "dB" | "bpm" | "colpi" => format!("{v:.0} {u}"),
+            "x" => format!("{v:.2}×"),
             "%" => format!("{v:.1}%"),
             "3" => format!("{v:.3}"),
             "4" => format!("{v:.4}"),

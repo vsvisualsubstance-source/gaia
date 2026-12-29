@@ -63,6 +63,8 @@ pub enum Atto {
     Glitch(f64),
     /// caleidoscopio del programma: quanto, spicchi, rotazione, zoom
     Caleido([f64; 4]),
+    /// palette nuova a tutti i Tessuti; `auto`: i layer tenuti restano come sono
+    Palette { auto: bool },
     Dico(String),
 }
 
@@ -75,6 +77,39 @@ pub const MODI: [(&str, &str); 8] = [
     ("auto", "auto"), ("ft", "fantasia o tutto"), ("none", "non cambia clip"), ("rand", "a caso"), ("seq", "in fila"), ("en", "con l'energia"), ("f", "fantasia Tessuto"), ("t", "casuale Tessuto"),
 ];
 pub const PRESENZE: [(&str, &str); 4] = [("sempre", "sempre acceso"), ("alterna", "alterna on/off"), ("caso", "on/off a caso"), ("respiro", "respiro lento")];
+/// che colori prendono i Tessuti nei casuali (dai dadi, dall'autopilota, dal Mix), dalla v66
+pub const PAL_MODI: [(&str, &str); 5] = [("mix", "miste: un po' di tutto"), ("pre", "predefinite"), ("cas", "casuali"), ("no", "non cambiare i colori"), ("tut", "una per tutti i layer")];
+/// palette comuni a tutti i Tessuti: quattro tinte
+pub const PAL_LIB: [(&str, [&str; 4]); 28] = [
+    ("Segnale", ["#ff3c00", "#1a34ff", "#00a878", "#ffb400"]),
+    ("Neon", ["#ff2f9e", "#00c8ff", "#7a1cff", "#b4f000"]),
+    ("Brace", ["#ff2a00", "#ff8a00", "#c01850", "#ffc02a"]),
+    ("Abisso", ["#0040ff", "#00c0d8", "#3a1cff", "#00e098"]),
+    ("Bosco", ["#00a050", "#9ad000", "#006a5a", "#ffb400"]),
+    ("Lampone e petrolio", ["#e0106a", "#00a0b8", "#5a1cff", "#ff8a1f"]),
+    ("Acido", ["#b8f000", "#ff2fae", "#0050ff", "#ff9a00"]),
+    ("Viola e lime", ["#7a1cff", "#a0f000", "#ff3c7a", "#00c0d0"]),
+    ("Rosso laser", ["#ff1414", "#b00020", "#ff5a1f", "#7a0014"]),
+    ("Blu elettrico", ["#0a2cff", "#0090ff", "#4a1cff", "#00d0ff"]),
+    ("Fosforo", ["#00f050", "#00a040", "#98f000", "#007a58"]),
+    ("Ciano e rosso", ["#00d8e0", "#ff1c2c", "#0088a0", "#ff6a3c"]),
+    ("Magenta e oro", ["#ff00a0", "#ffb000", "#a000ff", "#ff4a1c"]),
+    ("Tramonto", ["#ff5a1f", "#ff1f6a", "#7a1cff", "#ffb01f"]),
+    ("Aurora", ["#00f0a0", "#00a0ff", "#8a3cff", "#ff3cc8"]),
+    ("Rame e turchese", ["#e0702a", "#00c0b0", "#8a3a10", "#ffa840"]),
+    ("Corallo e menta", ["#ff5a50", "#20e0a0", "#ff9a3c", "#0090b0"]),
+    ("Indaco e arancio", ["#3a28ff", "#ff7a00", "#0070ff", "#ffb43c"]),
+    ("Officina", ["#ff7a00", "#0a3cff", "#0c7a44", "#ff2f9e"]),
+    ("Vino e verde", ["#a00a3c", "#00c878", "#ff3c5a", "#508c00"]),
+    ("RGB", ["#ff0000", "#00f000", "#0000ff", "#ff00ff"]),
+    ("CMY", ["#00e8f0", "#ff00e0", "#ffe000", "#0060ff"]),
+    ("Bianco e rosso", ["#f0f0f4", "#ff1a28", "#8890a0", "#b00014"]),
+    ("Bianco e blu", ["#eef2ff", "#1a4cff", "#00b8e8", "#0a1ea0"]),
+    ("Bianco e oro", ["#f6f0e4", "#ffa800", "#ff5a00", "#8a4a00"]),
+    ("Bianco e verde", ["#ecf6f0", "#00d878", "#00907a", "#9ae000"]),
+    ("Bianco e viola", ["#f4eefc", "#8a2cff", "#ff2f9e", "#3a1cb0"]),
+    ("Gesso", ["#e8e8ec", "#9aa0ac", "#f4f4f8", "#5a606c"]),
+];
 pub const LANCI: [(u32, &str); 5] = [(0, "subito"), (1, "battito"), (4, "battuta"), (8, "2 battute"), (16, "4 battute")];
 pub const DISSOLVENZE: [(&str, &str); 7] = [("", "auto (segue il tempo)"), ("0", "netta"), ("0.5", "0,5 s"), ("1", "1 s"), ("2", "2 s"), ("4", "4 s"), ("8", "8 s")];
 pub const MIX_COSA: [(&str, &str); 3] = [("cb", "canali + fusioni"), ("c", "solo canali"), ("b", "solo fusioni")];
@@ -115,8 +150,8 @@ pub fn tessuto(s: &str) -> bool { V56.iter().any(|x| x.1 == s) }
 /// L = linee e forme sul nero, D = scure ma piene, F = fondi
 pub fn tipo(s: &str) -> char {
     match s {
-        "spectra2" | "linee" | "rette" | "tavole" | "testi" | "corde2" | "corde" | "plexus" | "wireframe" | "micelio" | "spectra" | "bars" | "particles" | "grid" | "text" => 'L',
-        "cristalli" | "fluido" | "blob" | "tunnel" | "black" => 'D',
+        "spectra2" | "linee" | "rette" | "tavole" | "testi" | "corde2" | "corde" | "plexus" | "wireframe" | "micelio" | "processi" | "dati" | "spectra" | "bars" | "particles" | "grid" | "text" => 'L',
+        "cristalli" | "griglie" | "fluido" | "blob" | "tunnel" | "black" => 'D',
         _ => 'F',
     }
 }
@@ -172,6 +207,11 @@ pub struct Vj {
     pub gl_m: String,
     pub gl_max: f64,
     pub ecol: bool,
+    /// palette nei casuali (PAL_MODI); con "tut" quale (vuoto = a caso) e ogni quanto cambia ("" a mano, "mix", o EVS)
+    pub pal_m: String,
+    pub pal_k: String,
+    pub pal_ev: String,
+    pal_t: f64,
     pub compo: Vec<Compo>,
     /// preset per Tessuto
     pub pre: BTreeMap<String, Vec<Preset>>,
@@ -275,10 +315,10 @@ impl Vj {
             let b = Auto::base(l);
             Some((l, Auto { on: si(a, "on", false), ev: scelta(txt(a, "ev", ""), &EVS, &b.ev), m: scelta(txt(a, "m", ""), &MODI, "auto"), p: a["p"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0), pr: scelta(txt(a, "pr", ""), &PRESENZE, "sempre") }))
         }).collect();
-        let (r, m, g) = (&v["rot"], &v["mx"], &v["gl"]);
+        let (r, m, g, pal) = (&v["rot"], &v["mx"], &v["gl"], &v["pal"]);
         let sel = v["sel"].as_str().and_then(|k| k.split_once(':')).and_then(|(l, c)| Some((l.parse().ok()?, c.parse().ok()?)));
         let mut altro = v.as_object().cloned().unwrap_or_default();
-        for k in ["on", "cols", "cells", "live", "sel", "lpg", "cpg", "bpm", "bauto", "lo", "q", "f1", "ap", "inton", "int", "maxv", "rot", "mx", "xfd", "gen", "hold", "gl", "ecol", "ready", "comps", "cpres", "use"] { altro.remove(k); }
+        for k in ["on", "cols", "cells", "live", "sel", "lpg", "cpg", "bpm", "bauto", "lo", "q", "f1", "ap", "inton", "int", "maxv", "rot", "mx", "xfd", "gen", "hold", "gl", "ecol", "ready", "comps", "cpres", "use", "pal"] { altro.remove(k); }
         Self {
             on: si(v, "on", false), cols, celle, live, sel, lpg: v["lpg"].as_u64().unwrap_or(0) as usize, cpg: v["cpg"].as_u64().unwrap_or(0) as usize,
             bpm: num("bpm", 120.0, 40.0, 240.0), dal_kick: si(v, "bauto", true), lo: num("lo", 85.0, 40.0, 120.0), q: v["q"].as_u64().unwrap_or(1).min(16) as u32,
@@ -289,6 +329,8 @@ impl Vj {
             xfd: scelta(v["xfd"].as_f64().map(|x| x.to_string()).unwrap_or_else(|| txt(v, "xfd", "")), &DISSOLVENZE, ""),
             gen_k: v["gen"].as_str().filter(|g| GENERI.iter().any(|x| x.k == *g)).unwrap_or("").into(), fermo: si(v, "hold", false),
             gl_m: g["m"].as_str().filter(|m| GLITCH.iter().any(|x| x.0 == *m)).unwrap_or("").into(), gl_max: g["max"].as_f64().unwrap_or(0.6).clamp(0.05, 1.0), ecol: si(v, "ecol", false),
+            pal_m: scelta(txt(pal, "m", ""), &PAL_MODI, "mix"), pal_k: pal["k"].as_str().filter(|k| PAL_LIB.iter().any(|x| x.0 == *k)).unwrap_or("").into(),
+            pal_ev: match pal["ev"].as_str() { Some("") => String::new(), Some("mix") => "mix".into(), x => scelta(x.unwrap_or("").into(), &EVS, "b64") }, pal_t: 0.0,
             compo: salvati::leggi_compo(&v["comps"]), pre: salvati::leggi_preset(&v["cpres"]), uso: scelta(txt(v, "use", ""), &USI, ""), altro,
             ch: Vec::new(), toccato: HashMap::new(), aspetti: BTreeMap::new(), tieni: HashMap::new(), coda: BTreeMap::new(), t0: 0.0, taps: Vec::new(), colpi: Vec::new(), cand: Vec::new(), sfasati: 0, ultimo_b: -1, lt: 0.0,
             en_s: 0.0, en_l: 0.0, energia: 1, en_c: 1, en_t: 0.0, col_en: None, ap_t: HashMap::new(), prima: HashMap::new(), pres: HashMap::new(), pres_t: HashMap::new(), rot: None, rot_i: 0, rot_t: 0.0, rot_v: HashMap::new(),
@@ -321,7 +363,7 @@ impl Vj {
             "bpm": self.bpm, "bauto": self.dal_kick, "lo": self.lo, "q": self.q, "f1": self.fondo1, "ap": ap, "inton": self.int_on, "int": self.int, "maxv": self.maxv,
             "rot": { "on": self.rot_on, "ev": self.rot_ev, "m": self.rot_m, "k1": self.fondo_fisso }, "mx": mx, "xfd": self.xfd,
             "gen": if self.gen_k.is_empty() { Value::Null } else { json!(self.gen_k) }, "hold": self.fermo, "gl": { "m": self.gl_m, "max": self.gl_max }, "ecol": self.ecol,
-            "comps": salvati::scrivi_compo(&self.compo), "cpres": salvati::scrivi_preset(&self.pre), "use": self.uso,
+            "comps": salvati::scrivi_compo(&self.compo), "cpres": salvati::scrivi_preset(&self.pre), "use": self.uso, "pal": { "m": self.pal_m, "k": self.pal_k, "ev": self.pal_ev },
         });
         o.extend(nostro.as_object().unwrap().clone());
         // migrazioni della pagina gia' fatte
@@ -662,6 +704,11 @@ impl Vj {
         }
         if self.rot_on && self.mx.is_none() && (self.rot.is_none() || self.tocca(&self.rot_ev.clone(), b, self.rot_t, now)) { self.ruota(now); }
         if self.mx_on && (self.mx.is_none() || self.tocca(&self.mx_ev.clone(), b, self.mx_t, now)) { self.mix_nuovo(true, now); }
+        // la palette comune
+        if self.pal_m == "tut" && self.pal_k.is_empty() && self.pal_ev.len() > 1 && self.pal_ev != "mix" {
+            if self.pal_t == 0.0 { self.pal_t = now; }
+            if self.tocca(&self.pal_ev.clone(), b, self.pal_t, now) { self.pal_t = now; self.fuori.push(Atto::Palette { auto: true }); }
+        }
         // colonna dall'energia: ogni 8 battute, se e' cambiata
         if self.ecol && b.rem_euclid(32) == 0 && self.col_en != Some(self.energia) {
             let v: Vec<usize> = (0..self.cols).filter(|c| self.energia_colonna(*c) == Some(self.energia)).collect();
@@ -819,6 +866,7 @@ impl Vj {
         (m.cp, m.kal) = (None, None);
         m.g.clear();
         self.mix_mette(m, false, now);
+        if self.pal_m == "tut" && self.pal_k.is_empty() && self.pal_ev == "mix" { self.fuori.push(Atto::Palette { auto: true }); }
     }
     fn massimo(&self) -> usize { if self.tetto > 0 { self.tetto } else { usize::MAX } }
     /// fotogrammi al secondo del motore: quello che e' in onda deve restare fluido. Se per 4 s non ci arriva, il
@@ -1227,6 +1275,32 @@ mod tests {
         let id = v.preset_di(&src)[0].id.clone();
         v.pre_vai(1, &id, t);
         assert!(v.tieni[&1] > t + 59_000.0);
+    }
+
+    #[test]
+    fn palette_comune() {
+        let mut v = Vj::default();
+        assert_eq!((v.pal_m.as_str(), v.pal_ev.as_str()), ("mix", "b64"));
+        let q = Vj::da(&json!({ "pal": { "m": "tut", "k": "Neon", "ev": "" } }));
+        assert_eq!((q.json()["pal"].clone(), q.pal_ev.as_str()), (json!({ "m": "tut", "k": "Neon", "ev": "" }), ""));
+        assert_eq!(Vj::da(&json!({ "pal": { "m": "boh", "k": "boh", "ev": "boh" } })).json()["pal"], json!({ "m": "mix", "k": "", "ev": "b64" }));
+        v = piena();
+        (v.on, v.dal_kick) = (true, false);
+        let n = |o: &[(f64, Atto)]| o.iter().filter(|a| matches!(a.1, Atto::Palette { auto: true })).count();
+        // spenta, poi ogni 4 battute (120 bpm: una ogni 8 s), poi solo col Mix, poi una fissa
+        let (t, o) = gira(&mut v, 1000.0, 33.0, 120.0);
+        assert_eq!(n(&o), 0);
+        (v.pal_m, v.pal_ev) = ("tut".into(), "b16".into());
+        let (t, o) = gira(&mut v, t, 32.0, 120.0);
+        assert!((3..=5).contains(&n(&o)), "{}", n(&o));
+        v.pal_ev = "mix".into();
+        let (t, o) = gira(&mut v, t, 16.0, 120.0);
+        assert_eq!(n(&o), 0);
+        v.mix_nuovo(false, t);
+        assert!(v.fuori.iter().any(|a| matches!(a, Atto::Palette { auto: true })));
+        (v.pal_k, v.pal_ev) = ("Neon".into(), "b4".into());
+        v.fuori.clear();
+        assert_eq!(n(&gira(&mut v, t, 16.0, 120.0).1), 0);
     }
 
     #[test]

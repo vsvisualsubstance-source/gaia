@@ -74,6 +74,15 @@ export global Vj {
     in property <int> mx-ev;
     in property <string> mx-s;
     in property <int> xfd;
+    // palette nei casuali
+    in property <[string]> pal-modi;
+    in property <[string]> pal-lib;
+    in property <[string]> pal-evs;
+    in property <int> pal-m;
+    in property <int> pal-k;
+    in property <int> pal-ev;
+    in property <[color]> pal-t;
+    in property <string> pal-n;
     in property <int> genere;
     in property <int> gl;
     in property <float> gl-max;
@@ -127,7 +136,7 @@ component L inherits Text {
 }
 // tendina che segue il valore anche dopo una scelta a mano
 // (dentro un riquadro: da sola tiene una larghezza minima sua e lascia buchi nella riga)
-component Cb inherits Rectangle {
+export component Cb inherits Rectangle {
     in property <int> v;
     in property <[string]> model <=> c.model;
     in-out property <int> current-index <=> c.current-index;
@@ -301,6 +310,19 @@ export component VjPanel inherits VerticalLayout {
         Rectangle { width: 136px; pr := ComboBox { width: 100%; height: 28px; model: Vj.preset; enabled: Vj.on; current-index: -1; selected => { Vj.act("preset", self.current-index, 0); self.current-index = -1; } } }
         L { text: "Dissolvenza"; }
         Cb { width: 130px; model: Vj.dissolvenze; v: Vj.xfd; selected => { Vj.act("xfd", self.current-index, 0); } }
+        Rectangle { }
+    }
+    // che colori prendono i Tessuti quando cambiano a caso
+    HorizontalLayout {
+        spacing: 5px;
+        height: 28px;
+        L { text: "Palette nei casuali"; }
+        Cb { width: 180px; model: Vj.pal-modi; v: Vj.pal-m; selected => { Vj.act("pal-m", self.current-index, 0); } }
+        if Vj.pal-m == 4: Cb { width: 160px; model: Vj.pal-lib; v: Vj.pal-k; selected => { Vj.act("pal-k", self.current-index, 0); } }
+        if Vj.pal-m == 4 && Vj.pal-k == 0: Cb { width: 110px; model: Vj.pal-evs; v: Vj.pal-ev; selected => { Vj.act("pal-ev", self.current-index, 0); } }
+        P { text: "Cambia"; width: 62px; clicked => { Vj.act("pal", 0, 0); } MidiSpot { key: "vpal"; } }
+        for c in Vj.pal-t: VerticalLayout { alignment: center; Rectangle { width: 16px; height: 16px; background: c; } }
+        L { text: Vj.pal-n; }
         Rectangle { }
     }
     // chi si vede

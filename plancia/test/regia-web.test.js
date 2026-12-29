@@ -1,20 +1,24 @@
 'use strict';
-// Regia web v56: i Tessuti dentro la pagina e i set salvati coi nomi di prima
+// Regia web v66: i Tessuti dentro la pagina e i set salvati coi nomi di prima
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { controlla } = require('../regia/build-web');
+const { controlla, spezza } = require('../regia/build-web');
 
 const dir = path.join(__dirname, '..', 'regia');
-const index = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+const index = require('../regia/build').build();
 
-test('i 18 Tessuti sono dentro la pagina e nessuna riga supera il limite dell\'hosting', () => {
-  const { tessuti, max } = controlla(index);
-  assert.equal(tessuti.length, 18);
+test('i 21 Tessuti sono dentro la pagina e sul sito nessuna riga supera il limite dell\'hosting', () => {
+  const sito = spezza(index), { tessuti, max } = controlla(sito);
+  assert.equal(tessuti.length, 21);
+  // ricuciti come fa la pagina sono identici
+  const dati = (h, f) => JSON.parse(h.match(/id="tesdata">([^<]*)</)[1], f);
+  assert.deepEqual(dati(sito, (k, v) => (Array.isArray(v) ? v.join('') : v)), dati(index));
+  assert.ok(sito.includes("Array.isArray(v)?v.join(''):v"));
   for (const [k] of tessuti) assert.ok(index.includes(`${k}:'Tessuto`), k + ' non e\' nel menu');
   assert.ok(max < 1048576);
-  assert.throws(() => controlla(index + '\n' + 'x'.repeat(1048577)), /supera il limite/);
+  assert.throws(() => controlla(sito + '\n' + 'x'.repeat(1048577)), /supera il limite/);
   assert.throws(() => controlla('<html></html>'), /tesdata/);
 });
 
@@ -44,6 +48,15 @@ test('un set di prima diventa della v56, coi suoi valori', () => {
   assert.equal(JSON.parse(o.ch[2].tes.tes_curve).forma, 2);
   assert.deepEqual(o.ch[4].tes, {});
   assert.deepEqual([o.scenes[1].ch[0].src, o.show.cues[0].src, o.show.cues[1].src, o.tl.tracks[0].items[0].src, o.tl.tracks[0].items[1].src], ['tes_veli', 'tes_v8', 'a:brano.wav', 'tes_corde', 'plasma']);
+  // ogni Tessuto che le App salvano col nome del motore torna alla sua pagina
+  const rs = fs.readFileSync(path.join(__dirname, '..', '..', 'gaia-link', 'src', 'regia.rs'), 'utf8');
+  const v56 = [...rs.split('pub const V56:')[1].split('];')[0].matchAll(/\("(tes_\w+)", "(\w+)"\)/g)].filter(m => m[1] !== 'tes_linee');
+  assert.equal(v56.length, 21);
+  for (const [, pagina, app] of v56) {
+    const c = nomiVecchi({ ch: [{ src: app, ...(app === 'tessuto' ? {} : { [app]: { uno: 1 } }) }] }).ch[0];
+    assert.equal(c.src, pagina);
+    if (app !== 'tessuto') assert.equal(c.tes[pagina], '{"uno":1}', app);
+  }
   // la seconda volta non cambia niente
   const a = JSON.stringify(o); nomiVecchi(o); assert.equal(JSON.stringify(o), a);
   // salvato dalla Regia App: i valori dei Tessuti che lei non fa ancora (tes56) tornano al loro posto

@@ -1,11 +1,12 @@
 'use strict';
-// Regia web (docs/regia.md "Sorgenti"): index.html si costruisce da src/, cosi' la v56 di Nicola resta
+// Regia web (docs/regia.md "Sorgenti"): index.html si costruisce da src/, cosi' la v66 di Nicola resta
 // riconoscibile e la prossima versione si unisce senza toccare lo strato Gaia.
 //   src/regia.html     la pagina di Nicola con i piccoli agganci di Gaia e i segnaposto /*@gaia nome*/
 //   src/gaia.css       i blocchi CSS di Gaia, sezioni "/*@@ nome */"
 //   src/gaia.js        i blocchi JS di Gaia (cartella video, NDI, motore, orologio, Tessuto,
 //                      nomi dei set di prima), sezioni "//@@ nome"
-//   src/v56-nicola.html  la v56 com'e' arrivata: la base per il merge a tre vie della prossima
+//   src/v66-arrivata.html  la v66 com'e' arrivata dal Mac (29/12, gia' con gli innesti Gaia): la base per il
+//                      merge a tre vie della prossima
 // Ogni segnaposto (una riga intera) diventa la sua sezione, testo per testo: index.html resta un
 // file solo (serve al player esportato, che copia la pagina, e al sito).
 //   node regia/build.js           scrive index.html

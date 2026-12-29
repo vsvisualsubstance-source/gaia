@@ -84,7 +84,7 @@ struct U { dx: f32, dy: f32 };
 "#;
 /// A quadro, B bagliore vicino, D bagliore largo
 const SH_SHOW: &str = r#"
-struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32 };
+struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, a: f32, b: f32, c: f32, tl: vec4<f32> };
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     var c = tx(A, smp, i.uv).rgb;
     if (u.bag > 0.0) { c += u.bag * (tx(B, smp, i.uv).rgb * 1.1 + tx(D, smp, i.uv).rgb * 1.3); }
@@ -97,6 +97,7 @@ struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f3
     c = inverti(pow(c, vec3<f32>(u.con)) * u.lum);
     m = max(c.r, max(c.g, c.b));
     if (m > 1.0) { c /= m; }
+    c = bia(c, u.tl.w, u.tl.rgb);
     return vec4<f32>(c + (h1(dot(i.pos.xy, vec2<f32>(1.37, 113.7)) + u.sd) - 0.5) / 255.0, 1.0);
 }
 "#;
@@ -123,6 +124,8 @@ pub struct Fine<'a> {
     pub fondo: [f64; 4],
     /// inversione: modo e quantita'
     pub im: f64, pub iq: f64,
+    /// limite dei bianchi: il colore vivo della palette e il limite (1 = spento)
+    pub bianchi: [f64; 4],
 }
 
 /// texture grandi quanto il quadro: la scena si disegna in `s`, il risultato sta in `out`
@@ -194,7 +197,7 @@ impl Chiusa {
             fai(g, BLUR, &te.l[1], &[&te.l[0]], &[1.0 / lw, 0.0]);
             fai(g, BLUR, &te.l[0], &[&te.l[1]], &[0.0, 1.0 / lh]);
         }
-        fai(g, SHOW, &te.out, &[src, &te.g[0], &te.l[0]], &[if bag > 0.01 { bag } else { 0.0 }, z("nucleo"), z("sat"), z("contr"), z("lum"), (p("tinta") + f.gt + mm("tinta") * 120.0) * rad, f.sd, f.im, f.iq]);
+        fai(g, SHOW, &te.out, &[src, &te.g[0], &te.l[0]], &[if bag > 0.01 { bag } else { 0.0 }, z("nucleo"), z("sat"), z("contr"), z("lum"), (p("tinta") + f.gt + mm("tinta") * 120.0) * rad, f.sd, f.im, f.iq, 0.0, 0.0, 0.0, f.bianchi[0], f.bianchi[1], f.bianchi[2], f.bianchi[3]]);
         if con_scia { std::mem::swap(&mut self.a, &mut self.b); }
         self.memoria = con_scia;
     }

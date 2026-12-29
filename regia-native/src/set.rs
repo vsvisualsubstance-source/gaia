@@ -761,6 +761,9 @@ fn to_v8(m: &Value, base: &Value, name: &str) -> Value {
                         "tavole": if c["tavole"].is_object() { c["tavole"].clone() } else { old["tavole"].clone() },
                         "blob": if c["blob"].is_object() { c["blob"].clone() } else { old["blob"].clone() },
                         "spectra2": if c["spectra2"].is_object() { c["spectra2"].clone() } else { old["spectra2"].clone() },
+                        "griglie": if c["griglie"].is_object() { c["griglie"].clone() } else { old["griglie"].clone() },
+                        "processi": if c["processi"].is_object() { c["processi"].clone() } else { old["processi"].clone() },
+                        "dati": if c["dati"].is_object() { c["dati"].clone() } else { old["dati"].clone() },
                         "aud": if rc["aud"].is_object() { rc["aud"].clone() } else { old["aud"].clone() },
                         "txt": if c["txt"].is_object() { c["txt"].clone() } else { old["txt"].clone() },
                     });

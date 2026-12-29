@@ -820,7 +820,7 @@ Non è nelle mappe di partenza: si assegna con Impara o dalla tabella.
 La v56 chiama i Tessuti `tes_*` e tiene i loro valori come testo JSON in `ch.tes.<nome>`.
 `gaia_link::regia::da_v56` riporta il set ai nomi nostri quando si apre (Regia App, Standalone, app Show,
 server MCP), valori e colori compresi; al contrario lo fa la pagina (`nomiVecchi`). Dal 28/12 il motore
-fa tutti i Tessuti della v56 (`V56_NUOVI` è vuoto; Spectra della pagina è `spectra2`, titolo "Tessuto Spectra").
+fa tutti i Tessuti della v56, e dal 29/12 quelli della v66: Griglie, Processi, Dati (`V56_NUOVI` è vuoto; Spectra della pagina è `spectra2`, titolo "Tessuto Spectra").
 Un Tessuto che il motore non conosce si vede come "solo Regia web", il canale è nero e i suoi valori restano nel
 set (`ch.tes56`), da dove tornano da soli quando il Tessuto entra in `V56`, `GENS` e `CH_PARTS`.
 
@@ -830,7 +830,8 @@ Contrasto, limite del bianco, glitch e caleidoscopio su tutto il programma, come
 v56. Si trovano in fondo al pannello "Mix e transizioni" (`ProgBody` in `ui/pannello.slint`, `mixer::PROG`); con
 qualcosa di acceso il monitor dice "PROGRAMMA · FX" e **Spegni** li toglie lasciando le regolazioni. Stanno nel
 set in `comp`, con le chiavi della pagina: un set che non li ha li spegne. Annulla non li tocca, come i fader.
-MIDI: `pcon`, `plim`, `pgli`, `pkal` (fader) e `pzero` (tasto). Li fa il motore: `docs/motore-video.md`.
+Dal 29/12 (v66) anche **Shift Glitch** e **Bianchi in colore**, quest'ultimo solo con la griglia VJ accesa.
+MIDI: `pcon`, `plim`, `pgli`, `pkal`, `pwht` (fader) e `pzero` (tasto). Li fa il motore: `docs/motore-video.md`.
 
 ## Griglia VJ (0.9.14, 28/12/2026)
 
@@ -854,6 +855,11 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   quanti il motore ne regge (`tetto`). MIDI: `vcmp` (composizione 1-8), da assegnare con Impara.
 - **Miniature (0.9.15):** il JPEG dell'anteprima del canale, preso a dissolvenza finita, in `th` della cella come
   nella pagina (circa 5 KB l'una). Non entrano in Annulla.
+- **Palette nei casuali (0.9.18, 29/12/2026):** che colori prendono i Tessuti quando cambiano a caso: miste, predefinite,
+  casuali, fermi, o una per tutti i layer (28 temi, o a caso, che cambia ogni tanti battiti o a ogni Mix). La stessa scelta è
+  in **Colori** nel pannello di ogni Tessuto. Regole in `regia-native/src/tinte.rs`: il tema si adatta a luci e ombre del
+  Tessuto, il bianco va solo sulle linee sottili. Nel set in `vj.pal`. MIDI: `vpal` (tutti), `vpll` (un layer).
+  Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
 ## Slice e maschere per uscita (0.9.16, 28/12/2026)

@@ -27,7 +27,8 @@ I nomi veri delle patch, le miniature, le scene e le palette arrivano dal broker
 `show_scenes`, `dmx_palettes`) e restano salvati anche a TouchDesigner spento.
 
 **Se cambia un preset della Regia:** riscrivere `regia.json` (il test `file_allineato` di gaia-regia fallisce finché non
-lo si fa), poi rifare le misure. Il test `catalogo_e_motore` di gaia-video controlla che il motore accetti ogni valore.
+lo si fa), poi rifare le misure (`CAT_JSON` = file con i soli look nuovi, per il test `catalogo_misura`). I file della cartella
+sono subito in uso nella Plancia: si aggiornano insieme al motore, se no Gaia può scegliere un look che lui non sa fare. Il test `catalogo_e_motore` di gaia-video controlla che il motore accetti ogni valore.
 
 ## Etichette
 

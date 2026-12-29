@@ -171,12 +171,14 @@ export global Mix {
     callback cut();
     callback auto-x();
     callback set-master(float);
-    // effetti sul programma: quattro che accendono (0-3), poi le regolazioni; direzione del glitch a parte
+    // effetti sul programma: quattro che accendono (0-3), poi le regolazioni (9-13 solo con lo shift); 14 direzione del glitch, 15 unione, 16 sfondo nero
     in property <[FxRow]> prog-rows;
     in property <bool> prog-ok;
     in property <int> prog-n;
     in property <float> prog-giu;
     in property <int> prog-dir;
+    in property <int> prog-uni;
+    in property <bool> prog-nero;
     callback set-prog(int, float);
     callback prog-zero();
     callback ftb();

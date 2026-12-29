@@ -118,7 +118,7 @@ fn n2(p: vec2<f32>) -> f32 {
 }
 "#;
 const SH_SHOW: &str = r#"
-struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, gin: f32, b: f32, c: f32, fondo: vec4<f32> };
+struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, gin: f32, b: f32, c: f32, fondo: vec4<f32>, tl: vec4<f32> };
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     // la pagina ha la y in su
     let uv = vec2<f32>(i.uv.x, 1.0 - i.uv.y);
@@ -136,6 +136,7 @@ struct U { bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f3
     c = inverti(c);
     m = max(c.r, max(c.g, c.b));
     if (m > 1.0) { c /= m; }
+    c = bia(c, u.tl.w, u.tl.rgb);
     return vec4<f32>(c + (h1(dot(i.pos.xy, vec2<f32>(1.37, 113.7)) + u.sd) - 0.5) / 255.0, 1.0);
 }
 "#;
@@ -267,6 +268,8 @@ pub struct Dati {
     pub fondo: [f32; 4],
     /// da che luce in su i chiari si comprimono invece di bruciarsi
     pub ginocchio: f32,
+    /// limite dei bianchi: il colore vivo della palette e il limite (1 = spento)
+    pub bianchi: [f32; 4],
     /// il blur e' quello di Linee (serve `passi_linee`)
     pub linee: bool,
 }
@@ -391,6 +394,7 @@ impl Catena {
             if bag > 0.01 { bag } else { 0.0 }, z("nucleo"), z("sat"), z("contr"), z("lum"), (p.g("tinta") + d.giro + mm("tinta") * 120.0).to_radians(), d.caso * 99.0, im, iq, d.ginocchio, 0.0, 0.0,
         ];
         u.extend_from_slice(&d.fondo);
+        u.extend(d.bianchi);
         kit.pass(g, SHOW, out, &[&src, &b1, &b2], &u);
         if gira { self.t.swap(TA, TC); }
         self.memoria = gira;

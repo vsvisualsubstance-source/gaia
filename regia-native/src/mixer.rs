@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
-pub const GENS: [(&str, &str); 32] = [
+pub const GENS: [(&str, &str); 35] = [
     ("spectra", "Spectra (analisi audio)"),
     ("plasma", "Plasma"),
     ("tessuto", "Tessuto"),
@@ -26,9 +26,12 @@ pub const GENS: [(&str, &str); 32] = [
     ("wireframe", "Tessuto Wireframe"),
     ("cristalli", "Tessuto Cristalli"),
     ("micelio", "Tessuto Micelio"),
-    ("tavole", "Tessuto Tavole"),
+    ("tavole", "Tessuto PCB e città"),
     ("blob", "Tessuto Blob"),
     ("spectra2", "Tessuto Spectra"),
+    ("griglie", "Tessuto Griglie"),
+    ("processi", "Tessuto Processi"),
+    ("dati", "Tessuto Dati"),
     ("lava", "Tessuto Lava"),
     ("cellule", "Tessuto Cellule"),
     ("testi", "Tessuto Testi"),
@@ -49,22 +52,42 @@ pub const GENS: [(&str, &str); 32] = [
 /// iniziale, unita' per il numero. Limiti dei cursori della Regia web (PARAMS); "pct" = 0..1 in %
 /// effetti sul programma (28/12, la "Composition" della Regia web v56): chiave del motore (comando `prog`,
 /// `comp` nel set), etichetta, minimo, massimo, valore iniziale. I primi quattro accendono, gli altri regolano
-pub const NPROG: usize = 9;
+/// (29/12, v66: bianchi in colore, Shift Glitch). `gbl` e' un nome nel motore e nel set, qui la posizione in PROG_UNIONI
+pub const NPROG: usize = 17;
 pub const PROG: [(&str, &str, f64, f64, f64); NPROG] = [
     ("con", "Contrasto", 0.0, 1.0, 0.0),
-    ("lim", "Limite del bianco", 0.0, 1.0, 0.0),
+    ("lim", "Abbassa tutto", 0.0, 1.0, 0.0),
     ("gli", "Glitch", 0.0, 1.0, 0.0),
     ("kal", "Caleidoscopio", 0.0, 1.0, 0.0),
+    ("wht", "Bianchi in colore (VJ)", 0.0, 1.0, 0.7),
     ("gaud", "Glitch · Segue l'audio", 0.0, 3.0, 1.0),
     ("kseg", "Caleido · Spicchi", 2.0, 24.0, 6.0),
     ("krot", "Caleido · Giro", -0.3, 0.3, 0.03),
     ("kzoom", "Caleido · Zoom", 0.5, 3.0, 1.0),
-    ("gmode", "Glitch · Direzione", 0.0, 2.0, 2.0),
+    ("gf", "Shift · Frequenza", 0.0, 1.0, 0.77),
+    ("gv", "Shift · Verticale", 0.0, 1.0, 1.0),
+    ("gh", "Shift · Orizzontale", 0.0, 1.0, 0.07),
+    ("gs", "Shift · Misura", 0.0, 1.0, 0.36),
+    ("gfall", "Shift · Discesa", 0.0, 1.0, 0.47),
+    ("gmode", "Glitch · Direzione", 0.0, 3.0, 3.0),
+    ("gbl", "Shift · Unione", 0.0, 4.0, 0.0),
+    ("gbk", "Shift · Sfondo nero", 0.0, 1.0, 0.0),
 ];
+/// da qui in poi non sono cursori; quelli dello shift (gli ultimi cinque cursori) si vedono solo con quel glitch
+pub const PROG_MODO: usize = 14;
+pub const PROG_SHIFT: usize = 9;
+pub const PROG_UNIONI: [&str; 5] = ["lighter", "screen", "difference", "lighten", "source-over"];
+fn prog_da(v: &Value) -> Option<f64> {
+    match v {
+        Value::Bool(b) => Some(*b as u8 as f64),
+        Value::String(s) => PROG_UNIONI.iter().position(|u| u == s).map(|i| i as f64),
+        n => n.as_f64(),
+    }
+}
 pub fn prog_text(k: usize, v: f64) -> String {
     match k {
-        0..=3 => format!("{:.0} %", v * 100.0),
-        5 => format!("{v:.0}"),
+        0..=4 | 9..=13 => format!("{:.0} %", v * 100.0),
+        6 => format!("{v:.0}"),
         _ => format!("{v:.2}"),
     }
 }
@@ -654,6 +677,10 @@ pub struct Mixer {
     touch_ch: Vec<Option<Instant>>,
     touch_fx: Vec<Option<Instant>>,
     /// i casuali usciti su ogni canale, per pagina (non si salvano), e l'ultimo pulsante usato
+    /// palette nei casuali (vj.rs: modo, e il tema comune quando ce n'e' uno), l'ultima pronta di ogni canale
+    pub pal_modo: String,
+    pub pal_tema: Option<crate::tinte::Tema>,
+    pal_ult: std::collections::HashMap<usize, String>,
     pag_hist: std::collections::HashMap<(usize, usize), (crate::cronologia::Cronologia, usize)>,
     /// i casuali del Tessuto
     tes_hist: std::collections::HashMap<usize, crate::cronologia::Cronologia>,
@@ -702,6 +729,9 @@ impl Default for Mixer {
             scene_clear: false,
             touch_ch: Vec::new(),
             touch_fx: Vec::new(),
+            pal_modo: "mix".into(),
+            pal_tema: None,
+            pal_ult: Default::default(),
             pag_hist: Default::default(),
             tes_hist: Default::default(),
             touch_xf: None,
@@ -823,7 +853,7 @@ impl Mixer {
         self.prog_ok = p.is_object();
         self.prog_giu = p["giu"].as_f64().unwrap_or(0.0);
         if self.prog_ok && !fresh(self.touch_prog) {
-            self.prog = PROG.map(|x| p["v"][x.0].as_f64().unwrap_or(x.4));
+            self.prog = PROG.map(|x| prog_da(&p["v"][x.0]).unwrap_or(x.4));
         }
         self.blackout = v["blackout"].as_bool().unwrap_or(false);
         self.web = v["regia"].as_bool().unwrap_or(false);
@@ -976,7 +1006,7 @@ impl Mixer {
     pub fn set_prog(&mut self, k: usize, v: f64) -> Option<Value> {
         let f = PROG.get(k)?;
         let v = v.clamp(f.2, f.3);
-        self.prog[k] = match f.0 { "gmode" => v.round(), "kseg" => (v / 2.0).round() * 2.0, _ => (v * 1000.0).round() / 1000.0 };
+        self.prog[k] = match f.0 { "gmode" | "gbl" | "gbk" => v.round(), "kseg" => (v / 2.0).round() * 2.0, _ => (v * 1000.0).round() / 1000.0 };
         self.touch_prog = Some(Instant::now());
         Some(json!({ "cmd": "prog", f.0: self.prog[k] }))
     }
@@ -1174,6 +1204,20 @@ impl Mixer {
         }
         self.pag_msg(i, pg.key, json!({ if b == 0 { "col" } else { "colB" }: new }))
     }
+    /// i colori di un casuale: secondo la scelta "palette nei casuali"
+    fn pal_caso(&mut self, i: usize, o: &mut Value) {
+        let (Some((_, pg)), Some(mut tutto), Some(m)) = (self.pagina(i), self.pag_snapshot(i), o.as_object_mut()) else { return };
+        for k in ["col", "colB"] { m.remove(k); }
+        if self.pal_modo == "no" && self.pal_tema.is_none() { return; }
+        for (k, x) in m.iter() { tutto[k] = x.clone(); }
+        if let Value::Object(c) = crate::tinte::nuova(pg, &tutto, &self.pal_modo, self.pal_tema.as_ref(), self.pal_ult.entry(i).or_default()) { m.extend(c); }
+    }
+    /// solo colori nuovi, senza toccare la forma (anche quando i casuali li lasciano stare)
+    pub fn pal_cambia(&mut self, i: usize) -> Option<Value> {
+        let (_, pg) = self.pagina(i)?;
+        let c = crate::tinte::nuova(pg, &self.pag_snapshot(i)?, &self.pal_modo, self.pal_tema.as_ref(), self.pal_ult.entry(i).or_default());
+        self.pag_put(i, c)
+    }
     /// pulsanti della sezione (Pagina::act)
     pub fn pag_act(&mut self, i: usize, a: usize) -> Option<Value> {
         use crate::pagina::Act;
@@ -1190,7 +1234,9 @@ impl Mixer {
             Act::Caso(f) => {
                 let ora = self.pag_look(i)?;
                 // al casuale servono anche le spunte (blur, mosh), che nell'aspetto non ci sono
-                let msg = self.pag_put(i, f(&self.pag_snapshot(i)?));
+                let mut o = f(&self.pag_snapshot(i)?);
+                self.pal_caso(i, &mut o);
+                let msg = self.pag_put(i, o);
                 let new = self.pag_look(i)?;
                 let h = self.pag_hist.entry((i, p)).or_default();
                 h.0.nuovo(ora, new);
@@ -1407,7 +1453,8 @@ impl Mixer {
         match self.chans.get(i)?.src.as_str() {
             "tessuto" => self.tes_put(i, o),
             "spectra" => Some(json!({ "cmd": "ch.set", "ch": i, "spx": o })),
-            _ => self.pag_put(i, o),
+            // una palette per tutti: anche chi arriva col suo aspetto prende quei colori
+            _ => { let mut o = o; if self.pal_tema.is_some() { self.pal_caso(i, &mut o); } self.pag_put(i, o) }
         }
     }
 
@@ -1592,6 +1639,8 @@ mod tests {
         assert_eq!(m.pag_act(0, act("Onda d'urto")).unwrap()["corde2"], json!({ "onda": true }));
     }
 
+    fn mixer_rosso(c: &[String]) -> bool { c.iter().map(|h| hex_rgb(h)).all(|[r, g, b]| r >= g && r >= b) }
+
     #[test]
     fn cellule_pulsanti() {
         let mut m = Mixer::default();
@@ -1602,7 +1651,8 @@ mod tests {
         assert_eq!(m.pag_act(0, act("Goccia")).unwrap()["cellule"], json!({ "goccia": true }));
         m.pag_act(0, act("Forma successiva")).unwrap();
         assert_eq!(m.chans[0].pag[1].v[k("forma")], 1.0);
-        // il casuale della stessa forma tiene forma e palette; la Lava del canale non si tocca
+        // il casuale della stessa forma tiene la forma, e la palette se si e' scelto di non cambiarla; la Lava del canale non si tocca
+        m.pal_modo = "no".into();
         let (lava, cols) = (m.chans[0].pag[0].clone(), m.chans[0].pag[1].cols.clone());
         m.pag_act(0, act("Casuale stessa forma")).unwrap();
         assert_eq!((m.chans[0].pag[1].v[k("forma")], &m.chans[0].pag[1].cols, &m.chans[0].pag[0]), (1.0, &cols, &lava));
@@ -1610,6 +1660,15 @@ mod tests {
         m.pag_scorri(0, true);
         assert_eq!((m.chans[0].pag[1].v[k("forma")], &m.chans[0].pag[1].cols), (1.0, &cols));
         assert_eq!(m.pag_act(0, act("Cambia inquadratura")).unwrap()["cellule"]["taglio"], json!(true));
+        // se no la palette e' nuova, e con un tema per tutti prende quello; "Cambia" non tocca la forma
+        m.pal_modo = "mix".into();
+        m.pag_act(0, act("Casuale stessa forma")).unwrap();
+        assert!(m.chans[0].pag[1].v[k("forma")] == 1.0 && m.chans[0].pag[1].cols != cols);
+        m.pal_tema = Some(crate::tinte::comune("Rosso laser", "").0);
+        let (v, o) = (m.chans[0].pag[1].v.clone(), m.pal_cambia(0).unwrap());
+        assert_eq!((&m.chans[0].pag[1].v, o["cellule"].as_object().unwrap().len()), (&v, 2));
+        let c = mixer_rosso(&m.chans[0].pag[1].cols);
+        assert!(c, "{:?}", m.chans[0].pag[1].cols);
         // una sorgente che non e' una pagina
         m.chans[0].src = "plasma".into();
         assert_eq!((m.set_pag(0, 0, 1.0), m.pag_act(0, 0), m.pag_scorri(0, true).0), (None, None, None));
@@ -1663,12 +1722,17 @@ mod tests {
     fn effetti_sul_programma() {
         let mut m = Mixer::default();
         m.adopt(&json!({ "ch": [], "prog": { "v": { "con": 0.4, "kseg": 8 }, "giu": 0.2 } }));
-        assert_eq!((m.prog[0], m.prog[5], m.prog[7], m.prog_giu, m.prog_n(), m.prog_ok), (0.4, 8.0, 1.0, 0.2, 1, true));
-        assert_eq!(m.set_prog(5, 11.0).unwrap(), json!({ "cmd": "prog", "kseg": 12.0 }));
+        assert_eq!((m.prog[0], m.prog[6], m.prog[8], m.prog_giu, m.prog_n(), m.prog_ok), (0.4, 8.0, 1.0, 0.2, 1, true));
+        assert_eq!(m.set_prog(6, 11.0).unwrap(), json!({ "cmd": "prog", "kseg": 12.0 }));
         assert_eq!(m.set_prog(2, 7.0).unwrap(), json!({ "cmd": "prog", "gli": 1.0 }));
-        assert!(m.set_prog(9, 1.0).is_none());
+        assert!(m.set_prog(NPROG, 1.0).is_none());
         m.prog_zero();
-        assert_eq!((m.prog_n(), m.prog[5]), (0, 12.0));
+        assert_eq!((m.prog_n(), m.prog[6]), (0, 12.0));
+        // modo di unione e sfondo nero arrivano come li scrive la pagina
+        let mut n = Mixer::default();
+        n.adopt(&json!({ "ch": [], "prog": { "v": { "gbl": "lighten", "gbk": true } } }));
+        assert_eq!((n.prog[PROG_MODO], n.prog[PROG_MODO + 1], n.prog[PROG_MODO + 2], n.prog_n()), (3.0, 3.0, 1.0, 0));
+        assert_eq!((PROG[PROG_MODO].0, PROG[PROG_SHIFT].0), ("gmode", "gf"));
         // un motore di prima non li ha: il pannello lo dice
         m.adopt(&json!({ "ch": [] }));
         assert!(!m.prog_ok);

@@ -6,7 +6,7 @@ use crate::pagina::{hsl, r, rnd, Act, Pagina, Par};
 use serde_json::{json, Map, Value};
 
 /// chiave del motore, etichetta, minimo, massimo, valore iniziale, unita'
-pub const MICELIO: [Par; 112] = [
+pub const MICELIO: [Par; 113] = [
     ("vari", "Variante", 0.0, 11.0, 0.0, "vari"),
     ("num", "Particelle", 0.0, 4.0, 2.0, "num"),
     ("seme", "Semina", 0.0, 999.0, 1.0, "n"),
@@ -100,6 +100,7 @@ pub const MICELIO: [Par; 112] = [
     ("sat", "Saturazione", 0.0, 2.0, 1.15, ""),
     ("contr", "Contrasto", 0.5, 2.0, 1.05, ""),
     ("lum", "Luminosità", 0.2, 1.5, 1.0, ""),
+    ("lim", "Limite dei bianchi", 0.0, 1.0, 0.4, ""),
     ("tinta", "Rotazione tinta", 0.0, 360.0, 0.0, "°"),
     ("giro", "Giro tinta automatico", 0.0, 60.0, 0.0, ""),
     ("mix", "Palette · Mix A / B", 0.0, 1.0, 0.0, ""),

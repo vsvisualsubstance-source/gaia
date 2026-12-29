@@ -498,7 +498,7 @@ impl mm::Regia for Vera<'_> {
             "master" => Some(with(|m| m.master)),
             "fade" => Some(with(|m| m.fade_time / 10.0).min(1.0)),
             "vint" => Some(crate::vj::intensita()),
-            p @ ("pcon" | "plim" | "pgli" | "pkal") => prog(p).map(|k| with(|m| m.prog[k])),
+            p @ ("pcon" | "plim" | "pgli" | "pkal" | "pwht") => prog(p).map(|k| with(|m| m.prog[k])),
             _ => {
                 // le manopole del pannello lo aprono se e' chiuso
                 if t.starts_with("slot:") && self.ui.global::<Mix>().get_fx_ch() < 0 {
@@ -518,7 +518,7 @@ impl mm::Regia for Vera<'_> {
             "master" => g.invoke_set_master(v as f32),
             "fade" => g.invoke_set_fade((v * 10.0) as f32),
             "vint" => crate::vj::val(self.ui, "int", 0, v as f32),
-            p @ ("pcon" | "plim" | "pgli" | "pkal") => if let Some(k) = prog(p) { g.invoke_set_prog(k as i32, v as f32) },
+            p @ ("pcon" | "plim" | "pgli" | "pkal" | "pwht") => if let Some(k) = prog(p) { g.invoke_set_prog(k as i32, v as f32) },
             _ => {
                 if let Some((c, k, lo, hi, _, fx)) = self.cursore(t) {
                     let x = (lo + v * (hi - lo)) as f32;
@@ -592,6 +592,8 @@ impl mm::Regia for Vera<'_> {
             "vcmp" => crate::vj::compo_n(self.ui, mm::arg_n(t)),
             "vfan" => crate::vj::act(self.ui, "caso", i, 0),
             "vrnd" => crate::vj::act(self.ui, "caso", i, 1),
+            "vpal" => crate::vj::act(self.ui, "pal", 0, 0),
+            "vpll" => crate::vj::act(self.ui, "pal-l", i, 0),
             "vclr" => crate::vj::act(self.ui, "svuota", i, 0),
             "vauto" => crate::vj::act(self.ui, "ap-on", i, 0),
             "vtap" => crate::vj::act(self.ui, "tap", 0, 0),
@@ -680,7 +682,7 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
             Some((_, _, lo, hi, v, _)) => { let v = (v - lo) / (hi - lo); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Azzurro, v } }
             None => l(0, Col::Verde),
         },
-        "fader" | "xf" | "master" | "fade" | "pcon" | "plim" | "pgli" | "pkal" => { let v = mm::Regia::get(&mut Vera { ui }, t).unwrap_or(0.0); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Verde, v } }
+        "fader" | "xf" | "master" | "fade" | "pcon" | "plim" | "pgli" | "pkal" | "pwht" => { let v = mm::Regia::get(&mut Vera { ui }, t).unwrap_or(0.0); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Verde, v } }
         "vint" => { let v = crate::vj::intensita(); Luce { s: 1, col: Col::Verde, v } }
         "vcel" => match crate::vj::luce(mm::arg_n(t)) {
             0 => l(0, Col::Verde),
@@ -692,7 +694,7 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
             _ => l(2, Col::Verde),
         },
         "vcmp" => { let (c, on) = crate::vj::compo_luce(mm::arg_n(t)); l(if on { 2 } else if c { 1 } else { 0 }, Col::Azzurro) }
-        "vfan" | "vrnd" => l(if mixer_ui::ha_casuale(c) { 1 } else { 0 }, Col::Viola),
+        "vfan" | "vrnd" | "vpll" => l(if mixer_ui::ha_casuale(c) { 1 } else { 0 }, Col::Viola),
         "vclr" => l(if with(|m| m.chans[c].src.is_empty()) { 0 } else { 1 }, Col::Rosso),
         "vauto" => on(crate::vj::stato("auto", c), Col::Verde),
         "vtap" => on(crate::vj::stato("tap", 0), Col::Bianco),

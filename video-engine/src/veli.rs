@@ -20,7 +20,7 @@ use std::sync::mpsc;
 const fn f(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, false) }
 const fn n(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, true) }
 
-pub const PARAMS: [Par; 80] = [
+pub const PARAMS: [Par; 81] = [
     n("forma", 0.0, 0.0, 7.0), n("formaB", 2.0, 0.0, 7.0), f("fus", 0.0, 0.0, 1.0), f("morf", 4.0, 0.0, 15.0), n("veli", 3.0, 1.0, 6.0),
     f("dv", 0.7, 0.0, 3.0), f("larg", 0.85, 0.2, 3.0), f("amp", 1.0, 0.0, 3.0), f("fr", 0.8, 0.1, 4.0), f("piega", 1.1, 0.0, 3.0),
     f("ruv", 0.55, 0.0, 2.0), f("all", 1.8, 0.3, 5.0), f("strap", 1.2, 0.0, 4.0), f("pizz", 0.35, 0.0, 1.0), f("tw", 0.0, -2.0, 2.0),
@@ -40,7 +40,7 @@ pub const PARAMS: [Par; 80] = [
     f("inte", 1.35, 0.1, 4.0), f("freno", 0.45, 0.0, 1.0), f("neb", 0.15, 0.0, 2.0),
     // Colore. inv: 0 nessuna, 1 negativo, 2 tinta complementare, 3 solo luce
     f("cvar", 0.6, 0.0, 1.0), f("cmac", 1.0, 0.1, 3.0), f("csep", 0.5, 0.0, 1.0), f("cre", 0.35, 0.0, 1.0), n("inv", 0.0, 0.0, 3.0), f("invq", 1.0, 0.0, 1.0),
-    f("sat", 1.15, 0.0, 2.0), f("contr", 1.0, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
+    f("sat", 1.15, 0.0, 2.0), f("contr", 1.0, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("lim", 0.4, 0.0, 1.0), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
     // Palette
     f("mix", 0.0, 0.0, 1.0), f("dis2", 2.0, 0.0, 10.0),
     // audio: bersaglio (indice di TARGETS) e quantita'
@@ -396,7 +396,7 @@ struct U { bx: f32, by: f32, mosh: f32, mdur: f32, mlab: f32, mrit: f32, tm: f32
 }
 "#;
 const SH_SHOW: &str = r#"
-struct U { freno: f32, bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, a: f32, b: f32, fondo: vec4<f32> };
+struct U { freno: f32, bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin: f32, sd: f32, im: f32, iq: f32, a: f32, b: f32, fondo: vec4<f32>, tl: vec4<f32> };
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     // la pagina ha la y in su
     let uv = vec2<f32>(i.uv.x, 1.0 - i.uv.y);
@@ -421,6 +421,7 @@ struct U { freno: f32, bag: f32, nucleo: f32, sat: f32, con: f32, lum: f32, tin:
     c = inverti(c);
     m = max(c.r, max(c.g, c.b));
     if (m > 1.0) { c /= m; }
+    c = bia(c, u.tl.w, u.tl.rgb);
     return vec4<f32>(c + (h1(dot(i.pos.xy, vec2<f32>(1.37, 113.7)) + u.sd) - 0.5) / 255.0, 1.0);
 }
 "#;
@@ -838,6 +839,8 @@ impl Gpu {
             (p.g("tinta") + c.gt as f32 + mm("tinta") * 120.0).to_radians(), sd, im, iq, 0.0, 0.0,
         ];
         u.extend_from_slice(&col[16..20]);
+        u.extend(c.tinte.viva());
+        u.push(p.g("lim"));
         kit.pass(g, SHOW, &c.out.view, &[&src, &a.0, &l.0], &u);
         if giri[0] { tex.swap(TA, TB); }
         if giri[1] { tex.swap(TH, TH1); tex.swap(TM, TM1); }

@@ -9,7 +9,7 @@ use crate::pagina::{hsl, r, rnd, Act, Pagina, Par};
 use serde_json::{json, Map, Value};
 
 /// chiave del motore, etichetta, minimo, massimo, valore iniziale, unita'
-pub const CRESTE: [Par; 79] = [
+pub const CRESTE: [Par; 80] = [
     ("seme", "Seme delle creste", 0.0, 999.0, 71.0, "n"),
     ("morf", "Durata del passaggio", 0.0, 10.0, 2.5, "s"),
     ("liv", "Numero di creste", 2.0, 18.0, 7.0, "n"),
@@ -75,6 +75,7 @@ pub const CRESTE: [Par; 79] = [
     ("sat", "Colore · Saturazione", 0.0, 2.0, 1.0, ""),
     ("contr", "Colore · Contrasto", 0.5, 2.0, 1.0, ""),
     ("lum", "Colore · Luminosità", 0.2, 1.5, 1.0, ""),
+    ("lim", "Colore · Limite dei bianchi", 0.0, 1.0, 0.28, ""),
     ("tinta", "Colore · Rotazione tinta", 0.0, 360.0, 0.0, "°"),
     ("giro", "Colore · Giro tinta automatico", 0.0, 60.0, 0.0, ""),
     ("mix", "Palette · Mix A / B", 0.0, 1.0, 0.0, ""),

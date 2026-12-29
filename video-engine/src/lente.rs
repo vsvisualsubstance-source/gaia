@@ -129,6 +129,14 @@ fn S(p0: vec2<f32>) -> vec3<f32> {
     bt = mix(bt, u.C[2].rgb, ss(s0 * 0.8, s0 + 0.02, l) * 0.8);
     bt = mix(bt, u.C[3].rgb, ss(s0 - 0.09, s0 + 0.12, l));
     c = mix(c, bt, u.bit) * (1.0 - u.vig * ss(0.5, 1.9, dot(p, p)));
+    // dove le linee si ammucchiano in una macchia bianca (solo Wireframe): si spegne verso il colore lontano
+    if (u.C[4].w > 1.5) {
+        let q = sp(p) + 1.0;
+        let k = 1.0 - abs(q - 4.0 * floor(q / 4.0) - 2.0);
+        let z = tx(D, smp, vec2<f32>(k.x * 0.5 + 0.5, 0.5 - k.y * 0.5)).rgb;
+        let a = ss(0.3, 0.62, min(z.r, min(z.g, z.b))) * ss(0.25, 0.6, min(c.r, min(c.g, c.b)));
+        c = mix(c, min(c, vec3<f32>(1.0)) * 0.16 + u.C[4].rgb * 0.5, a);
+    }
     // spalla morbida
     let mx = max(c.r, max(c.g, c.b));
     if (mx > 0.8) {

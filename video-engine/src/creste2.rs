@@ -20,7 +20,7 @@ use std::sync::mpsc;
 const fn f(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, false) }
 const fn n(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, true) }
 
-pub const PARAMS: [Par; 79] = [
+pub const PARAMS: [Par; 80] = [
     // Forma
     n("seme", 71.0, 0.0, 999.0), f("morf", 2.5, 0.0, 10.0), n("liv", 7.0, 2.0, 18.0), f("amp", 1.0, 0.0, 3.0), f("dis", 1.0, 0.2, 2.5), f("fr", 1.0, 0.15, 4.0),
     f("ruv", 1.0, 0.0, 3.0), f("det", 0.5, 0.0, 1.0), f("aff", 0.0, 0.0, 1.0), f("bor", 1.0, 0.0, 4.0),
@@ -41,7 +41,7 @@ pub const PARAMS: [Par; 79] = [
     // Scia e bagliore
     f("scia", 0.0, 0.0, 0.99), f("sciaz", 1.0, 0.94, 1.06), f("sciar", 0.0, -3.0, 3.0), f("bag", 0.0, 0.0, 2.0), f("nucleo", 0.0, 0.0, 1.0),
     // Colore. inv: 0 nessuna, 1 negativo, 2 tinta complementare, 3 solo luce
-    n("inv", 0.0, 0.0, 3.0), f("invq", 1.0, 0.0, 1.0), f("sat", 1.0, 0.0, 2.0), f("contr", 1.0, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
+    n("inv", 0.0, 0.0, 3.0), f("invq", 1.0, 0.0, 1.0), f("sat", 1.0, 0.0, 2.0), f("contr", 1.0, 0.5, 2.0), f("lum", 1.0, 0.2, 1.5), f("lim", 0.28, 0.0, 1.0), f("tinta", 0.0, 0.0, 360.0), f("giro", 0.0, 0.0, 60.0),
     // Palette, velocita' generale
     f("mix", 0.0, 0.0, 1.0), f("dis2", 0.6, 0.0, 10.0), f("speed", 1.0, 0.0, 3.0),
     // audio: bersaglio (indice di TARGETS) e quantita'
@@ -591,7 +591,8 @@ impl Gpu {
             r.draw(0..3, 0..1);
         }
 
-        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: Some(1.0 + 2.0 * c.zg("bluf") as f32), fondo: [0.0; 4], ginocchio: 0.88, linee: false };
+        let tc = c.tinte.viva();
+        let d = Dati { dis, reale: reale as f32, tcam: c.tcam as f32, giro: c.gt as f32, caso: c.caso.n(), fuoco: Some(1.0 + 2.0 * c.zg("bluf") as f32), fondo: [0.0; 4], ginocchio: 0.88, bianchi: [tc[0], tc[1], tc[2], p.g("lim")], linee: false };
         c.cat.finale(kit, g, p, &c.z, &|k| m[ti(k)], &d, &c.out.view);
     }
 

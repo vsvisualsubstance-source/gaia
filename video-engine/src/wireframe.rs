@@ -2,6 +2,8 @@
 //! tes_wireframe) portata nel motore come generatore "wireframe". Forme organiche fatte di triangoli (cavolfiore,
 //! coppa, anemoni, dita, rami, cervello, radiolario, barriera) disegnate a fil di ferro, a punti, a curve di livello.
 //! Poi il finale comune con Cristalli (lente.rs).
+//! Dalla v66 (29/12/2026) anche quattro animali marini che nuotano (pesce San Pietro, polpo, cavalluccio, medusa):
+//! modelli pronti in data/mari.bin, a quadrilateri, coi pesi del movimento.
 //!
 //! I parametri hanno nomi e limiti della pagina (oggetto "wireframe" in ch.set). L'audio viene dalle bande del
 //! motore (niente snare) e parte a zero; col kick parte un'onda dal centro. Non ci sono il modello caricato
@@ -22,14 +24,14 @@ use std::sync::mpsc;
 const fn f(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, false) }
 const fn n(k: &'static str, v: f32, a: f32, b: f32) -> Par { (k, v, a, b, true) }
 
-pub const PARAMS: [Par; 80] = [
+pub const PARAMS: [Par; 83] = [
     // Forma
-    n("fan", 1.0, 0.0, 7.0), f("quan", 1.0, 0.3, 2.0), f("det", 1.0, 0.35, 1.8), f("irr", 0.7, 0.0, 1.0), f("rug", 1.0, 0.0, 2.0), f("slan", 1.0, 0.4, 2.0), f("vari", 0.5, 0.0, 1.0), n("copie", 0.0, 0.0, 3.0),
+    n("fan", 1.0, 0.0, 11.0), f("quan", 1.0, 0.3, 2.0), f("det", 1.0, 0.35, 1.8), f("irr", 0.7, 0.0, 1.0), f("rug", 1.0, 0.0, 2.0), f("slan", 1.0, 0.4, 2.0), f("vari", 0.5, 0.0, 1.0), n("copie", 0.0, 0.0, 3.0),
     // Linee
     n("tratto", 0.0, 0.0, 6.0), f("th", 1.0, 0.3, 5.0), f("hid", 0.0, 0.0, 1.0), f("rim", 0.7, 0.0, 2.0), f("lon", 0.6, 0.0, 1.0), f("dlim", 0.45, 0.1, 1.0), f("corpo", 0.0, 0.0, 2.0),
     f("liv", 26.0, 4.0, 80.0), f("vliv", 0.5, -4.0, 4.0), f("vari2", 0.35, 0.0, 1.0), f("eco", 0.0, 0.0, 1.0),
     // Movimento
-    f("vita", 0.5, 0.0, 2.0), f("nois", 0.06, 0.0, 1.0), f("nsca", 2.0, 0.5, 8.0), f("vnoi", 1.0, 0.0, 5.0), f("gon", 0.0, -0.6, 1.5), f("spet", 0.5, 0.0, 1.5), f("onda", 0.7, 0.0, 2.0),
+    f("vita", 0.5, 0.0, 2.0), f("nuoto", 1.0, 0.0, 2.0), f("nvel", 1.0, 0.1, 4.0), f("indip", 1.0, 0.0, 1.0), f("nois", 0.06, 0.0, 1.0), f("nsca", 2.0, 0.5, 8.0), f("vnoi", 1.0, 0.0, 5.0), f("gon", 0.0, -0.6, 1.5), f("spet", 0.5, 0.0, 1.5), f("onda", 0.7, 0.0, 2.0),
     f("vond", 1.0, 0.2, 3.0), f("ondA", 7.0, 0.0, 30.0), f("tor", 0.0, -3.0, 3.0), f("esp", 0.0, 0.0, 1.0),
     // Nascita e regia
     f("dur", 3.0, 0.1, 20.0), f("gini", 0.1, 0.0, 1.0), f("camb", 0.0, 0.0, 120.0), n("regia", 1.0, 0.0, 1.0), f("dis3", 0.8, 0.0, 4.0),
@@ -46,15 +48,15 @@ pub const PARAMS: [Par; 80] = [
     // spunte: sfocatura, mosh, rotazione
     n("sblur", 1.0, 0.0, 1.0), n("smosh", 1.0, 0.0, 1.0), n("srot", 1.0, 0.0, 1.0),
     // audio: bersaglio (indice di TARGETS) e quantita'
-    n("dbass", 1.0, 0.0, 21.0), f("abass", 0.0, 0.0, 1.0),
-    n("dmid", 3.0, 0.0, 21.0), f("amid", 0.0, 0.0, 1.0),
-    n("dhigh", 7.0, 0.0, 21.0), f("ahigh", 0.0, 0.0, 1.0),
-    n("dkick", 11.0, 0.0, 21.0), f("akick", 0.0, 0.0, 1.0),
+    n("dbass", 1.0, 0.0, 22.0), f("abass", 0.0, 0.0, 1.0),
+    n("dmid", 3.0, 0.0, 22.0), f("amid", 0.0, 0.0, 1.0),
+    n("dhigh", 8.0, 0.0, 22.0), f("ahigh", 0.0, 0.0, 1.0),
+    n("dkick", 12.0, 0.0, 22.0), f("akick", 0.0, 0.0, 1.0),
     // qualita': disegno a 720, 1080, 1440 o 2160 righe
     n("res", 1.0, 0.0, 3.0),
 ];
 /// bersagli dell'audio, nell'ordine della pagina
-pub const TARGETS: [&str; 22] = ["", "gon", "spet", "nois", "esp", "tor", "th", "lumi", "rim", "hid", "corpo", "zoom", "gvel", "scossa", "dof", "mcon", "abe", "bag", "sog", "tinta", "mix", "inv"];
+pub const TARGETS: [&str; 23] = ["", "gon", "spet", "nois", "esp", "tor", "nuoto", "th", "lumi", "rim", "hid", "corpo", "zoom", "gvel", "scossa", "dof", "mcon", "abe", "bag", "sog", "tinta", "mix", "inv"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct D;
@@ -64,11 +66,14 @@ impl Def for D {
     const COL_A: &'static [&'static str] = &["#000000", "#2a2e38", "#c4c8d0", "#ffffff", "#5c6270"];
     const COL_B: &'static [&'static str] = &["#04040a", "#10384a", "#46d8e8", "#ff4a78", "#2438a0"];
     const CMD: &'static [&'static str] = &["nuovo", "ondata"];
-    /// il modello caricato della pagina (8) qui non c'e': come li' senza modello, cavolfiore
-    fn dopo(o: &Map<String, Value>, v: &mut [f32]) { if o.get("fan").and_then(|x| x.as_f64()).is_some_and(|x| x >= 7.5) { v[0] = 0.0; } }
+    /// il modello caricato della pagina (12) qui non c'e': come li' senza modello, cavolfiore
+    fn dopo(o: &Map<String, Value>, v: &mut [f32]) { if o.get("fan").and_then(|x| x.as_f64()).is_some_and(|x| x >= 11.5) { v[0] = 0.0; } }
 }
 pub type Wireframe = Pag<D>;
 const BARRIERA: usize = 7;
+/// le forme, e la prima degli animali marini
+const FORME: usize = 12;
+const MARE: usize = 8;
 /// parametri che cambiano la maglia
 const STRUT: [&str; 6] = ["quan", "det", "irr", "rug", "slan", "vari"];
 
@@ -81,7 +86,7 @@ type Vert = [f32; 12];
 const VMAX: usize = 1_400_000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Pianta { fan: usize, seme: u32, v: [f64; 6] }
+struct Pianta { fan: usize, seme: u32, v: [f64; 6], /* animali: senza le ventose */ poco: bool }
 
 /// numeri a caso della pagina (mulberry32) e quelli fissi per posto
 pub struct Caso32(pub u32);
@@ -517,7 +522,61 @@ impl Gen {
     }
 }
 
+/// un animale marino come sta in data/mari.bin: i quadrilateri, e quanti restano senza i dettagli minuti
+struct Animale { v: Vec<[f32; 3]>, n: Vec<[f32; 3]>, w: Vec<[f32; 4]>, g: Vec<u8>, q: Vec<[u32; 4]>, base: usize }
+/// quattro blocchi: vertici, quadrilateri, quadrilateri di base, byte; poi gzip con posti e indici a differenze
+fn animale(i: usize) -> &'static Animale {
+    static A: [std::sync::OnceLock<Animale>; 4] = [const { std::sync::OnceLock::new() }; 4];
+    A[i].get_or_init(|| {
+        let mut b: &[u8] = include_bytes!("../data/mari.bin");
+        let u = |b: &[u8], k: usize| u32::from_le_bytes(b[k * 4..k * 4 + 4].try_into().unwrap()) as usize;
+        for _ in 0..i { b = &b[16 + u(b, 3)..]; }
+        let (n, q, base) = (u(b, 0), u(b, 1), u(b, 2));
+        let mut d = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&b[16..16 + u(b, 3)]), &mut d).expect("modelli marini");
+        let zz = |x: u32| (x >> 1) as i32 ^ -((x & 1) as i32);
+        let mut o = 0;
+        let mut v = vec![[0f32; 3]; n];
+        for c in 0..3 {
+            let mut a = 0;
+            for j in 0..n { a += zz(d[o + j] as u32 | (d[o + n + j] as u32) << 8); v[j][c] = (a as f32 / 16383.0 * 2.2 - 1.1) * [0.8, 0.88, 0.74, 0.8][i]; }
+            o += 2 * n;
+        }
+        let mut w = vec![[0f32; 4]; n];
+        for c in 0..4 { for j in 0..n { w[j][c] = d[o + j] as f32 / 255.0; } o += n; }
+        let g = d[o..o + n].to_vec();
+        o += n;
+        let mut f = vec![[0u32; 4]; q];
+        for c in 0..4 {
+            let mut a = 0;
+            for j in 0..q {
+                let x = zz(d[o + j] as u32 | (d[o + q + j] as u32) << 8 | (d[o + 2 * q + j] as u32) << 16);
+                if c > 0 { f[j][c] = (f[j][0] as i32 + x) as u32; } else { a += x; f[j][0] = a as u32; }
+            }
+            o += 3 * q;
+        }
+        let mut nn = vec![[0.0; 3]; n];
+        for k in &f {
+            let [a, b, c, e] = k.map(|x| v[x as usize].map(|x| x as f64));
+            let x = cro(som(c, a, -1.0), som(e, b, -1.0));
+            for i in k { nn[*i as usize] = som(nn[*i as usize], x, 1.0); }
+        }
+        Animale { v, n: nn.into_iter().map(|x| nor(x).map(|x| x as f32)).collect(), w, g, q: f, base }
+    })
+}
+/// aC: lungo il corpo, pinna, fase, banda; aK: nascita, tipo
+fn marino(i: usize, p: &Pianta) -> Vec<Vert> {
+    let m = animale(i);
+    let (slan, s) = (p.v[4] as f32, (p.seme % 997) as i32);
+    // il primo vertice di ogni triangolo sta di fronte alla diagonale, che cosi' non si disegna
+    m.q[..if p.poco { m.base } else { m.q.len() }].iter().flat_map(|k| [0, 1, 3, 2, 3, 1].map(|t| k[t] as usize)).map(|k| {
+        let (v, n, w) = (m.v[k], m.n[k], m.w[k]);
+        [v[0], v[1] * slan, v[2], n[0], n[1], n[2], w[0], w[1], w[2], hh(m.g[k] as i32, i as i32, s) as f32, w[3], 10.0]
+    }).collect()
+}
+
 fn costruisci(p: &Pianta) -> Vec<Vert> {
+    if p.fan >= MARE { return marino(p.fan - MARE, p); }
     let [q, dt, irr, rug, sl, vari] = p.v;
     let mut g = Gen { v: Vec::new(), r: Caso32(p.seme), s: (p.seme % 997) as i32, irr, rug, q, dt, sl, vari, xo: [0.0; 3], xs: 1.0, xb: 0.0, xh: -1.0, geo: HashMap::new() };
     match p.fan {
@@ -545,13 +604,14 @@ fn costruisci(p: &Pianta) -> Vec<Vert> {
 // ---------- disegno ----------
 
 /// numeri dello shader: gruppi da quattro come nella pagina, sedici bande, cinque colori
-const GRUPPI: usize = 11;
+const GRUPPI: usize = 13;
 const NU: usize = (GRUPPI + 4 + 5) * 4;
 const SH: &str = r#"
-struct U { cam: vec4<f32>, rot: vec4<f32>, d: vec4<f32>, no: vec4<f32>, w: vec4<f32>, we: vec4<f32>, o: vec4<f32>, t: vec4<f32>, e: vec4<f32>, f: vec4<f32>, s: vec4<f32>, B: array<vec4<f32>, 4>, C: array<vec4<f32>, 5> };
+struct U { cam: vec4<f32>, rot: vec4<f32>, d: vec4<f32>, no: vec4<f32>, w: vec4<f32>, we: vec4<f32>, o: vec4<f32>, t: vec4<f32>, e: vec4<f32>, f: vec4<f32>, s: vec4<f32>, cy: vec4<f32>, ma: vec4<f32>, B: array<vec4<f32>, 4>, C: array<vec4<f32>, 5> };
 // cam: distanza, focale, aspetto, altezza della mira | rot: giro, inclinazione, rollio, torsione | d: gonfiore, spettro, esplosione, vita
 // no: increspatura, scala, tempo, forza dell'onda | w, we: raggio e forza delle onde | o: copia (posto, misura)
 // t: spessore, tratto, livelli, limite dove e' fitto | e: contorno, lontananza, corpo, luce | f: fuoco, nebbia da, nebbia a, intensita'
+// cy: verso e inclinazione della copia, 1 = maglia a quadrilateri | ma: animale (1..4), fase, ampiezza, scatto del kick
 // s: scorrimento dei livelli, varieta', spettro in luce, nascita | jj: spostamento del quadro
 @group(0) @binding(0) var<uniform> u: U;
 struct J { x: f32, y: f32, z: f32, w: f32 };
@@ -568,6 +628,69 @@ fn n3(p: vec3<f32>) -> f32 {
     return mix(mix(mix(x[0], x[1], f.x), mix(x[2], x[3], f.x), f.y), mix(mix(x[4], x[5], f.x), mix(x[6], x[7], f.x), f.y), f.z);
 }
 fn ru(a: f32) -> mat2x2<f32> { let c = cos(a); let s = sin(a); return mat2x2<f32>(c, s, -s, c); }
+// il nuoto: pesce, polpo, cavalluccio, medusa. w lungo il corpo, f pinna o ombrello, h fase del pezzo
+struct Nu { p: vec3<f32>, gk: f32 };
+fn nuota(p0: vec3<f32>, n: vec3<f32>, w: f32, f: f32, h: f32) -> Nu {
+    var p = p0;
+    let A = u.ma.z;
+    let q = u.ma.y;
+    let sc = u.ma.w;
+    var gk = 1.0; // le parti sottili si gonfiano poco
+    if (u.ma.x < 1.5) {
+        gk = 1.0 - 0.85 * f;
+        let o = q * 2.6 - w * 3.4;
+        p.z += A * sin(o) * (0.02 + w * 0.2) + A * f * (0.05 * sin(q * 3.9 + p.x * 9.0 + p.y * 6.0) + 0.035 * sin(q * 2.1 + p.y * 11.0));
+        p.x += A * 0.012 * w * cos(o * 2.0);
+        p.y += A * 0.03 * sin(q * 0.55);
+        p.z += A * 0.03 * f * sc * sin(p.x * 14.0);
+    } else if (u.ma.x < 2.5) {
+        gk = mix(1.0, 0.2, w);
+        let W = w * w * (1.6 - 0.6 * w);
+        let d = normalize(p.xz + vec2<f32>(1e-4));
+        let l = vec2<f32>(-d.y, d.x);
+        let a = h * 6.2831;
+        p.y += A * W * (0.17 * sin(q * 1.05 - w * 4.6 + a * 3.0) + 0.06 * sin(q * 2.1 - w * 9.0 + a * 5.0));
+        let x = A * W * (l * 0.17 * sin(q * 0.8 - w * 4.1 + a * 2.0) - d * 0.13 * max(0.0, sin(q * 0.62 + a)) * w - d * 0.10 * sc);
+        p += vec3<f32>(x.x, 0.0, x.y) + n * A * f * (0.045 * sin(q * 1.25) + 0.05 * sc);
+        p.y += A * (0.022 * sin(q * 0.6) + 0.05 * sc * (1.0 - w));
+    } else if (u.ma.x < 3.5) {
+        gk = 1.0 - 0.6 * max(w, f);
+        let W = w * w;
+        p.x += A * (0.10 * W * sin(q * 0.8 - w * 2.6) + 0.02 * sin(q * 0.5));
+        p.z += A * (0.13 * W * cos(q * 0.63 - w * 2.2) + 0.03 * w * sc);
+        p.y += A * (0.035 * sin(q * 0.7) + 0.03 * sc);
+        p.z += A * f * select(0.03 * sin(q * 1.7 + p.y * 17.0 + p.x * 9.0), 0.075 * sin(q * 11.0 - p.y * 34.0), h > 0.5);
+    } else {
+        // colpo rapido, ripresa lenta; i tentacoli lo sentono in ritardo
+        gk = select(select(1.0, 0.3, w > 0.003), 0.06, h > 0.01);
+        let s0 = 0.5 + 0.5 * sin(q * 1.7 + 0.9 * sin(q * 1.7));
+        let e0 = 0.5 + 0.5 * sin(q * 1.7 - w * 3.6 + 0.9 * sin(q * 1.7 - w * 3.6));
+        let s = s0 * s0;
+        let e = e0 * e0;
+        let g = f * f * exp(-w * 3.0);
+        let a = h * 6.2831;
+        let rd = vec3<f32>(p.x, 0.0, p.z);
+        p -= rd * A * (0.27 * s + 0.16 * sc) * g;
+        p.y -= A * (0.10 * s + 0.05 * sc) * g;
+        p.y += A * (0.10 * sin(q * 1.7 - 1.1) + 0.05 * sc);
+        p += rd * A * 0.05 * f * sin(atan2(rd.z, rd.x + 1e-4) * 7.0 + q * 1.3) * step(w, 0.003);
+        if (w > 0.003) {
+            let W = w * (1.5 - 0.5 * w);
+            if (h > 0.01) {
+                p.x += A * W * (0.17 * sin(q * 0.9 - w * 6.2 + a) + 0.05 * sin(q * 2.0 - w * 13.0 + a * 3.0));
+                p.z += A * W * 0.17 * cos(q * 0.77 - w * 5.6 + a * 1.7);
+                p.y += A * 0.16 * w * e;
+            } else {
+                p -= rd * A * 0.20 * e * (0.4 + w);
+                p.x += A * W * 0.11 * sin(q * 0.8 - w * 4.4);
+                p.z += A * W * 0.11 * cos(q * 0.66 - w * 4.0);
+                p.y += A * 0.11 * w * e;
+                p += n * A * 0.022 * sin(q * 2.3 + p.y * 17.0 + atan2(p0.z, p0.x + 1e-4) * 5.0);
+            }
+        }
+    }
+    return Nu(p, gk);
+}
 @vertex fn vs_m(@builtin(vertex_index) vi: u32, @location(0) aP: vec3<f32>, @location(1) aN: vec3<f32>, @location(2) aC: vec4<f32>, @location(3) aK: vec2<f32>) -> VO {
     var o: VO;
     let id = vi % 3u;
@@ -583,9 +706,16 @@ fn ru(a: f32) -> mat2x2<f32> { let c = cos(a); let s = sin(a); return mat2x2<f32
     let lv = mix(u.B[bi / 4][bi % 4], u.B[min(15, bi + 1) / 4][min(15, bi + 1) % 4], fract(bf));
     var p = aP;
     var n = aN;
-    let c = aC.xyz;
+    var c = aC.xyz;
     let T = u.no.z;
-    if (sup) { p += n * (u.d.y * lv * 0.22 + u.d.x * 0.12) * t - n * (1.0 - t) * 0.25; }
+    var gk = 1.0;
+    if (u.ma.x > 0.5) {
+        let x = nuota(p, n, c.x, c.y, c.z);
+        p = x.p;
+        gk = x.gk;
+        c = vec3<f32>(0.0);
+    }
+    if (sup) { p += n * gk * (u.d.y * lv * 0.22 + u.d.x * 0.12) * t - n * (1.0 - t) * 0.25; }
     else { p = c + (p - c) * t * (1.0 + u.d.x * (0.3 + 0.5 * r1(aC.w * 91.0)) + u.d.y * lv * 0.75); }
     if (ti >= 2.0) {
         let w = ti - 2.0;
@@ -598,7 +728,7 @@ fn ru(a: f32) -> mat2x2<f32> { let c = cos(a); let s = sin(a); return mat2x2<f32
     let d = length(p);
     var wa = 0.0;
     for (var i = 0; i < 4; i++) { let q = (d - u.w[i]) * 6.5; wa += u.we[i] * exp(-q * q); }
-    p += n * wa * u.no.w * 0.13;
+    p += n * gk * wa * u.no.w * 0.13;
     if (u.d.z > 0.001) {
         let r = vec3<f32>(r1(tri + 0.1), r1(tri + 0.4), r1(tri + 0.7)) * 2.0 - 1.0;
         let q = r1(tri * 0.37 + 3.0);
@@ -610,6 +740,16 @@ fn ru(a: f32) -> mat2x2<f32> { let c = cos(a); let s = sin(a); return mat2x2<f32
     a = m * n.xz;
     n = vec3<f32>(a.x, n.y, a.y);
     o.p = p;
+    if (u.cy.x != 0.0 || u.cy.y != 0.0) {
+        m = ru(u.cy.y);
+        p = vec3<f32>(m * p.xy, p.z);
+        n = vec3<f32>(m * n.xy, n.z);
+        m = ru(u.cy.x);
+        a = m * p.xz;
+        p = vec3<f32>(a.x, p.y, a.y);
+        a = m * n.xz;
+        n = vec3<f32>(a.x, n.y, a.y);
+    }
     p = p * u.o.w + u.o.xyz;
     p.y -= u.cam.w;
     m = ru(u.rot.x);
@@ -639,6 +779,8 @@ fn tratto(d: f32, t: f32) -> f32 { return 1.0 - ss(max(0.0, t - 0.6), t + 0.6, d
 @fragment fn fs_m(i: VO) -> @location(0) vec4<f32> {
     let fw = fwidth(i.b) + 1e-6;
     let m = i32(u.t.y + 0.5);
+    // niente diagonali: con la maglia aperta, e negli animali
+    let qd = m == 1 || u.cy.z > 0.5;
     var y = i.p.y;
     if (m == 5) { y = dot(i.p, vec3<f32>(0.62, 0.35, 0.7)); }
     y = y * u.t.z + u.s.x;
@@ -648,8 +790,8 @@ fn tratto(d: f32, t: f32) -> f32 { return 1.0 - ss(max(0.0, t - 0.6), t + 0.6, d
     let e = i.b / fw;
     var l = 0.0;
     if (m < 2 || m == 4 || m == 6) {
-        l = tratto(select(min(e.x, min(e.y, e.z)), min(e.y, e.z), m == 1), t * 0.5);
-        l = mix(l, min(u.t.w, t * (fw.x + fw.y + fw.z) * select(0.5, 0.33, m == 1)), ss(0.22, 0.6, mf));
+        l = tratto(select(min(e.x, min(e.y, e.z)), min(e.y, e.z), qd), t * 0.5);
+        l = mix(l, min(u.t.w, t * (fw.x + fw.y + fw.z) * select(0.5, 0.33, qd)), ss(0.22, 0.6, mf));
         l = min(l, mix(1.0, u.t.w, ss(0.12, 0.3, mf)));
     }
     if (m == 2) {
@@ -711,6 +853,8 @@ const PASSO: usize = 512;
 const PEZZO: usize = 125_000;
 
 /// maglia che sale sulla scheda: dati, buffer, quanti vertici gia' mandati, forma nuova o ritocco
+/// una copia: posto e misura, verso e inclinazione, nuoto
+type Copia = ([f64; 4], [f64; 2], [f64; 4]);
 struct Salita { v: Vec<Vert>, b: wgpu::Buffer, fatti: usize, nuovo: bool, fan: usize }
 
 struct Ch {
@@ -740,6 +884,8 @@ struct Ch {
     tl: f64,
     tn: f64,
     giro: f64,
+    /// fase del nuoto
+    nuoto: f64,
     gt: f64,
     bande: [f64; 16],
     picchi: [f64; 16],
@@ -800,7 +946,7 @@ impl Gpu {
             let _ = std::thread::Builder::new().name("maglia wireframe".into()).spawn(move || while let Ok((p, nuovo)) = lavori.recv() { if pronta.send((costruisci(&p), nuovo, p.fan)).is_err() { break; } });
             let mut c = Ch {
                 lente: Lente::new(device, dis), prof: mk(device, dis.0, dis.1, ZF), ub: buf(DISEGNI * PASSO), jb: buf(16), maglia: None, chiedi, arriva, attesa: false, salita: None, chiesta: None, nuovo: true,
-                fan: p.g("fan") as usize, scelta: p.g("fan"), semi: 0, z: p.v, g: 0.0, tenuta: 0.0, onde: [9.0; 4], io: 0, to: 0.0, tl: 0.0, tn: 0.0, giro: 0.0, gt: 0.0, bande: [0.0; 16], picchi: [0.12; 16], muto: 9.0, kick: 1.0,
+                fan: p.g("fan") as usize, scelta: p.g("fan"), semi: 0, z: p.v, g: 0.0, tenuta: 0.0, onde: [9.0; 4], io: 0, to: 0.0, tl: 0.0, tn: 0.0, giro: 0.0, nuoto: 0.0, gt: 0.0, bande: [0.0; 16], picchi: [0.12; 16], muto: 9.0, kick: 1.0,
                 tinte: Tinte::new(p), last: t, seq: p.seq, cmd: p.cmd, caso: Caso::new(0x3C9D_57E3 ^ (ch as u32 + 1).wrapping_mul(2_654_435_761) ^ t.to_bits()),
             };
             c.semina();
@@ -829,7 +975,7 @@ impl Gpu {
                 "tor" => v + m * 1.4,
                 "th" => v * (1.0 + m * 1.8),
                 "lumi" => v * (1.0 + m * 1.1),
-                "rim" | "corpo" => v + m * 1.2,
+                "nuoto" | "rim" | "corpo" => v + m * 1.2,
                 "zoom" => v * (1.0 + m * 0.35),
                 "hid" => (v + m * 0.8).min(1.0),
                 "abe" => v + m * 14.0,
@@ -843,6 +989,7 @@ impl Gpu {
         c.gt = (c.gt + p.g("giro") as f64 * s * r) % 360.0;
         c.tl += s * r;
         c.tn += s * r * p.g("vnoi") as f64;
+        c.nuoto += s * r * c.zg("nvel") * (1.0 + 1.8 * ear[3] as f64);
         let gvel = p.g("gvel") as f64;
         if p.g("srot") > 0.0 { c.giro = (c.giro + s * r * (gvel + mm("gvel") * 160.0 * if gvel < 0.0 { -1.0 } else { 1.0 }).to_radians()) % std::f64::consts::TAU; }
 
@@ -876,13 +1023,13 @@ impl Gpu {
         else if p.g("camb") >= 1.0 && !in_viaggio {
             c.tenuta += s;
             if c.tenuta >= p.g("camb") as f64 {
-                if p.g("regia") > 0.0 { let k = 1 + (c.caso.n() * 6.99) as usize; c.fan = (c.fan + k) % 8; }
+                if p.g("regia") > 0.0 { let k = 1 + (c.caso.n() * (FORME as f32 - 1.01)) as usize; c.fan = (c.fan + k) % FORME; }
                 c.semina();
                 c.tenuta = 0.0;
             }
         }
         // una richiesta alla volta: se intanto i cursori si muovono, vale l'ultima
-        let pianta = Pianta { fan: c.fan, seme: c.semi, v: STRUT.map(|k| p.g(k) as f64) };
+        let pianta = Pianta { fan: c.fan, seme: c.semi, v: STRUT.map(|k| p.g(k) as f64), poco: c.fan >= MARE && (p.g("copie") > 1.0 || p.g("det") < 0.6) };
         if !c.attesa && c.salita.is_none() && c.chiesta != Some(pianta) {
             c.attesa = c.chiedi.send((pianta, c.nuovo)).is_ok();
             c.chiesta = Some(pianta);
@@ -914,13 +1061,16 @@ impl Gpu {
         let asp = w / h;
         let barr = c.maglia.as_ref().is_some_and(|m| m.2 == BARRIERA);
         let copie = p.g("copie") as usize;
+        // animale nella maglia che si vede: 0 pesce, 1 polpo, 2 cavalluccio, 3 medusa
+        let mare = c.maglia.as_ref().and_then(|m| m.2.checked_sub(MARE));
         let sm = if asp < 1.0 { (asp * 0.85).max(0.4) } else { 1.0 };
         let zo = eff("zoom") * (1.0 + 0.5 * p.g("avv") as f64 * (1.0 - (c.tl * 0.16).cos())) * if barr { 1.0 } else { sm } / [1.0, 1.35, 1.75, 1.9][copie.min(3)];
         let (vy, vd) = if barr { (-0.35, 4.0) } else { (0.0, 3.5) };
         let d = vd / zo.sqrt();
         let fo = if barr { 2.2 } else { 3.7 } * zo.sqrt();
         let orb = c.zg("orb");
-        let yaw = c.giro + c.zg("yaw").to_radians();
+        // gli animali rallentano di profilo e passano in fretta di fronte
+        let yaw = c.giro - if mare.is_some() { 0.42 * (2.0 * c.giro).sin() } else { 0.0 } + c.zg("yaw").to_radians();
         let inc = ((c.zg("inc") + if barr { 9.0 } else { 0.0 }).to_radians() + (c.tl * 0.21).sin() * 0.1 * orb).clamp(-1.55, 1.55);
         let (nv, nl) = if barr { (2.6, 8.4) } else { (d - 1.05, d + if copie > 0 { 3.2 } else { 1.3 }) };
         let q = mm("scossa") * 0.09;
@@ -938,7 +1088,8 @@ impl Gpu {
         let nasc = [-(c.tl * c.zg("vliv")) % 1000.0, c.zg("vari2"), if p.g("spet") as f64 + mm("spet") > 0.0 { 0.55 } else { 0.0 }, c.g];
         let mut dati = vec![0f32; DISEGNI * PASSO / 4];
         let mut quanti = 0;
-        let mut metti = |cam: [f64; 4], rot: [f64; 4], o: [f64; 4], e: [f64; 4], f: [f64; 4]| {
+        let ma = mare.map_or([0.0; 4], |i| [i as f64 + 1.0, c.nuoto, eff("nuoto") * (0.85 + 0.3 * p.g("vita") as f64), ear[3] as f64]);
+        let mut metti = |cam: [f64; 4], rot: [f64; 4], (o, cy, ma): Copia, e: [f64; 4], f: [f64; 4]| {
             let mut u: Vec<f64> = Vec::with_capacity(NU);
             u.extend(cam);
             u.extend(rot);
@@ -951,6 +1102,8 @@ impl Gpu {
             u.extend(e);
             u.extend(f);
             u.extend(nasc);
+            u.extend([cy[0], cy[1], if mare.is_some() { 1.0 } else { 0.0 }, 0.0]);
+            u.extend(ma);
             u.extend(c.bande);
             u.extend(colori.iter().flatten().map(|x| *x as f64));
             debug_assert_eq!(u.len(), NU);
@@ -960,14 +1113,30 @@ impl Gpu {
         // l'eco: la stessa forma enorme e fioca alle spalle
         let eco = c.zg("eco");
         let con_eco = eco > 0.01 && !barr;
-        if con_eco { metti([d * 0.8, fo * 2.1, asp, vy], [yaw * 0.6 + 2.0, inc, 0.4, 0.0], [0.0, 0.0, 0.0, 1.0], [e[0] * 0.4, 0.3, 0.0, lumi * eco * 0.5], [-3.0, nv, nl + 2.0, 1.0]); }
+        if con_eco { metti([d * 0.8, fo * 2.1, asp, vy], [yaw * 0.6 + 2.0, inc, 0.4, 0.0], ([0.0, 0.0, 0.0, 1.0], [0.0; 2], ma), [e[0] * 0.4, 0.3, 0.0, lumi * eco * 0.5], [-3.0, nv, nl + 2.0, 1.0]); }
         let posti: Vec<[f64; 4]> = match copie {
             1 => [-1.0f64, 0.0, 1.0].iter().map(|i| [i * 1.75, 0.0, -i.abs() * 0.5, 0.85]).collect(),
             2 => (0..6).map(|i| { let (s, k) = (i as f64 * std::f64::consts::FRAC_PI_3).sin_cos(); [k * 1.9, 0.0, s * 1.9, 0.8] }).collect(),
             3 => (0..9).map(|i| [(i % 3) as f64 * 2.0 - 2.0, 0.0, (i / 3) as f64 * 2.0 - 2.0, 0.88]).collect(),
             _ => vec![[0.0, 0.0, 0.0, 1.0]],
         };
-        let hid = eff("hid");
+        // ogni animale ha il suo tempo, il suo verso, la sua deriva e la sua sensibilita' al kick
+        let k = c.zg("indip");
+        let posti: Vec<Copia> = posti.into_iter().enumerate().map(|(i, o)| {
+            let Some(f) = mare.filter(|_| copie > 0 && k > 0.005) else { return (o, [0.0; 2], ma) };
+            let h = |j: i32| hh(i as i32 + 1, j, 77);
+            let s = |j: i32| h(j) * 2.0 - 1.0;
+            let w = |a: f64, j: i32| (c.nuoto * a * (1.0 + 0.35 * s(j)) + h(j + 20) * 6.283).sin();
+            let dr = [[0.34, 0.16, 0.22], [0.16, 0.07, 0.16], [0.16, 0.26, 0.16], [0.26, 0.46, 0.26]][f];
+            let gi = if f == 0 { 0.55 * s(2) + 0.3 * w(0.21, 3) } else { s(2) * 3.1 + 0.35 * w(0.13, 3) };
+            let inc = [0.10 * w(0.3, 4), 0.03 * w(0.2, 4), 0.10 * w(0.33, 4), 0.24 * w(0.27, 4)][f];
+            (
+                [o[0] + k * dr[0] * w(0.19, 5), o[1] + k * (dr[1] * w(0.23, 6) + dr[1] * 0.6 * s(7)), o[2] + k * dr[2] * w(0.17, 8), o[3] * (1.0 + k * 0.2 * s(9))],
+                [k * gi, k * inc],
+                [ma[0], c.nuoto * (1.0 + k * 0.42 * s(1)) + k * h(10) * 40.0, ma[2] * (1.0 + k * 0.25 * s(11)), ma[3] * (1.0 - k * 0.75 * h(12))],
+            )
+        }).collect();
+        let hid = eff("hid") * if mare.is_some() { 0.4 } else { 1.0 };
         let foc = c.zg("foc");
         for o in &posti { metti(cam, rot, *o, e, [foc, nv, nl, 1.0]); }
         if hid > 0.01 { for o in &posti { metti(cam, rot, *o, e, [foc, nv, nl, hid * 0.6]); } }
@@ -997,7 +1166,7 @@ impl Gpu {
         }
         let caso = c.caso.n();
         let v = Val {
-            s, colori, spec: p.g("spec") as f64, ruo: c.zg("ruo"), asse: c.zg("asse"), abe: eff("abe"), bag: eff("bag"), con: c.zg("con"), bit: c.zg("bit"), sog: eff("sog"), lim: c.zg("lim"), gra: c.zg("gra"), vig: c.zg("vig"), so: 0.25, scossa: [0.0; 2],
+            s, colori: { let mut x = colori; x[4][3] = 2.0; x }, spec: p.g("spec") as f64, ruo: c.zg("ruo"), asse: c.zg("asse"), abe: eff("abe"), bag: eff("bag"), con: c.zg("con"), bit: c.zg("bit"), sog: eff("sog"), lim: c.zg("lim"), gra: c.zg("gra"), vig: c.zg("vig"), so: 0.25, scossa: [0.0; 2],
             dof: if p.g("sblur") > 0.0 { eff("dof") } else { 0.0 }, mcon: if p.g("smosh") > 0.0 { p.g("mcon") as f64 + mm("mcon") } else { 0.0 }, mdur: p.g("mdur") as f64, mblo: p.g("mblo") as f64, mvel: p.g("mvel") as f64, dis: p.g("dis3") as f64, caso,
         };
         c.lente.finisci(kit, g, 0, &v);
@@ -1019,7 +1188,7 @@ mod tests {
         p.apply(&json!({ "fan": 6, "nuovo": true, "ondata": true }));
         assert_eq!((p.g("fan"), p.cmd), (6.0, [1, 1, 0, 0]));
         // il modello caricato della pagina qui non c'e'
-        p.apply(&json!({ "fan": 8 }));
+        p.apply(&json!({ "fan": 12 }));
         assert_eq!(p.g("fan"), 0.0);
         let mut q = Wireframe::default();
         q.apply(&p.json());
@@ -1039,9 +1208,9 @@ mod tests {
 
     #[test]
     fn maglie() {
-        for fan in 0..8 {
+        for fan in 0..FORME {
             let t0 = std::time::Instant::now();
-            let v = costruisci(&Pianta { fan, seme: 4242, v: [1.0, 1.0, 0.7, 1.0, 1.0, 0.5] });
+            let v = costruisci(&Pianta { fan, seme: 4242, v: [1.0, 1.0, 0.7, 1.0, 1.0, 0.5], poco: false });
             eprintln!("forma {fan}: {} triangoli in {} ms", v.len() / 3, t0.elapsed().as_millis());
             assert!(v.len() > 9000 && v.len() % 3 == 0, "{fan}: {}", v.len());
             assert!(v.iter().flatten().all(|x| x.is_finite()), "{fan}");
@@ -1049,8 +1218,11 @@ mod tests {
             assert!(v.iter().all(|x| (-0.01..=1.01).contains(&x[9]) && x[10] < 1.6 && (fan == BARRIERA || x[..3].iter().all(|q| q.abs() <= 1.06))), "{fan}");
         }
         // al massimo non cresce senza fine
-        let v = costruisci(&Pianta { fan: BARRIERA, seme: 7, v: [2.0, 1.8, 1.0, 2.0, 2.0, 1.0] });
+        let v = costruisci(&Pianta { fan: BARRIERA, seme: 7, v: [2.0, 1.8, 1.0, 2.0, 2.0, 1.0], poco: false });
         assert!(v.len() < VMAX + 700_000, "{}", v.len());
+        // il polpo in branco lascia a casa le ventose
+        let v = |poco| costruisci(&Pianta { fan: MARE + 1, seme: 7, v: [1.0; 6], poco }).len();
+        assert_eq!((v(false), v(true)), (64990 * 6, 35090 * 6));
     }
 
     #[test]
@@ -1078,6 +1250,7 @@ mod misure {
         for (name, v) in [
             ("coppa", json!({})), ("cavolfiore", json!({ "fan": 0 })), ("anemoni", json!({ "fan": 2 })), ("barriera", json!({ "fan": 7 })),
             ("coppa sfocata, mosh", json!({ "dof": 1, "mcon": 0.6, "hid": 0.4 })), ("campo di nove", json!({ "fan": 6, "copie": 3 })),
+            ("pesce", json!({ "fan": 8 })), ("polpo", json!({ "fan": 9 })), ("cavalluccio", json!({ "fan": 10 })), ("medusa", json!({ "fan": 11 })), ("sei meduse", json!({ "fan": 11, "copie": 2 })), ("branco di pesci", json!({ "fan": 8, "copie": 3 })), ("nove meduse, nascoste", json!({ "fan": 11, "copie": 3, "hid": 0.5 })),
         ] {
             let mut p = Wireframe::default();
             p.apply(&v);

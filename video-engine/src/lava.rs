@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// parametro: chiave, valore iniziale, minimo, massimo
-pub const PARAMS: [(&str, f32, f32, f32); 44] = [
+pub const PARAMS: [(&str, f32, f32, f32); 45] = [
     // Movimento
     ("vel", 1.0, 0.0, 3.0),
     ("spinta", 3.6, 0.0, 8.0),
@@ -44,6 +44,7 @@ pub const PARAMS: [(&str, f32, f32, f32); 44] = [
     ("sat", 1.1, 0.0, 2.0),
     ("contr", 1.05, 0.5, 2.0),
     ("lum", 1.0, 0.2, 1.5),
+    ("lim", 0.22, 0.0, 1.0),
     ("tinta", 0.0, 0.0, 360.0),
     ("giro", 0.0, 0.0, 60.0),
     ("luce", 0.0, 0.0, 360.0),
@@ -210,6 +211,14 @@ fn inverti(c0: vec3<f32>, im: f32, iq: f32) -> vec3<f32> {
     if (im < 1.5 || im > 2.5) { n -= w * 0.75 * smoothstep(0.12, 0.6, w); }
     return mix(c, n, iq);
 }
+// limite dei bianchi (v66): il grigio in eccesso torna colore, della tinta vicina o della palette
+fn bia(c: vec3<f32>, lim: f32, tc: vec3<f32>) -> vec3<f32> {
+    let a = min(c.r, min(c.g, c.b));
+    let b = max(c.r, max(c.g, c.b));
+    let e = max(0.0, a - lim);
+    let d = mix(tc, (c - a) / max(b - a, 0.001), smoothstep(0.05, 0.2, b - a));
+    return min(c - e + e * 0.75 * d, vec3<f32>(1.0));
+}
 "#;
 
 /// semina dell'altezza. a: misura S, seme
@@ -328,7 +337,7 @@ const SH_SHOW: &str = r#"
 @group(0) @binding(2) var B: texture_2d<f32>;
 @group(0) @binding(3) var W: texture_2d<f32>;
 @group(0) @binding(4) var smp: sampler;
-struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>, C: array<vec4<f32>, 5> };
+struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>, tc: vec4<f32>, C: array<vec4<f32>, 5> };
 @group(0) @binding(5) var<uniform> u: U;
 @fragment fn fs_show(i: VOut) -> @location(0) vec4<f32> {
     // la pagina ha la y in su
@@ -392,6 +401,7 @@ struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>,
     c = max(c * u.d.x, vec3<f32>(0.0));
     let m = max(c.r, max(c.g, c.b));
     if (m > 1.0) { c /= m; }
+    c = bia(c, u.e.w, u.tc.rgb);
     return vec4<f32>(c, 1.0);
 }
 "#;
@@ -831,8 +841,10 @@ impl Gpu {
             p.g("gonfia") * (1.0 + m[3] * 2.0) + m[3] * 0.5, p.g("pieghe") + m[4] * 1.4, t, p.g("granadim"),
             p.g("rilievo") * (1.0 + m[2] * 1.4), p.g("pelle") * (1.0 + m[6]) + m[6] * 0.8, p.g("sat"), p.g("contr"),
             p.g("lum") * (1.0 + m[9] * 0.7), tin, p.g("lucido"), p.g("solchi"),
-            p.g("luce").to_radians() + m[11] * 1.6, im, iq, 0.0,
+            p.g("luce").to_radians() + m[11] * 1.6, im, iq, p.g("lim"),
         ];
+        data.extend(crate::pagina::viva(&c.cn[0]));
+        data.push(0.0);
         data.extend_from_slice(&cols);
         let u = self.ubuf(device, queue, &data);
         let c = &self.chans[&ch];

@@ -1811,6 +1811,7 @@ dependencies = [
  "bytemuck",
  "cc",
  "cpal",
+ "flate2",
  "gaia-link",
  "gstreamer",
  "gstreamer-app",

@@ -5,19 +5,32 @@
 //   node plancia/regia/build-web.js [cartella di uscita]   (predefinita: dist/avtools/regia/private)
 //
 // Dalla v56 i Tessuti sono gia' dentro la pagina (blocco "tesdata", compressi): non si incorpora piu'
-// niente. Resta il controllo sulle righe: il filtro HTML dell'hosting mozza quelle oltre 1 MiB, e
-// tesdata e' una riga sola.
+// niente. Il filtro HTML dell'hosting mozza le righe oltre 1 MiB, e tesdata e' una riga sola: dalla v66
+// (gli animali di Wireframe) la supera, quindi qui i valori lunghi diventano elenchi di pezzi, uno per
+// riga, ricuciti alla lettura. Sulla rete di casa la pagina resta com'e'.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
 const LIMITE_RIGA = 1048576;    // il buffer per riga del filtro dell'hosting
+const PEZZO = 262144;
+const BLOCCO = /(<script type="application\/json" id="tesdata">)([^<]*)(<\/script>)/;
+const LETTURA = "JSON.parse(document.getElementById('tesdata').textContent)";
+const cuci = (k, v) => (Array.isArray(v) ? v.join('') : v);
+
+function spezza(html) {
+  if (!BLOCCO.test(html)) throw new Error('non trovo il blocco tesdata coi Tessuti');
+  if (html.split(LETTURA).length !== 2) throw new Error('la pagina legge tesdata in un altro modo: controllare spezza()');
+  const righe = v => JSON.stringify(v.length <= PEZZO ? v : v.match(new RegExp(`.{1,${PEZZO}}`, 'gs'))).replace(/","/g, '",\n"');
+  return html.replace(BLOCCO, (_, a, j, b) => `${a}{${Object.entries(JSON.parse(j)).map(([k, v]) => `${JSON.stringify(k)}:${righe(v)}`).join(',\n')}}${b}`)
+    .replace(LETTURA, () => LETTURA.replace(/\)$/, ",(k,v)=>Array.isArray(v)?v.join(''):v)"));
+}
 
 // i Tessuti dentro la pagina e la riga piu' lunga; errore se la pagina non puo' andare sul sito
 function controlla(html) {
-  const m = html.match(/<script type="application\/json" id="tesdata">([^<]*)<\/script>/);
+  const m = html.match(BLOCCO);
   if (!m) throw new Error('non trovo il blocco tesdata coi Tessuti');
-  const tessuti = Object.entries(JSON.parse(m[1])).map(([k, v]) => {
+  const tessuti = Object.entries(JSON.parse(m[2], cuci)).map(([k, v]) => {
     const t = zlib.gunzipSync(Buffer.from(v, 'base64')).toString('utf8');
     if (!t.includes('__TES=') && !t.includes('BAKED')) throw new Error(`${k}: manca l'aggancio __TES`);
     return [k, Buffer.byteLength(t)];
@@ -30,9 +43,8 @@ function controlla(html) {
 if (require.main === module) {
   const here = __dirname;
   const out = path.resolve(process.argv[2] || path.join(here, '..', '..', 'dist', 'avtools', 'regia', 'private'));
-  const html = fs.readFileSync(path.join(here, 'index.html'), 'utf8');
-  let r;
-  try { r = controlla(html); } catch (e) { console.error('build-web: ' + e.message); process.exit(1); }
+  let html = fs.readFileSync(path.join(here, 'index.html'), 'utf8'), r;
+  try { html = spezza(html); r = controlla(html); } catch (e) { console.error('build-web: ' + e.message); process.exit(1); }
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'fonts'), { recursive: true });
   fs.writeFileSync(path.join(out, 'regia.html'), html);
@@ -41,4 +53,4 @@ if (require.main === module) {
   console.log(`  riga piu' lunga: ${r.max} byte (limite ${LIMITE_RIGA})`);
 }
 
-module.exports = { controlla };
+module.exports = { controlla, spezza };

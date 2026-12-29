@@ -9,17 +9,17 @@
 use serde_json::{Value, json};
 
 /// generatori che un canale puo' avere come sorgente: lista unica per l'app Show e la Regia nativa
-pub const GENS: [&str; 33] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "linee", "rette", "fluido", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
+pub const GENS: [&str; 36] = ["spectra", "plasma", "tessuto", "corde", "corde2", "creste2", "creste", "rilievo", "linee", "rette", "fluido", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2", "griglie", "processi", "dati", "lava", "cellule", "testi", "veli", "tunnel", "bars", "particles", "noise", "gradient", "grid", "testcard", "solid", "black", "text", "strobe"];
 /// parti di un canale che vanno al motore cosi' come sono: effetti, audio, testo e i parametri dei
 /// generatori. Un generatore nuovo si aggiunge qui e in GENS
-pub const CH_PARTS: [&str; 24] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2"];
+pub const CH_PARTS: [&str; 27] = ["fx", "aud", "txt", "tes", "spx", "cde", "crs", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2", "griglie", "processi", "dati"];
 
 /// i Tessuti della Regia web v56 (28/12/2026) che il motore sa gia' fare: nome della v56, nome nostro
-pub const V56: [(&str, &str); 19] = [
-    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"), ("tes_rette", "rette"), ("tes_fluido", "fluido"), ("tes_plexus", "plexus"), ("tes_wireframe", "wireframe"), ("tes_cristalli", "cristalli"), ("tes_micelio", "micelio"), ("tes_tavole", "tavole"), ("tes_blob", "blob"), ("tes_spectra", "spectra2"),
+pub const V56: [(&str, &str); 22] = [
+    ("tes_v8", "tessuto"), ("tes_cellule", "cellule"), ("tes_lava", "lava"), ("tes_curve", "linee"), ("tes_linee", "linee"), ("tes_rette", "rette"), ("tes_fluido", "fluido"), ("tes_plexus", "plexus"), ("tes_wireframe", "wireframe"), ("tes_cristalli", "cristalli"), ("tes_micelio", "micelio"), ("tes_tavole", "tavole"), ("tes_blob", "blob"), ("tes_spectra", "spectra2"), ("tes_griglie", "griglie"), ("tes_processi", "processi"), ("tes_dati", "dati"),
     ("tes_veli", "veli"), ("tes_testi", "testi"), ("tes_rilievo", "rilievo"), ("tes_creste", "creste2"), ("tes_corde", "corde2"),
 ];
-/// quelli che il motore non fa ancora (dal 28/12/2026 nessuno): restano nel set col loro nome e i loro valori (`tes56` del canale).
+/// quelli che il motore non fa ancora (29/12/2026: nessuno): restano nel set col loro nome e i loro valori (`tes56` del canale).
 /// Quando uno entra nel motore passa in V56, GENS e CH_PARTS
 pub const V56_NUOVI: [(&str, &str); 0] = [];
 

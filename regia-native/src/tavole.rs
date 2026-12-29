@@ -1,5 +1,5 @@
 //! Tessuto Tavole (28/12/2026): il generatore "tavole" del motore (video-engine/src/tavole.rs, la pagina "Tessuto
-//! Tavole" della Regia web v56). Tabella, palette, preset e casuali della pagina; il resto e' in pagina.rs.
+//! Tavole · PCB e città" della Regia web v66; piante, prospetti ed edifici, che la pagina ha tolto, qui restano). Tabella, palette, preset e casuali della pagina; il resto e' in pagina.rs.
 
 use crate::linee::q;
 use crate::pagina::{hsl, r, rnd, Act, Pagina, Par};
@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 /// chiave del motore, etichetta, minimo, massimo, valore iniziale, unita'
 pub const TAVOLE: [Par; 97] = [
-    ("forma", "Generatore", 0.0, 10.0, 0.0, "forma"),
+    ("forma", "Generatore", 0.0, 11.0, 0.0, "forma"),
     ("seme", "Variante", 0.0, 999.0, 1.0, "n"),
     ("gpro", "Proporzione base / altezza", 0.5, 3.0, 1.6, ""),
     ("dens", "Densità", 0.0, 1.0, 0.5, ""),
@@ -109,7 +109,7 @@ pub const TARGETS: [&str; 27] = ["Nessuno", "Altezza dei volumi", "Misura dei mo
 fn scelte(u: &str) -> &'static [&'static str] {
     match u {
         "tgt" => &TARGETS,
-        "forma" => &["Circuito 2D", "Circuito 3D", "Circuito a strati", "Città circuito", "Pianta", "Prospetto", "Sezione", "Edificio 3D", "Piani esplosi 3D", "Città 3D", "Tavola tecnica"],
+        "forma" => &["Circuito 2D", "Circuito 3D", "Circuito a strati", "Città circuito", "Pianta", "Prospetto", "Sezione", "Edificio 3D", "Piani esplosi 3D", "Città 3D", "Tavola tecnica", "Città a volo d’uccello"],
         "ram" => &["Piene", "A contorno", "Solo linea"],
         "stile" => &["Secondo la variante", "Casa", "Uffici", "Rotonda"],
         "muri" => &["Vuoti", "A retino", "Pieni"],
@@ -121,7 +121,7 @@ fn scelte(u: &str) -> &'static [&'static str] {
         "nasc" => &["Visibili", "Tratteggiate", "Cancellate"],
         "blut" => &["Uniforme", "Direzionale", "Zoom"],
         "inv" => &["Nessuna", "Negativo", "Tinta complementare", "Solo luce"],
-        "tipo" => &["Tutto", "Solo circuiti", "Solo architettura", "Solo 2D", "Solo 3D"],
+        "tipo" => &["Tutto", "Solo PCB", "Solo città", "Solo PCB piatto", "Solo 3D"],
         "onb" => &["No", "Sì"],
         "onm" => &["No", "Sì"],
         "res" => &["Leggera", "Normale", "Alta", "4K pieno"],
@@ -131,8 +131,8 @@ fn scelte(u: &str) -> &'static [&'static str] {
 
 pub static PAGINA: Pagina = Pagina {
     key: "tavole",
-    title: "Tessuto Tavole",
-    note: "Il disegno si traccia, resta e si cancella da solo: tempi e varianti sono in Disegno. Cambiando Generatore l'inquadratura si mette a posto da sola. I circuiti molto fitti possono metterci fino a un secondo: intanto resta il foglio di prima. L'audio è quello scelto in Audio; i preset non toccano audio e velocità.",
+    title: "Tessuto PCB e città",
+    note: "Il disegno si traccia, resta e si cancella da solo: tempi e varianti sono in Disegno. Le città stanno sempre sul nero, i circuiti su un fondo scuro. Cambiando Generatore l'inquadratura si mette a posto da sola. I circuiti molto fitti possono metterci fino a un secondo: intanto resta il foglio di prima. L'audio è quello scelto in Audio; i preset non toccano audio e velocità.",
     par: &TAVOLE,
     scelte,
     cols: &["Segno", "Leggero", "Accento", "Note", "Fondo"],
@@ -147,7 +147,7 @@ pub static PAGINA: Pagina = Pagina {
         ("Nuova variante", Act::Cmd("variante")),
         ("Casuale tutto", Act::Caso(caso_tutto)),
         ("Casuale stesso generatore", Act::Caso(caso_stesso)),
-        ("Generatore successivo", Act::Metti(|o| vista((num(o, "forma") as usize + 1) % 11))),
+        ("Generatore successivo", Act::Metti(|o| vista((num(o, "forma") as usize + 1) % 12))),
         ("Taglio di camera", Act::Metti(taglio)),
         ("Inverti colori", Act::Metti(|o| json!({ "inv": if num(o, "inv") > 0.0 { 0.0 } else { 1.0 } }))),
     ],
@@ -175,11 +175,15 @@ fn fine(o: Map<String, Value>) -> Value {
 fn metti(o: &mut Map<String, Value>, v: &[(&str, f64)]) { for (k, x) in v { o.insert(k.to_string(), json!(x)); } }
 /// i generatori in piano sul foglio
 fn due(f: usize) -> bool { matches!(f, 0 | 4 | 5 | 6 | 10) }
+/// le citta': fatta di chip, vista da fuori, a volo d'uccello
+fn citta(f: usize) -> bool { matches!(f, 3 | 9 | 11) }
 /// generatore con la sua inquadratura
 fn vista(f: usize) -> Value {
-    let (orto, yaw, pit, dist, orb, vaga) = if due(f) { (0.0, 0.0, 0.0, 2.6, 0.0, 0.08) } else if f == 7 || f == 8 { (1.0, -45.0, 35.0, 3.2, 0.0, 0.0) } else { (0.0, -32.0, 36.0, 3.1, 4.0, 0.2) };
+    let (orto, yaw, pit, dist, orb, vaga) = if due(f) { (0.0, 0.0, 0.0, 2.6, 0.0, 0.08) } else if f == 7 || f == 8 { (1.0, -45.0, 35.0, 3.2, 0.0, 0.0) } else if f == 11 { (0.0, 20.0, 34.0, 1.7, 5.0, 0.2) } else { (0.0, -32.0, 36.0, 3.1, 4.0, 0.2) };
     let mut o = Map::new();
     metti(&mut o, &[("forma", f as f64), ("orto", orto), ("yaw", yaw), ("pit", pit), ("rol", 0.0), ("dist", dist), ("fuoco", dist), ("orb", orb), ("vaga", vaga), ("esp", 0.0), ("mirx", 0.0), ("miry", 0.0)]);
+    if f == 11 { metti(&mut o, &[("esp", 0.7)]); }
+    if citta(f) { metti(&mut o, &[("riem", 0.0), ("nasc", 2.0), ("grig", 0.0)]); }
     fine(o)
 }
 fn un(a: &[f64]) -> f64 { a[((rnd() * a.len() as f64) as usize).min(a.len() - 1)] }
@@ -229,15 +233,27 @@ fn caso(ora: &Value, g: usize) -> Map<String, Value> {
     } else if q(0.25) {
         metti(&mut o, &[("yaw", intero(-30.0, 30.0)), ("pit", intero(-28.0, 28.0)), ("dist", r(2.3, 2.8))]);
     }
+    let mut bag = r(0.08, 0.45);
+    if citta(g) {
+        // quasi sempre sole linee sul nero
+        let li = q(0.85);
+        let nasc = if li { un(&[2.0, 2.0, 2.0, 0.0]) } else { 2.0 };
+        metti(&mut o, &[("riem", if li { 0.0 } else { r(0.1, 0.35) }), ("nasc", nasc), ("grig", 0.0)]);
+        if nasc == 0.0 { metti(&mut o, &[("spess", r(0.6, 0.95)), ("som", r(0.0, 0.15)), ("dens", r(0.15, 0.5)), ("gvc", r(0.3, 0.7))]); bag = 0.06; }
+        if g != 3 { metti(&mut o, &[("piani", intero(3.0, 9.0))]); }
+    }
+    if g == 11 {
+        metti(&mut o, &[("orto", 0.0), ("yaw", intero(-180.0, 180.0)), ("pit", intero(26.0, 52.0)), ("dist", r(1.25, 2.1)), ("esp", r(0.5, 1.0)), ("orb", r(2.0, 8.0) * un(&[1.0, -1.0])), ("vaga", r(0.15, 0.4)), ("sfoc", if q(0.4) { r(0.1, 0.35) } else { 0.0 }), ("alt", r(0.9, 1.9))]);
+    }
     let dist = o["dist"].as_f64().unwrap();
     metti(&mut o, &[
-        ("fuoco", dist), ("bag", r(0.08, 0.45)), ("scia", if q(0.1) { r(0.5, 0.88) } else { 0.0 }), ("sep", if q(0.25) { r(1.0, 8.0) } else { 0.0 }), ("sepv", r(0.2, 1.4)), ("sepa", intero(-180.0, 180.0)),
+        ("fuoco", dist), ("bag", bag), ("scia", if q(0.1) { r(0.5, 0.88) } else { 0.0 }), ("sep", if q(0.25) { r(1.0, 8.0) } else { 0.0 }), ("sepv", r(0.2, 1.4)), ("sepa", intero(-180.0, 180.0)),
         ("mos", if on("onm") { r(0.2, 0.75) } else { 0.0 }), ("mosb", intero(8.0, 48.0)), ("blu", if on("onb") { r(1.0, 8.0) } else { 0.0 }), ("blut", if q(0.6) { 0.0 } else { intero(1.0, 2.0) }), ("blua", intero(-90.0, 90.0)),
     ]);
     o
 }
 fn caso_tutto(ora: &Value) -> Value {
-    let l: &[f64] = [&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0][..], &[0.0, 1.0, 2.0, 3.0], &[4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0], &[0.0, 4.0, 5.0, 6.0, 10.0], &[1.0, 2.0, 3.0, 7.0, 8.0, 9.0]][(num(ora, "tipo") as usize).min(4)];
+    let l: &[f64] = [&[0.0, 1.0, 2.0, 3.0, 9.0, 9.0, 11.0, 11.0][..], &[0.0, 1.0, 2.0], &[3.0, 9.0, 11.0], &[0.0], &[1.0, 2.0, 3.0, 9.0, 11.0]][(num(ora, "tipo") as usize).min(4)];
     let mut o = caso(ora, un(l) as usize);
     let p = palettes();
     o.insert("col".into(), json!(if q(0.5) { p[(rnd() * p.len() as f64) as usize].1.clone() } else { pal_random() }));
@@ -291,7 +307,7 @@ fn builtin() -> Vec<(&'static str, Value)> {
         ("Scheda 3D", json!({"forma":1,"yaw":-32,"pit":36,"dist":3.1,"fuoco":3.1,"orb":4,"vaga":0.2,"seme":4,"riem":0.55,"grig":0,"nic":6,"pas":90,"col":["#ffb84a","#1f9a5a","#f4e6a8","#8fe0b0","#021a10"]})),
         ("Sopra le piste", json!({"forma":1,"seme":12,"yaw":-20,"pit":24,"dist":0.85,"fuoco":0.8,"sfoc":0.7,"esp":0.8,"orb":2,"vaga":0.3,"riem":0.5,"grig":0,"dens":0.4,"impf":2.5,"imp":0.6,"bag":0.35,"cicl":0,"col":["#ff9a2e","#0a5a6a","#ffe6a0","#30d0c0","#010a10"]})),
         ("Strati esplosi", json!({"forma":2,"yaw":-32,"pit":28,"dist":3.4,"fuoco":3.4,"orb":4,"vaga":0.2,"seme":7,"dens":0.35,"stac":0.42,"riem":0.2,"grig":0,"imp":0.5,"pour":0,"col":["#46f0e2","#17807c","#ff2a3c","#a00c14","#000000"]})),
-        ("Città circuito", json!({"forma":3,"yaw":-32,"pit":30,"dist":3.1,"fuoco":3.1,"orb":4,"vaga":0.2,"seme":5,"riem":0.3,"nic":9,"pas":60,"grig":0,"imp":0.6,"impf":2.2,"bag":0.35,"alt":1.3,"col":["#00d8ff","#2030b0","#ff3a70","#ffb030","#02030e"]})),
+        ("Città circuito", json!({"forma":3,"yaw":-32,"pit":30,"dist":3.1,"fuoco":3.1,"orb":4,"vaga":0.2,"seme":5,"riem":0,"nic":9,"pas":60,"grig":0,"imp":0.6,"impf":2.2,"bag":0.35,"alt":1.3,"col":["#00d8ff","#2030b0","#ff3a70","#ffb030","#02030e"]})),
         ("Pianta", json!({"forma":4,"seme":3,"stile":1,"col":["#e8e8ec","#4a8a96","#ffd23c","#ff3c50","#000000"],"imp":0})),
         ("Pianta blu", json!({"forma":4,"seme":8,"stile":1,"stanze":14,"muri":2,"col":["#cfe4ff","#4f86d8","#ffcf5a","#7fb4ff","#06204a"],"imp":0.1,"grig":0.35})),
         ("Rotonda", json!({"forma":4,"seme":2,"stile":3,"col":["#cfe4ff","#4f86d8","#ffcf5a","#7fb4ff","#06204a"],"grig":0.2,"imp":0.3})),
@@ -300,8 +316,13 @@ fn builtin() -> Vec<(&'static str, Value)> {
         ("Sezione", json!({"forma":6,"seme":4,"piani":4,"col":["#cfe4ff","#4f86d8","#ffcf5a","#7fb4ff","#06204a"],"imp":0,"muri":2})),
         ("Edificio in assonometria", json!({"forma":7,"orto":1,"yaw":-45,"pit":35,"orb":0,"vaga":0,"dist":2.6,"fuoco":2.6,"seme":6,"piani":7,"riem":0.25,"imp":0.2,"col":["#e8e8ec","#4a8a96","#ffd23c","#ff3c50","#000000"],"grig":0.12})),
         ("Piani esplosi", json!({"forma":8,"orto":1,"yaw":-38,"pit":33,"orb":0,"vaga":0,"dist":3.6,"fuoco":3.6,"seme":3,"stanze":10,"piani":3,"stac":0.62,"riem":0.35,"col":["#46f0e2","#17807c","#ff2a3c","#a00c14","#000000"],"imp":0.15,"grig":0.1})),
-        ("Città", json!({"forma":9,"yaw":-32,"pit":36,"dist":3.1,"fuoco":3.1,"orb":5,"vaga":0.2,"seme":3,"riem":0.12,"spess":1.1,"dens":0.5,"col":["#ffb000","#7a4600","#ffe08a","#ff6a00","#080400"],"grig":0,"imp":0.4})),
+        ("Città", json!({"forma":9,"yaw":-32,"pit":36,"dist":3.1,"fuoco":3.1,"orb":5,"vaga":0.2,"seme":3,"riem":0,"spess":1.1,"dens":0.5,"col":["#ffb000","#7a4600","#ffe08a","#ff6a00","#000000"],"grig":0,"imp":0.4})),
         ("Città a volo radente", json!({"forma":9,"seme":9,"yaw":20,"pit":14,"dist":1.5,"fuoco":1.5,"sfoc":0.35,"orb":6,"vaga":0.3,"alt":1.5,"riem":0.3,"spess":1.2,"cicl":0,"grig":0,"imp":0.5,"bag":0.35,"col":["#ff2a3c","#1030ff","#ffb000","#46f0e2","#000004"]})),
+        ("Città blu", json!({"forma":9,"yaw":-32,"vaga":0.2,"seme":41,"riem":0,"spess":1.2,"dens":0.75,"det":0.7,"orb":-4,"pit":28,"dist":2.6,"fuoco":2.6,"alt":1.4,"imp":0.5,"impf":2.2,"bag":0.3,"grig":0,"col":["#00b8ff","#1030c0","#ff3a70","#6a5cff","#000000"]})),
+        ("Città trasparente", json!({"forma":9,"yaw":-32,"vaga":0.2,"seme":17,"riem":0,"nasc":0,"spess":0.7,"dens":0.25,"orb":6,"pit":32,"dist":2.8,"fuoco":2.8,"som":0.1,"bag":0.08,"gvc":0.5,"imp":0.5,"grig":0,"col":["#46f0e2","#17607c","#ff2a3c","#a00c5a","#000000"]})),
+        ("Città a volo d’uccello", json!({"forma":11,"seme":9,"yaw":20,"pit":34,"dist":1.7,"fuoco":1.7,"sfoc":0.15,"orb":5,"esp":0.7,"vaga":0.3,"alt":1.4,"riem":0,"spess":1.2,"cicl":0,"grig":0,"imp":0.5,"bag":0.35,"col":["#ff2a3c","#1030ff","#ffb000","#46f0e2","#000000"]})),
+        ("Volo notturno", json!({"forma":11,"seme":28,"yaw":-35,"pit":30,"dist":1.5,"fuoco":1.5,"sfoc":0.2,"orb":-4,"esp":0.9,"vaga":0.35,"alt":1.7,"dens":0.7,"riem":0,"spess":1.1,"cicl":0,"grig":0,"imp":0.8,"impf":2.6,"bag":0.4,"col":["#ff8a1f","#5a1cc0","#00d8ff","#ff2a7a","#000000"]})),
+        ("Città piena", json!({"forma":9,"yaw":-32,"pit":36,"dist":3.1,"fuoco":3.1,"vaga":0.2,"seme":3,"riem":0.3,"spess":1.1,"orb":5,"imp":0.4,"grig":0,"col":["#ff2a3c","#1030ff","#ffb000","#46f0e2","#000004"]})),
         ("Tavola tecnica", json!({"forma":10,"seme":4,"stanze":8,"piani":4,"spess":1,"col":["#cfe4ff","#4f86d8","#ffcf5a","#7fb4ff","#06204a"],"imp":0.1,"grig":0.2,"cdur":12})),
         ("Scheda RGB", json!({"nic":7,"pas":110,"seme":21,"dens":0.7,"ram":1,"riem":0,"grig":0,"pour":0,"sep":5,"imp":0.8,"impf":2.5,"bag":0.4,"spess":1.6,"gvc":0.4,"col":["#00ff00","#0040ff","#ff0000","#ff0060","#000000"]})),
         ("Laser rosso", json!({"forma":3,"seme":15,"yaw":-32,"pit":20,"dist":2.6,"fuoco":2.6,"orb":4,"vaga":0.2,"ram":2,"riem":0,"nasc":0,"grig":0,"bag":0.6,"sep":4,"imp":0.7,"som":0.8,"col":["#ff0018","#7a1030","#ff7050","#ff00a0","#000000"]})),
@@ -315,7 +336,7 @@ mod tests {
     #[test]
     fn preset_e_casuali_della_pagina() {
         let p = &PAGINA;
-        assert_eq!((p.names().len() >= 18, (p.palettes)().len()), (true, 26));
+        assert_eq!((p.names().len() >= 23, (p.palettes)().len()), (true, 26));
         // ogni valore dei preset sta nella tabella e nei suoi limiti
         for (n, v) in builtin() {
             for (k, x) in v.as_object().unwrap() {
@@ -326,14 +347,14 @@ mod tests {
         }
         assert_eq!(pal_random().len(), 5);
         for i in 0..600 {
-            let v = i % 11;
+            let v = i % 12;
             let a = caso_stesso(&json!({ "forma": v }));
             assert!(a["forma"] == json!(v as f64) && a.get("col").is_none() && a.get("cdur").is_none() && a.get("speed").is_none() && a["fuoco"] == a["dist"], "{a}");
             let b = caso_tutto(&json!({ "tipo": 3 }));
             assert!(due(b["forma"].as_f64().unwrap() as usize) && b["col"].as_array().unwrap().len() == 5 && b["mos"] == json!(0.0));
-            assert!(caso_tutto(&json!({ "tipo": 1 }))["forma"].as_f64().unwrap() < 4.0);
+            assert!(caso_tutto(&json!({ "tipo": 1 }))["forma"].as_f64().unwrap() < 3.0 && citta(caso_tutto(&json!({ "tipo": 2 }))["forma"].as_f64().unwrap() as usize));
         }
-        assert_eq!((&vista(7)["orto"], &vista(0)["dist"], &vista(9)["pit"]), (&json!(1.0), &json!(2.6), &json!(36.0)));
+        assert_eq!((&vista(7)["orto"], &vista(0)["dist"], &vista(9)["pit"], &vista(11)["esp"]), (&json!(1.0), &json!(2.6), &json!(36.0), &json!(0.7)));
         let k = |key: &str| TAVOLE.iter().position(|f| f.0 == key).unwrap();
         assert_eq!((p.text(k("forma"), 9.0), p.text(k("nasc"), 1.0), p.text(k("dkick"), 5.0)), ("Città 3D".into(), "Tratteggiate".into(), "Onda d’urto".into()));
     }

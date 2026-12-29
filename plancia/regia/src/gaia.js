@@ -6,7 +6,9 @@
    I Tessuti si chiamavano senza "tes_". I valori che la Regia App salva nel canale (c.lava, c.linee...)
    hanno gli stessi nomi di quelli delle pagine: diventano lo stato del Tessuto nuovo, colori compresi.
    Il vecchio c.tes erano i parametri del Tessuto del motore, ora c.etes. "spectra" esiste ancora. */
-const VECCHI={tessuto:'tes_v8',cellule:'tes_cellule',lava:'tes_lava',linee:'tes_curve',tes_linee:'tes_curve',veli:'tes_veli',testi:'tes_testi',rilievo:'tes_rilievo',creste:'tes_creste',creste2:'tes_creste',corde:'tes_corde',corde2:'tes_corde'};
+const VECCHI={tessuto:'tes_v8',griglie:'tes_griglie',processi:'tes_processi',dati:'tes_dati',cellule:'tes_cellule',lava:'tes_lava',linee:'tes_curve',tes_linee:'tes_curve',veli:'tes_veli',testi:'tes_testi',rilievo:'tes_rilievo',creste:'tes_creste',creste2:'tes_creste',corde:'tes_corde',corde2:'tes_corde',
+  /* aggiunti alle App il 28/12: la Regia App li salva col nome del motore */
+  rette:'tes_rette',fluido:'tes_fluido',plexus:'tes_plexus',wireframe:'tes_wireframe',cristalli:'tes_cristalli',micelio:'tes_micelio',tavole:'tes_tavole',blob:'tes_blob',spectra2:'tes_spectra'};
 function nomiVecchi(o){if(!o||typeof o!=='object')return o;
   const nome=x=>{if(x&&typeof x==='object'&&typeof x.src==='string'&&Object.hasOwn(VECCHI,x.src))x.src=VECCHI[x.src]};
   const canale=c=>{if(!c||typeof c!=='object')return;
@@ -14,7 +16,7 @@ function nomiVecchi(o){if(!o||typeof o!=='object')return o;
     if(piatto){if(!c.etes)c.etes=t;c.tes={}}
     if(c.tes56&&typeof c.tes56==='object'){c.tes={...(c.tes||{}),...c.tes56};delete c.tes56}
     if(c.src==='tessuto'&&piatto)c.tes.tes_v8=JSON.stringify(t);
-    for(const k of['cellule','lava','linee','veli','testi','rilievo','creste2','corde2']){const p=c[k];if(!p||typeof p!=='object')continue;
+    for(const k of['cellule','lava','linee','veli','testi','rilievo','creste2','corde2','rette','fluido','plexus','wireframe','cristalli','micelio','tavole','blob','spectra2','griglie','processi','dati']){const p=c[k];if(!p||typeof p!=='object')continue;
       const n=VECCHI[k];c.tes=c.tes||{};if(!c.tes[n])c.tes[n]=JSON.stringify(p);delete c[k]}
     nome(c)};
   if(Array.isArray(o.ch))o.ch.forEach(canale);
@@ -243,7 +245,7 @@ function engTick(){if(!S.eng.on||!ENG.ws||ENG.ws.readyState!==1)return;
   engSend({cmd:'regia.frame',...engFrame()});
   // Tessuto: parametri al motore quando cambiano (e alla riconnessione)
   /* effetti sul programma: li fa il motore (programma.rs), stesse chiavi di S.comp */
-  {const js=JSON.stringify(S.comp||null);if(ENG.tes.comp!==js&&engSend({cmd:'prog',reset:true,...(S.comp||{})}))ENG.tes.comp=js}
+  {const vj=!!(S.vj&&S.vj.on),js=JSON.stringify([S.comp||null,vj]);if(ENG.tes.comp!==js&&engSend({cmd:'prog',reset:true,...(S.comp||{}),vj}))ENG.tes.comp=js}
   S.ch.forEach((c,i)=>{if(c.src!=='tes_v8')return;const t=c.etes||defETes(),js=JSON.stringify(t);if(ENG.tes[i]!==js&&engSend({cmd:'ch.set',ch:i,tes:t}))ENG.tes[i]=js});
   /* webcam: su Windows di solito la usa un programma alla volta. Con il motore collegato la Regia la
      rilascia (il nome resta in camLabel) e la apre il motore; spegnendo "Uscite dal motore" la riprende. */

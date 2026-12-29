@@ -39,6 +39,37 @@ const RETTE: &[Gruppo] = &[
     ("Scia e luce", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb"]),
 ];
 const RETTE_COL: &[&str] = &["mix", "dis2", "sat", "contr", "lum", "tinta", "giro", "inv", "invq"];
+const GRIGLIE: &[Gruppo] = &[
+    ("Griglia", &["fan", "quan", "cel", "kol", "vari", "den", "vers", "seg", "gro"]),
+    ("Segno", &["riem", "th", "mor", "lays", "sov"]),
+    ("Ritmo", &["scat", "bat", "qua2", "vel", "rit", "bri", "acc", "snr"]),
+    ("Movimento", &["vrate", "srot", "sx", "sy", "gvel", "nsca", "vnoi", "camb", "regia", "dis3"]),
+    ("Scia", &["sci", "sdx", "sdy", "szo"]),
+    ("Inquadratura", &["zoom", "avv", "rol", "orto", "cx", "cy", "spec", "asse", "ruo"]),
+    ("Sfocatura e mosh", &["sblur", "dof", "smosh", "mcon", "mdur", "mblo", "mvel"]),
+    ("Immagine", &["lumi", "con", "lim", "abe", "bag", "gra", "vig", "res"]),
+];
+const GRIGLIE_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
+const PROCESSI: &[Gruppo] = &[
+    ("Processo", &["fan", "quan", "rag", "vari", "disp", "campo", "bordo"]),
+    ("Comportamento", &["vel", "cont", "forz", "err", "nsca", "centri"]),
+    ("Segno", &["th", "opa", "cur", "scu", "mem", "fre", "ele", "ril", "segue", "stac"]),
+    ("Ritmo", &["kck", "snr", "imp", "bat", "acc", "camb", "regia", "dis3"]),
+    ("Inquadratura", &["vrate", "srot", "zoom", "avv", "rol", "gvel", "orto", "cx", "cy", "spec", "asse", "ruo"]),
+    ("Sfocatura e mosh", &["sblur", "dof", "smosh", "mcon", "mdur", "mblo", "mvel"]),
+    ("Immagine", &["espo", "lumi", "con", "lim", "abe", "bag", "gra", "vig", "res"]),
+];
+const PROCESSI_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
+const DATI: &[Gruppo] = &[
+    ("Dati", &["fan", "quan", "sca", "den", "sez", "vsc", "ordi", "tes", "lin"]),
+    ("Segno e pannelli", &["th", "dim", "amp", "pan", "pav", "rit", "sfal"]),
+    ("Ritmo", &["scat", "bat", "acc", "snr", "imp", "camb", "regia", "dis3"]),
+    ("Movimento", &["vrate", "srot", "turb", "nsca", "esp", "taglio", "vita", "gvel", "inc"]),
+    ("Inquadratura", &["zoom", "avv", "orto", "rol", "cx", "cy", "spec", "asse", "ruo"]),
+    ("Scia, blur e mosh", &["sci", "sblur", "dof", "smosh", "mcon", "mdur", "mblo", "mvel"]),
+    ("Immagine", &["lumi", "con", "lim", "mac", "abe", "bag", "gra", "vig", "res"]),
+];
+const DATI_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
 const FLUIDO: &[Gruppo] = &[
     ("Superficie", &["tipo", "sw", "amp", "scala", "vonde", "cres", "det", "warp", "stira", "vento", "vdir", "sim"]),
     ("Gocce", &["sg", "gdis", "pio", "gk", "gr", "gf", "anelli", "vanel", "dur", "visc", "gar"]),
@@ -64,7 +95,7 @@ const PLEXUS_COL: &[&str] = &["mix", "dis2", "tinta", "giro", "inv"];
 const WIREFRAME: &[Gruppo] = &[
     ("Forma", &["fan", "quan", "det", "irr", "rug", "slan", "vari", "copie"]),
     ("Linee", &["tratto", "th", "hid", "rim", "lon", "dlim", "corpo", "liv", "vliv", "vari2", "eco"]),
-    ("Movimento", &["vrate", "vita", "nois", "nsca", "vnoi", "gon", "spet", "onda", "vond", "ondA", "tor", "esp"]),
+    ("Movimento", &["vrate", "vita", "nuoto", "nvel", "indip", "nois", "nsca", "vnoi", "gon", "spet", "onda", "vond", "ondA", "tor", "esp"]),
     ("Nascita e regia", &["dur", "gini", "camb", "regia", "dis3"]),
     ("Inquadratura", &["srot", "zoom", "avv", "gvel", "yaw", "inc", "rol", "orb", "cx", "cy", "spec", "asse", "ruo"]),
     ("Sfocatura e mosh", &["sblur", "dof", "foc", "smosh", "mcon", "mdur", "mblo", "mvel"]),
@@ -90,7 +121,7 @@ const MICELIO: &[Gruppo] = &[
     ("Aspetto", &["dimp", "veli", "corpo", "riv", "laz", "lel", "vol", "ril", "scin", "puls"]),
     ("Camera", &["orto", "yaw", "pit", "rol", "dist", "fov", "mirx", "miry", "esp", "orb", "gir", "vaga", "fuoco", "sfoc", "copie"]),
     ("RGB, mosh e blur", &["sep", "sepa", "sepv", "onm", "mos", "mosb", "onb", "blut", "blu", "blua", "sfu"]),
-    ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb", "inv", "invq", "sat", "contr", "lum", "res"]),
+    ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "neb", "inv", "invq", "sat", "contr", "lum", "lim", "res"]),
 ];
 const MICELIO_COL: &[&str] = &["mix", "dis2", "nero", "colm", "cols", "colv", "nod", "tinta", "giro"];
 const TAVOLE: &[Gruppo] = &[
@@ -131,7 +162,7 @@ const LAVA: &[Gruppo] = &[
     ("Texture", &["grana", "granadim", "fibra", "pelle"]),
     ("Particelle", &["pquant", "pdim", "pvel", "pint"]),
 ];
-const LAVA_COL: &[&str] = &["mix", "dis", "inv", "invq", "sat", "contr", "lum", "tinta", "giro", "luce", "solchi", "lucido"];
+const LAVA_COL: &[&str] = &["mix", "dis", "inv", "invq", "sat", "contr", "lum", "lim", "tinta", "giro", "luce", "solchi", "lucido"];
 const CELLULE: &[Gruppo] = &[
     ("Forma", &["forma", "formaB", "fus", "morf", "cel", "ruv", "amp", "mor", "mem", "nit", "tw", "dis"]),
     ("Gocce", &["gocr", "gocd", "gocv", "gocc"]),
@@ -145,7 +176,7 @@ const CELLULE: &[Gruppo] = &[
     ("Blur", &["blut", "blu", "blua", "sfu"]),
     ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "inte"]),
 ];
-const CELLULE_COL: &[&str] = &["mix", "dis2", "mis", "stac", "ban", "inv", "invq", "sat", "contr", "lum", "tinta", "giro"];
+const CELLULE_COL: &[&str] = &["mix", "dis2", "mis", "stac", "ban", "inv", "invq", "sat", "contr", "lum", "lim", "tinta", "giro"];
 const TESTI: &[Gruppo] = &[
     ("Testi", &["mie", "miec", "voc", "font", "camb", "scr", "glit"]),
     ("Forma", &["forma", "morf", "n", "car", "prof", "larg", "vuoto", "mur", "vert", "scor", "colo", "lati", "par", "onda", "tors"]),
@@ -165,7 +196,7 @@ const VELI: &[Gruppo] = &[
     ("Mosh", &["mon", "mosh", "mbl", "mtr", "mdur", "mlab", "mrit"]),
     ("Scia e luce", &["scia", "sciaz", "sciar", "bag", "nucleo", "inte", "freno", "neb"]),
 ];
-const VELI_COL: &[&str] = &["mix", "dis2", "cvar", "cmac", "csep", "cre", "inv", "invq", "sat", "contr", "lum", "tinta", "giro"];
+const VELI_COL: &[&str] = &["mix", "dis2", "cvar", "cmac", "csep", "cre", "inv", "invq", "sat", "contr", "lum", "lim", "tinta", "giro"];
 const CORDE2: &[Gruppo] = &[
     ("Figura", &["forma", "morf", "hold", "fans", "lines", "ton", "lA", "lD", "lR"]),
     ("Corde", &["width", "white", "sfuc", "hue", "tondo", "laz", "sci", "tre", "passo", "som", "inte"]),
@@ -187,7 +218,7 @@ const CRESTE2: &[Gruppo] = &[
     ("Blur", &["onb", "blut", "blu", "blua", "blud", "bluf", "sfu"]),
     ("Scia e bagliore", &["scia", "sciaz", "sciar", "bag", "nucleo"]),
 ];
-const CRESTE2_COL: &[&str] = &["mix", "dis2", "inv", "invq", "sat", "contr", "lum", "tinta", "giro"];
+const CRESTE2_COL: &[&str] = &["mix", "dis2", "inv", "invq", "sat", "contr", "lum", "lim", "tinta", "giro"];
 const RILIEVO: &[Gruppo] = &[
     ("Forma", &["forma", "formaB", "fus", "morf", "amp", "fr", "ruv", "tor", "picc"]),
     ("Superficie", &["gty", "gra", "gdm", "gst", "gan", "gfi", "lin", "ldir", "lnn", "lsp"]),
@@ -304,6 +335,9 @@ pub fn di(key: &str) -> &'static [Gruppo] {
         "linee" => LINEE,
         "rette" => RETTE,
         "fluido" => FLUIDO,
+        "griglie" => GRIGLIE,
+        "processi" => PROCESSI,
+        "dati" => DATI,
         "plexus" => PLEXUS,
         "wireframe" => WIREFRAME,
         "cristalli" => CRISTALLI,
@@ -330,6 +364,9 @@ pub fn colori(key: &str) -> &'static [&'static str] {
         "linee" => LINEE_COL,
         "rette" => RETTE_COL,
         "fluido" => FLUIDO_COL,
+        "griglie" => GRIGLIE_COL,
+        "processi" => PROCESSI_COL,
+        "dati" => DATI_COL,
         "plexus" => PLEXUS_COL,
         "wireframe" => WIREFRAME_COL,
         "cristalli" => CRISTALLI_COL,

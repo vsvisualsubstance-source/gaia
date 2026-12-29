@@ -64,6 +64,12 @@ pub const GK_TAVOLE: u32 = 30;
 pub const GK_BLOB: u32 = 31;
 /// codice del generatore "spectra2" (spectra2.rs, Tessuto Spectra2): tredici strumenti che misurano il suono
 pub const GK_SPECTRA2: u32 = 32;
+/// codice del generatore "dati" (dati.rs, Tessuto Dati): undici modi di far vedere numeri che scorrono
+pub const GK_DATI: u32 = 35;
+/// codice del generatore "processi" (processi.rs, Tessuto Processi): elementi semplici che lasciano il segno delle loro relazioni
+pub const GK_PROCESSI: u32 = 34;
+/// codice del generatore "griglie" (griglie.rs, Tessuto Griglie): griglie di celle che scattano a tempo
+pub const GK_GRIGLIE: u32 = 33;
 
 /// clip a tempo (ch.set con sync "clock" e durata): il file si apre un secondo prima del suo inizio,
 /// cosi' il primo frame e' pronto
@@ -117,6 +123,9 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
         "linee" => Kind::Gen(GK_LINEE),
         "rette" => Kind::Gen(GK_RETTE),
         "fluido" => Kind::Gen(GK_FLUIDO),
+        "dati" => Kind::Gen(GK_DATI),
+        "processi" => Kind::Gen(GK_PROCESSI),
+        "griglie" => Kind::Gen(GK_GRIGLIE),
         "plexus" => Kind::Gen(GK_PLEXUS),
         "wireframe" => Kind::Gen(GK_WIREFRAME),
         "cristalli" => Kind::Gen(GK_CRISTALLI),
@@ -256,7 +265,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
+    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, dat: c.cfg.dat, prc: c.cfg.prc, gri: c.cfg.gri, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 20] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -507,6 +516,9 @@ pub struct ChanDraw {
     pub rtt: crate::rette::Rette,
     /// Tessuto Fluido
     pub flu: crate::fluido::Fluido,
+    pub dat: crate::dati::Dati,
+    pub prc: crate::processi::Processi,
+    pub gri: crate::griglie::Griglie,
     /// Tessuto Plexus
     pub plx: crate::plexus::Plexus,
     /// Tessuto Wireframe
@@ -679,6 +691,9 @@ pub struct ChanCfg {
     pub rtt: crate::rette::Rette,
     /// Tessuto Fluido (fluido.rs, 28/12)
     pub flu: crate::fluido::Fluido,
+    pub dat: crate::dati::Dati,
+    pub prc: crate::processi::Processi,
+    pub gri: crate::griglie::Griglie,
     /// Tessuto Plexus (plexus.rs, 28/12)
     pub plx: crate::plexus::Plexus,
     /// Tessuto Wireframe (wireframe.rs, 28/12)
@@ -706,7 +721,7 @@ pub struct ChanCfg {
 impl Default for ChanCfg {
     fn default() -> Self {
         Self { src: String::new(), fader: 0.0, bus: "A".into(), fit: "cover".into(), crop: [0.0; 4], looping: true, speed: 1.0, color: [1.0, 1.0, 1.0], sync: Sync::Free, t: 0.0, inn: 0.0, d: 0.0, fi: 0.0, fo: 0.0, op: 1.0,
-               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), cde: Default::default(), crs: Default::default(), lava: Default::default(), cel: Default::default(), tst: Default::default(), vel: Default::default(), cd2: Default::default(), cr2: Default::default(), ril: Default::default(), lne: Default::default(), rtt: Default::default(), flu: Default::default(), plx: Default::default(), wfr: Default::default(), cri: Default::default(), mic: Default::default(), tav: Default::default(), blb: Default::default(), sp2: Default::default(), vol: 1.0, amute: false, up: 0.0 }
+               blend: 0, hue: 0.0, fx: Fx::default(), aud: Aud::default(), txt: crate::text::Txt::default(), tes: Default::default(), spx: Default::default(), cde: Default::default(), crs: Default::default(), lava: Default::default(), cel: Default::default(), tst: Default::default(), vel: Default::default(), cd2: Default::default(), cr2: Default::default(), ril: Default::default(), lne: Default::default(), rtt: Default::default(), flu: Default::default(), dat: Default::default(), prc: Default::default(), gri: Default::default(), plx: Default::default(), wfr: Default::default(), cri: Default::default(), mic: Default::default(), tav: Default::default(), blb: Default::default(), sp2: Default::default(), vol: 1.0, amute: false, up: 0.0 }
     }
 }
 
@@ -811,6 +826,9 @@ pub fn applica_parti(cfg: &mut ChanCfg, v: &Value) {
     if !v["linee"].is_null() { cfg.lne.apply(&v["linee"]); }
     if !v["rette"].is_null() { cfg.rtt.apply(&v["rette"]); }
     if !v["fluido"].is_null() { cfg.flu.apply(&v["fluido"]); }
+    if !v["dati"].is_null() { cfg.dat.apply(&v["dati"]); }
+    if !v["processi"].is_null() { cfg.prc.apply(&v["processi"]); }
+    if !v["griglie"].is_null() { cfg.gri.apply(&v["griglie"]); }
     if !v["plexus"].is_null() { cfg.plx.apply(&v["plexus"]); }
     if !v["wireframe"].is_null() { cfg.wfr.apply(&v["wireframe"]); }
     if !v["cristalli"].is_null() { cfg.cri.apply(&v["cristalli"]); }
@@ -836,6 +854,9 @@ pub fn parte(cfg: &ChanCfg, k: &str) -> Option<Value> {
         "linee" => cfg.lne.json(),
         "rette" => cfg.rtt.json(),
         "fluido" => cfg.flu.json(),
+        "dati" => cfg.dat.json(),
+        "processi" => cfg.prc.json(),
+        "griglie" => cfg.gri.json(),
         "plexus" => cfg.plx.json(),
         "wireframe" => cfg.wfr.json(),
         "cristalli" => cfg.cri.json(),
@@ -1227,6 +1248,15 @@ impl Engine {
         if q.src == "fluido" && q.raw["fluido"].is_object() {
             self.chans[i].cfg.flu.apply(&q.raw["fluido"]);
         }
+        if q.src == "dati" && q.raw["dati"].is_object() {
+            self.chans[i].cfg.dat.apply(&q.raw["dati"]);
+        }
+        if q.src == "processi" && q.raw["processi"].is_object() {
+            self.chans[i].cfg.prc.apply(&q.raw["processi"]);
+        }
+        if q.src == "griglie" && q.raw["griglie"].is_object() {
+            self.chans[i].cfg.gri.apply(&q.raw["griglie"]);
+        }
         if q.src == "plexus" && q.raw["plexus"].is_object() {
             self.chans[i].cfg.plx.apply(&q.raw["plexus"]);
         }
@@ -1360,6 +1390,8 @@ impl Engine {
                         c.velo_a = 1.0 - vis.and_then(|a| a.get(i)).and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
                     }
                 }
+                // `on` da chi lo sa dire (Regia nativa, ogni secondo); senza niente la griglia e' spenta
+                if let Some(b) = v["on"].as_bool() { self.prog.vj = b; } else if vis.is_none() && !v["gli"].is_number() { self.prog.vj = false; }
                 if v["gli"].is_number() || vis.is_none() { self.prog.auto = v["gli"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32; }
                 self.gli_t = self.now;
             }
@@ -1452,10 +1484,12 @@ impl Engine {
                 if v["device"].is_string() || v["vol"].is_number() || v["mon"].is_boolean() { self.dirty = true; }
             }
             "regia.model" => self.regia_model(v, &mut loads),
-            // effetti sul programma: {cmd:"prog", con?, lim?, gli?, gmode?, gaud?, kal?, kseg?, krot?, kzoom?} o {reset:true}
+            // effetti sul programma: {cmd:"prog", con?, lim?, gli?, gmode?, gaud?, kal?, kseg?, krot?, kzoom?, wht?, gf?, gv?, gh?, gs?, gfall?, gbl?, gbk?, vj?} o {reset:true}
             "prog" => {
                 if v["reset"].as_bool() == Some(true) { self.prog.apply(&json!("reset")); }
                 self.prog.apply(v);
+                // la Regia web: griglia VJ accesa (bianchi in colore)
+                if let Some(b) = v["vj"].as_bool() { self.prog.vj = b; }
                 self.dirty = true;
             }
             // scene: {cmd:"scene.save", k} foto di adesso; {cmd:"scene.go", k, fade} richiamo;
@@ -1712,7 +1746,7 @@ impl Engine {
             if let Some(mut d) = draw_of(c, i, used.contains(&i)) {
                 if !c.clip_aud_off {
                     self.audio_fx(c.aud_eff(), &mut d.fx);
-                    if d.gk == GK_TESSUTO || d.gk == GK_LAVA || d.gk == GK_CELLULE || d.gk == GK_TESTI || d.gk == GK_VELI || d.gk == GK_CORDE2 || d.gk == GK_CRESTE2 || d.gk == GK_RILIEVO || d.gk == GK_LINEE || d.gk == GK_RETTE || d.gk == GK_FLUIDO || d.gk == GK_PLEXUS || d.gk == GK_WIREFRAME || d.gk == GK_CRISTALLI || d.gk == GK_MICELIO || d.gk == GK_TAVOLE || d.gk == GK_BLOB || d.gk == GK_SPECTRA2 { d.ear = [self.aenv[0], self.aenv[1], self.aenv[2], self.aenv[4]]; }
+                    if d.gk == GK_TESSUTO || d.gk == GK_LAVA || d.gk == GK_CELLULE || d.gk == GK_TESTI || d.gk == GK_VELI || d.gk == GK_CORDE2 || d.gk == GK_CRESTE2 || d.gk == GK_RILIEVO || d.gk == GK_LINEE || d.gk == GK_RETTE || d.gk == GK_FLUIDO || d.gk == GK_DATI || d.gk == GK_PROCESSI || d.gk == GK_GRIGLIE || d.gk == GK_PLEXUS || d.gk == GK_WIREFRAME || d.gk == GK_CRISTALLI || d.gk == GK_MICELIO || d.gk == GK_TAVOLE || d.gk == GK_BLOB || d.gk == GK_SPECTRA2 { d.ear = [self.aenv[0], self.aenv[1], self.aenv[2], self.aenv[4]]; }
                     if d.gk == GK_CORDE && self.audio_cfg.src != "off" {
                         d.cear = crate::corde::Ear { val: [self.aenv[0], self.aenv[1], self.aenv[2]], kick: self.aenv[4], on: true };
                     }
@@ -1844,7 +1878,7 @@ impl Engine {
         if let Some(t) = v["trans"].as_str() { self.trans = code_of(&TRANS, t); }
         if let Some(t) = v["transBlend"].as_str() { self.tblend = code_of(&BLENDS, t); }
         // `comp` della Regia web v56: intero, quello che manca torna al valore iniziale (null = tutto spento)
-        if let Some(c) = v.get("comp") { self.prog.apply(&json!("reset")); self.prog.apply(c); }
+        if let Some(c) = v.get("comp") { self.prog.da_set(c); }
         if let Some(outs) = v["outputs"].as_array() {
             let n: Vec<OutCfg> = outs.iter().map(|o| {
                 let m = Slice::from_json(o);
@@ -2003,6 +2037,9 @@ impl Engine {
                 "linee": c.cfg.lne.json(),
                 "rette": c.cfg.rtt.json(),
                 "fluido": c.cfg.flu.json(),
+                "dati": c.cfg.dat.json(),
+                "processi": c.cfg.prc.json(),
+                "griglie": c.cfg.gri.json(),
                 "plexus": c.cfg.plx.json(),
                 "wireframe": c.cfg.wfr.json(),
                 "cristalli": c.cfg.cri.json(),
@@ -2049,7 +2086,7 @@ impl Engine {
             "sync": if c.cfg.sync == Sync::Clock { "clock" } else { "free" }, "t": c.cfg.t, "in": c.cfg.inn,
             "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op,
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
-            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "lava": c.cfg.lava.json(), "cellule": c.cfg.cel.json(), "testi": c.cfg.tst.json(), "veli": c.cfg.vel.json(), "corde2": c.cfg.cd2.json(), "creste2": c.cfg.cr2.json(), "rilievo": c.cfg.ril.json(), "linee": c.cfg.lne.json(), "rette": c.cfg.rtt.json(), "fluido": c.cfg.flu.json(), "plexus": c.cfg.plx.json(), "wireframe": c.cfg.wfr.json(), "cristalli": c.cfg.cri.json(), "micelio": c.cfg.mic.json(), "tavole": c.cfg.tav.json(), "blob": c.cfg.blb.json(), "spectra2": c.cfg.sp2.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
+            "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "lava": c.cfg.lava.json(), "cellule": c.cfg.cel.json(), "testi": c.cfg.tst.json(), "veli": c.cfg.vel.json(), "corde2": c.cfg.cd2.json(), "creste2": c.cfg.cr2.json(), "rilievo": c.cfg.ril.json(), "linee": c.cfg.lne.json(), "rette": c.cfg.rtt.json(), "fluido": c.cfg.flu.json(), "dati": c.cfg.dat.json(), "processi": c.cfg.prc.json(), "griglie": c.cfg.gri.json(), "plexus": c.cfg.plx.json(), "wireframe": c.cfg.wfr.json(), "cristalli": c.cfg.cri.json(), "micelio": c.cfg.mic.json(), "tavole": c.cfg.tav.json(), "blob": c.cfg.blb.json(), "spectra2": c.cfg.sp2.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
         for (o, c) in ch.iter_mut().zip(&self.chans) { for (k, b) in &c.look_base { o[k] = b.clone(); } }
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();

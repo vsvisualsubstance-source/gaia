@@ -1720,7 +1720,7 @@ pub fn costruisci(p: &Pianta) -> Disegno {
         6 => g.sul_foglio(Dis::sezione, 3.4, 1.98, 0.0, 0.0),
         7 => g.edificio(),
         8 => g.esploso(),
-        9 => g.citta(),
+        9 | 11 => g.citta(),
         _ => g.tavola(),
     }
     let mut q = g.q;

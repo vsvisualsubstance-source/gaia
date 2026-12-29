@@ -45,7 +45,7 @@ pub enum Arg {
 }
 /// chiave, nome, continua (fader) o a colpo (tasto), a cosa si riferisce
 pub type Fun = (&'static str, &'static str, bool, Arg);
-pub const FUN: [Fun; 61] = [
+pub const FUN: [Fun; 64] = [
     ("fader", "Fader del canale", true, Arg::Canale),
     ("xf", "Crossfader A/B", true, Arg::No),
     ("master", "Master", true, Arg::No),
@@ -54,6 +54,7 @@ pub const FUN: [Fun; 61] = [
     ("plim", "Programma: limite del bianco", true, Arg::No),
     ("pgli", "Programma: glitch", true, Arg::No),
     ("pkal", "Programma: caleidoscopio", true, Arg::No),
+    ("pwht", "Programma: bianchi in colore", true, Arg::No),
     ("slot", "Cursore del pannello aperto", true, Arg::Cursore),
     ("auto", "AUTO del canale", false, Arg::Canale),
     ("sel", "Seleziona il canale", false, Arg::Canale),
@@ -94,6 +95,8 @@ pub const FUN: [Fun; 61] = [
     ("vcmp", "VJ: composizione salvata", false, Arg::Compo),
     ("vfan", "VJ: fantasia del layer", false, Arg::Canale),
     ("vrnd", "VJ: casuale del layer", false, Arg::Canale),
+    ("vpll", "VJ: nuova palette del layer", false, Arg::Canale),
+    ("vpal", "VJ: nuova palette a tutti i Tessuti", false, Arg::No),
     ("vclr", "VJ: svuota il layer", false, Arg::Canale),
     ("vauto", "VJ: autopilota del layer", false, Arg::Canale),
     ("vtap", "VJ: tap tempo", false, Arg::No),
