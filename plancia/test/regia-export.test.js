@@ -94,8 +94,10 @@ test('mergeVideo: cambiano solo le clip di CH1/CH2 e i loro bin, il resto del mo
   };
   const fresh = (await regiaSet({ engineVideoTimeline: { cues: [{ time: 0, src: 'plasma' }, { time: 60, src: 'm:prove/a.mp4', fade: 2 }, { time: 80, src: 'm:c.mp4', fade: 1 }] } },
     { videoFile: r => ({ 'prove/a.mp4': 'C:/v/a.mp4', 'c.mp4': 'D:/altro/c.mp4' })[r] || null })).set;
+  cur.ch[0].ab = 'A'; cur.ch[1].ab = 'B'; cur.ch[2].ab = 'A';
   const before = JSON.stringify(cur);
   const m = mergeVideo(cur, fresh);
+  assert.deepEqual(m.ch.map(c => c.ab), ['T', 'T', 'A'], 'CH1 e CH2 su THRU, gli altri restano');
   assert.equal(JSON.stringify(cur), before, 'il montaggio di partenza non si tocca');
   for (const k of ['setname', 'xf', 'master', 'scenes', 'show', 'abin']) assert.deepEqual(m[k], cur[k], k);
   assert.equal(m.ch[0].src, 'tunnel'); assert.equal(m.ch[0].hue, 40); assert.deepEqual(m.ch[2], cur.ch[2]);

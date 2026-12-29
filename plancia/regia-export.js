@@ -41,11 +41,11 @@ function namer(prefix) {
 
 /**
  * layout: progetto della Plancia. opt: {name, videoFile(rel) -> percorso|null,
- * audioFile(id) -> Promise<percorso>, lens: Map id -> secondi, lists: Map playlist -> [id], titles}
- * -> {set, report: {clips, audio, missing: [..], skipped: {patchdeck, stop}}}
+ * audioFile(id) -> Promise<percorso>, lens: Map id -> secondi, bpms: Map id -> BPM, lists: Map playlist -> [id], titles}
+ * -> {set, report: {clips, audio, missing: [..], veloci: [brani che qui suonano a velocita' naturale], skipped: {patchdeck, stop}}}
  */
 async function regiaSet(layout, opt = {}) {
-  const report = { clips: 0, audio: 0, missing: [], skipped: { patchdeck: 0 } };
+  const report = { clips: 0, audio: 0, missing: [], veloci: [], skipped: { patchdeck: 0 } };
   const bins = [[], []], abin = [];
   const vName = namer('m:'), aName = namer('a:');
   let nid = 10, end = 0;
@@ -88,7 +88,7 @@ async function regiaSet(layout, opt = {}) {
     const ids = s.kind === 'playlist' ? (lists.get(s.id) || []) : s.kind === 'track' ? [s.id] : [];
     for (const id of ids) if (!(lens.get(id) > 0)) report.missing.push((opt.titles && opt.titles.get(id)) || `brano ${id}`);
   }
-  const segs = audioSegments(layout?.audioTimeline?.cues || [], lens, lists);
+  const segs = audioSegments(layout?.audioTimeline?.cues || [], lens, lists, { bpm: layout?.audioTimeline?.bpm, bpms: opt.bpms });
   for (const s of segs) {
     if (s.stop || !s.track) continue;
     let abs = null;
@@ -99,9 +99,11 @@ async function regiaSet(layout, opt = {}) {
     const d = Math.max(0.05, (Number.isFinite(s.end) ? s.end : s.start + s.len) - s.start);
     const next = segs[segs.indexOf(s) + 1];
     const fo = next && Number.isFinite(s.end) && s.end < s.start + s.len ? Math.min(next.fade || 0, d) : 0;
-    audioItems.push({ id: ++nid, t: r2(s.start), d: r2(d), src: aName(p), fi: r2(Math.min(s.fade || 0, d)), fo: r2(fo), vol: 1, in: 0 });
+    audioItems.push({ id: ++nid, t: r2(s.start), d: r2(d), src: aName(p), fi: r2(Math.min(s.fade || 0, d)), fo: r2(fo), vol: 1, in: r2(s.in || 0) });
     end = Math.max(end, s.start + d);
     report.audio++;
+    // la traccia audio della Regia suona solo a velocita' naturale: ai BPM dello show il brano va fuori col video
+    if (s.rate && Math.abs(s.rate - 1) > 1e-3) report.veloci.push((opt.titles && opt.titles.get(s.track)) || s.track);
   }
   report.skipped.patchdeck = (layout?.videoTimeline?.cues || []).length;
 
@@ -130,6 +132,8 @@ async function regiaSet(layout, opt = {}) {
  * Video nuovo (un set fatto da regiaSet con le sole clip) dentro un montaggio che c'e' gia'
  * (23/12/2026, timeline da descrizione): cambiano solo le tracce clip di CH1 e CH2 e i file nei
  * loro bin; canali (sorgente, effetti, tinta), scene, scaletta, audio, cue e le altre tracce restano.
+ * 29/12: CH1 e CH2 vanno su THRU: le clip si dissolvono da sole, e su A/B col crossfader a meta'
+ * si vedevano a mezza luce.
  * -> set nuovo (cur non viene toccato)
  */
 function mergeVideo(cur, fresh) {
@@ -140,6 +144,7 @@ function mergeVideo(cur, fresh) {
   const fch = fresh.ch || [];
   for (let i = 0; i < 2; i++) {
     if (!set.ch[i]) set.ch[i] = chan([]);
+    set.ch[i].ab = 'T';
     const bin = Array.isArray(set.ch[i].bin) ? set.ch[i].bin : (set.ch[i].bin = []);
     for (const p of fch[i]?.bin || []) if (!bin.includes(p)) bin.push(p);
   }

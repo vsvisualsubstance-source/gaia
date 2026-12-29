@@ -49,7 +49,8 @@ test('piano sulla musica: la prima battuta del brano nuovo cade sull\'uscita di 
   const r = await planMusic(OL, T, async id => M[id], { bpm: 120, duration: 600 });
   assert.ok(r.picks.length >= 3); assert.equal(new Set(r.picks.map(p => p.id)).size, r.picks.length);
   for (let i = 1; i < r.picks.length; i++) {
-    const p = r.picks[i - 1], n = r.picks[i], battuta = (n.time + M[n.id].inizio - p.time - M[p.id].inizio) / 2;
+    const p = r.picks[i - 1], n = r.picks[i], battuta = (n.time - p.time) / 2;   // le cue partono dall'ingresso, sulla battuta
+    assert.equal(r.cues[i].in, M[n.id].inizio);
     assert.ok(Math.abs(battuta - Math.round(battuta)) < 0.002, `fuori battuta: ${battuta}`);
   }
   assert.ok(r.picks.some(p => p.mix && p.fade === 16));

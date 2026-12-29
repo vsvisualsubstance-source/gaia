@@ -8,7 +8,7 @@
 //!                [--bridge ws://127.0.0.1:8080/ | off] [--finestra = non ingrandita]
 //!
 //! Codice: view.rs (dallo stato del motore ai dati), engine.rs (collegamento al motore), decks.rs
-//! (disegno dei deck), mode.rs, lib_ui.rs (libreria e playlist), bridge.rs (Plancia), common.rs;
+//! (disegno dei deck), points.rs (sezioni, Ingresso e Uscita), mode.rs, lib_ui.rs (libreria e playlist), bridge.rs (Plancia), common.rs;
 //! actions_deck.rs e actions_lib.rs (cosa fanno i tasti); library.rs (cache delle analisi).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -22,6 +22,7 @@ mod engine;
 mod lib_ui;
 mod library;
 mod mode;
+mod points;
 mod view;
 
 // i moduli si vedono fra loro con `use crate::*`

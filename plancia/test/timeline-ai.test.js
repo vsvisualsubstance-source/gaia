@@ -278,6 +278,18 @@ test('auditRegia: clips past the end, overlaps on a channel, fades, missing file
   assert.match(r([{ id: 6, type: 'clip', ch: 2, mute: true, items: [{ id: 1, t: 0, d: 5, src: 'lava' }] }])[0].msg, /muta/);
   assert.match(r([{ id: 1, type: 'clip', ch: 0, items: [{ id: 7, t: 70, d: 5, src: 'm:' + 'x'.repeat(60) + '.mp4' }] }])[0].msg, /^"x{30}…"/);
   assert.deepEqual(auditRegia(null), []);
+  // 29/12: automazione del fader su un canale senza clip, clip su A/B col crossfader a meta'
+  const demo = { xf: 0.47, ch: [{ ab: 'A', src: 'black' }, { ab: 'B', src: 'black' }, { ab: 'T', src: 'spectra' }], tl: { tracks: [
+    { id: 2, type: 'clip', ch: 0, items: [{ id: 1, t: 0, d: 5, src: 'plasma' }] }, { id: 3, type: 'clip', ch: 1, items: [] },
+    { id: 5, type: 'auto', path: 'xf', keys: [{ t: 0, v: 0 }, { t: 0, v: 0.47 }] }, { id: 6, type: 'auto', path: 'ch.2.fader', mode: 'linear', keys: [{ t: 24, v: 0 }, { t: 30, v: 0.8 }] }] } };
+  const q = auditRegia(demo, { duration: 60 });
+  assert.deepEqual(q.map(x => [x.track, x.t, x.fix]), [
+    ['REGIA', 0, { op: 'rgThru', ch: [0], label: 'Metti CH1 su THRU' }],
+    ['REGIA CH3', 24, { op: 'rgLane', tr: 6, label: "Togli l'automazione del fader di CH3" }]]);
+  demo.ch[0].ab = 'T'; demo.tl.tracks[3].mute = true;
+  assert.deepEqual(auditRegia(demo, { duration: 60 }), []);
+  demo.ch[0].ab = 'A'; demo.tl.tracks[2].keys = [{ t: 0, v: 0 }, { t: 9, v: 1 }];
+  assert.deepEqual(auditRegia(demo, { duration: 60 }), [], 'crossfader mosso apposta');
 });
 
 test('auditStage: address, universe, groups, models, project vs DMX Master; only ⇪ TD has a button', () => {

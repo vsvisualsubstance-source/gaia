@@ -68,7 +68,7 @@ async function library(force) {
   if (!force && index && Date.now() - index.at < RESCAN_MS) return index.list;
   dirSeen = new Map();
   let names = [];
-  try { names = (await fs.promises.readdir(CACHE)).filter(n => n.endsWith('.json') && !n.endsWith('.sezioni.json')); } catch { /* nessuna analisi ancora */ }
+  try { names = (await fs.promises.readdir(CACHE)).filter(n => n.endsWith('.json') && !/\.(sezioni|mix)\.json$/.test(n)); } catch { /* nessuna analisi ancora */ }
   // 2/12/2026: 6000 analisi = 460 MB di JSON (forme d'onda, griglie) rilette per intero ogni 30 s:
   // il bridge si fermava mezzo secondo a liberare la memoria. Ora si rilegge solo un file cambiato
   // e si tengono i campi del riassunto; il riassunto si rifa' sempre (dischi collegati o no)
@@ -149,7 +149,56 @@ async function mappa(id, { onda = false } = {}) {
   const c = await mappaCalcolata(id); let mano = null;
   try { mano = JSON.parse(await fs.promises.readFile(sezioniFile(id), 'utf8')); } catch { /* nessuna correzione */ }
   const s = mano ? songMap.correggi(c.m, mano.sezioni, c.t.seconds) : null;
-  return { id, title: c.t.title, artist: c.t.artist, seconds: c.t.seconds, bpm: c.t.bpm, ...c.m, ...(s ? { sezioni: s, sicura: true, note: [], mano: true } : {}), controllata: !!mano?.ok, ...(onda ? { onda: c.onda, auto: c.m.sezioni } : {}) };
+  const m = { id, title: c.t.title, artist: c.t.artist, seconds: c.t.seconds, bpm: c.t.bpm, ...c.m, ...(s ? { sezioni: s, sicura: true, note: [], mano: true } : {}), controllata: !!mano?.ok };
+  // la griglia dice se un punto si aggancia: correggere le sezioni a mano non la rende sicura
+  m.mix = songPoints.punti({ ...m, sicura: c.m.sicura }, await leggiMix(id));
+  return { ...m, ...(onda ? { onda: c.onda, auto: c.m.sezioni } : {}) };
+}
+// Ingresso e Uscita (song-points.js): a mano dalla pagina /brani/ e dalle Console, imparati dal vivo (audio-learn.js)
+const songPoints = require('./song-points');
+const mixFile = id => path.join(CACHE, validId(id) + '.mix.json');
+async function leggiMix(id) { try { return JSON.parse(await fs.promises.readFile(mixFile(id), 'utf8')); } catch { return null; } }
+let codaMix = Promise.resolve();   // una scrittura per volta: mano e dal vivo toccano lo stesso file
+const cambiaMix = (id, f) => { const p = codaMix.then(async () => {
+  const s = (await leggiMix(id)) || {}, j = { mano: { ...s.mano }, prove: Array.isArray(s.prove) ? s.prove : [] };
+  await f(j);
+  const file = mixFile(id);
+  if (!Object.keys(j.mano).length && !j.prove.length) { await fs.promises.rm(file, { force: true }); return; }
+  await fs.promises.writeFile(file + '.tmp', JSON.stringify({ ...j, updated: new Date().toISOString() }));
+  await fs.promises.rename(file + '.tmp', file);
+}); codaMix = p.catch(() => {}); return p; };
+// j = {in?, out?: secondi, null = toglie il punto a mano; libero: non agganciare alla battuta; scorda: via le prove dal vivo}
+async function salvaMix(id, j) {
+  const c = await mappaCalcolata(id), g = { ...c.m, seconds: c.t.seconds };
+  await cambiaMix(id, s => {
+    for (const k of ['in', 'out']) {
+      if (!j || !(k in j)) continue;
+      const v = songPoints.secondi(j[k]);
+      if (v == null) delete s.mano[k];
+      else if (v > g.seconds) throw new Error('punto oltre la fine del brano');
+      else s.mano[k] = j.libero ? Math.round(v * 1000) / 1000 : songPoints.aggancia(g, v);
+    }
+    if (s.mano.in != null && s.mano.out != null && s.mano.out < s.mano.in + songPoints.MIN_DURATA) throw new Error(`l'Uscita deve stare almeno ${songPoints.MIN_DURATA} secondi dopo l'Ingresso`);
+    if (j?.scorda) s.prove = [];
+  });
+  return mappa(id, { onda: true });
+}
+// una volta suonato dal vivo: {id, in?, out?}
+async function aggiungiProva({ id, in: a, out: b }) {
+  await mappaCalcolata(id);
+  const p = { at: new Date().toISOString() }, x = songPoints.secondi(a), y = songPoints.secondi(b);
+  if (x != null) p.in = Math.round(x * 100) / 100;
+  if (y != null) p.out = Math.round(y * 100) / 100;
+  await cambiaMix(id, s => { s.prove = [...s.prove, p].slice(-songPoints.MAX_PROVE); });
+}
+// punti a mano o imparati (non quelli calcolati) di piu' brani, per le playlist della timeline: {id: [in, out]}
+async function puntiDi(ids) {
+  const out = {};
+  for (const id of new Set((Array.isArray(ids) ? ids : []).map(String).filter(x => /^[0-9a-f]{16}$/.test(x)).slice(0, 2000))) {
+    if (!await leggiMix(id)) continue;
+    try { const { mix, seconds } = await mappa(id); if (mix.da.in !== 'auto' || mix.da.out !== 'auto') out[id] = [mix.da.in === 'auto' ? 0 : mix.in, mix.da.out === 'auto' ? seconds : mix.out]; } catch { /* senza analisi */ }
+  }
+  return out;
 }
 // j = {sezioni: [{t, tipo}] (vuoto = quelle automatiche), ok: controllata da una persona}
 async function salvaMappa(id, j) {
@@ -260,4 +309,4 @@ async function saveMusicRoots(list) {
   return clean;
 }
 
-module.exports = { CACHE, ROOT, isAbs, normDir, musicRoots, saveMusicRoots, cleanRoots, library, track, mappa, salvaMappa, mappeFatte, trackFile, cues, saveCues, fromFilename, playlists, savePlaylists, cleanPlaylists };
+module.exports = { CACHE, ROOT, isAbs, normDir, musicRoots, saveMusicRoots, cleanRoots, library, track, mappa, salvaMappa, mappeFatte, salvaMix, aggiungiProva, puntiDi, trackFile, cues, saveCues, fromFilename, playlists, savePlaylists, cleanPlaylists };

@@ -7,28 +7,41 @@ const TM_NOMI={intro:'Intro',pieno:'Pieno',break:'Break',salita:'Salita',drop:'D
 function tmEnergy(E,s){return Math.max(0,Math.min(100,Math.round(E*(.35+.65*s.energia/100)+(s.tipo==='drop'?8:0))))}
 const tmModuli=t=>[1,.5,2].map(m=>t*m);
 
-// dove il brano lascia il posto al prossimo: secondi del brano. want = quando servirebbe (salto di energia), o null
+// dove il brano lascia il posto al prossimo: secondi del brano. want = quando servirebbe (salto di energia), o null.
+// Un'Uscita messa a mano o imparata dal vivo (m.mix, bridge song-points.js) vale sempre
 function tmUscita(m,want=null){
-  const S=m.sezioni,min=Math.min(45,m.seconds*.3);
+  const S=m.sezioni,min=tmIngresso(m)+Math.min(45,m.seconds*.3);
+  if(m.mix&&m.mix.da.out!=='auto')return m.mix.out;
   if(want!=null){const c=S.filter(s=>s.t>=min).sort((a,b)=>Math.abs(a.t-want)-Math.abs(b.t-want))[0];if(c&&Math.abs(c.t-want)<=20)return c.t}
   const u=S.find(s=>s.tipo==='uscita'&&s.t>=m.seconds*.5);
-  if(u)return u.t;
+  if(u&&u.t>=min)return u.t;
   // senza uscita: 8 battute prima della fine, sulla battuta
   const b=m.battuta||2,n=Math.floor((m.seconds-(m.inizio||0))/b)-8;
   return Math.max(min,(m.inizio||0)+n*b);
 }
-// passaggio dal brano a al brano b: con lo stesso tempo si sovrappongono 8 o 4 battute, se no una sola
-function tmPassaggio(a,b,coda,secco){
-  const diff=Math.min(...tmModuli(b.bpm).map(x=>Math.abs(x-a.bpm)/a.bpm)),ok=a.sicura&&b.sicura&&diff<=.004,bar=a.battuta||2;
+// da dove parte il brano: l'Ingresso, o la sua prima battuta
+const tmIngresso=m=>m.mix?m.mix.in:m.inizio||0;
+// mappa di un brano ai BPM dello show: tutti i tempi in secondi di show (rate = velocita' del brano)
+function tmScala(m,rate,bpm){
+  const s=v=>v/rate;
+  return{...m,bpm,seconds:s(m.seconds),inizio:s(m.inizio||0),battuta:s(m.battuta||240/m.bpm),sezioni:m.sezioni.map(z=>({...z,t:s(z.t),d:s(z.d)})),...(m.mix?{mix:{...m.mix,in:s(m.mix.in),out:s(m.mix.out)}}:{})};
+}
+// passaggio dal brano a al brano b: con lo stesso tempo si sovrappongono 32, 16, 8 o 4 battute (max = quante ne
+// vuole lo stile, song-mix.js), se no una sola
+function tmPassaggio(a,b,coda,secco,max=8){
+  const diff=Math.min(...tmModuli(b.bpm).map(x=>Math.abs(x-a.bpm)/a.bpm)),ok=a.sicura&&b.sicura&&diff<=.004,bar=240/a.bpm||2;
   if(secco)return{fade:Math.min(1,bar),mix:false};
-  for(const n of ok?[8,4]:[])if(n*bar<=coda&&n*bar<=30)return{fade:n*bar,mix:true};
+  for(const n of ok?[32,16,8,4].filter(x=>x<=max):[])if(n*bar<=coda+.01&&n*bar<=64)return{fade:n*bar,mix:true};
   return{fade:Math.max(.5,Math.min(ok?2*bar:bar,coda)),mix:false};
 }
-async function planMusic(outline,tracks,getMappa,{bpm=0,prompt='',duration=0,rnd=0,seed=1}={}){
+// Tutto ai BPM dello show (bpm; senza, quelli del primo brano): si scelgono solo brani che ci arrivano entro il 25%.
+// stile = come si mixa, da /api/brani/stile {stile, brani:{id: stile}}; torna anche {bpm, mix} per layout.audioTimeline
+async function planMusic(outline,tracks,getMappa,{bpm=0,prompt='',duration=0,rnd=0,seed=1,stile=null}={}){
   const secs=(outline?.sections||[]).filter(s=>+s.seconds>0),warnings=[],D=+duration||secs.reduce((a,s)=>a+ +s.seconds,0),sum=secs.reduce((a,s)=>a+ +s.seconds,0)||1;
-  const pool=tlMusicPool(tracks,prompt,warnings),vuoto={cues:[],picks:[],outline:null,warnings};
-  if(!pool.length||!secs.length)return vuoto;
-  let r=seed>>>0||1,B=+bpm>0?+bpm:0;const rand=()=>(r=(Math.imul(r,1664525)+1013904223)>>>0)/4294967296;
+  const tutti=tlMusicPool(tracks,prompt,warnings),vuoto={cues:[],picks:[],outline:null,warnings};
+  if(!tutti.length||!secs.length)return vuoto;
+  const B=+bpm>0?+bpm:tlBpmShow(tutti,+(secs[0].energy??50)),pool=tlAlTempo(tutti,B,warnings);if(!pool.length)return vuoto;
+  let r=seed>>>0||1;const rand=()=>(r=(Math.imul(r,1664525)+1013904223)>>>0)/4294967296;
   const bounds=[];{let t=0;for(const s of secs){bounds.push({t,s});t+=+s.seconds*D/sum}}
   const at=t=>{let b=bounds[0];for(const x of bounds)if(x.t<=t+.01)b=x;return b.s},en=t=>+(at(t).energy??50);
   const picks=[],cues=[],used=new Set();let X=0,prev=null,coda=0,secco=false,senza=0;
@@ -40,33 +53,35 @@ async function planMusic(outline,tracks,getMappa,{bpm=0,prompt='',duration=0,rnd
     if(rnd){const k=Math.floor(rand()*Math.min(4,ranked.length));ranked.unshift(ranked.splice(k,1)[0])}
     let t=null,m=null;for(const[,x]of ranked){const y=await getMappa(x.id);if(y?.sezioni?.length&&(y.sicura||!m)){t=x;m=y;if(y.sicura)break}}
     if(!t){senza+=ranked.length;ranked.forEach(([,x])=>used.add(x.id));continue}
-    if(!B)B=t.bpm;used.add(t.id);
-    // la prima battuta del brano nuovo cade sul confine X del brano prima
-    const p=prev?tmPassaggio(prev.m,m,coda,secco):{fade:0,mix:false},start=Math.max(0,prev?X-(m.inizio||0):0);
-    const k={time:+start.toFixed(3),id:t.id,title:t.title,artist:t.artist,bpm:t.bpm,camelot:t.camelot,energy:tlTrackEnergy(t),match:prev?tlCamelotOk(t.camelot,prev.t.camelot):null,mix:p.mix,fade:+p.fade.toFixed(3),sicura:!!m.sicura};
-    picks.push(k);cues.push({time:k.time,label:at(X).name||`Musica ${cues.length+1}`,fade:k.fade,src:{kind:'track',id:t.id}});
+    used.add(t.id);const grezza=m,st=stile?.brani?.[t.id];m=tmScala(m,t.rate,B);
+    // l'Ingresso del brano nuovo cade sul confine X del brano prima. start = dove sarebbe il secondo 0 del brano
+    const p=prev?tmPassaggio(prev.m,m,coda,secco,(st||stile?.stile)?.battute):{fade:0,mix:false},da=+tmIngresso(grezza).toFixed(3),start=X-da/t.rate;
+    const k={time:+X.toFixed(3),da,zero:start,punti:m.mix?.da||null,id:t.id,title:t.title,artist:t.artist,bpm:t.bpm,rate:t.rate,camelot:t.camelot,energy:tlTrackEnergy(t),match:prev?tlCamelotOk(t.camelot,prev.t.camelot):null,mix:p.mix,fade:+p.fade.toFixed(3),sicura:!!m.sicura};
+    picks.push(k);cues.push({time:k.time,label:at(X).name||`Musica ${cues.length+1}`,fade:k.fade,...(da>0?{in:da}:{}),...(st?{mix:st}:{}),src:{kind:'track',id:t.id}});
     // un salto forte di energia nella scaletta (40 o piu') cambia brano al confine piu' vicino
-    const jump=bounds.find(b=>b.t>=start+45&&b.t<start+m.seconds-15&&b.t<=D-45&&Math.abs(+b.s.energy-E)>=40);
+    const jump=bounds.find(b=>b.t>=X+45&&b.t<start+m.seconds-15&&b.t<=D-45&&Math.abs(+b.s.energy-E)>=40);
     const out=tmUscita(m,jump?jump.t-start:null);
     prev={t,m,start};X=start+out;coda=m.seconds-out;secco=!!jump&&Math.abs(X-jump.t)<=20&&+jump.s.energy>E;k.out=X;
   }
   if(!picks.length){warnings.push(senza?'musica: i brani adatti non hanno una mappa, rifai "Analizza…" nella Console Audio.':'musica: nessun brano adatto.');return vuoto}
+  // il passaggio finisce prima che entri il brano dopo
+  picks.forEach((p,i)=>{const g=(picks[i+1]?.time??Infinity)-p.time;while(p.fade>g&&p.fade>1)p.fade/=2;cues[i].fade=p.fade=+p.fade.toFixed(3)});
   // fine dello show: sul confine di battuta piu' vicino, con la sfumatura; se la musica finisce prima resta silenzio
   const ult=prev.start+prev.m.seconds;
   if(ult>D+.5)cues.push({time:+Math.max(0,D-4).toFixed(3),label:'Fine musica',fade:4,src:{kind:'stop',id:''}});
   else if(ult<D-2)warnings.push(`musica: l'ultimo brano finisce ${Math.round(D-ult)} s prima della fine.`);
-  if(+bpm>0&&picks.some(p=>Math.min(...tmModuli(p.bpm).map(x=>Math.abs(x-bpm)/bpm))>.06))warnings.push(`musica: qualche brano è lontano da ${bpm} BPM (più del 6%), non c'era di meglio in libreria.`);
+  tlVeloci(picks,B,warnings);
   const inc=picks.filter(p=>!p.sicura);if(inc.length)warnings.push(`musica: battiti poco sicuri in ${inc.map(p=>`"${p.title}"`).join(', ')}: controlla i cambi nella Mappa dei brani.`);
   const sez=await tmSezioni(picks,getMappa,D,at);
-  return{cues,picks,warnings,outline:{...outline,bpm:Math.round(B),esatta:true,sections:sez}};
+  return{cues,picks,warnings,bpm:B,mix:stile?.stile||null,outline:{...outline,bpm:B,esatta:true,sections:sez}};
 }
 // sezioni dei brani -> sezioni dello show, senza buchi: corte unite, lunghe divise a 32 battute
 async function tmSezioni(picks,getMappa,D,at,{min=12,max=100,tetto=60}={}){
   let l=[];
   for(let i=0;i<picks.length;i++){
-    const p=picks[i],m=await getMappa(p.id),da=i?picks[i-1].out:0,a=i+1<picks.length?Math.min(D,p.out):D;
+    const p=picks[i],y=await getMappa(p.id),m=p.rate?tmScala(y,p.rate,y.bpm*p.rate):y,da=i?picks[i-1].out:0,a=i+1<picks.length?Math.min(D,p.out):D;
     for(const s of m.sezioni){
-      const t=Math.max(da,p.time+s.t),f=Math.min(a,p.time+s.t+s.d);if(f-t<.05)continue;
+      const t=Math.max(da,p.zero+s.t),f=Math.min(a,p.zero+s.t+s.d);if(f-t<.05)continue;
       // tratti lunghi uguali: un cambio ogni 32 battute (il pubblico lo sente li')
       const b32=32*(m.battuta||2),pezzi=f-t>Math.max(max,b32*1.5)?Math.max(1,Math.round((f-t)/b32)):1;
       for(let k=0;k<pezzi;k++){const x=t+k*b32,y=k+1<pezzi?t+(k+1)*b32:f;l.push({t:x,f:y,tipo:k&&s.tipo==='drop'?'pieno':s.tipo,energia:s.energia,brano:p.id,titolo:p.title})}
@@ -85,4 +100,4 @@ async function tmSezioni(picks,getMappa,D,at,{min=12,max=100,tetto=60}={}){
   return l.map(s=>{const o=at((s.t+s.f)/2);
     return{name:`${String(o.name||'').slice(0,28)} · ${TM_NOMI[s.tipo]}`.replace(/^ · /,''),seconds:+(s.f-s.t).toFixed(3),energy:tmEnergy(+(o.energy??50),s),mood:o.mood||'',colors:o.colors||'',tipo:s.tipo,brano:s.brano,titolo:s.titolo}});
 }
-if(typeof module==='object'&&module.exports){const T=require('./65-timeline-ai');globalThis.tlMusicPool??=T.tlMusicPool;globalThis.tlTrackScore??=T.tlTrackScore;globalThis.tlTrackEnergy??=T.tlTrackEnergy;globalThis.tlCamelotOk??=T.tlCamelotOk;module.exports={planMusic,tmSezioni,tmUscita,tmPassaggio,tmEnergy}}
+if(typeof module==='object'&&module.exports){const T=require('./65-timeline-ai');globalThis.tlMusicPool??=T.tlMusicPool;globalThis.tlTrackScore??=T.tlTrackScore;globalThis.tlTrackEnergy??=T.tlTrackEnergy;globalThis.tlCamelotOk??=T.tlCamelotOk;globalThis.tlAlTempo??=T.tlAlTempo;globalThis.tlBpmShow??=T.tlBpmShow;globalThis.tlVeloci??=T.tlVeloci;module.exports={planMusic,tmScala,tmSezioni,tmUscita,tmIngresso,tmPassaggio,tmEnergy}}

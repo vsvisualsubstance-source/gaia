@@ -36,6 +36,9 @@ export struct DeckView {
     key-match: bool,
     key-weak: bool,
     lufs-text: string,
+    // Ingresso e Uscita del brano: -1 nessuno, 0 calcolato, 1 imparato dal vivo, 2 messo a mano
+    pt-in: int,
+    pt-out: int,
 }
 
 // fase rispetto all'altro deck in onda, aggiornata a ogni frame
@@ -159,6 +162,8 @@ component Deck inherits Rectangle {
     callback seek(float);
     callback hot-down(int);
     callback hot-up(int);
+    callback punto-down(int);
+    callback punto-up(int);
     callback nudge(int);
     callback trim-step(int, bool);
     callback range-next();
@@ -282,6 +287,9 @@ component Deck inherits Rectangle {
                 down => { root.hot-down(i); }
                 up => { root.hot-up(i); }
             }
+            // stessi gesti: tocco = salva qui, o salta se e' messo a mano; tenuto = toglie quello a mano
+            Btn { text: "INGRESSO"; width: 74px; font-size: 11px; on: d.pt-in > 0; on-color: d.pt-in == 1 ? #6fd0ff : Theme.warn; enabled: d.loaded; down => { root.punto-down(0); } up => { root.punto-up(0); } }
+            Btn { text: "USCITA"; width: 60px; font-size: 11px; on: d.pt-out > 0; on-color: d.pt-out == 1 ? #6fd0ff : Theme.warn; enabled: d.loaded; down => { root.punto-down(1); } up => { root.punto-up(1); } }
         }
         if root.grid-open: HorizontalLayout {
             spacing: 4px;
@@ -470,6 +478,8 @@ export component AppWindow inherits Window {
     callback deck-seek(string, float);
     callback hot-down(string, int);
     callback hot-up(string, int);
+    callback punto-down(string, int);
+    callback punto-up(string, int);
     callback nudge(string, int);
     callback trim-step(string, int, bool);
     callback range-next(string);
@@ -651,6 +661,8 @@ export component AppWindow inherits Window {
                 ph: root.phase-a;
                 hot-down(n) => { root.hot-down("A", n); }
                 hot-up(n) => { root.hot-up("A", n); }
+                punto-down(n) => { root.punto-down("A", n); }
+                punto-up(n) => { root.punto-up("A", n); }
                 nudge(v) => { root.nudge("A", v); }
                 trim-step(v, down) => { root.trim-step("A", v, down); }
                 range-next => { root.range-next("A"); }
@@ -749,6 +761,8 @@ export component AppWindow inherits Window {
                 ph: root.phase-b;
                 hot-down(n) => { root.hot-down("B", n); }
                 hot-up(n) => { root.hot-up("B", n); }
+                punto-down(n) => { root.punto-down("B", n); }
+                punto-up(n) => { root.punto-up("B", n); }
                 nudge(v) => { root.nudge("B", v); }
                 trim-step(v, down) => { root.trim-step("B", v, down); }
                 range-next => { root.range-next("B"); }

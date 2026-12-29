@@ -30,6 +30,7 @@ function connect(){
     showInfo(`Show "${m.name}" caricato (progetto ${m.project}) · timeline luci: ${m.td}`+(n?` · ${n} file mancanti`:''));return}   // pacchetto show (show-package.js)
   if(m.type==='engine_vtl'){const was=!!(G.evTlSt&&G.evTlSt.engine);G.evTlSt=m.state||null;if(was!==!!(G.evTlSt&&G.evTlSt.engine))refreshShowTimelines();return}  // timeline del motore video
   if(m.type==='audio_auto'){G.audioAuto=m.state||null;return}
+  if(m.type==='audio_mix'){auMixDetto(m.id);return}   // sezioni, Ingresso o Uscita di un brano cambiati
   if(m.type==='audio_played'){G.audioPlayed=m.state||null;return}   // brani gia' suonati nella sessione (audio-played.js)
   // analisi dei brani (audio-analyze.js nel bridge): a fine analisi la libreria si ricarica
   if(m.type==='audio_analyze'){const was=G.audioAnalyze,j=G.audioAnalyze=m.state||null;

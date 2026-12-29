@@ -90,7 +90,7 @@ async function regiaConvert() {
     const j = await fetch('/api/show/regia-convert', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.json());
     if (!j.ok) { showError('Montaggio non creato: ' + (j.error || 'errore')); return; }
     const r = j.report || {}, miss = (r.missing || []).length, pd = r.skipped?.patchdeck || 0;
-    showInfo(`Montaggio creato: ${r.clips || 0} clip video, ${r.audio || 0} audio${miss ? `, ${miss} file non trovati` : ''}${pd ? `, ${pd} cue PatchDeck non passano` : ''}. Si cambia nella Regia (REGIA ↗).`);
+    showInfo(`Montaggio creato: ${r.clips || 0} clip video, ${r.audio || 0} audio${miss ? `, ${miss} file non trovati` : ''}${pd ? `, ${pd} cue PatchDeck non passano` : ''}${r.veloci?.length ? `, ${r.veloci.length} brani nella Regia restano a velocità naturale` : ''}. Si cambia nella Regia (REGIA ↗).`);
     rgEnsure(true);
   } catch (e) { showError('Montaggio non creato: ' + e.message); }
 }

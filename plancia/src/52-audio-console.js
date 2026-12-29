@@ -105,13 +105,29 @@ async function auLoad(deck,id,via){
 async function auFetchTrack(deck,id){
   const d=AU.decks[deck];d.loading=true;
   try{const r=await(await fetch('/api/audio/track?id='+encodeURIComponent(id))).json();if(!r.ok)throw new Error(r.error);
-    const t=r.track;Object.assign(d,{track:t,wave:auWave(t),overImg:null});
+    const t=r.track;Object.assign(d,{track:t,wave:auWave(t),overImg:null,mappa:null});auFetchMappa(deck,id);
     if(!AU.live){Object.assign(d,{pos:0,cue:t.first_beat||0,hot:Array(AU_HOT_SAVED).fill(null),playing:false,preview:false,nudge:0});
       // punti salvati con la traccia: si riparte dal cue
       if(t.cues){d.cue=t.cues.cue??d.cue;d.hot=Array.from({length:AU_HOT_SAVED},(_,i)=>t.cues.hot?.[i]??null)}
       d.pos=d.cue}}
   catch(e){showError('Console Audio: traccia non caricata ('+e.message+').')}
   d.loading=false;
+}
+// 29/12: sezioni del brano, Ingresso e Uscita (bridge: song-map.js, song-points.js); stesso archivio della pagina /brani/
+const AU_SEZ={intro:'#7fa6c9',pieno:'#4fb8a0',break:'#a88be0',salita:'#e8c04a',drop:'#ff7b54',uscita:'#8a94a3'},AU_PUNTO={mano:'#ffb23e',live:'#6fd0ff',auto:'#98a0ad'};
+async function auFetchMappa(deck,id){
+  try{const r=await(await fetch('/api/brani/mappa?id='+encodeURIComponent(id),{cache:'no-store'})).json(),d=AU.decks[deck];if(r.ok&&d.track?.id===id)d.mappa={sezioni:r.sezioni||[],mix:r.mix||null}}catch{/* senza mappa il deck funziona lo stesso */}
+}
+function auMixDetto(id){for(const k of['A','B'])if(AU.decks[k].track?.id===id)auFetchMappa(k,id)}
+// come gli hot cue: non messo a mano = salva qui; messo a mano = salta li'; tenuto = toglie quello a mano
+function auPunto(k,q,via){
+  const d=AU.decks[k],id=d.track?.id,x=d.mappa?.mix;if(!id)return;
+  if(!via&&x?.da[q]==='mano'){auCmd({cmd:'deck.seek',deck:k,pos:x[q]});return}
+  if(via&&x?.da[q]!=='mano')return;
+  const nome=q==='in'?'Ingresso':'Uscita';
+  fetch('/api/brani/mix?id='+encodeURIComponent(id),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({[q]:via?null:d.pos,libero:!d.snap})}).then(r=>r.json())
+    .then(r=>{if(!r.ok)throw new Error(r.error);if(d.track?.id===id)d.mappa={sezioni:r.sezioni,mix:r.mix};showInfo(via?`${nome} a mano tolto: vale ${r.mix.da[q]==='live'?'quello imparato dal vivo':'quello calcolato'} (${auFmt(r.mix[q])}).`:`${nome} a ${auFmt(r.mix[q])}.`)})
+    .catch(e=>showError(`${nome} non salvato: ${e.message}`));
 }
 // stato dal motore vero: e' lui la fonte di verita'
 function auApplyState(s){
@@ -282,6 +298,7 @@ function auDrawWave(cv,d,col,dk){
     if(ms!=null&&ok){const sh=ms/1000;let j=Math.ceil((t0-fb-sh)/p);g.fillStyle='#3fe0d0';
       for(let t=fb+j*p+sh;t<t0+span;t+=p){const x=(t-t0)*pps;g.fillRect(x-1,H*.78,2,H*.22)}}}
   const mark=(t,c)=>{const x=(t-t0)*pps;if(x<0||x>W)return;g.fillStyle=c;g.beginPath();g.moveTo(x-6,0);g.lineTo(x+6,0);g.lineTo(x,9);g.fill()};
+  const mx=d.mappa?.mix;if(mx)for(const q of['in','out']){const x=(mx[q]-t0)*pps;if(x>=-2&&x<=W){g.fillStyle=AU_PUNTO[mx.da[q]];g.fillRect(x-1,0,2,H);g.fillRect(q==='in'?x:x-10,H-5,10,5)}}
   mark(d.cue,'#ff5d5d');d.hot.forEach(t=>t!=null&&mark(t,'#4fd18b'));
   g.fillStyle=col;g.fillRect(W/2-1,0,2,H);
 }
@@ -338,6 +355,10 @@ function auDrawOver(cv,d,col){
     d.overImg=o}
   g.drawImage(d.overImg,0,0);
   const px=d.pos/d.track.seconds*W;g.fillStyle='rgba(12,14,17,.55)';g.fillRect(0,0,px,H);
+  // sezioni: fascia colorata in basso; Ingresso e Uscita: bandierine (ambra a mano, azzurre imparate, grigie calcolate)
+  const mp=d.mappa,sec=d.track.seconds;
+  if(mp){const h=Math.max(3,Math.round(H*.14));for(const s of mp.sezioni){g.fillStyle=AU_SEZ[s.tipo]||'#8a94a3';g.fillRect(s.t/sec*W,H-h,Math.max(1,s.d/sec*W-1),h)}
+    if(mp.mix)for(const q of['in','out']){const x=mp.mix[q]/sec*W,l=Math.round(H*.3);g.fillStyle=AU_PUNTO[mp.mix.da[q]];g.fillRect(x-1,0,2,H);g.beginPath();g.moveTo(x,0);g.lineTo(x+(q==='in'?l:-l),0);g.lineTo(x,l);g.fill()}}
   g.fillStyle='#ff5d5d';g.fillRect(d.cue/d.track.seconds*W,0,2,H);
   g.fillStyle='#4fd18b';d.hot.forEach(t=>t!=null&&g.fillRect(t/d.track.seconds*W,0,2,H));
   g.fillStyle=col;g.fillRect(px-1,0,2,H);
@@ -371,7 +392,7 @@ function auDeckHtml(w){
     <button class="au-btn" data-au="sync">SYNC</button><button class="au-btn" data-au="master">MASTER</button><button class="au-btn" data-au="keylock">KEY</button>
     <button class="au-btn" data-au="grid" title="Correggi la griglia dei battiti di questa traccia (BPM e battito 1)">GRID</button>
   </div>
-  <div class="au-hot">${Array.from({length:AU_HOT},(_,i)=>`<button class="au-btn" data-au="hot" data-n="${i}" title="Vuoto: salva qui. Pieno: salta. Tieni premuto: cancella.">${i+1}</button>`).join('')}</div>
+  <div class="au-hot">${Array.from({length:AU_HOT},(_,i)=>`<button class="au-btn" data-au="hot" data-n="${i}" title="Vuoto: salva qui. Pieno: salta. Tieni premuto: cancella.">${i+1}</button>`).join('')}<button class="au-btn pt" data-au="punto" data-q="in">INGRESSO</button><button class="au-btn pt" data-au="punto" data-q="out">USCITA</button></div>
   <div class="au-grid" hidden>
     <button class="au-btn" data-au="gop" data-op="anchor" title="Il battito 1 della battuta (la cassa) è dove sta la testina: porta la testina sul colpo (trascina la forma d'onda) e tocca qui">⌖ 1 QUI</button>
     <button class="au-btn" data-au="gop" data-op="move" data-v="-0.005" title="Griglia 5 ms prima">‹ 5ms</button>
@@ -417,6 +438,8 @@ function auPaintDeck(el,w){
   on('[data-au=play]',d.playing);on('[data-au=sync]',d.sync);on('[data-au=master]',AU.master===k&&d.playing);on('[data-au=keylock]',d.keylock);
   box.querySelector('[data-au=play]').textContent=d.playing?'❚❚':'▶';
   box.querySelectorAll('[data-au=hot]').forEach(b=>b.classList.toggle('on',d.hot[+b.dataset.n]!=null));
+  box.querySelectorAll('[data-au=punto]').forEach(b=>{const x=d.mappa?.mix,q=b.dataset.q,da=x?.da[q];b.classList.toggle('on',da==='mano');b.classList.toggle('vivo',da==='live');
+    const t=(q==='in'?'Dove entra il brano':'Dove lascia il posto al prossimo')+(x?`: ${auFmt(x[q])}, ${da==='mano'?'messo a mano. Tocca: salta lì. Tieni premuto: toglie':(da==='live'?'imparato da come lo suoni':'calcolato')+'. Tocca: mettilo dove sta la testina'}`:'');if(b.title!==t)b.title=t});
   const r=box.querySelector('[data-au-r=tempo]');if(r&&document.activeElement!==r&&+r.value!==d.tempo)r.value=d.tempo;
   const s=box.querySelector('[data-au-s=range]');if(s&&document.activeElement!==s&&+s.value!==d.range)s.value=d.range;
 }
@@ -798,6 +821,7 @@ function auDown(e,el,w){
   else if(a==='nudge'){auCmd({cmd:'deck.nudge',deck:k,value:.04*+b.dataset.v});auHold={up:()=>auCmd({cmd:'deck.nudge',deck:k,value:0})}}
   else if(a==='hot'){const n=+b.dataset.n,t=setTimeout(()=>{auCmd({cmd:'deck.hotcue',deck:k,n,op:'clear'});auHold=null},600);
     auHold={up:()=>{clearTimeout(t);auCmd({cmd:'deck.hotcue',deck:k,n,op:'go'})}}}
+  else if(a==='punto'){const q=b.dataset.q,t=setTimeout(()=>{auPunto(k,q,true);auHold=null},600);auHold={up:()=>{clearTimeout(t);auPunto(k,q,false)}}}
   else if(a==='wave'){const d=AU.decks[k];if(!d.track)return;
     // trascinare la forma d'onda sposta la traccia sotto la testina (a sinistra = avanti)
     const r=b.getBoundingClientRect(),x0=e.clientX,p0=d.pos;

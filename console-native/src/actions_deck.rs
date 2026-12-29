@@ -85,6 +85,33 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, seconds: &Arc<Mutex<[f64
             }
         }
     });
+    // Ingresso e Uscita del brano (points.rs): stessi gesti degli hot cue
+    ui.on_punto_down({
+        let weak = ui.as_weak();
+        move |d, q| {
+            let key = format!("punto{d}{q}");
+            FIRED.with(|f| f.borrow_mut().remove(&key));
+            let (weak, k2, k) = (weak.clone(), key.clone(), deck_index(d.as_str()));
+            timer_start(&key, slint::TimerMode::SingleShot, 600, move || {
+                FIRED.with(|f| f.borrow_mut().insert(k2.clone()));
+                if let Some(ui) = weak.upgrade() {
+                    points::tasto(&ui, k, q as usize, true);
+                }
+            });
+        }
+    });
+    ui.on_punto_up({
+        let send = send.clone();
+        let weak = ui.as_weak();
+        move |d, q| {
+            let key = format!("punto{d}{q}");
+            timer_stop(&key);
+            let Some(ui) = weak.upgrade() else { return };
+            if !FIRED.with(|f| f.borrow_mut().remove(&key)) && let Some(t) = points::tasto(&ui, deck_index(d.as_str()), q as usize, false) {
+                send(json!({"cmd": "deck.seek", "deck": d.as_str(), "pos": t}));
+            }
+        }
+    });
     // nudge tenuto: piu' veloce o piu' lento finche' si tiene premuto
     ui.on_nudge({
         let send = send.clone();

@@ -141,7 +141,8 @@ pub(crate) fn frame(ui: &AppWindow) {
             }
             let image = match &d.data {
                 Some(l) => {
-                    let c = library::DetailCtx { l, pos: d.disp, span, bpm: l.track.bpm, cue: d.cue, hot: &d.hot, head: HEAD[k], ticks };
+                    let pt = points::di(&l.track.id).and_then(|p| p.pt).map(|p| p.map(|(t, da)| (t, points::COL_PUNTO[da])));
+                    let c = library::DetailCtx { pt, l, pos: d.disp, span, bpm: l.track.bpm, cue: d.cue, hot: &d.hot, head: HEAD[k], ticks };
                     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
                     library::detail_into(&c, w, h, buf.make_mut_bytes());
                     Image::from_rgba8(buf)
@@ -154,6 +155,15 @@ pub(crate) fn frame(ui: &AppWindow) {
     });
 }
 
+/// traccia intera di un deck, con le sezioni e i punti del brano se la Plancia li ha dati
+fn panoramica(l: &library::Loaded, k: usize) -> Image {
+    let mut px = library::overview_rgba(l, WAVE_W, WAVE_H, HEAD[k]);
+    if let Some(p) = points::di(&l.track.id) {
+        points::sulla_panoramica(&mut px, WAVE_W, WAVE_H, l.track.seconds, &p);
+    }
+    img(&px, WAVE_W, WAVE_H)
+}
+
 /// vista della forma d'onda cambiata: panoramiche rifatte e dettaglio ridisegnato al prossimo frame
 pub(crate) fn redraw_waves(ui: &AppWindow) {
     RENDER.with(|r| {
@@ -162,7 +172,7 @@ pub(crate) fn redraw_waves(ui: &AppWindow) {
             rd.rev += 1;
             rd.drawn = None;
             rd.overview = match &rd.data {
-                Some(l) => img(&library::overview_rgba(l, WAVE_W, WAVE_H, HEAD[k]), WAVE_W, WAVE_H),
+                Some(l) => panoramica(l, k),
                 None => Image::default(),
             };
         }
@@ -214,6 +224,11 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
     let mut ds = v.decks.into_iter();
     for k in 0..2 {
         let d = ds.next().unwrap_or_default();
+        // brano appena caricato (o griglia corretta: i punti stanno sulle battute): sezioni e punti dalla Plancia
+        if d.data.is_some() {
+            points::chiedi(ui, &d.id);
+        }
+        let [pt_in, pt_out] = points::tasti(&d.id);
         let wave = RENDER.with(|r| {
             let mut r = r.borrow_mut();
             let rd = &mut r[k];
@@ -225,7 +240,7 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
                 rd.data = data.clone();
                 rd.ph_show = None;
                 rd.overview = match data {
-                    Some(l) => img(&library::overview_rgba(l, WAVE_W, WAVE_H, HEAD[k]), WAVE_W, WAVE_H),
+                    Some(l) => panoramica(l, k),
                     None => Image::default(),
                 };
             }
@@ -268,6 +283,8 @@ pub(crate) fn apply(ui: &AppWindow, v: View) {
             key_match: !keys[1 - k].is_empty() && library::key_match(&keys[k], &keys[1 - k]),
             key_weak: d.key_weak,
             lufs_text: d.lufs_text.into(),
+            pt_in,
+            pt_out,
         };
         if k == 0 { ui.set_deck_a(dv) } else { ui.set_deck_b(dv) }
     }

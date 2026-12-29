@@ -59,7 +59,7 @@ prova d'ascolto con l'operatore. Non va in produzione in un giorno di show.
     "stop" sfuma e ferma; i brani si alternano su A e B;
   - a ogni passo (100 ms) il bridge confronta cosa dovrebbe suonare con lo
     stato del motore e corregge (carica, riposiziona oltre 0,3 s, play/pausa,
-    fader con rampe brevi, tempo naturale, crossfader al centro): salti nella
+    fader con rampe brevi, tempo naturale o BPM dello show, crossfader al centro): salti nella
     timeline, show in pausa e motore riavviato si sistemano da soli; il brano
     dopo si carica fermo sull'altro deck 30 s prima;
   - LIVE / TIMELINE come per il laser: in TIMELINE il bridge comanda deck e mixer.
@@ -301,6 +301,7 @@ sulle altre uscite e lo segnala nello stato.
   punti/s con 3 bande per i colori, dall'analisi 3), tonalita', LUFS, durata.
   Cache in `audio-engine/cache/`.
 - Preferiti: restano in Node-RED (`/gaia/music/favorites`).
+- **Ingresso e Uscita** (29/12/2026): dove il brano entra e lascia il posto, vedi [mappa-brani.md](mappa-brani.md).
 - **Punti della traccia** (come la collezione di Traktor): cue e 8 hot cue
   in `audio-engine/cache/<id>.cues.json` (`{cue, hot:[s|null ×8], updated}`),
   separati dall'analisi cosi' una rianalisi non li tocca. Oggi li scrive il

@@ -314,7 +314,7 @@ function showRoute(req, res) {
     body(96 * 1024 * 1024, j => {
       Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(j.layout || {}, {
         name: j.name, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile,
-        lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
+        lens: new Map(tracks.map(t => [t.id, t.seconds])), bpms: new Map(tracks.map(t => [t.id, t.bpm])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
       })).then(r => reply(200, { ok: true, ...r }), fail);
     });
   } else if (p === '/api/show/regia-current' && req.method === 'GET') {
@@ -374,7 +374,7 @@ function showRoute(req, res) {
         if (cur.set && !fromAi) return reply(200, { ok: false, error: 'il progetto ha già un montaggio della Regia' });
         return Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(src, {
           name: lay?._projectName, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile, look: id => catalogo.perClip(id),
-          lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
+          lens: new Map(tracks.map(t => [t.id, t.seconds])), bpms: new Map(tracks.map(t => [t.id, t.bpm])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
         })).then(async r => {
           const backup = fromAi ? await regiaSets.backup(id) : false;
           const set = cur.set ? regiaExport.mergeVideo(cur.set, r.set) : r.set;
@@ -625,7 +625,15 @@ function braniRotta(req, res) {
   const esito = job => job.then(o => json(200, { ok: true, ...o }), e => json(400, { ok: false, error: e.code === 'ENOENT' ? 'brano senza analisi' : e.message }));
   const corpo = fatto => { let b = ''; req.on('data', c => { b += c; if (b.length > 65536) req.destroy(); }); req.on('end', () => { let j; try { j = JSON.parse(b || '{}'); } catch { return json(400, { ok: false, error: 'JSON non valido' }); } fatto(j); }); };
   if (p === '/api/brani/mappa' && req.method === 'GET') return esito(audioLib.mappa(id, { onda: true }));
-  if (p === '/api/brani/mappa' && req.method === 'POST') return corpo(j => esito(audioLib.salvaMappa(id, j)));
+  // sezioni e punti cambiati: le Console aperte ridisegnano il brano
+  const detto = job => job.then(o => { broadcast({ type: 'audio_mix', id }); return o; });
+  if (p === '/api/brani/mappa' && req.method === 'POST') return corpo(j => esito(detto(audioLib.salvaMappa(id, j))));
+  // Ingresso e Uscita (song-points.js), a mano dalla pagina o da una Console
+  if (p === '/api/brani/mix' && req.method === 'POST') return corpo(j => esito(detto(audioLib.salvaMix(id, j))));
+  if (p === '/api/brani/punti' && req.method === 'POST') return corpo(j => esito(audioLib.puntiDi(j.ids).then(punti => ({ punti }))));
+  // come si mixa (song-mix.js): stile che vale adesso, schema a mano, dimentica
+  if (p === '/api/brani/stile' && req.method === 'GET') return esito(comeMixi.stato());
+  if (p === '/api/brani/stile' && req.method === 'POST') return corpo(j => esito(comeMixi.salva(j)));
   if (p === '/api/brani/mappe' && req.method === 'POST') return corpo(j => esito(Promise.all((Array.isArray(j.ids) ? j.ids : []).slice(0, 60).map(x => audioLib.mappa(String(x)).catch(() => null))).then(l => ({ mappe: l.filter(Boolean) }))));
   if (p === '/api/brani/fatte' && req.method === 'GET') return esito(audioLib.mappeFatte().then(fatte => ({ fatte })));
   if (p === '/brani') { res.writeHead(301, { location: '/brani/' }); return res.end(); }
@@ -1152,6 +1160,12 @@ const audioAnalyze = require('./audio-analyze').startAudioAnalyze({ broadcast, o
 // Salute dell'orologio dello show (clock-health.js): il bridge e' un follower, manda il suo rapporto
 const clockReport = require('./clock-health').startClockReport({ id: 'bridge-' + require('os').hostname().toLowerCase(), name: 'Bridge Plancia · ' + require('os').hostname() });
 const audioPlayed = require('./audio-played').startAudioPlayed({ engine: audioEngine, broadcast, file: path.join(path.dirname(STATE_FILE), 'audio-played.json') });
+const comeMixi = require('./song-mix').startComeMixi({ file: path.join(path.dirname(STATE_FILE), 'come-mixi.json'), bpmDi: async id => (await audioLib.library()).find(t => t.id === id)?.bpm });
+// Ingresso e Uscita, e come passa da un brano all'altro, imparati da chi suona a mano (audio-learn.js): mai da timeline, app Show o autoplay
+require('./audio-learn').startAudioLearn({ engine: { state: () => (audioEngine.up() ? audioEngine.state() : null) },
+  isManual: () => !runLayout()?.audioTimeline?.active && !nativeRuns('audioTimeline') && !audioAuto.active(),
+  salva: p => audioLib.aggiungiProva(p).then(() => broadcast({ type: 'audio_mix', id: p.id })),
+  salvaPassaggio: p => comeMixi.aggiungi(p) });
 // Controller DJ (Traktor Kontrol Z1) sulla Console Audio: comandi al motore, LED dallo stato
 const audioMidi = require('./audio-midi').startAudioMidi({ engine: audioEngine, timed: diag.timed, note: diag.note,
   z1Out: () => (typeof midiPorts === 'undefined' ? null : midiPorts.available().find(n => devCfgLib.roleOf(n, devCfg) === 'z1') || null), isTimeline: () => !!runLayout()?.audioTimeline?.active || audioAuto.active() });

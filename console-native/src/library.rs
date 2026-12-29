@@ -353,6 +353,8 @@ pub struct DetailCtx<'a> {
     pub cue: f64,
     pub hot: &'a [f64],
     pub head: [u8; 3],
+    /// Ingresso e Uscita (points.rs): secondi e colore
+    pub pt: Option<[(f64, [u8; 3]); 2]>,
     /// battiti dell'altro deck in onda portati su questa traccia: scarto di fase in secondi (come
     /// la Plancia, tacche azzurre in basso; a fase giusta coincidono con la griglia)
     pub ticks: Option<f64>,
@@ -433,6 +435,16 @@ pub fn detail_into(c: &DetailCtx, w: usize, h: usize, px: &mut [u8]) {
                 }
             }
             j += 1;
+        }
+    }
+    // Ingresso e Uscita: riga intera, con il piede verso la parte che suona
+    for (q, &(t, rgb)) in c.pt.iter().flatten().enumerate() {
+        let x = ((t - t0) * pps).round() as i64;
+        for dx in 0..12i64 {
+            let xx = if q == 0 { x + dx } else { x - dx };
+            if xx >= 0 && (xx as usize) < w {
+                put(px, xx as usize, if dx < 2 { 0 } else { h.saturating_sub(6) }, h, rgb, 255);
+            }
         }
     }
     // cue e hot cue: triangoli in alto
@@ -644,7 +656,7 @@ mod tests {
         // 10 s di dettaglio pieno sulle basse, griglia a 120 bpm da 0
         WAVE_3B.store(true, std::sync::atomic::Ordering::Relaxed);
         let l = Loaded { track: Track::default(), overview: vec![], wave: Wave::from_old(&[255u8, 0, 0].repeat(500)), first_beat: 0.0, grid_ok: true };
-        let c = DetailCtx { l: &l, pos: 5.0, span: 4.0, bpm: 120.0, cue: 5.0, hot: &[], head: [1, 2, 3], ticks: None };
+        let c = DetailCtx { l: &l, pt: None, pos: 5.0, span: 4.0, bpm: 120.0, cue: 5.0, hot: &[], head: [1, 2, 3], ticks: None };
         let px = detail_rgba(&c, 400, 40);
         let at = |x: usize, y: usize| { let i = (y * 400 + x) * 4; [px[i], px[i + 1], px[i + 2]] };
         assert_eq!(at(200, 20), [1, 2, 3], "testina al centro");
@@ -720,7 +732,7 @@ mod bench {
             let mut px = vec![0u8; 1800 * 160 * 4];
             let t = std::time::Instant::now();
             for i in 0..100 {
-                let c = DetailCtx { l: &l, pos: 60.0 + i as f64 * 0.01, span: 8.0, bpm: 128.0, cue: 0.0, hot: &[], head: [1, 2, 3], ticks: None };
+                let c = DetailCtx { l: &l, pt: None, pos: 60.0 + i as f64 * 0.01, span: 8.0, bpm: 128.0, cue: 0.0, hot: &[], head: [1, 2, 3], ticks: None };
                 detail_into(&c, 1800, 160, &mut px);
             }
             println!("3b={three}: {:.2} ms a frame", t.elapsed().as_secs_f64() * 10.0);

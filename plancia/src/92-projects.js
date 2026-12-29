@@ -59,6 +59,7 @@ async function regiaExport(){
     setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
     const parts=[`${rep.clips} clip video`,`${rep.audio} brani`];
     if(rep.skipped?.patchdeck)parts.push(`${rep.skipped.patchdeck} cue PatchDeck non passano`);
+    if(rep.veloci?.length)parts.push(`${rep.veloci.length} brani vanno ai BPM dello show ma la Regia Standalone li suona a velocità naturale: col video non restano insieme`);
     if(miss.length)parts.push(`file non trovati: ${miss.slice(0,4).join(', ')}${miss.length>4?'…':''}`);
     (miss.length?showError:showInfo)(`Set per la Regia Standalone scaricato (${parts.join(' · ')}). Aprilo nella Regia con Apri…`);
   }catch(e){showError('Esporta per Regia Standalone: '+e.message)}

@@ -52,6 +52,7 @@ come fa la Console della Plancia nel browser.
   - CUE (tenuto premuto, come sui CDJ), PLAY/PAUSA, |◀ ▶| (punto precedente/successivo), SNAP,
     SYNC, MASTER, KEY, GRID;
   - 8 hot cue: tocco = salva (vuoto) o salta (pieno); tenuto 0,6 s = cancella;
+  - INGRESSO e USCITA (`points.rs`, [mappa-brani.md](mappa-brani.md)): stessi gesti degli hot cue; sulla traccia intera anche le sezioni del brano. Serve il bridge della Plancia;
   - **GRID** al posto degli hot cue: 1 QUI, −5ms, +5ms, ÷2, ×2, campo BPM, TAP (6 colpi), RIAN.
     Nel campo: un numero e Invio = BPM esatto; una gamma come `60-100` e Invio = rianalisi del brano
     cercando i BPM solo lì (dub letto al doppio, ecc.). RIAN. = rianalisi con la gamma normale;
@@ -142,6 +143,7 @@ come fa la Console della Plancia nel browser.
 | `main.rs` | argomenti, finestra, collegamenti, timer del frame |
 | `engine.rs` | collegamento al motore audio (ws), si ricollega da solo |
 | `view.rs` | dallo stato del motore ai dati dei deck e dei canali (nel thread del collegamento) |
+| `points.rs` | sezioni del brano, Ingresso e Uscita (dal bridge) |
 | `decks.rs` | disegno dei deck a 60 fps, hot cue, `apply` dello stato sull'interfaccia |
 | `mode.rs` | LIVE / autoplay / timeline AUDIO, schede del motore |
 | `lib_ui.rs` | libreria, filtri, playlist, lista mostrata |

@@ -9,10 +9,18 @@ use std::time::Duration;
 
 /// GET http semplice verso il bridge (127.0.0.1): corpo JSON
 pub(crate) fn http_get(host: &str, path: &str) -> Option<Value> {
+    http(host, "GET", path, "")
+}
+
+pub(crate) fn http_post(host: &str, path: &str, body: &Value) -> Option<Value> {
+    http(host, "POST", path, &body.to_string())
+}
+
+fn http(host: &str, method: &str, path: &str, body: &str) -> Option<Value> {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(host).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).ok()?;
     let mut buf = Vec::new();
     s.read_to_end(&mut buf).ok()?;
     let i = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
@@ -95,7 +103,10 @@ pub(crate) fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<
         .spawn(move || loop {
             if let Some(mut ws) = gaia_link::link::ws_connect(&url) {
                 let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
-                let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(true));
+                let _ = ui.upgrade_in_event_loop(|ui| {
+                    ui.set_bridge_on(true);
+                    points::chiedi_tutti(&ui);
+                });
                 fetch_library(&host, &ui);
                 let mut was_running = false;
                 // stato della timeline AUDIO gia' passato all'interfaccia (a ogni collegamento si rimanda)
@@ -168,6 +179,11 @@ pub(crate) fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<
                                         fetch_library(&host, &ui);
                                     }
                                     was_running = running;
+                                }
+                                // sezioni, Ingresso o Uscita cambiati (pagina dei brani, altra console, imparati dal vivo)
+                                Some("audio_mix") => {
+                                    let id = v["id"].as_str().unwrap_or("").to_string();
+                                    let _ = ui.upgrade_in_event_loop(move |ui| points::detto(&ui, &id));
                                 }
                                 Some("audio_roots_changed") => fetch_library(&host, &ui),
                                 Some("audio_auto") => {

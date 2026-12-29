@@ -25,6 +25,8 @@ h1{font:700 24px/1.1 var(--display);margin:0 16px 12px}
 #lista small{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #lista i{font:12px var(--mono);color:var(--dim);align-self:center}
 #lista .fatto{color:var(--ok);font-style:normal}
+#come{margin:0 16px 12px}
+#come[aria-current=true]{border-color:var(--accent)}
 main{overflow-y:auto;padding:20px 24px;min-width:0}
 .vuoto{color:var(--dim);max-width:46ch;margin:18vh auto;text-align:center}
 h2{font:700 30px/1.1 var(--display);margin:0;overflow-wrap:anywhere}
@@ -39,12 +41,33 @@ canvas{display:block;width:100%;height:190px;cursor:pointer}
 .conf{position:absolute;top:0;bottom:0;width:15px;margin-left:-7px;cursor:ew-resize;padding:0;border:0;background:none;min-height:0;border-radius:0}
 .conf::after{content:"";position:absolute;left:7px;top:0;bottom:0;width:2px;background:#fff;opacity:.55}
 .conf:hover::after,.conf:focus-visible::after,.conf.su::after{opacity:1;width:3px}
-.testina{position:absolute;top:46px;bottom:0;width:2px;background:var(--accent);pointer-events:none}
+.testina{position:absolute;top:46px;bottom:0;width:2px;background:var(--bad);pointer-events:none}
+/* Ingresso e Uscita: ambra a mano, azzurro imparato dal vivo, grigio calcolato */
+.pt{--p:#98a0ad;position:absolute;bottom:0;min-height:0;height:24px;padding:0 7px;border:0;border-radius:0;background:var(--p);color:#0b0d10;font:600 13px/24px var(--display);cursor:ew-resize}
+.pt.mano{--p:#ffb23e}.pt.live{--p:#6fd0ff}
+.pt::after{content:"";position:absolute;bottom:0;height:190px;width:2px;background:var(--p)}
+.pt.in::after{left:0}.pt.out::after{right:0}
+.pt.out{transform:translateX(-100%)}
+.pt.su{z-index:2;outline:2px solid #fff}
+.punti{border-top:1px solid var(--line);padding-top:2px}
+.punti b{font:700 20px var(--display);min-width:7.2em;color:#98a0ad}
+.punti b.mano{color:#ffb23e}.punti b.live{color:#6fd0ff}
+.punti .riga>span{min-width:9em}
 .riga{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
 .riga .ora{font:600 20px var(--mono);min-width:5.4em}
 .tipi button{border-left:6px solid var(--c)}
 .tipi button[aria-pressed=true]{background:var(--c);color:#0b0d10;font-weight:600}
 .fondo{border-top:1px solid var(--line);padding-top:14px}
+/* Come mixi: chi entra ambra, chi esce grigio */
+.stile{display:block;width:100%;max-width:900px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.stile text{fill:var(--dim);font:13px var(--body)}.stile .n{fill:var(--fg);font:600 16px var(--display)}
+.stile line{stroke:var(--line)}
+.stile polyline{fill:none;stroke-width:2.5;stroke-linejoin:round}
+.stile .in{stroke:var(--accent)}.stile .out{stroke:#8a94a3}
+.leg b{font-weight:600}.leg .in{color:var(--accent)}.leg .out{color:#b3bcc9}
+.riga label{display:flex;gap:8px;align-items:center}
+.riga select{background:var(--panel2);border:1px solid var(--line2);border-radius:6px;padding:7px 9px;min-height:40px}
+button[aria-pressed=true].sc{border-color:var(--accent);color:var(--accent)}
 #avviso{position:fixed;right:20px;bottom:20px;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:12px 16px;max-width:44ch}
 #avviso.err{border-color:var(--bad)}
 @media (max-width:820px){body{grid-template-columns:1fr;grid-template-rows:38vh 1fr}aside{border-right:0;border-bottom:1px solid var(--line)}main{padding:16px}}
