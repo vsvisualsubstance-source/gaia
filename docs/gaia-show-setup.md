@@ -9,7 +9,8 @@ TouchDesigner non è compreso.
 ## Cosa fa l'installazione
 
 - Cartella `C:\GaiaShow` (si può cambiare), con la stessa forma di `C:\gaia`: `plancia`, `host`, `node`
-  (Node 24 portatile), `target\release` (i 5 exe), `shows`, `musica`, `audio-engine\cache`, `data`,
+  (Node 24 portatile), `target\release` (i 5 programmi e `gaia-mcp`, che serve alla chat della Plancia),
+  `web\volto` (volto di Gaia), `tools\piper` (voce di Gaia), `shows`, `musica`, `audio-engine\cache`, `data`,
   `logs`. L'utente normale può scriverci (il bridge e i motori girano con lui).
 - Runtime Visual C++ di Microsoft (servono a tutti gli exe), se non c'è già.
 - **Motore video e Regia** (scelta): GStreamer 1.28 per tutti gli utenti, solo se non c'è già.
@@ -48,7 +49,29 @@ Dopo l'installazione, per una macchina diversa dal solito (scheda audio, niente 
    prove, `npm ci --omit=dev`, `build-app.js`, node.exe, exe, icone) e
    `dist\out\GaiaShow-Setup-<versione>-<commit>.exe` (circa 600 MB, quasi tutto GStreamer).
 
+5. Solo audio: lo stesso comando con `-Audio` → `dist\stage-audio` e
+   `dist\out\GaiaAudio-Setup-<versione>-<commit>.exe` (vedi sotto).
+
+La voce (`tools\piper`) non è nel repo: `stage.ps1` si ferma se manca su questo PC.
+
 La libreria laser (`plancia\data\laser-lib`) non c'è: il laser lo comanda OPS.
+
+## Gaia Audio: solo Console Audio (29/12/2026)
+
+`GaiaAudio-Setup` installa in `C:\GaiaAudio` solo la **Console Audio** e il motore audio. Niente
+GStreamer, motore video, Regia, Show.
+
+- In background restano anche il broker e il bridge della Plancia: alla Console servono per analisi,
+  cartelle musica, playlist, sezioni, Ingresso e Uscita. Nel menu Start: Console Audio, Mappa dei
+  brani, Cartella della musica, Servizi, Avvia servizi.
+- Differenze dei servizi in `installer\host-audio.json` (prende il posto di `host\host.json`): broker
+  solo su 127.0.0.1, motore audio senza orologio dello show e senza VBAN al motore video, OSC solo
+  verso questa macchina.
+- Usa le stesse porte di Gaia Show: su un PC ne va uno solo, e il Setup si ferma se trova l'altro.
+  Non va installato nemmeno sui PC che lavorano dal repo `C:\gaia` (touring, OPS): il Setup non se ne
+  accorge.
+- Per passare da Gaia Audio a Gaia Show: disinstallare il primo (i dati restano in `C:\GaiaAudio`),
+  installare il secondo e copiare `musica`, `audio-engine\cache` e `plancia\data`.
 
 ## Licenze, icona e Informazioni (9/12/2026)
 

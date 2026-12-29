@@ -1,0 +1,22 @@
+{
+  "_nota": "Servizi del Setup di Gaia Audio (solo Console Audio e motore audio): stage.ps1 -Audio lo mette al posto di host\\host.json. Broker e Plancia restano su questa macchina, niente orologio dello show, OSC verso nessuno. Le modifiche di una macchina vanno in {data}/host.local.json (docs/gaia-show-host.md).",
+  "control": { "host": "127.0.0.1", "port": 8797 },
+  "liveshow": { "stop": [], "close": [], "docker": [] },
+  "broker": { "tcp": 11883, "ws": 19001, "host": "127.0.0.1" },
+  "env": {
+    "GAIA_MUSIC": "{root}\\musica", "GAIA_DEVICE_ID": "{id}", "GAIA_AUDIO_EXE": "{root}\\target\\release\\gaia-audio.exe",
+    "OSC_HOST": "127.0.0.1", "GAIA_OSC_HOST": "127.0.0.1"
+  },
+  "services": {
+    "bridge": {
+      "cmd": "{node}",
+      "args": ["{root}\\plancia\\bridge.js"],
+      "cwd": "{root}\\plancia"
+    },
+    "audio": {
+      "cmd": "{root}\\target\\release\\gaia-audio.exe",
+      "args": ["serve", "--cache", "{root}\\audio-engine\\cache"],
+      "cwd": "{root}\\audio-engine"
+    }
+  }
+}

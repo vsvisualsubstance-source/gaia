@@ -16,7 +16,9 @@ const [repo, stage] = process.argv.slice(2);
 if (!repo || !stage) { console.error('uso: node notices.js <repo> <stage>'); process.exit(2); }
 // NOTICES=regia-standalone: il Setup della Regia Standalone (solo Regia e motore video, niente Node)
 const SA = process.env.NOTICES === 'regia-standalone';
-const EXES = SA ? ['gaia-video', 'gaia-regia'] : ['gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia'];
+// NOTICES=gaia-audio: il Setup di Gaia Audio (Console Audio e motore audio, con Node)
+const AU = process.env.NOTICES === 'gaia-audio';
+const EXES = AU ? ['gaia-audio', 'gaia-console'] : SA ? ['gaia-video', 'gaia-regia'] : ['gaia-audio', 'gaia-video', 'gaia-show', 'gaia-console', 'gaia-regia', 'gaia-mcp'];
 const LIC_FILE = /^(licen[cs]e|copying|notice|copyright|unlicense)([-._].*)?$/i;
 
 const read = f => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').trim();
@@ -77,7 +79,7 @@ const head = t => `\n${LINE}\n${t}\n${LINE}\n`;
 const version = (() => { try { return read(path.join(stage, 'VERSION.txt')); } catch { return ''; } })();
 
 const parts = [];
-const PRODUCT = SA ? 'Regia Standalone' : 'Gaia Show';
+const PRODUCT = SA ? 'Regia Standalone' : AU ? 'Gaia Audio' : 'Gaia Show';
 parts.push(`${PRODUCT.toUpperCase()}${version ? ' ' + version : ''}
 © Visual Substance - https://visualsubstance.xyz
 
@@ -85,13 +87,13 @@ Questo file elenca i componenti di terze parti contenuti in ${PRODUCT} o install
 insieme, con le loro licenze. Ogni componente resta dei suoi autori.`);
 
 parts.push(head('COMPONENTI PRINCIPALI') + `
-Slint (interfaccia ${SA ? 'della Regia' : 'di Show, Console Audio e Regia video'})
+Slint (interfaccia ${SA ? 'della Regia' : AU ? 'della Console Audio' : 'di Show, Console Audio e Regia video'})
   © SixtyFPS GmbH - https://slint.dev
   Usato con la "Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0"
   (testo completo piu' sotto, nel pacchetto "slint"). Il riquadro "Made with Slint" e'
   nella schermata Informazioni (pulsante "i") di ogni app.
 
-GStreamer (motore video) - https://gstreamer.freedesktop.org
+${AU ? '' : `GStreamer (motore video) - https://gstreamer.freedesktop.org
   Installato a parte dal suo installatore ufficiale, nella sua cartella (Program Files),
   e caricato come libreria dinamica. Licenza GNU LGPL 2.1 o successiva; i sorgenti sono
   su https://gstreamer.freedesktop.org/src/ . ${PRODUCT} non contiene copie modificate.
@@ -101,13 +103,13 @@ NDI® (video in rete)
   La libreria di runtime NDI non e' inclusa: se serve si installa da ndi.video con la
   sua licenza.
 
-${SA ? '' : `Node.js (bridge della Plancia e avviatore dei servizi) - https://nodejs.org
+`}${SA ? '' : `Node.js (bridge della Plancia e avviatore dei servizi) - https://nodejs.org
   Licenza MIT e licenze dei suoi componenti: node\\LICENSE in questa cartella.
 
 `}Microsoft Visual C++ Redistributable
   Installato dal Setup con il suo installatore ufficiale, con la licenza Microsoft.
 
-Caratteri (testo del motore video e della Plancia/Regia)
+Caratteri (${AU ? 'pagine della Plancia' : 'testo del motore video e della Plancia/Regia'})
   Archivo Black, Barlow, Barlow Condensed, Bebas Neue, Inter, JetBrains Mono,
   Playfair Display, Space Grotesk - da Google Fonts, SIL Open Font License 1.1
   (https://openfontlicense.org). Ogni carattere resta dei suoi autori.`);
@@ -128,6 +130,13 @@ NVIDIA RTX Video Super Resolution - © NVIDIA Corporation - https://developer.nv
   insieme a ${PRODUCT}. Non e' permesso copiarlo o distribuirlo da solo, modificarlo,
   decompilarlo o disassemblarlo, ne' togliere le note di copyright. E' fornito "COSI' COM'E'",
   senza garanzie di alcun tipo; NVIDIA non risponde di danni derivanti dal suo uso.`);
+
+// voce di Gaia (plancia/gaia-voice.js): solo nel Setup completo
+if (fs.existsSync(path.join(stage, 'tools', 'piper', 'piper.exe'))) parts.push(head('PIPER (voce di Gaia nella Plancia)') + `
+Piper - https://github.com/rhasspy/piper - licenza MIT. Programma a parte in tools\\piper.
+  Usa espeak-ng (https://github.com/espeak-ng/espeak-ng, GNU GPL 3 o successiva), piper-phonemize
+  (MIT) e ONNX Runtime (Microsoft, MIT).
+  Voce it_IT-paola-medium: https://huggingface.co/rhasspy/piper-voices (condizioni nel suo MODEL_CARD).`);
 
 const groups = new Map();   // testo -> pacchetti
 function section(title, list) {
@@ -150,9 +159,9 @@ if (!SA) section('PACCHETTI NODE (plancia\\node_modules, host\\node_modules)', n
 // CPAL_ASIO_DIR). Prima di distribuire fuori casa: Steinberg ASIO License firmata (docs/regia-standalone.md)
 const asioDir = process.env.CPAL_ASIO_DIR || path.join(require('os').tmpdir(), 'asio_sdk');
 let asioText = ''; try { asioText = read(path.join(asioDir, 'LICENSE.txt')); } catch { /* non trovato */ }
-parts.push(head(SA ? 'ASIO (uscita audio del motore video)' : 'ASIO (motore audio e motore video)') + `
+parts.push(head(SA ? 'ASIO (uscita audio del motore video)' : AU ? 'ASIO (motore audio)' : 'ASIO (motore audio e motore video)') + `
 ASIO is a trademark and software of Steinberg Media Technologies GmbH.
-${SA ? "Il motore video (gaia-video.exe) usa" : "Il motore audio (gaia-audio.exe) e il motore video (gaia-video.exe) usano"} le interfacce dell'ASIO SDK 2.3 di Steinberg.
+${SA ? "Il motore video (gaia-video.exe) usa" : AU ? "Il motore audio (gaia-audio.exe) usa" : "Il motore audio (gaia-audio.exe) e il motore video (gaia-video.exe) usano"} le interfacce dell'ASIO SDK 2.3 di Steinberg.
 ${asioText ? '\n' + asioText : 'Licenza: Steinberg ASIO License oppure GPL 3 (www.steinberg.net/asiosdk).'}`);
 
 // Ableton Link (rusty_link, motore video e app Show, 11/12/2026): il testo di Link sta in link/LICENSE.md del
