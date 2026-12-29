@@ -19,6 +19,10 @@
 //! Clip video: `audio: false` toglie l'audio del video, `ar: false` l'audioreattivita' del canale
 //! mentre il clip e' in onda (Chan::clip_mute / clip_aud_off).
 //!
+//! Look della clip (29/12/2026): `look: {id, nome, k, v}`, k = parametri del generatore ("lava", "tes"...), v = i
+//! valori. Si applicano una volta, quando la clip entra (un ritocco a mano resta fino alla clip dopo). Il canale
+//! ritrova i suoi valori alla prima clip senza look; e' quelli che si salvano, non quelli della clip.
+//!
 //! Comandi: `vtl.set {tl}` (oggetto `tl` della v8, sorgenti gia' risolte), `vtl.play` (play/pausa),
 //! `vtl.stop`, `vtl.seek {t}`, `vtl.follow {on, offset}`. Stato: `vtl {t, playing, armed, dur, follow, offset}`.
 //!
@@ -28,6 +32,19 @@
 //! Le scene della traccia cue partono solo andando avanti senza salti (> 1 s = salto: nessuna).
 
 use super::*;
+use std::sync::Arc;
+
+/// parametri del generatore portati dalla clip
+#[derive(Debug, PartialEq)]
+pub struct Look { pub nome: String, pub k: String, pub v: Value }
+
+fn look(it: &Value) -> Option<Arc<Look>> {
+    let l = &it["look"];
+    let k = l["k"].as_str()?;
+    if !l["v"].is_object() { return None; }
+    parte(&ChanCfg::default(), k)?;
+    Some(Arc::new(Look { nome: l["nome"].as_str().unwrap_or("").into(), k: k.into(), v: json!({ k: l["v"] }) }))
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct VItem {
@@ -46,6 +63,7 @@ pub struct VItem {
     pub ar: bool,
     /// FX audio della clip al posto di quelli del canale (campo "aud")
     pub aud: Option<Aud>,
+    pub look: Option<Arc<Look>>,
 }
 
 #[derive(Clone, Debug)]
@@ -127,7 +145,7 @@ fn items(v: &Value) -> Vec<VItem> {
                      inn: num(it, "in", 0.0).max(0.0), src: if black { String::new() } else { it["src"].as_str()?.to_string() },
                      txt: it["txt"].is_object().then(|| it["txt"].clone()), vol: num(it, "vol", 1.0).clamp(0.0, 2.0),
                      audio: it["audio"].as_bool() != Some(false), ar: it["ar"].as_bool() != Some(false),
-                     aud: clip_aud(it) })
+                     aud: clip_aud(it), look: look(it) })
     }).collect()).unwrap_or_default()
 }
 
@@ -179,6 +197,31 @@ fn env_of(it: &VItem, t: f64) -> f64 {
 }
 
 impl Engine {
+    /// look della clip in onda sul canale: una volta sola, all'ingresso
+    fn clip_look(&mut self, i: usize, look: Option<&Arc<Look>>) {
+        let c = &mut self.chans[i];
+        match look {
+            Some(l) => {
+                // la Regia rimanda la timeline a ogni tocco: lo stesso look non si riapplica, i ritocchi a mano restano
+                if c.look_on.as_ref().is_some_and(|o| Arc::ptr_eq(o, l) || **o == **l) { return; }
+                if !c.look_base.contains_key(&l.k) {
+                    if let Some(b) = parte(&c.cfg, &l.k) { c.look_base.insert(l.k.clone(), b); }
+                }
+                // prima i valori del canale: quello che il look non dice non resta dalla clip di prima
+                let b = json!({ l.k.as_str(): c.look_base[&l.k] });
+                applica_parti(&mut c.cfg, &b);
+                applica_parti(&mut c.cfg, &l.v);
+                c.look_on = Some(l.clone());
+            }
+            None => {
+                c.look_on = None;
+                if c.look_base.is_empty() { return; }
+                let b = json!(std::mem::take(&mut c.look_base));
+                applica_parti(&mut c.cfg, &b);
+            }
+        }
+    }
+
     pub(super) fn vtl_cmd(&mut self, cmd: &str, v: &Value) -> Result<(), String> {
         match cmd {
             "vtl.set" => {
@@ -280,6 +323,7 @@ impl Engine {
     fn vtl_release(&mut self, freeze: bool) {
         self.vtl.black = 0.0;
         for c in &mut self.chans {
+            if freeze { c.look_on = None; } // look_base resta: serve alla prossima partenza e al salvataggio
             if c.tl_a.is_some() {
                 if freeze {
                     c.cfg.fader = c.level();
@@ -362,6 +406,7 @@ impl Engine {
                         let looping = self.chans[i].cfg.looping;
                         if let Some(l) = self.load_src(i, &it.src, looping, tg) { loads.push(l); }
                     }
+                    self.clip_look(i, it.look.as_ref());
                     let c = &mut self.chans[i];
                     if let Some(tx) = &it.txt { c.cfg.txt.apply(tx); }
                     c.tl_a = Some(env_of(it, t));
@@ -452,6 +497,70 @@ mod tests {
         assert_eq!(eval_lane("step", &k, 9.0), Some(0.0));
         assert_eq!(eval_lane("linear", &k, 20.0), Some(1.0));
         assert_eq!(eval_lane("linear", &[], 1.0), None);
+    }
+
+    #[test]
+    fn look_della_clip() {
+        let mut e = Engine::new(std::path::PathBuf::from("."), 2);
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "lava", "lava": { "vel": 0.3 } })).unwrap();
+        let mio = parte(&e.chans[0].cfg, "lava").unwrap();
+        // un parametro numerico qualsiasi, con un valore diverso dal suo
+        let cat: Value = serde_json::from_str(include_str!("../../../plancia/catalogo/regia.json")).unwrap();
+        let l = |id: &str| { let l = cat["look"].as_array().unwrap().iter().find(|l| l["id"] == id).unwrap(); json!({ "id": id, "nome": l["nome"], "k": l["campo"], "v": l["valori"] }) };
+        let ids: Vec<&str> = cat["look"].as_array().unwrap().iter().filter(|l| l["gen"] == "lava").map(|l| l["id"].as_str().unwrap()).skip(1).collect();
+        let tl = json!({ "cmd": "vtl.set", "tl": { "dur": 60, "tracks": [{ "type": "clip", "ch": 0, "items": [
+            { "t": 0, "d": 10, "src": "lava", "look": l(ids[0]) }, { "t": 10, "d": 10, "src": "lava", "look": l(ids[1]) },
+            { "t": 20, "d": 10, "src": "lava" }, { "t": 30, "d": 10, "src": "lava", "look": { "k": "fx", "v": { "zoom": 3 } } }] }] } });
+        e.handle(&tl).unwrap();
+        let adesso = |e: &Engine| parte(&e.chans[0].cfg, "lava").unwrap();
+        // il motore solo col look, per confronto
+        let solo = |id: &str| { let mut e = Engine::new(std::path::PathBuf::from("."), 1); e.handle(&json!({ "cmd": "ch.set", "ch": 0, "lava": mio })).unwrap(); e.handle(&json!({ "cmd": "ch.set", "ch": 0, "lava": l(id)["v"] })).unwrap(); parte(&e.chans[0].cfg, "lava").unwrap() };
+        assert_eq!(adesso(&e), mio, "ferma non tocca niente");
+        e.handle(&json!({ "cmd": "vtl.play" })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        assert_eq!(adesso(&e), solo(ids[0]));
+        assert_ne!(adesso(&e), mio);
+        assert_eq!(e.model()["channels"][0]["lava"], mio, "si salvano i valori del canale");
+        assert_eq!(e.state()["ch"][0]["look"], l(ids[0])["nome"]);
+        // un ritocco a mano resta fino alla fine della clip
+        let k = mio.as_object().unwrap().iter().find(|(k, v)| v.is_f64() && adesso(&e)[k.as_str()] != **v).unwrap().0.clone();
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "lava": { k.as_str(): mio[&k] } })).unwrap();
+        e.tick(0.0, 1.0, (0.0, false));
+        assert_eq!(adesso(&e)[&k], mio[&k]);
+        e.handle(&tl).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        assert_eq!(adesso(&e)[&k], mio[&k], "la timeline rimandata uguale non toglie il ritocco");
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 12 })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        assert_eq!(adesso(&e), solo(ids[1]));
+        for t in [22, 32] {
+            e.handle(&json!({ "cmd": "vtl.seek", "t": t })).unwrap();
+            e.tick(0.0, 0.0, (0.0, false));
+            assert_eq!(adesso(&e), mio, "senza look tornano i valori del canale");
+        }
+        assert_eq!(e.chans[0].cfg.fx.zoom, 1.0, "un look e' solo del generatore");
+        // STOP con un look in onda: resta quello che si vede, si salva il canale, e il giro dopo e' uguale
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 5 })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        e.handle(&json!({ "cmd": "vtl.stop" })).unwrap();
+        assert_eq!(adesso(&e), solo(ids[0]));
+        assert_eq!(e.model()["channels"][0]["lava"], mio);
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 22 })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        assert_eq!(adesso(&e), mio);
+        // un set nuovo a look in onda: valgono i suoi valori
+        e.handle(&json!({ "cmd": "vtl.seek", "t": 5 })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        e.handle(&json!({ "cmd": "ch.set", "ch": 0, "src": "lava", "lava": solo(ids[1]) })).unwrap();
+        e.tick(0.0, 0.0, (0.0, false));
+        assert_eq!(adesso(&e), solo2(&solo(ids[1]), &l(ids[0])["v"]));
+        assert_eq!(e.model()["channels"][0]["lava"], solo(ids[1]));
+    }
+    fn solo2(base: &Value, look: &Value) -> Value {
+        let mut c = ChanCfg::default();
+        applica_parti(&mut c, &json!({ "lava": base }));
+        applica_parti(&mut c, &json!({ "lava": look }));
+        parte(&c, "lava").unwrap()
     }
 
     #[test]

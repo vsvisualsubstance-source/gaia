@@ -111,7 +111,7 @@ function auditRegia(set,{duration=0,files=null}={}){
   const out=[],add=(level,track,t,msg,fix)=>out.push(fix?{level,track,t,msg,fix}:{level,track,t,msg}),D=+duration||0;
   const tracks=set&&set.tl&&Array.isArray(set.tl.tracks)?set.tl.tracks:[];
   const r1=v=>Math.floor(v*10)/10,name=x=>x.type==='black'?'REGIA NERO':x.type==='audio'?'REGIA AUDIO':'REGIA CH'+((+x.ch||0)+1);
-  const lbl=it=>{if(it.txt&&it.txt.text)return String(it.txt.text);const s=String(it.src||'');const n=/^[ma]:/.test(s)?s.slice(2).split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,4}$/i,'').trim():s||'clip';return n.length>32?n.slice(0,30).trim()+'…':n};
+  const lbl=it=>{if(it.txt&&it.txt.text)return String(it.txt.text);const s=String(it.src||'');const n=/^[ma]:/.test(s)?s.slice(2).split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,4}$/i,'').trim():(s||'clip')+(it.look&&it.look.nome?' '+it.look.nome:'');return n.length>32?n.slice(0,30).trim()+'…':n};
   for(const x of tracks){
     const items=(Array.isArray(x.items)?x.items:[]).filter(it=>Number.isFinite(+it.t)).sort((a,b)=>a.t-b.t),trk=name(x);
     if(!items.length)continue;
@@ -430,7 +430,7 @@ const tlPatchesNamed=l=>l.filter(x=>!/^patch \d+$/.test(x.name)).length;
 // id: reparto; ai: lo sceglie Ollama (altrimenti il codice)
 const TL_DEPTS=[{id:'lights',label:'Luci',hint:'scene, teste, chase, effetti, movimento',ai:true},{id:'laser',label:'Laser',hint:'scene laser',ai:true},
   {id:'patchdeck',label:'PatchDeck',hint:'patch video per sezione, deck alternati con dissolvenza',ai:true},{id:'audio',label:'Audio',hint:'brani dalla libreria per BPM, tonalità ed energia (li sceglie il codice)'},
-  {id:'video',label:'Video (Regia)',hint:'clip della cartella video e generatori, con dissolvenza, nel montaggio della Regia (corsie REGIA)',ai:true},{id:'gaia',label:'Gaia',hint:'battute di Gaia nei momenti chiave; il suo umore segue l\'energia',ai:true}];
+  {id:'video',label:'Video (Regia)',hint:'look approvati in "Cosa può fare Gaia" e clip della cartella video, con dissolvenza, nel montaggio della Regia (corsie REGIA)',ai:true},{id:'gaia',label:'Gaia',hint:'battute di Gaia nei momenti chiave; il suo umore segue l\'energia',ai:true}];
 // piano unito: scaletta + i reparti fatti -> expandTimelinePlan
 function tlMergedPlan(p){
   return{bpm:p.outline.bpm,sections:p.outline.sections.map((s,i)=>({...s,...(p.fill.lights?.[i]||{}),...(p.fill.laser?.[i]||{}),...(p.fill.patchdeck?.[i]||{}),...(p.fill.video?.[i]||{}),...(p.fill.gaia?.[i]||{})}))};
@@ -443,6 +443,11 @@ function tlMusicCell(music,z,x){
   const starts=(lastTlPlan?.fill.audio?.picks||[]).filter(k=>k.time>=t0-.6&&k.time<t1-.6),cur=music(t0+.6);
   const one=k=>`${k.match===false?'<b class="warn" title="Tonalità che non si mixa col brano prima">⚠</b> ':''}▶ ${esc(k.title)} <span class="hint">${Math.round(k.bpm)} · ${esc(k.camelot||'?')} · en. ${k.energy}${k.time>t0+.5?` · da ${formatCueTime(k.time)}`:''}</span>`;
   return starts.length?starts.map(one).join('<br>'):cur?`<span class="hint">↓ ${esc(cur.title)}</span>`:'—';
+}
+// cella Video: look del catalogo con la miniatura, o clip
+function tlVideoCell(p,lib,id){
+  const n=p?.nomi?.[id];if(!n)return esc(lib.video.find(y=>y.id===id)?.name||id);
+  return`${n.img?`<img src="/catalogo/${esc(n.img)}" alt="" width="64" height="36" loading="lazy" style="vertical-align:middle;border-radius:3px;margin-right:6px">`:''}${esc(n.nome)}`;
 }
 // cella Gaia: umore (freccia) e battuta della sezione
 function tlGaiaCell(x,z){
@@ -478,7 +483,7 @@ function openTimelineAI(w){
         <button class="btn primary" id="taFill">2 · Riempi i reparti</button></div></div>`:''}
     ${x?`<div class="ai-plan"><h4>Reparti ${['lights','laser','patchdeck','video','gaia'].map(meta).join(' ')}</h4>
       <table class="ai-table"><tr><th>Sezione</th><th>s</th><th>En.</th>${fill.lights?`<th>Luci <button class="btn ghost sm" data-regen="lights" title="Rigenera le luci">↻</button></th><th>Teste</th><th>Chase</th><th>Effetti</th><th>Movim.</th>`:''}${fill.laser?`<th>Laser <button class="btn ghost sm" data-regen="laser" title="Rigenera il laser">↻</button></th>`:''}${fill.patchdeck?`<th>PatchDeck <button class="btn ghost sm" data-regen="patchdeck" title="Rigenera PatchDeck">↻</button></th>`:''}${fill.audio?`<th>Audio <button class="btn ghost sm" data-regen="audio" title="Altri brani">↻</button></th>`:''}${fill.video?`<th>Video <button class="btn ghost sm" data-regen="video" title="Rigenera il video">↻</button></th>`:''}${fill.gaia?`<th>Gaia <button class="btn ghost sm" data-regen="gaia" title="Rigenera Gaia">↻</button></th>`:''}</tr>
-      ${(x.sections||[]).map(z=>`<tr><td>${esc(z.name)}</td><td>${z.seconds}</td><td>${en(z.energy)}</td>${fill.lights?`<td>${esc(nm(lib.scenes,z.scene))}</td><td>${esc(nm(lib.heads,z.heads))}</td><td>${esc(nm(lib.chases,z.chase))}</td><td>${esc((z.effects||[]).filter(Boolean).map(e=>nm(lib.effects,e)).join(' + ')||'—')}</td><td>${esc(nm(lib.motions,z.motion))}</td>`:''}${fill.laser?`<td>${esc(nm(lib.laser,z.laser))}</td>`:''}${fill.patchdeck?`<td>${z.patch?esc(nm(lib.patches,String(z.patch))):'<span class="hint">↓ come prima</span>'}</td>`:''}${fill.audio?`<td>${tlMusicCell(music,z,x)}</td>`:''}${fill.video?`<td>${z.video?esc(nm(lib.video,z.video)):'<span class="hint">↓ come prima</span>'}</td>`:''}${fill.gaia?`<td>${tlGaiaCell(x,z)}</td>`:''}</tr>`).join('')}</table>
+      ${(x.sections||[]).map(z=>`<tr><td>${esc(z.name)}</td><td>${z.seconds}</td><td>${en(z.energy)}</td>${fill.lights?`<td>${esc(nm(lib.scenes,z.scene))}</td><td>${esc(nm(lib.heads,z.heads))}</td><td>${esc(nm(lib.chases,z.chase))}</td><td>${esc((z.effects||[]).filter(Boolean).map(e=>nm(lib.effects,e)).join(' + ')||'—')}</td><td>${esc(nm(lib.motions,z.motion))}</td>`:''}${fill.laser?`<td>${esc(nm(lib.laser,z.laser))}</td>`:''}${fill.patchdeck?`<td>${z.patch?esc(nm(lib.patches,String(z.patch))):'<span class="hint">↓ come prima</span>'}</td>`:''}${fill.audio?`<td>${tlMusicCell(music,z,x)}</td>`:''}${fill.video?`<td>${z.video?tlVideoCell(p,lib,z.video):'<span class="hint">↓ come prima</span>'}</td>`:''}${fill.gaia?`<td>${tlGaiaCell(x,z)}</td>`:''}</tr>`).join('')}</table>
       ${corr('lights')}${corr('laser')}${corr('patchdeck')}${corr('audio')}${corr('video')}${corr('gaia')}${x.warnings.map(m=>`<p class="hint warn">${esc(m)}</p>`).join('')}
       <div class="row"><button class="btn primary" id="taApply">Applica alla timeline</button><span class="hint">Sostituisce solo le tracce dei reparti fatti: ${tlWhat(fill)}.</span></div></div>`:''}
     ${L.aiTlBackup?'<div class="row"><button class="btn ghost" id="taUndo">↶ Rimetti la timeline di prima</button></div>':''}
@@ -514,8 +519,10 @@ function openTimelineAI(w){
       if(k==='video'&&EVL.files==null)await evLoadFiles();
       const words=[...new Set(`${p.prompt} ${p.outline.sections.map(z=>`${z.colors} ${z.mood}`).join(' ')}`.toLowerCase().match(/[a-zà-ù]{4,}/g)||[])];
       const dlib=k==='video'?{video:tlVideoSources(words)}:k==='gaia'?{}:lib;
-      try{const d=await aiRequest('/api/timeline-ai',{step:k,prompt:p.prompt,outline:p.outline,lib:dlib,model:curModel()});
-        p.fill[k]=d.plan.sections;p.meta[k]={model:d.model,seconds:d.seconds};p.corrections[k]=d.corrections||[]}
+      try{const d=await aiRequest('/api/timeline-ai',{step:k,prompt:p.prompt,outline:p.outline,lib:dlib,model:curModel(),
+        // look della Regia: ↻ ne propone altri; l'umore lo da' la traccia GAIA, se non la si sta rifacendo
+        ...(k==='video'?{seme:p.fill.video?Date.now()%1e6:1,gaia:list.includes('gaia')||p.fill.gaia?null:{active:!!gaiaDoc().active,cues:gaiaDoc().cues}}:{})});
+        p.fill[k]=d.plan.sections;p.meta[k]={model:d.model,seconds:d.seconds};p.corrections[k]=d.corrections||[];if(k==='video')p.nomi=d.nomi||{}}
       catch(e){busy(false);showError(`Timeline AI (${k}): ${e.message}`);openTimelineAI(w);return}}
     busy(false);openTimelineAI(w)};
   if(q('#taFill'))q('#taFill').onclick=()=>{const list=qa('[data-dept]').filter(c=>c.checked&&!c.disabled).map(c=>c.dataset.dept);

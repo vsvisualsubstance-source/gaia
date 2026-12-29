@@ -763,6 +763,10 @@ pub struct Chan {
     /// FX audio della clip (campo "aud" del cue o della clip, come quello del canale): finche' e' in
     /// onda vale al posto della reattivita' del canale. None = segue il canale. 11/12/2026
     pub clip_aud: Option<Aud>,
+    /// look della clip in onda (vtl.rs, campo "look") e i valori che il canale aveva prima: tornano alla
+    /// prima clip senza look, ed e' quelli che si salvano (`model`). 29/12/2026
+    pub look_on: Option<std::sync::Arc<vtl::Look>>,
+    pub look_base: std::collections::BTreeMap<String, Value>,
     pub dis: Option<Dis>,
     pub dis_n: u32,
     /// griglia VJ: quanto il layer e' nascosto oltre al fader (0 = si vede), e dove sta andando
@@ -789,6 +793,58 @@ impl Chan {
     fn kind(&self) -> Kind { self.kind.unwrap_or(Kind::Empty) }
     fn is_clip(&self) -> bool { self.cfg.sync == Sync::Clock && self.cfg.d > 0.0 }
     fn visible_target(&self) -> bool { self.cfg.fader > 0.01 || self.fade.is_some_and(|f| f.to > 0.0) }
+}
+
+/// parametri dei generatori: chiave del comando, campo del canale. Un generatore nuovo si aggiunge in tutti e due
+pub fn applica_parti(cfg: &mut ChanCfg, v: &Value) {
+    if !v["tes"].is_null() { cfg.tes.apply(&v["tes"]); }
+    if v["spx"].is_object() { cfg.spx.apply(&v["spx"]); }
+    if v["cde"].is_object() { cfg.cde.apply(&v["cde"]); }
+    if v["crs"].is_object() { cfg.crs.apply(&v["crs"]); }
+    if !v["lava"].is_null() { cfg.lava.apply(&v["lava"]); }
+    if !v["cellule"].is_null() { cfg.cel.apply(&v["cellule"]); }
+    if !v["testi"].is_null() { cfg.tst.apply(&v["testi"]); }
+    if !v["veli"].is_null() { cfg.vel.apply(&v["veli"]); }
+    if !v["corde2"].is_null() { cfg.cd2.apply(&v["corde2"]); }
+    if !v["creste2"].is_null() { cfg.cr2.apply(&v["creste2"]); }
+    if !v["rilievo"].is_null() { cfg.ril.apply(&v["rilievo"]); }
+    if !v["linee"].is_null() { cfg.lne.apply(&v["linee"]); }
+    if !v["rette"].is_null() { cfg.rtt.apply(&v["rette"]); }
+    if !v["fluido"].is_null() { cfg.flu.apply(&v["fluido"]); }
+    if !v["plexus"].is_null() { cfg.plx.apply(&v["plexus"]); }
+    if !v["wireframe"].is_null() { cfg.wfr.apply(&v["wireframe"]); }
+    if !v["cristalli"].is_null() { cfg.cri.apply(&v["cristalli"]); }
+    if !v["micelio"].is_null() { cfg.mic.apply(&v["micelio"]); }
+    if !v["tavole"].is_null() { cfg.tav.apply(&v["tavole"]); }
+    if !v["blob"].is_null() { cfg.blb.apply(&v["blob"]); }
+    if !v["spectra2"].is_null() { cfg.sp2.apply(&v["spectra2"]); }
+}
+/// gli stessi parametri come sono adesso; None = la chiave non e' di un generatore
+pub fn parte(cfg: &ChanCfg, k: &str) -> Option<Value> {
+    Some(match k {
+        "tes" => cfg.tes.json(),
+        "spx" => cfg.spx.json(),
+        "cde" => cfg.cde.json(),
+        "crs" => cfg.crs.json(),
+        "lava" => cfg.lava.json(),
+        "cellule" => cfg.cel.json(),
+        "testi" => cfg.tst.json(),
+        "veli" => cfg.vel.json(),
+        "corde2" => cfg.cd2.json(),
+        "creste2" => cfg.cr2.json(),
+        "rilievo" => cfg.ril.json(),
+        "linee" => cfg.lne.json(),
+        "rette" => cfg.rtt.json(),
+        "fluido" => cfg.flu.json(),
+        "plexus" => cfg.plx.json(),
+        "wireframe" => cfg.wfr.json(),
+        "cristalli" => cfg.cri.json(),
+        "micelio" => cfg.mic.json(),
+        "tavole" => cfg.tav.json(),
+        "blob" => cfg.blb.json(),
+        "spectra2" => cfg.sp2.json(),
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -1042,6 +1098,13 @@ impl Engine {
     fn apply_cfg(&mut self, i: usize, v: &Value, loads: &mut Vec<Load>) {
         if v["fx"].is_object() || v["fx"].is_string() || v["hue"].is_number() || v["speed"].is_number() || v["aud"].is_object() { self.scene_hands_off(i); }
         let c = &mut self.chans[i];
+        // valori nuovi per il canale (un set che si apre, o una mano a timeline ferma): quelli messi da parte
+        // non valgono piu'. A clip in onda un ritocco vale solo per adesso
+        if !c.look_base.is_empty() && (c.look_on.is_none() || v["src"].is_string()) {
+            let n = c.look_base.len();
+            c.look_base.retain(|k, _| v[k].is_null());
+            if c.look_base.len() < n { c.look_on = None; }
+        }
         if let Some(b) = v["bus"].as_str() { if ["A", "B", "T"].contains(&b) { c.cfg.bus = b.into(); } }
         if let Some(f) = v["fit"].as_str() { if ["cover", "contain", "stretch"].contains(&f) { c.cfg.fit = f.into(); } }
         apply_crop(&mut c.cfg.crop, &v["crop"]);
@@ -1057,27 +1120,7 @@ impl Engine {
         if v["aud"].as_str() == Some("reset") { c.cfg.aud = Aud::default(); }
         if v["aud"].is_object() { c.cfg.aud.apply(&v["aud"]); }
         if v["txt"].is_object() { c.cfg.txt.apply(&v["txt"]); }
-        if !v["tes"].is_null() { c.cfg.tes.apply(&v["tes"]); }
-        if v["spx"].is_object() { c.cfg.spx.apply(&v["spx"]); }
-        if v["cde"].is_object() { c.cfg.cde.apply(&v["cde"]); }
-        if v["crs"].is_object() { c.cfg.crs.apply(&v["crs"]); }
-        if !v["lava"].is_null() { c.cfg.lava.apply(&v["lava"]); }
-        if !v["cellule"].is_null() { c.cfg.cel.apply(&v["cellule"]); }
-        if !v["testi"].is_null() { c.cfg.tst.apply(&v["testi"]); }
-        if !v["veli"].is_null() { c.cfg.vel.apply(&v["veli"]); }
-        if !v["corde2"].is_null() { c.cfg.cd2.apply(&v["corde2"]); }
-        if !v["creste2"].is_null() { c.cfg.cr2.apply(&v["creste2"]); }
-        if !v["rilievo"].is_null() { c.cfg.ril.apply(&v["rilievo"]); }
-        if !v["linee"].is_null() { c.cfg.lne.apply(&v["linee"]); }
-        if !v["rette"].is_null() { c.cfg.rtt.apply(&v["rette"]); }
-        if !v["fluido"].is_null() { c.cfg.flu.apply(&v["fluido"]); }
-        if !v["plexus"].is_null() { c.cfg.plx.apply(&v["plexus"]); }
-        if !v["wireframe"].is_null() { c.cfg.wfr.apply(&v["wireframe"]); }
-        if !v["cristalli"].is_null() { c.cfg.cri.apply(&v["cristalli"]); }
-        if !v["micelio"].is_null() { c.cfg.mic.apply(&v["micelio"]); }
-        if !v["tavole"].is_null() { c.cfg.tav.apply(&v["tavole"]); }
-        if !v["blob"].is_null() { c.cfg.blb.apply(&v["blob"]); }
-        if !v["spectra2"].is_null() { c.cfg.sp2.apply(&v["spectra2"]); }
+        applica_parti(&mut c.cfg, v);
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -1941,7 +1984,7 @@ impl Engine {
             let p = c.player.as_ref();
             let pos = p.map(|p| if p.is_still() { 0.0 } else if c.cfg.looping { c.time.rem_euclid(p.duration) } else { c.time.clamp(0.0, p.duration) });
             json!({
-                "i": i, "src": c.cfg.src, "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
+                "i": i, "src": c.cfg.src, "look": c.look_on.as_ref().map(|l| &l.nome), "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
                 "bus": c.cfg.bus, "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "speed": c.cfg.speed,
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
@@ -1999,7 +2042,7 @@ impl Engine {
 
     /// modello da salvare su disco (riparte da qui dopo un riavvio)
     pub fn model(&self) -> Value {
-        let ch: Vec<Value> = self.chans.iter().map(|c| json!({
+        let mut ch: Vec<Value> = self.chans.iter().map(|c| json!({
             // in dissolvenza si salva dove sta andando: al riavvio ci si ritrova li'
             "src": c.cfg.src, "fader": c.fade.map(|f| f.to).unwrap_or(c.cfg.fader), "bus": c.cfg.bus, "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "speed": c.cfg.speed,
             "color": format!("#{:02x}{:02x}{:02x}", (c.cfg.color[0] * 255.0) as u8, (c.cfg.color[1] * 255.0) as u8, (c.cfg.color[2] * 255.0) as u8),
@@ -2008,6 +2051,7 @@ impl Engine {
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
             "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "lava": c.cfg.lava.json(), "cellule": c.cfg.cel.json(), "testi": c.cfg.tst.json(), "veli": c.cfg.vel.json(), "corde2": c.cfg.cd2.json(), "creste2": c.cfg.cr2.json(), "rilievo": c.cfg.ril.json(), "linee": c.cfg.lne.json(), "rette": c.cfg.rtt.json(), "fluido": c.cfg.flu.json(), "plexus": c.cfg.plx.json(), "wireframe": c.cfg.wfr.json(), "cristalli": c.cfg.cri.json(), "micelio": c.cfg.mic.json(), "tavole": c.cfg.tav.json(), "blob": c.cfg.blb.json(), "spectra2": c.cfg.sp2.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
+        for (o, c) in ch.iter_mut().zip(&self.chans) { for (k, b) in &c.look_base { o[k] = b.clone(); } }
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
         // stato della Regia con i valori di adesso: canali, fader, crossfader e master possono essere

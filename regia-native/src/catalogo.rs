@@ -109,6 +109,26 @@ pub fn completo() -> Value {
     })
 }
 
+/// look da mettere in una clip della timeline (campo "look": id, nome, k = parametri del generatore, v = valori)
+/// per la sorgente `src`: quelli pronti del catalogo, poi i preset salvati su questo PC
+pub fn per_clip(src: &str) -> Vec<Value> {
+    static PRONTI: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let c = PRONTI.get_or_init(|| completo()["look"].take());
+    let mut v: Vec<Value> = c.as_array().unwrap().iter().filter(|l| l["gen"] == src && l["campo"] != "")
+        .map(|l| json!({ "id": l["id"], "nome": l["nome"], "k": l["campo"], "v": l["valori"] })).collect();
+    let miei: Vec<(String, Option<Value>)> = if src == "creste" {
+        crate::crs_preset::names().into_iter().filter(|n| !crate::crs_preset::is_builtin(n)).map(|n| { let x = crate::crs_preset::get(&n); (n, x) }).collect()
+    } else if let Some(p) = PAGINE.iter().find(|p| p.key == src) {
+        p.names().into_iter().filter(|n| !p.is_builtin(n)).map(|n| { let x = p.get(&n); (n, x) }).collect()
+    } else { vec![] };
+    v.extend(miei.into_iter().filter_map(|(n, x)| Some(json!({ "nome": n, "k": campo(src)?, "v": x? }))));
+    v
+}
+/// chiave dei parametri di un generatore; None = non ne ha
+pub fn campo(src: &str) -> Option<&'static str> {
+    match src { "tessuto" => Some("tes"), "spectra" => Some("spx"), "corde" => Some("cde"), "creste" => Some("crs"), _ => PAGINE.iter().find(|p| p.key == src).map(|p| p.key) }
+}
+
 /// il file: una voce per riga, si legge e si confronta
 pub fn testo() -> String {
     let v = completo();
@@ -156,6 +176,19 @@ mod tests {
                 assert!(x >= p["min"].as_f64().unwrap() - 1e-9 && x <= p["max"].as_f64().unwrap() + 1e-9, "{} {k}={x}", l["id"]);
             }
         }
+    }
+
+    #[test]
+    fn look_per_le_clip() {
+        let v = completo();
+        for g in v["generatori"].as_array().unwrap() {
+            let k = g["key"].as_str().unwrap();
+            assert_eq!(campo(k), g["campo"].as_str(), "{k}");
+            let l = per_clip(k);
+            assert_eq!(l.is_empty(), campo(k).is_none(), "{k}");
+            assert!(l.iter().all(|x| x["k"] == campo(k).unwrap() && x["v"].is_object()));
+        }
+        assert!(per_clip("m:clip.mp4").is_empty());
     }
 
     #[test]

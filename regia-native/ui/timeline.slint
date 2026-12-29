@@ -112,6 +112,9 @@ export global Tl {
     callback aud-band(int, int);
     callback aud-amount(int, float);
     in property <[string]> src-opts;
+    // look della clip: vuoto = la sorgente non ne ha
+    in property <[string]> look-opts;
+    in-out property <int> i-look;
     in property <[string]> lane-names;
 
     callback play();
@@ -415,6 +418,12 @@ export component TlInsp inherits HorizontalLayout {
             alignment: start;
             Lbl { text: Tl.sel-kind == 4 ? "File" : "Sorgente"; }
             ComboBox { width: 170px; height: 26px; model: Tl.src-opts; current-index <=> Tl.i-src; selected => { Tl.ed-idx("src", self.current-index); } }
+        }
+        if Tl.sel-kind == 1 && Tl.look-opts.length > 0: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Lbl { text: "Look"; }
+            ComboBox { width: 170px; height: 26px; model: Tl.look-opts; current-index <=> Tl.i-look; selected => { Tl.ed-idx("look", self.current-index); } }
         }
         Fld { label: "Inizio"; key: "t"; value <=> Tl.i-t; }
         Fld { label: "Durata"; key: "d"; value <=> Tl.i-d; }

@@ -64,6 +64,35 @@ stato toccato.
 
 Da decidere: "Tesa" usa la palette *Fire Inverted*, che nel catalogo di DMX Master è **azzurra e ciano**, non fuoco.
 
-## Cosa manca (fase 2)
+## I look nella timeline della Regia (fase 2, 29/12/2026)
 
-La Timeline da descrizione non legge ancora il catalogo, e una clip della timeline Regia non porta ancora il suo look.
+**Una clip porta il suo look.** Campo `look` della clip: `{id, nome, k, v}`, con `k` = parametri del generatore (`lava`,
+`tes`…) e `v` = i valori. Nella Regia si sceglie nell'ispettore della clip, voce *Look*: come il canale, un look pronto,
+un preset salvato, oppure "Copia CHn com'è adesso" dopo averlo regolato sul canale.
+
+- Il motore applica il look una volta, quando la clip entra. Un ritocco a mano vale fino alla clip dopo.
+- Il canale ritrova i suoi valori alla prima clip senza look. Quando si salva, si salvano i suoi, non quelli della clip.
+- Un look non tocca effetti, reattività e tinta del canale.
+- Le clip di prima, senza `look`, funzionano come prima. Un motore o una Regia web vecchi ignorano il campo.
+
+**Timeline da descrizione, reparto Video.** `plancia/look-planner.js` prepara per ogni sezione una rosa di 3-8 look
+approvati; Ollama sceglie dalla rosa o fra le clip della cartella video; il codice ricontrolla.
+
+| Regola | Come |
+|---|---|
+| Energia | Il look più vicino all'energia della sezione |
+| Colori | Quelli scritti nella sezione ("blu", "ambra", "caldi"), in italiano o in inglese |
+| Umore | Dalla **traccia GAIA**, se è in TIMELINE e ha una cue di umore; altrimenti dalle parole della sezione |
+| Mai | Look non approvati, che scattano o quasi neri; lo stesso due volte; due pesanti di fila |
+
+↻ propone altri look. Se nel catalogo non c'è nessun look approvato restano i generatori semplici.
+
+**Luci, laser e PatchDeck** scelgono solo fra le voci approvate. Una lista senza nessuna approvazione resta intera, con un
+avviso; il laser invece resta spento. Lo strobo entra solo se lo chiede chi scrive la descrizione.
+
+**La traccia GAIA** (battute, umore, sogni, ricordi) resta com'è: la esegue il bridge, e qui si legge soltanto. Si riscrive
+solo se si spunta il reparto Gaia. In quel caso l'umore dei look viene dalle parole della sezione.
+
+## Cosa manca
+
+Le sezioni non seguono ancora la musica vera (fase 3).

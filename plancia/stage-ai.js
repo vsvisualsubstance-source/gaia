@@ -211,9 +211,9 @@ const DEPTS = {
   video: {
     fields: ['video'],
     item: lib => ({ video: pick(lib.video) }),
-    system: lib => ['Sei il VJ del motore video. Per OGNI sezione della scaletta, nello stesso ordine, scegli la sorgente video: una clip della cartella video o un generatore. Usa SOLO gli id elencati, esattamente come scritti; stringa vuota = resta quella prima.',
-      libText('video (clip e generatori)', lib.video),
-      'Regole: la prima sezione ha sempre una sorgente. Scegli dal nome cio\' che va con umore e colori; cambia quando cambia il momento; nei picchi le clip piu\' forti o veloci, nelle parti calme le piu\' lente. Non la stessa in due sezioni di fila.'].join('\n'),
+    system: lib => ['Sei il VJ del motore video. Per OGNI sezione della scaletta, nello stesso ordine, scegli la sorgente video: una clip della cartella video o un look della Regia (id "look:..."). Usa SOLO gli id elencati, esattamente come scritti; stringa vuota = resta quella prima.',
+      libText('video (clip e look, con energia e colori)', lib.video),
+      'Regole: la prima sezione ha sempre una sorgente. Scegli cio\' che va con energia, umore e colori della sezione; cambia quando cambia il momento; nei picchi le clip piu\' forti o veloci, nelle parti calme le piu\' lente. Non la stessa in due sezioni di fila.'].join('\n'),
   },
   gaia: {
     fields: ['say'],

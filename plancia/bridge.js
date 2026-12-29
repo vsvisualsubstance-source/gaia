@@ -373,7 +373,7 @@ function showRoute(req, res) {
       regiaSets.read(id).then(cur => {
         if (cur.set && !fromAi) return reply(200, { ok: false, error: 'il progetto ha già un montaggio della Regia' });
         return Promise.all([audioLib.library(), audioLib.playlists()]).then(([tracks, pls]) => regiaExport.regiaSet(src, {
-          name: lay?._projectName, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile,
+          name: lay?._projectName, videoFile: showMedia.videoFile, audioFile: showMedia.audioFile, look: id => catalogo.perClip(id),
           lens: new Map(tracks.map(t => [t.id, t.seconds])), titles: new Map(tracks.map(t => [t.id, t.title])), lists: new Map(pls.map(x => [x.id, x.tracks])),
         })).then(async r => {
           const backup = fromAi ? await regiaSets.backup(id) : false;
@@ -618,6 +618,7 @@ function sendMaybeGzip(req, res, contentType, body) {
   res.end(gz ? zlib.gzipSync(body, { level: 3 }) : body);
 }
 // catalogo di Gaia (catalogo.js, 29/12): pagina /catalogo/ e /api/catalogo. Elenca e approva, non comanda
+const lookPlanner = require('./look-planner');
 const catalogo = require('./catalogo').create({ dataDir: path.dirname(STATE_FILE), getLayout: () => persistedState?.layout });
 catalogo.ascolta();
 const server = http.createServer((req, res) => {
@@ -768,7 +769,21 @@ const server = http.createServer((req, res) => {
       // step: 'outline' (scaletta) | 'lights' | 'laser' (un reparto sulla scaletta) | niente (vecchio giro unico)
       const model = typeof j.model === 'string' ? j.model : '', done = (err, out) => err ? reply(502, { ok: false, error: err.message }) : reply(200, { ok: true, ...out });
       if (j.step === 'outline') return stageAI.generateOutline(prompt, +j.duration || 0, done, model);
-      if (j.step) return stageAI.generateDept(j.step, { prompt, outline: j.outline, lib: j.lib || {} }, done, model);
+      if (j.step === 'video') {
+        // 29/12: i look della Regia dal catalogo approvato (look-planner.js); le clip della cartella le manda la pagina
+        const sez = Array.isArray(j.outline?.sections) ? j.outline.sections : [], P = lookPlanner.prepara(catalogo.voci(), sez, { gaia: j.gaia, seme: +j.seme || 1 });
+        const tutti = Array.isArray(j.lib?.video) ? j.lib.video : [], lib = P.lib.length ? [...P.lib, ...tutti.filter(x => String(x?.id).startsWith('m:'))] : tutti;
+        return stageAI.generateDept('video', { prompt, outline: j.outline, lib: { video: lib } }, (err, out) => {
+          if (err) return done(err);
+          if (!P.lib.length) return done(null, { ...out, corrections: [...out.corrections, 'video: nessun look approvato nel catalogo di Gaia, usati solo i generatori semplici.'] });
+          const r = lookPlanner.sistema(out.plan, P, sez);
+          done(null, { ...out, plan: { sections: r.sections }, corrections: [...out.corrections.filter(m => !/prima sezione senza sorgente/.test(m)), ...r.corrections], nomi: r.nomi });
+        }, model);
+      }
+      if (j.step) {
+        const a = lookPlanner.soloApprovate(catalogo.voci(), j.step, j.lib || {}, prompt);
+        return stageAI.generateDept(j.step, { prompt, outline: j.outline, lib: a.lib }, (err, out) => (err ? done(err) : done(null, { ...out, corrections: [...a.note, ...out.corrections] })), model);
+      }
       stageAI.generateTimeline(prompt, j.lib || {}, done, model || undefined);
     });
   } else if (req.url.split('?')[0] === '/api/fixture-lib' || req.url.split('?')[0] === '/api/fixture-lib/fixture') {

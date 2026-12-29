@@ -48,9 +48,11 @@ function rgBlocks(x, D) {
     const t = +it.t || 0;
     if (x.type === 'cue') return `<div class="tl-blk" style="left:${t / D * 100}%;width:${Math.max(.4, Math.max(+it.f || 0, 1) / D * 100)}%;--ic:${ic}"><span>Scena ${(+it.k || 0) + 1}</span><em>${it.f ? `dissolvenza ${it.f} s` : ''}</em></div>`;
     const d = Math.max(.05, +it.d || 1);
-    const name = x.type === 'black' ? 'Nero' : it.txt && it.txt.text ? it.txt.text : rgSrcText(it.src);
+    const name = x.type === 'black' ? 'Nero' : it.txt && it.txt.text ? it.txt.text : rgSrcText(it.src) + (it.look?.nome ? ' · ' + it.look.nome : '');
+    // look del catalogo di Gaia: la sua miniatura come sfondo
+    const th = /^[\w/-]+$/.test(it.look?.id || '') ? `/catalogo/img/${it.look.id.replace('/', '--')}.jpg` : '';
     const info = [it.fi ? `entra ${it.fi} s` : '', it.fo ? `esce ${it.fo} s` : '', it.ar === false ? 'non audioreattiva' : it.aud ? 'FX audio' : ''].filter(Boolean).join(' · ');
-    return `<div class="tl-blk" style="left:${t / D * 100}%;width:${Math.max(.4, d / D * 100)}%;--ic:${ic}" title="${esc(name)} · ${formatCueTime(t)} → ${formatCueTime(t + d)}${info ? ' · ' + esc(info) : ''}"><span>${esc(name)}</span><em>${esc(info)}</em></div>`;
+    return `<div class="tl-blk${th ? ' tl-th' : ''}" style="left:${t / D * 100}%;width:${Math.max(.4, d / D * 100)}%;--ic:${ic}${th ? `;--th:url('${th}')` : ''}" title="${esc(name)} · ${formatCueTime(t)} → ${formatCueTime(t + d)}${info ? ' · ' + esc(info) : ''}"><span>${esc(name)}</span><em>${esc(info)}</em></div>`;
   }).join('');
 }
 function rgLaneHtml(w, D) {

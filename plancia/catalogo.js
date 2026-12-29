@@ -326,7 +326,14 @@ function create({ dataDir, getLayout = () => null, gaia = process.env.GAIA_NODER
     c.on('message', (t, b) => { try { visto(t, JSON.parse(b.toString())); } catch { /* messaggio non nostro */ } });
     return c;
   }
-  return { voci, scegli, visto, tutto, rotta, ascolta, leggiCurate, fine: () => scrive, controlla: (r, o = {}) => controlla(r, { voci: voci(), ...o }), perUmore: (u, o) => perUmore(voci(), u, o) };
+  // look approvato per una clip della timeline Regia: {src, look: {id, nome, k, v}} o null. id con o senza "look:"
+  function perClip(id) {
+    const v = voci().find(v => v.tipo === 'look' && v.id === 'look:' + String(id).replace(/^look:/, ''));
+    if (!v || v.escluso || v.scelta !== 'si') return null;
+    const { gen, campo, valori } = v.dati;
+    return { src: gen, nome: v.nome, ...(campo ? { look: { id: v.id.slice(5), nome: v.nome, k: campo, v: valori } } : {}) };
+  }
+  return { voci, perClip, scegli, visto, tutto, rotta, ascolta, leggiCurate, fine: () => scrive, controlla: (r, o = {}) => controlla(r, { voci: voci(), ...o }), perUmore: (u, o) => perUmore(voci(), u, o) };
 }
 
 module.exports = { create, controlla, perUmore, vociRegia, vociPatchdeck, vociLuci, vociLaser, energiaDi, daRuota, ruotaDi, hexRgb, umoreDi, AZIONI, MAI, RITMO, GESTI, UMORI, TETTI, FEEDBACK_MAX, LAMPI_MAX };

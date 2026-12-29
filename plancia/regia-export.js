@@ -5,7 +5,8 @@
 // Cosa passa:
 //   - traccia VIDEO MOTORE (layout.engineVideoTimeline): le stesse clip che il bridge manda al
 //     motore (engineClips: tempi, dissolvenze incrociate, punto di ingresso), sulla timeline della
-//     Regia a canali alternati CH1 / CH2. Generatori, file (m:), NDI e webcam come sono.
+//     Regia a canali alternati CH1 / CH2. Generatori, file (m:), NDI e webcam come sono; `look:<id>`
+//     (catalogo di Gaia) diventa generatore + valori nella clip.
 //   - traccia AUDIO (layout.audioTimeline): gli stessi segmenti della timeline audio del bridge
 //     (audioSegments: brani e playlist, dissolvenze) su una traccia audio della Regia.
 // Cosa no: la traccia PatchDeck (patch di TouchDesigner, non file), luci, laser, teste.
@@ -54,7 +55,13 @@ async function regiaSet(layout, opt = {}) {
   const ev = layout?.engineVideoTimeline?.cues || [];
   const clips = engineClips(ev);
   clips.forEach((c, i) => {
-    let src = c.src;
+    let src = c.src, look = null;
+    if (src.startsWith('look:')) {
+      // look del catalogo di Gaia (fase 2, 29/12): generatore e valori vanno nella clip
+      const l = opt.look ? opt.look(src) : null;
+      if (!l) { report.missing.push(`look ${src.slice(5)} (non approvato)`); return; }
+      src = l.src; look = l.look || null;
+    }
     if (src.startsWith('m:')) {
       const rel = src.slice(2), abs = opt.videoFile ? opt.videoFile(rel) : null;
       if (!abs) { report.missing.push(rel); return; }
@@ -66,6 +73,7 @@ async function regiaSet(layout, opt = {}) {
     const d = c.d >= 1e5 ? 60 : c.d;
     const it = { id: ++nid, t: r2(c.t), d: r2(d), src, fi: r2(c.fi), fo: r2(Math.min(c.fo, d)), op: 1, in: r2(c.in || 0) };
     if (c.label) it.label = c.label;
+    if (look) it.look = look;
     clipTracks[i % 2].push(it);
     end = Math.max(end, c.t + d);
     report.clips++;

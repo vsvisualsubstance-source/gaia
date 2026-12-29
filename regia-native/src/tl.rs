@@ -11,7 +11,7 @@
 //! a nero tutta l'uscita video, per i tratti di sola musica. Le clip video hanno "audio" (audio del
 //! video) e "ar" (audioreattiva), di base accesi.
 
-use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, clipaud, engine, mixer::FX, mixer_ui, show};
+use crate::{AppWindow, Tl, TlBox, TlKey, TlRow, TlTick, abin, bins, catalogo, clipaud, engine, mixer::FX, mixer_ui, show};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -728,6 +728,9 @@ fn missing(tl: &Value, tr: usize, it: &Value) -> bool {
 /// segni sulla clip: senza audio del video, non audioreattiva
 fn clip_flags(it: &Value) -> String {
     let mut s = String::new();
+    if let Some(n) = it["look"]["nome"].as_str().filter(|n| !n.is_empty()) {
+        s.push_str(&format!(" · {n}"));
+    }
     if it["audio"].as_bool() == Some(false) {
         s.push_str(" · muto");
     }
@@ -987,6 +990,13 @@ fn push_insp(g: &Tl, s: &St) {
                     g.set_i_vol(numstr(it["vol"].as_f64().unwrap_or(1.0)).into());
                     g.set_i_src(opts.iter().position(|o| o.0 == src).unwrap_or(0) as i32);
                     g.set_src_opts(ModelRc::new(VecModel::from(opts.iter().map(|o| SharedString::from(o.1.as_str())).collect::<Vec<_>>())));
+                    // l'elenco legge anche i preset salvati: si rifa' solo se cambia la clip, non a ogni passo del mouse
+                    let chi = format!("{tr} {k} {src} {}", it["look"]);
+                    if LOOK_VISTO.with(|v| v.replace(chi.clone()) != chi) {
+                        let (looks, qui) = look_opts(ch, it);
+                        g.set_look_opts(ModelRc::new(VecModel::from(looks.into_iter().map(|o| SharedString::from(o.0)).collect::<Vec<_>>())));
+                        g.set_i_look(qui as i32);
+                    }
                     g.set_i_is_file(src.starts_with("m:") || src.starts_with("a:"));
                     g.set_i_is_text(src == "text" || it["txt"].is_object());
                     g.set_i_text(it["txt"]["t"].as_str().unwrap_or("").into());
@@ -1041,6 +1051,46 @@ fn src_opts(ch: usize, cur: &str) -> Vec<(String, String)> {
         o.push((cur.into(), format!("{} (mancante)", show::src_label(cur))));
     }
     o
+}
+
+thread_local! { static LOOK_VISTO: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+
+/// look della clip: come il canale, i look del suo generatore, una copia di com'e' il canale adesso
+/// (solo se il canale ha quel generatore). -> voci e quale vale; vuoto = la sorgente non ha look
+fn look_opts(ch: usize, it: &Value) -> (Vec<(String, Look)>, usize) {
+    let src = it["src"].as_str().unwrap_or("");
+    if catalogo::campo(src).is_none() {
+        return (vec![], 0);
+    }
+    let mut o: Vec<(String, Look)> = vec![("Come il canale".into(), Look::Canale)];
+    o.extend(catalogo::per_clip(src).into_iter().map(|l| (l["nome"].as_str().unwrap_or("").to_string(), Look::Suo(l))));
+    let mut qui = 0;
+    if it["look"].is_object() {
+        qui = o.iter().position(|x| matches!(&x.1, Look::Suo(l) if l["nome"] == it["look"]["nome"] && stessi(&l["v"], &it["look"]["v"]))).unwrap_or_else(|| {
+            let n = it["look"]["nome"].as_str().filter(|n| !n.is_empty()).unwrap_or("Suo");
+            o.insert(1, (format!("{n} (nella clip)"), Look::Suo(it["look"].clone())));
+            1
+        });
+    }
+    if src != "corde" && src != "creste" {
+        o.push((format!("Copia CH{} com'è adesso", ch + 1), Look::Copia));
+    }
+    (o, qui)
+}
+
+/// stessi valori: dalla Plancia (JavaScript) i numeri interi arrivano senza virgola, 1 e 1.0 sono uguali
+fn stessi(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| stessi(v, w))),
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| stessi(v, w)),
+        _ => match (a.as_f64(), b.as_f64()) { (Some(x), Some(y)) => (x - y).abs() < 1e-9, _ => a == b },
+    }
+}
+
+enum Look {
+    Canale,
+    Suo(Value),
+    Copia,
 }
 
 // ---------- mouse ----------
@@ -1666,6 +1716,7 @@ fn ed_idx(key: &str, i: i32) {
     if read_only() {
         return;
     }
+    let mut no = None;
     let done = ST.with(|s| {
         let mut s = s.borrow_mut();
         let lpar = s.lpar.clone();
@@ -1676,7 +1727,32 @@ fn ed_idx(key: &str, i: i32) {
                 let cur = s.tl["tracks"][tr]["items"][k]["src"].as_str().unwrap_or("").to_string();
                 let opts = if s.tl["tracks"][tr]["type"] == "audio" { audio_opts(&cur) } else { src_opts(ch, &cur) };
                 let Some(o) = opts.get(i.max(0) as usize).cloned() else { return false };
-                s.tl["tracks"][tr]["items"][k]["src"] = json!(o.0);
+                let it = &mut s.tl["tracks"][tr]["items"][k];
+                it["src"] = json!(o.0);
+                if o.0 != cur {
+                    // il look era dell'altro generatore
+                    if let Some(m) = it.as_object_mut() { m.remove("look"); }
+                }
+                true
+            }
+            "look" => {
+                let Sel::Item(tr, k) = s.sel else { return false };
+                let ch = s.tl["tracks"][tr]["ch"].as_u64().unwrap_or(0) as usize;
+                let it = &mut s.tl["tracks"][tr]["items"][k];
+                let src = it["src"].as_str().unwrap_or("").to_string();
+                match look_opts(ch, it).0.into_iter().nth(i.max(0) as usize).map(|o| o.1) {
+                    Some(Look::Canale) => { it.as_object_mut().map(|m| m.remove("look")); }
+                    Some(Look::Suo(l)) => it["look"] = l,
+                    Some(Look::Copia) => {
+                        let ora = crate::mixer_ui::with(|m| m.chans.get(ch).is_some_and(|c| c.src == src).then(|| m.vj_look(ch)).flatten());
+                        let (Some(v), Some(c)) = (ora, catalogo::campo(&src)) else {
+                            no = Some(format!("CH{} adesso non ha {}: caricalo sul canale, regolalo, poi copialo nella clip", ch + 1, show::src_label(&src)));
+                            return false;
+                        };
+                        it["look"] = json!({ "nome": "Dal canale", "k": c, "v": v });
+                    }
+                    None => return false,
+                }
                 true
             }
             "scene" => {
@@ -1709,6 +1785,11 @@ fn ed_idx(key: &str, i: i32) {
             _ => false,
         }
     });
+    if let Some(m) = no {
+        toast(m);
+        LOOK_VISTO.with(|v| v.borrow_mut().clear());
+        push(); // la scelta torna com'era
+    }
     if done {
         changed();
     }
@@ -2016,6 +2097,26 @@ mod tests {
         assert_eq!(trs.iter().filter(|x| x["type"] == "clip").count(), 3);
         assert_eq!(trs.iter().filter(|x| x["type"] == "cue").count(), 1);
         assert_eq!(fix_tl(&Value::Null, 4)["tracks"].as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn look_della_clip_nell_ispettore() {
+        // il look come lo scrive la Plancia (catalogo passato da JavaScript: 1 e non 1.0) si riconosce nell'elenco
+        let l = catalogo::per_clip("cristalli")[2].clone();
+        let mut js = l.clone();
+        for v in js["v"].as_object_mut().unwrap().values_mut() {
+            if let Some(x) = v.as_f64().filter(|x| x.fract() == 0.0) { *v = json!(x as i64); }
+        }
+        let (o, qui) = look_opts(1, &json!({ "src": "cristalli", "look": js }));
+        assert_eq!((qui, o[qui].0.as_str()), (3, l["nome"].as_str().unwrap()));
+        assert!(o.last().unwrap().0.starts_with("Copia CH2"));
+        // ritoccato: resta quello della clip, in cima
+        js["v"]["vel"] = json!(0.123);
+        let (o, qui) = look_opts(1, &json!({ "src": "cristalli", "look": js }));
+        assert!(qui == 1 && o[1].0.ends_with("(nella clip)"));
+        assert_eq!(look_opts(0, &json!({ "src": "cristalli" })).1, 0);
+        assert!(look_opts(0, &json!({ "src": "plasma" })).0.is_empty());
+        assert_eq!(clip_flags(&json!({ "look": { "nome": "Magma" } })), " · Magma");
     }
 
     #[test]

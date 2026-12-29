@@ -872,6 +872,12 @@ Come nella Regia v56 e nell'Advanced Output di Resolume, in **Uscite e mapping**
 - **Diverso dalla pagina:** si duplicano anche le slice; Centra e Specchia valgono anche per una maschera sola.
 - **Annulla:** le uscite non ci entrano (era già così), quindi ✕, Elimina e i Reset chiedono conferma.
 
+## Look delle clip (0.9.17, 29/12/2026)
+
+Una clip con un Tessuto può portare il suo look (casella **Look** nell'inspector della timeline): un look del
+catalogo o la copia del canale com'è adesso. Il motore lo applica quando la clip entra e alla prima clip
+senza look rimette i valori del canale. Campo `look {id, nome, k, v}`: dettagli in `docs/catalogo-gaia.md`.
+
 ## Controller MIDI (0.9.5, 28/12/2026)
 
 Impara, tabella a mano e mappe di partenza per gli Akai (principali: APC mini mk2 e APC40). Solo nella
