@@ -25,6 +25,7 @@ function connect(){
   if(m.type==='midi_in'){midiFromBridge(m);devMidiIn(m);auMidiBrowse(m);return}     // MIDI in ingresso (eseguito dal bridge)
   if(m.type==='audio_state'){auApplyState(m);AU.lastState=m;lfAudio(m);if(renderRec?.audio)recAudioSync(renderRec.audio,m);return}  // motore audio gaia-audio (Console Audio)
   if(m.type==='audio_tl'){G.audioTlSt=m.state||null;return}  // timeline audio eseguita dal bridge
+  if(m.type==='mano'){manoApply(m.state);return}   // MANO MIA e PANIC (mano-mia.js nel bridge)
   if(m.type==='show_run'){G.showRun=m.name?{name:m.name,sig:m.sig||null,file:m.file||null}:null;showRunChip();return}   // show caricato nel bridge (show-package.js)
   if(m.type==='show_loaded'){const n=m.media?.missing?.length||0;
     showInfo(`Show "${m.name}" caricato (progetto ${m.project}) · timeline luci: ${m.td}`+(n?` · ${n} file mancanti`:''));return}   // pacchetto show (show-package.js)
@@ -45,7 +46,7 @@ function connect(){
   if(m.type==='midi_ports'){MIDI_PORTS=Array.isArray(m.inputs)?m.inputs:[];return}
   if(m.type==='devices'||m.type==='audio_devices'||m.type==='audio_devices_set'){devicesFromBridge(m);return}  // finestra Controller MIDI e schede audio (97-devices.js)
     if(m.type==='hello'){
-      hello=m;status();
+      hello=m;status();manoApply(m.mano);
       // uno stato piu' vecchio di quello che la pagina ha gia' (hello di una seconda connessione
       // partito prima del nostro ultimo salvataggio) non si accetta: riporterebbe indietro il layout
       if(m.sharedState?.layout&&((m.sharedRevision||0)<sharedRevision||sharedSentRev>sharedAckRev)){if(sharedFull||(sharedDirty&&!sharedDiff(false).empty))sendSharedState()}

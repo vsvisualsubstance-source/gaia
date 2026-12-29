@@ -99,6 +99,10 @@ pub struct Shared {
     pub pd_preload: HashMap<String, Value>,
     /// cubi del laser gateway (status `laser.cubes`), per device (motore della traccia LASER)
     pub laser_cubes: HashMap<String, Vec<String>>,
+    /// deck accesi di PatchDeck ("a", "b"), per device: mano.rs li ricorda prima del PANIC
+    pub pd_deck: HashMap<String, Vec<String>>,
+    /// MANO MIA e PANIC (plancia/mano-mia.js): {mano: {reparto: ..}, panic: null | {esito: ..}}
+    pub mano: Value,
 }
 
 impl Shared {
@@ -129,7 +133,11 @@ impl Shared {
 
     /// messaggio del bridge: layout intero (hello, shared_update) o solo le chiavi cambiate
     pub fn on_bridge(&mut self, v: &Value) {
+        if v["type"] == "hello" && v["mano"].is_object() {
+            self.mano = v["mano"].clone();
+        }
         match v["type"].as_str() {
+            Some("mano") => self.mano = v["state"].clone(),
             Some("hello") if v["sharedState"]["layout"].is_object() => {
                 self.layout = v["sharedState"]["layout"].clone();
                 self.layout_rev += 1;
@@ -464,13 +472,17 @@ fn mqtt_link(host: String, port: u16, who: &str, sh: Arc<Mutex<Shared>>) -> rumq
                             sh.lock().unwrap().catalogs.insert(id.to_string(), v["params"]["show_scene_catalog"].clone());
                         } else if let Some(id) = p.topic.strip_prefix("gaia/device/").and_then(|t| t.strip_suffix("/status")) {
                             let td = id.starts_with("td-dmx-");
-                            if !td && !id.starts_with("laser") {
+                            if !td && !id.starts_with("laser") && !id.starts_with("td-pd") {
                                 continue;
                             }
                             let Ok(v) = serde_json::from_slice::<Value>(&p.payload) else { continue };
                             if let Some(cubes) = v["laser"]["cubes"].as_array() {
                                 let ids = cubes.iter().filter_map(|c| c["id"].as_str().map(String::from)).collect();
                                 sh.lock().unwrap().laser_cubes.insert(id.to_string(), ids);
+                            }
+                            if id.starts_with("td-pd") {
+                                let on = ["a", "b"].into_iter().filter(|d| v["services"][format!("deck_{d}")] == "active").map(String::from).collect();
+                                sh.lock().unwrap().pd_deck.insert(id.to_string(), on);
                             }
                             if !td {
                                 continue;
@@ -608,7 +620,7 @@ fn bridge_link(addr: String, sh: Arc<Mutex<Shared>>, rx: mpsc::Receiver<String>)
                                 }
                                 continue;
                             }
-                            if !(t.contains("\"type\":\"hello\"") || t.contains("\"type\":\"shared_")) {
+                            if !(t.contains("\"type\":\"hello\"") || t.contains("\"type\":\"mano\"") || t.contains("\"type\":\"shared_")) {
                                 continue;
                             }
                             let Ok(v) = serde_json::from_str::<Value>(t) else { continue };

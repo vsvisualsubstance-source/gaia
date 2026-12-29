@@ -11,7 +11,7 @@
 // Mappature, tutte nel layout condiviso (state.json):
 //   widget fader/knob/button: w.midi = {ch, cc} oppure {ch, note} (pulsanti)
 //   azioni: layout.midiActions = {panic, go, back}: {ch, cc} o {ch, note}
-//     panic = /dmx/blackout 1 a DMX Master + blackout del laser gateway
+//     panic = /dmx/blackout 1 a DMX Master + blackout del laser gateway; video, PatchDeck e tracce: mano-mia.js
 //     go/back = gaia/show/clock/command (come i pulsanti della timeline)
 //
 // Porte: MIDI_IN non impostata = tutte; "off" = nessuna; altrimenti nomi

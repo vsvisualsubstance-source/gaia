@@ -24,7 +24,15 @@ const TARGETS = {
   'show.pause': { kind: 'trig', label: 'Show · pausa' },
   'show.toggle': { kind: 'trig', label: 'Show · play/pausa' },
   'show.stop': { kind: 'trig', label: 'Show · stop' },
-  'panic': { kind: 'trig', label: 'PANIC (nero luci e laser)' },
+  // mano-mia.js: le esegue il bridge (out.azioni)
+  'panic': { kind: 'trig', label: 'PANIC (nero luci, laser e video)' },
+  'panic.off': { kind: 'trig', label: 'PANIC · togli il nero' },
+  'mano': { kind: 'trig', label: 'MANO MIA · tutto' },
+  'mano.luci': { kind: 'trig', label: 'MANO MIA · luci' },
+  'mano.laser': { kind: 'trig', label: 'MANO MIA · laser' },
+  'mano.video': { kind: 'trig', label: 'MANO MIA · video' },
+  'mano.audio': { kind: 'trig', label: 'MANO MIA · musica' },
+  'mano.riprendi': { kind: 'trig', label: 'MANO MIA · riprendi la timeline' },
   'dmx.scene': { kind: 'trig', label: 'Scena DMX' },
   'dmx.master': { kind: 'value', label: 'Luci · master' },
   'dmx.group': { kind: 'value', label: 'Luci · gruppo' },
@@ -111,12 +119,12 @@ function srcMatches(src, m, port) {
 // stato condiviso: valori delle funzioni (da qui, dai tablet, dal motore video), interruttori,
 // pulsanti premuti, "presa" dei fader
 function createState() {
-  return { values: {}, switches: {}, pressed: {}, caught: {}, prev: {}, dmxScene: null, video: null, changed: 0 };
+  return { values: {}, switches: {}, pressed: {}, caught: {}, prev: {}, dmxScene: null, video: null, mano: null, changed: 0 };
 }
 
 // un messaggio MIDI -> effetti {osc:[], mqtt:[], video:[], hits:[]}
 function handle(m, port, maps, layout, st, { clockTopic = 'gaia/show/clock/command', laserId = 'laser-ops' } = {}) {
-  const out = { osc: [], mqtt: [], video: [], hits: [] };
+  const out = { osc: [], mqtt: [], video: [], azioni: [], hits: [] };
   if (!m || !Array.isArray(maps)) return out;
   for (const map of maps) {
     if (!map.t || !srcMatches(map.src, m, port)) continue;
@@ -173,7 +181,10 @@ function fireTrig(t, out, st, { clockTopic, laserId }) {
   else if (t.type === 'panic') {
     out.osc.push({ address: '/dmx/blackout', args: [1] });
     out.mqtt.push({ topic: `gaia/device/${laserId}/command`, payload: { action: 'blackout' } });
-  } else if (t.type === 'dmx.scene') { out.osc.push({ address: '/dmx/scene', args: [t.index] }); st.dmxScene = t.index; }
+    out.video.push({ cmd: 'blackout', on: true });   // subito nero, senza dissolvenza
+    out.azioni.push('panic');                         // il resto (PatchDeck, tracce in LIVE): mano-mia.js
+  } else if (t.type === 'panic.off' || t.type === 'mano' || t.type.startsWith('mano.')) out.azioni.push(t.type);
+  else if (t.type === 'dmx.scene') { out.osc.push({ address: '/dmx/scene', args: [t.index] }); st.dmxScene = t.index; }
   else if (t.type === 'video.cue.go') out.video.push({ cmd: 'cue.go' });
   else if (t.type === 'video.cue.back') out.video.push({ cmd: 'cue.back' });
   else if (t.type === 'video.scene') out.video.push({ cmd: 'scene.go', k: t.k, fade: 1 });
@@ -248,7 +259,12 @@ function ledState(map, st) {
     return { s: sc.full?.[t.k] ? 'idle' : 'off', color: color || 'cyan' };
   }
   if (t.type === 'video.cue.go') return { s: st.video?.live ? 'on' : 'idle', color: color || 'green' };
-  if (t.type === 'panic' || t.type === 'video.panic') return { s: 'idle', color: color || 'red' };
+  if (t.type === 'panic') return { s: st.mano?.panic ? 'blink' : 'idle', color: color || 'red' };
+  if (t.type === 'panic.off') return { s: st.mano?.panic ? 'on' : 'off', color: color || 'green' };
+  if (t.type === 'mano.riprendi') return { s: Object.keys(st.mano?.mano || {}).length ? 'on' : 'off', color: color || 'green' };
+  if (t.type === 'mano') return { s: Object.keys(st.mano?.mano || {}).length ? 'on' : 'idle', color: color || 'yellow' };
+  if (t.type.startsWith('mano.')) return { s: st.mano?.mano?.[t.type.slice(5)] ? 'on' : 'idle', color: color || 'yellow' };
+  if (t.type === 'video.panic') return { s: 'idle', color: color || 'red' };
   if (t.type === 'widget') return { s: st.switches[key] || num(st.values[key], 0) > 0.5 ? 'on' : 'idle', color: color || 'green' };
   return { s: 'idle', color: color || 'green' };
 }

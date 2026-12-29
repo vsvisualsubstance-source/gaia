@@ -27,7 +27,7 @@ Plancia → ⋯ → Impostazioni → Controller MIDI e schede audio → **🎛 M
 | Luci (DMX Master, OSC) | master, gruppi, tempo di fade, blackout, strobo, ogni scena della scaletta |
 | Regia (motore video 8791) | fader CH1-16, crossfader A/B, master, blackout, cue GO/BACK, scene 1-8, tutto a zero |
 | Widget | qualsiasi fader, manopola o pulsante della Plancia (il suo indirizzo OSC) |
-| Emergenza | PANIC (nero luci e laser) |
+| Emergenza | PANIC (nero luci, laser, video e PatchDeck), togli il nero, MANO MIA (tutto o un reparto), riprendi: vedi [mano-mia.md](mano-mia.md) |
 
 Audio escluso per ora (la Console Audio ha già Z1 e LPD8).
 

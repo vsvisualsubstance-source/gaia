@@ -17,6 +17,7 @@ pub fn wire(ui: &AppWindow, link: &Arc<Link>) {
     });
     shows(ui, link);
     crate::tc::wire(ui, link);
+    crate::mano::wire(ui, link);
 }
 
 /// comando all'orologio dello show (MQTT)

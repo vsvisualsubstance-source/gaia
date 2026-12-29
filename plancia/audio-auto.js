@@ -153,6 +153,14 @@ function startAudioAuto({ engine, lib, broadcast, timelineActive = () => false, 
       send(true);
       return null;
     },
+    // MANO MIA (mano-mia.js): molla i deck senza sfumare, il brano in onda continua. Ritorna come
+    // ripartire, o null se non stava andando
+    lascia() {
+      if (!st.active || st.stopping != null) return null;
+      Object.assign(st, { active: false, stopping: null, segs: [], idx: 0, nextAt: null, waiting: false });
+      pend = {}; send(true);
+      return { source: st.source, mode: st.mode, fade: st.fade };
+    },
     stop: () => { clearInterval(timer); clearInterval(libTimer); },
   };
 }

@@ -6,7 +6,7 @@
 // L.midiActions = {panic, go, back}.
 let MIDI_PORTS=[],MIDI_LEARN=null;
 const MIDI_ACTIONS=[
-  ['panic','PANIC','blackout luci (/dmx/blackout 1) e laser'],
+  ['panic','PANIC','nero subito su luci, laser, video e PatchDeck'],
   ['go','GO','cue successiva della timeline dello show'],
   ['back','BACK','cue precedente']];
 const midiMapText=map=>!map||((map.cc===''||map.cc==null)&&map.note==null)?'nessuno':

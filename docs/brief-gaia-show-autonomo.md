@@ -12,7 +12,7 @@ Segni: **[C]** verificato nel codice del repo · **[D]** solo da documenti o not
 | **Dove girano le scelte dal vivo** | **Programma nuovo sul PC dello show** (`gaia-regista`) | Si fa dopo il primo show preparato |
 | **Reparti autonomi** | **Regia, PatchDeck, luci e laser** | Laser: solo scene approvate, con una persona presente. Arma e strobo restano sempre umani |
 
-**Da confermare, laser nello show preparato.** Proposta: le scene laser si approvano una per una insieme alla timeline;
+**Confermato il 29/12, laser nello show preparato.** Le scene laser si approvano una per una insieme alla timeline;
 in scena una persona arma il laser e può toglierlo in ogni momento. La conferma a ogni cambio vale per l'improvvisazione.
 
 ## 1. In breve
@@ -61,7 +61,7 @@ Buona parte dei pezzi esiste. Manca chi li tiene insieme.
 6. **Le 8 scene del motore** non salvano né la sorgente né i parametri del generatore. [C]
 7. **La modalità show spegne Ollama e il Node-RED portatile** (`ops/agent/services.local.json`). In tour, senza Core, in quel momento Gaia perde LLM, VJ e l'esecuzione della sua traccia. [C]
 8. **"In scena" ha due significati.** Per Node-RED: l'orologio suona, o ha suonato da meno di 2 minuti. Per gaia-mcp e chat: show caricato o modalità show accesa. Con l'autoplay l'orologio dello show resta fermo: Gaia VJ non si zittisce. [C]
-9. **PANIC spegne luci e laser, non il video.** Il video ha un comando a parte (`control-map.js`). [C]
+9. **PANIC spegneva luci e laser, non il video.** Dal 29/12 è completo: nero immediato anche su video e PatchDeck ([mano-mia.md](mano-mia.md)). [C]
 
 **Non verificato.** I flussi vivi sul Core possono essere diversi dal repo: non so se gli interruttori del VJ sono accesi. Non ho provato niente dal vivo e non ho guardato dentro TouchDesigner.
 
@@ -150,7 +150,9 @@ Il livello si sceglie **per reparto**: per esempio Regia 3, luci 2, laser 0. A o
 
 - **Tocco su un comando:** quel canale o gruppo torna subito alla persona. Gaia lo riprende solo se glielo si ridà.
 - **Tasto "MANO MIA":** ferma tutte le azioni di Gaia; quello che è in onda resta.
-- **PANIC completo:** luci, laser **e video**, e Regista a livello 0.
+- **PANIC completo:** luci, laser **e video**, nero immediato senza dissolvenza (deciso il 29/12), e Regista a livello 0.
+
+MANO MIA e PANIC sono fatti: [mano-mia.md](mano-mia.md).
 
 ### Limiti, scritti nel codice e non nel prompt
 

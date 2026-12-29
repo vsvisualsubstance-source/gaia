@@ -23,6 +23,7 @@ const appModules = [
   '50-bridge-sync.js',
   '51-midi.js',
   '51b-control.js',
+  '51c-mano.js',
   '52-audio-console.js',
   '53-audio-timeline.js',
   '54-engine-video-timeline.js',

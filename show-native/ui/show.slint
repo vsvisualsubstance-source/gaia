@@ -129,6 +129,15 @@ export component AppWindow inherits Window {
     in property <string> link-text;
     callback link-toggle();
     callback stop();
+    // MANO MIA e PANIC (mano.rs)
+    in property <bool> mano-on;
+    in property <string> mano-text;
+    in property <bool> panic-on;
+    in property <string> panic-text;
+    callback mano-mia();
+    callback mano-riprendi();
+    callback panic();
+    callback panic-togli();
     callback rewind();
     callback go();
     callback back();
@@ -197,7 +206,7 @@ export component AppWindow inherits Window {
             height: 86px;
             spacing: 10px;
             Rectangle {
-                width: 300px;
+                width: 260px;
                 border-radius: 8px;
                 background: Theme.panel;
                 border-width: 1px;
@@ -208,14 +217,14 @@ export component AppWindow inherits Window {
                     Text { text: "di " + root.len-text + (root.bpm-text != "" ? " · " + root.bpm-text : "") + (root.looping ? " · loop" : ""); color: Theme.dim; font-size: 12px; horizontal-alignment: center; }
                 }
             }
-            Btn { text: "⏮ INIZIO"; width: 110px; font-size: 14px; clicked => { root.rewind(); } }
+            Btn { text: "⏮ INIZIO"; width: 95px; font-size: 14px; clicked => { root.rewind(); } }
             Btn { text: root.playing ? "⏸ PAUSA" : "▶ PLAY"; width: 150px; font-size: 18px; on: root.playing; on-color: Theme.ok; clicked => { root.play-toggle(); } }
-            ConfirmBtn { label: "■ STOP"; ask: "STOP? tocca ancora"; width: 130px; font-size: 15px; confirmed => { root.stop(); } }
+            ConfirmBtn { label: "■ STOP"; ask: "STOP? tocca ancora"; width: 120px; font-size: 15px; confirmed => { root.stop(); } }
             Rectangle { width: 16px; }
-            Btn { text: "◀ BACK"; width: 120px; font-size: 15px; clicked => { root.back(); } }
-            Btn { text: "GO ▶"; width: 190px; font-size: 26px; on: true; on-color: Theme.warn; clicked => { root.go(); } }
+            Btn { text: "◀ BACK"; width: 100px; font-size: 15px; clicked => { root.back(); } }
+            Btn { text: "GO ▶"; width: 170px; font-size: 26px; on: true; on-color: Theme.warn; clicked => { root.go(); } }
             VerticalLayout {
-                width: 190px;
+                width: 120px;
                 spacing: 4px;
                 Btn { text: "LINK"; font-size: 14px; vertical-stretch: 1; on: root.link-on; on-color: Theme.ok; clicked => { root.link-toggle(); } }
                 Text { text: root.link-on ? root.link-text : "Ableton Link spento"; color: Theme.dim; font-size: 11px; horizontal-alignment: center; overflow: elide; }
@@ -232,6 +241,26 @@ export component AppWindow inherits Window {
                     Text { text: root.cue-text; color: Theme.fg; font-size: 18px; font-weight: 700; overflow: elide; }
                     Text { text: root.next-text; color: Theme.dim; font-size: 13px; overflow: elide; }
                 }
+            }
+            // riprendere il controllo: un tocco; ridarlo e PANIC ne chiedono due
+            VerticalLayout {
+                width: 130px;
+                spacing: 2px;
+                if !root.mano-on: Btn { text: "✋ MANO MIA"; font-size: 15px; vertical-stretch: 1; on-color: Theme.warn; down => { root.mano-mia(); } }
+                if root.mano-on: ConfirmBtn { label: "▶ RIPRENDI"; ask: "TIMELINE?"; font-size: 14px; vertical-stretch: 1; confirmed => { root.mano-riprendi(); } }
+                Text { text: root.mano-on ? "✋ " + root.mano-text : "tracce in LIVE"; color: root.mano-on ? Theme.warn : Theme.dim; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+            }
+            VerticalLayout {
+                width: 130px;
+                spacing: 2px;
+                if !root.panic-on: ConfirmBtn { label: "PANIC"; ask: "NERO? ancora"; font-size: 17px; vertical-stretch: 1; on: true; confirmed => { root.panic(); } }
+                if root.panic-on: Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 6px;
+                    background: Theme.bad;
+                    ConfirmBtn { x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px; label: "NERO: TOGLI"; ask: "TOGLIERE?"; font-size: 14px; confirmed => { root.panic-togli(); } }
+                }
+                Text { text: root.panic-on ? root.panic-text : "nero subito, musica no"; color: root.panic-on ? Theme.bad : Theme.dim; font-size: 11px; horizontal-alignment: center; overflow: elide; }
             }
         }
         HorizontalLayout {

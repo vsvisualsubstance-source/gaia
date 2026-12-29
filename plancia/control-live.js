@@ -7,7 +7,7 @@
 const C = require('./control-map');
 const P = require('./control-profiles');
 
-function startControl({ getLayout, sendOsc, publish, log = console.log, timed = (w, f) => f(), videoPort = 8791, ledMs = 80, refreshMs = 10000, WebSocket = null, easymidi = null }) {
+function startControl({ getLayout, sendOsc, publish, log = console.log, timed = (w, f) => f(), videoPort = 8791, onVideoUp = () => {}, ledMs = 80, refreshMs = 10000, WebSocket = null, easymidi = null }) {
   const st = C.createState();
   let cacheRef = null, maps = [];
   const currentMaps = () => {
@@ -77,14 +77,14 @@ function startControl({ getLayout, sendOsc, publish, log = console.log, timed = 
   ledTimer.unref?.();
 
   /* motore video */
-  let ws = null, wsTimer = null, videoUp = false;
+  let ws = null, wsTimer = null, videoUp = false, videoSt = null;
   try { WebSocket = WebSocket || require('ws'); } catch { WebSocket = null; }
   function connectVideo() {
     if (!WebSocket) return;
     try { ws = new WebSocket(`ws://127.0.0.1:${videoPort}`); } catch { ws = null; return retry(); }
-    ws.on('open', () => { videoUp = true; log('Controller: motore video collegato'); });
-    ws.on('message', d => { let j; try { j = JSON.parse(d); } catch { return; } if (j?.type === 'state') C.observeVideo(st, j, currentMaps()); });
-    ws.on('close', () => { if (videoUp) log('Controller: motore video scollegato'); videoUp = false; ws = null; retry(); });
+    ws.on('open', () => { videoUp = true; log('Controller: motore video collegato'); onVideoUp(); });
+    ws.on('message', d => { let j; try { j = JSON.parse(d); } catch { return; } if (j?.type === 'state') { videoSt = { blackout: !!j.blackout, follow: !!j.vtl?.follow }; C.observeVideo(st, j, currentMaps()); } });
+    ws.on('close', () => { if (videoUp) log('Controller: motore video scollegato'); videoUp = false; videoSt = null; ws = null; retry(); });
     ws.on('error', () => { /* chiude e riprova */ });
   }
   function retry() { clearTimeout(wsTimer); wsTimer = setTimeout(connectVideo, 3000); wsTimer.unref?.(); }
@@ -105,6 +105,9 @@ function startControl({ getLayout, sendOsc, publish, log = console.log, timed = 
 
   return {
     onMidi, onPorts,
+    // per mano-mia.js: comando al motore video (false = non collegato), nero e orologio, LED dei pad
+    video: sendVideo, videoStato: () => (videoUp ? videoSt || { blackout: false, follow: false } : null),
+    mano: s => { st.mano = s; st.changed++; },
     observeOsc: (address, args) => C.observeOsc(st, address, args, currentMaps()),
     status: () => ({ ports: [...outs.entries()].map(([port, o]) => ({ port, profile: o.profile.id, out: o.name })), video: videoUp, maps: currentMaps().length }),
     stop() { clearInterval(ledTimer); clearTimeout(wsTimer); try { ws?.close(); } catch { /* */ } for (const p of [...outs.keys()]) closeOut(p); },

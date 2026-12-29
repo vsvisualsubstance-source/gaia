@@ -33,6 +33,7 @@ function pickDmx(devs, now = Date.now()) {
 
 function startDmxMaster({ url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11883', log = console.log, fixed = process.env.DMX_MASTER_ID || '' } = {}) {
   const devs = new Map();
+  const stati = new Map();   // ultimo status di ogni dispositivo: id -> {j, at} (mano-mia.js)
   const listeners = [];
   let current = fixed || null, client = null;
   const local = localAddresses();
@@ -49,12 +50,14 @@ function startDmxMaster({ url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11
     client = require('mqtt').connect(url, { clientId: `plancia-dmx-master-${process.pid}`, reconnectPeriod: 3000, connectTimeout: 5000 });
     client.on('connect', () => client.subscribe('gaia/device/+/status'));
     client.on('error', () => {});
-    client.on('message', (topic, payload) => {
+    client.on('message', (topic, payload, packet) => {
       const id = topic.split('/')[2];
-      if (!DMX_RE.test(id)) return;
       let j; try { j = JSON.parse(payload); } catch { return; }
+      if (!j || typeof j !== 'object') return;
       // lo status retained di una DMX spenta porta il suo ts vecchio: vale quello
       const ts = +j.ts || +j.timestamp || 0, seen = ts > 1e12 ? Math.min(ts, Date.now()) : Date.now();
+      stati.set(id, { j, at: packet?.retain ? seen : Date.now() });
+      if (!DMX_RE.test(id)) return;
       devs.set(id, { ip: /^\d+\.\d+\.\d+\.\d+$/.test(j.ip || '') ? j.ip : '', tailscale: j.tailscale_ip || '', params: Object.keys(j.params || {}).length, seen });
       recompute();
     });
@@ -62,6 +65,7 @@ function startDmxMaster({ url = process.env.PLANCIA_MQTT || 'mqtt://127.0.0.1:11
   } catch (e) { log(`DMX Master: MQTT non disponibile (${e.message}), uso ${fixed || FALLBACK}`); }
   return {
     id: () => current || FALLBACK,
+    stato: id => stati.get(id) || null,
     // IP per l'OSC verso la DMX Master; '' = non noto
     host() {
       const d = devs.get(current || FALLBACK); if (!d) return '';

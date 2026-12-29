@@ -245,10 +245,11 @@ function regiaCurrent() {
   return e ? { project: { id, name: e.name || sharedState.layout?._projectName || id }, show: null } : { project: null, show: null };
 }
 const showRunMsg = () => JSON.stringify({ type: 'show_run', name: showRun?.name || null, rev: showRun?.rev || 0, file: showRun?.file || null, sig: showRun?.sig || null });
+let showRunScrive = Promise.resolve();   // una scrittura alla volta: due cambi di fila usano lo stesso .tmp
 function setShowRun(run) {
   showRun = run;
-  if (run) fs.promises.writeFile(SHOW_RUN_FILE + '.tmp', JSON.stringify(run)).then(() => fs.promises.rename(SHOW_RUN_FILE + '.tmp', SHOW_RUN_FILE)).catch(e => console.error('show-run:', e.message));
-  else fs.promises.rm(SHOW_RUN_FILE, { force: true }).catch(() => {});
+  const testo = run ? JSON.stringify(run) : null;
+  showRunScrive = showRunScrive.then(() => (testo ? fs.promises.writeFile(SHOW_RUN_FILE + '.tmp', testo).then(() => fs.promises.rename(SHOW_RUN_FILE + '.tmp', SHOW_RUN_FILE)) : fs.promises.rm(SHOW_RUN_FILE, { force: true }))).catch(e => console.error('show-run:', e.message));
   const m = showRunMsg();
   for (const c of wss.clients) if (c.readyState === 1) c.send(m);
 }
@@ -257,6 +258,17 @@ function setShowRun(run) {
 const nativeLease = new Map();
 const nativeRuns = key => !!showRun && (nativeLease.get(key) || 0) > Date.now();
 const RUN_KEYS = ['videoTimeline', 'laserTimeline', 'audioTimeline', 'headTimeline'];
+// LIVE / TIMELINE di una o piu' tracce: nello show caricato, se c'e', altrimenti nel progetto aperto
+function attivaTracce(keys, on) {
+  const lay = runLayout(); if (!lay) return;
+  const set = {};
+  for (const k of keys) {
+    set[k] = { ...(lay[k] && typeof lay[k] === 'object' ? lay[k] : { cues: [] }), active: !!on };
+    if (k === 'headTimeline' && on) set[k].engine = 'ops';
+  }
+  if (showRun) setShowRun({ ...showRun, layout: { ...showRun.layout, ...set }, rev: showRun.rev + 1 });
+  else applySharedPatch({ layout: { set, del: [] } }, null, 0);
+}
 const showMedia = {
   // clip su un disco (m:E:/...): il motore le apre anche fuori dalle cartelle video scelte
   // solo se il file c'e' davvero: su un'altra macchina il clip relativo va preso dalla copia
@@ -445,12 +457,17 @@ function showRoute(req, res) {
       if (!showRun) return reply(409, { ok: false, error: 'nessuno show caricato' });
       // regiaTimeline (12/12): la traccia REGIA, la esegue l'app Show (vtl.follow nel motore)
       if (!RUN_KEYS.includes(j.key) && j.key !== 'regiaTimeline') return reply(400, { ok: false, error: 'traccia sconosciuta' });
-      const d = showRun.layout[j.key] && typeof showRun.layout[j.key] === 'object' ? { ...showRun.layout[j.key] } : { cues: [] };
-      d.active = !!j.on;
-      if (j.key === 'headTimeline' && j.on) d.engine = 'ops';
-      setShowRun({ ...showRun, layout: { ...showRun.layout, [j.key]: d }, rev: showRun.rev + 1 });
+      attivaTracce([j.key], !!j.on);
       reply(200, { ok: true });
     });
+  } else if (p === '/api/show/mano' && req.method === 'GET') {
+    reply(200, { ok: true, stato: mano.stato() });
+  } else if (p === '/api/show/mano' && req.method === 'POST') {
+    // {on: true|false, reparti: ['luci', ...]}: MANO MIA o RIPRENDI; senza reparti = tutti (mano-mia.js)
+    body(4096, j => { const r = j.on === false ? mano.riprendi(j.reparti, j.da) : mano.prendi(j.reparti, j.da, j.prima); reply(r.ok ? 200 : 409, r); });
+  } else if (p === '/api/show/panic' && req.method === 'POST') {
+    // {} = nero subito su luci, laser, video e PatchDeck; {on: false} = togli il nero
+    body(4096, j => reply(200, j.on === false ? mano.togli(j.da) : mano.panic(j.da, j.prima)));
   } else {
     reply(404, { ok: false, error: 'non trovato' });
   }
@@ -1109,7 +1126,7 @@ server.on('upgrade', (req, sock, head) => {
 });
 const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
-const hello = (rev) => JSON.stringify({ type: 'hello', target, targetResolved: defaultTarget(), dmxMaster: dmxMaster.id(), gaia: gaiaOsc, channels: [...oscChannels].map(([id, endpoint]) => ({ id, ...endpoint })), listen: OSC_IN, midi: midiOut ? midiOut.name || true : false, ...(rev === sharedRevision ? {} : { sharedState: publicSharedState() }), sharedRevision });
+const hello = (rev) => JSON.stringify({ type: 'hello', target, targetResolved: defaultTarget(), dmxMaster: dmxMaster.id(), mano: mano.stato(), gaia: gaiaOsc, channels: [...oscChannels].map(([id, endpoint]) => ({ id, ...endpoint })), listen: OSC_IN, midi: midiOut ? midiOut.name || true : false, ...(rev === sharedRevision ? {} : { sharedState: publicSharedState() }), sharedRevision });
 const broadcast = (msg, except) => {
   const s = JSON.stringify(msg);
   for (const c of wss.clients) if (c !== except && c.readyState === 1) c.send(s);
@@ -1201,7 +1218,14 @@ function onMidi(m, port) {
   }
   for (const q of r.mqtt) if (midiMqtt) midiMqtt.publish(q.topic, JSON.stringify(q.payload));
   // mappature dei controller del progetto (control-map.js): Show, luci, Regia, LED degli APC
-  control.onMidi(m, port);
+  const c = control.onMidi(m, port);
+  // MANO MIA e PANIC (mano-mia.js): il nero e' gia' partito qui sopra, il modulo lo completa e lo tiene
+  for (const a of new Set([...(r.hits.includes('panic') ? ['panic'] : []), ...(c?.azioni || [])])) {
+    if (a === 'panic') mano.panic(`MIDI ${port}`);
+    else if (a === 'panic.off') mano.togli(`MIDI ${port}`);
+    else if (a === 'mano.riprendi') mano.riprendi(null, `MIDI ${port}`);
+    else mano.prendi(a === 'mano' ? null : a.slice(5), `MIDI ${port}`);
+  }
   const acts = r.hits.filter(h => midiIn.ACTIONS.includes(h));
   if (acts.length) console.log(`MIDI ${acts.join(', ').toUpperCase()} da "${port}"`);
 }
@@ -1219,8 +1243,21 @@ function sendOscOut(address, args, channel = 'default') {
 const control = require('./control-live').startControl({
   getLayout: () => persistedState?.layout, sendOsc: sendOscOut, timed: diag.timed,
   publish: (topic, payload) => { if (midiMqtt) midiMqtt.publish(topic, JSON.stringify(payload)); },
-  videoPort: VIDEO_ENGINE.port,
+  videoPort: VIDEO_ENGINE.port, onVideoUp: () => mano.videoSu(),
 });
+// MANO MIA e PANIC completo (mano-mia.js): un posto solo per Plancia, app Show e pad MIDI
+const mano = require('./mano-mia').startManoMia({
+  layout: runLayout, quale: () => (showRun ? 'show:' + (showRun.file || showRun.name) : 'progetto:' + (persistedState?.layout?._projectId || '')),
+  attiva: attivaTracce, dmxId: () => dmxMaster.id(), stato: id => dmxMaster.stato(id), osc: (a, args) => sendOscOut(a, args),
+  mqtt: (topic, o, opt) => { if (!midiMqtt?.connected) return false; midiMqtt.publish(topic, JSON.stringify(o), opt || {}); return true; },
+  video: { send: c => control.video(c), stato: () => control.videoStato() },
+  auto: { lascia: () => audioAuto.lascia(), riprendi: a => audioAuto.command({ action: 'start', ...a }) },
+  laserId: process.env.LASER_ID || 'laser-ops', patchdeckId: process.env.PATCHDECK_ID || 'td-pd-pc-win',
+  file: path.join(path.dirname(STATE_FILE), 'mano.json'),
+  broadcast: m => { broadcast(m); control.mano(m.state); },
+});
+dmxMaster.onChange(() => mano.ridillo());
+midiMqtt?.on('connect', () => mano.ridillo());
 const midiPorts = midiIn.startMidiIn({ onMessage: onMidi, timed: diag.timed, isOff: name => devCfgLib.roleOf(name, devCfg) === 'off',
   // la prima scansione gira dentro startMidiIn, prima che midiPorts esista: il resto al giro dopo
   // porte cambiate: anche l'uscita dei LED della Z1 si riapre (dopo un riattacco la vecchia non arriva piu')

@@ -33,7 +33,9 @@ function ctlTargetList(){
   add('Regia','cue GO',{type:'video.cue.go'});add('Regia','cue BACK',{type:'video.cue.back'});add('Regia','tutto a zero (2 s)',{type:'video.panic'});
   for(let k=0;k<8;k++)add('Regia · scene',`scena ${k+1}`,{type:'video.scene',k});
   for(const p of L.pages||[])for(const w of p.widgets||[])if(['fader','knob','button'].includes(w.type)&&w.addr)add('Widget',`${p.name} · ${w.label||NAMES[w.type]}`,{type:'widget',id:w.id,label:`${p.name} · ${w.label||NAMES[w.type]}`});
-  add('Emergenza','PANIC (nero luci e laser)',{type:'panic'});
+  add('Emergenza','PANIC (nero luci, laser e video)',{type:'panic'});add('Emergenza','PANIC: togli il nero',{type:'panic.off'});
+  add('Emergenza','MANO MIA: tutto',{type:'mano'});for(const [k,l] of [['luci','luci'],['laser','laser'],['video','video'],['audio','musica']])add('Emergenza','MANO MIA: '+l,{type:'mano.'+k});
+  add('Emergenza','MANO MIA: riprendi la timeline',{type:'mano.riprendi'});
   return out;
 }
 const ctlKey=t=>!t?'':[t.type,t.index??t.group??t.ch??t.k??t.id??''].join(':');

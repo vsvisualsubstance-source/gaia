@@ -18,6 +18,7 @@
 mod ableton;
 mod actions;
 mod engines;
+mod mano;
 mod screen;
 mod state;
 mod tc;
@@ -65,6 +66,13 @@ fn main() -> Result<(), slint::PlatformError> {
         },
         has("--motori-bridge"),
     ));
+    // PANIC diretto (mano.rs): stessi dispositivi dei motori
+    let _ = mano::DOVE.set(mano::Dove {
+        engine_url: get("--engine").unwrap_or_else(|| "ws://127.0.0.1:8791".into()),
+        patchdeck: get("--patchdeck").unwrap_or_else(|| "td-pd-pc-win".into()),
+        laser: get("--laser").unwrap_or_else(|| "laser-ops".into()),
+        osc_port: get("--osc-port").and_then(|p| p.parse().ok()).unwrap_or(7020),
+    });
     // Ableton Link (ableton.rs): l'orologio dello show nella sessione Link della rete
     let _ = ableton::ABL.set(ableton::Abl::start(link.clone()));
     actions::wire(&ui, &link);

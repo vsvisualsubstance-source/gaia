@@ -33,6 +33,7 @@ pub fn attach(ui: &AppWindow) {
 pub fn tick(ui: &AppWindow, l: &Arc<Link>) {
     refresh(ui, l);
     crate::tc::tick(ui, l);
+    crate::mano::tick(ui, l);
     if let Some(st) = state::engines(|e| {
         e.tick(l);
         e.status()
