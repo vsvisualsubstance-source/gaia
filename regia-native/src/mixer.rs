@@ -138,9 +138,9 @@ pub const TES: [(&str, &str, f64, f64, f64, &str); NTES] = [
 pub const TES_TGT: [&str; 10] = ["Nessuno", "Spinta", "Altezza rilievo", "Contrasto rilievo", "Granuli", "Particelle", "Texture", "Rotazione", "Luminosità", "Mix colori"];
 /// i granuli dei preset che non li dicono: il valore iniziale della pagina (nel motore e' 0, per i
 /// set salvati prima della v8)
-const TES_GRAN: f64 = 0.4;
+pub const TES_GRAN: f64 = 0.4;
 /// audio e qualita': i preset e i casuali non li toccano
-fn tes_fisso(k: &str) -> bool {
+pub fn tes_fisso(k: &str) -> bool {
     matches!(k, "res" | "abass" | "amid" | "ahigh" | "akick" | "dbass" | "dmid" | "dhigh" | "dkick")
 }
 /// "Casuale" della pagina: forma, movimento, granuli, texture, particelle e luce (non i colori)

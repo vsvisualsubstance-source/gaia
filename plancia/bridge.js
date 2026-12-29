@@ -617,7 +617,11 @@ function sendMaybeGzip(req, res, contentType, body) {
   res.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : {}) });
   res.end(gz ? zlib.gzipSync(body, { level: 3 }) : body);
 }
+// catalogo di Gaia (catalogo.js, 29/12): pagina /catalogo/ e /api/catalogo. Elenca e approva, non comanda
+const catalogo = require('./catalogo').create({ dataDir: path.dirname(STATE_FILE), getLayout: () => persistedState?.layout });
+catalogo.ascolta();
 const server = http.createServer((req, res) => {
+  if (catalogo.rotta(req, res)) return;
   if (req.url === '/' || req.url.startsWith('/index.html') || req.url.startsWith('/?')) {
     fs.promises.readFile(path.join(__dirname, 'index.html'), 'utf8').then(html => {
       const bootstrap = `window.__PLANCIA_SHARED__=${encodeForScript({ state: publicSharedState(sharedState, { lazyLaser: true }), revision: sharedRevision })};`;

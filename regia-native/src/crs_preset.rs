@@ -20,6 +20,11 @@ fn builtin() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// i nomi dei soli preset pronti (catalogo.rs)
+pub fn pronti() -> Vec<&'static str> {
+    builtin().iter().map(|b| b.0).collect()
+}
+
 fn file() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let d = base.join("RegiaStandalone");

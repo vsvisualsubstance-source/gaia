@@ -17,6 +17,7 @@
 mod abin;
 mod bins;
 mod bridge;
+mod catalogo;
 mod clipaud;
 mod common;
 mod cronologia;
@@ -71,6 +72,10 @@ slint::include_modules!();
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
+    // solo il catalogo per la Plancia e Gaia (catalogo.rs), senza aprire niente
+    if let Some(f) = get("--catalogo") {
+        std::process::exit(catalogo::scrivi(&f).is_err() as i32);
+    }
     // Regia Standalone (standalone.rs): il suo motore su una porta privata, niente Plancia
     // player bloccato (player.rs): un file .regia-player, sempre nella Standalone
     let player = player::detect(&args);

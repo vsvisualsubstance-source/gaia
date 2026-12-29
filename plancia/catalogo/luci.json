@@ -1,0 +1,40 @@
+{
+"palette": [
+{"nome": "Rainbow (Daslight)", "colori": [[0, 0, 1], [0, 1, 1], [0, 1, 0], [1, 1, 0], [1, 0.502, 0], [1, 0, 0]]},
+{"nome": "Warm", "colori": [[1, 0, 0], [1, 0.353, 0], [1, 0.667, 0], [1, 0.863, 0], [1, 0.353, 0]]},
+{"nome": "Cool", "colori": [[0, 0, 1], [0, 0.549, 1], [0, 1, 0.784], [0.471, 0, 1]]},
+{"nome": "Fire", "colori": [[1, 0, 0], [1, 0.392, 0], [1, 0.706, 0], [1, 0.157, 0]]},
+{"nome": "Fire Inverted", "colori": [[0, 1, 1], [0, 0.608, 1], [0, 0.294, 1], [0, 0.843, 1]]},
+{"nome": "Ocean", "colori": [[0, 0, 0.706], [0, 0.51, 0.706], [0, 0.824, 0.627], [0, 0.51, 0.706]]},
+{"nome": "Magenta-Cyan", "colori": [[1, 0, 0.588], [0.588, 0, 1], [0, 0.588, 1], [0, 1, 0.784]]},
+{"nome": "Plasma", "colori": [[0.051, 0.031, 0.529], [0.494, 0.012, 0.659], [0.8, 0.278, 0.471], [0.973, 0.584, 0.251], [0.941, 0.976, 0.129]]},
+{"nome": "Basic", "colori": [[1, 0, 0], [0, 0, 1], [1, 1, 0], [0, 1, 0], [1, 0, 1]]},
+{"nome": "Basic 2", "colori": [[1, 0, 0], [0, 0, 1], [1, 1, 0], [0, 1, 0], [1, 0, 1]]},
+{"nome": "Neon Party", "colori": [[1, 0, 0.471], [0, 0.235, 1], [0.706, 1, 0], [1, 0.824, 0]]},
+{"nome": "Sunset", "colori": [[0, 0, 0.588], [0.471, 0, 0.706], [1, 0, 0.471], [1, 0.353, 0], [1, 0.784, 0]]},
+{"nome": "Forest", "colori": [[0, 0.392, 0], [0.235, 0.706, 0], [0.667, 0.863, 0], [0, 0.706, 0.471]]},
+{"nome": "Deep Purple", "colori": [[0.235, 0, 0.471], [0.549, 0, 0.784], [1, 0, 0.588], [0.314, 0, 1]]},
+{"nome": "Red", "colori": [[1, 0, 0]]},
+{"nome": "Blue", "colori": [[0, 0, 1]]},
+{"nome": "Yellow", "colori": [[1, 1, 0]]},
+{"nome": "Amber", "colori": [[1, 0.588, 0]]}
+],
+"palettePi": [
+{"nome": "Warm", "colori": [[1.0, 0.627, 0.235]]},
+{"nome": "Cool", "colori": [[0.235, 0.549, 1.0]]},
+{"nome": "Fire", "colori": [[1.0, 0.235, 0.0]]},
+{"nome": "Ocean", "colori": [[0.0, 0.471, 0.706]]},
+{"nome": "Forest", "colori": [[0.078, 0.627, 0.235]]},
+{"nome": "Sunset", "colori": [[1.0, 0.353, 0.157]]},
+{"nome": "Magenta", "colori": [[0.863, 0.0, 0.706]]},
+{"nome": "White", "colori": [[1.0, 1.0, 1.0]]},
+{"nome": "Off", "colori": [[0.0, 0.0, 0.0]]}
+],
+"umori": {
+"neutra": {"dmx": ["Basic", "Basic 2", "Warm"], "pi": ["Warm", "White"], "casa": {"luce": 60, "kelvin": 4000}},
+"calm": {"dmx": ["Ocean", "Cool", "Forest"], "pi": ["Ocean", "Cool", "Forest"], "casa": {"luce": 35, "kelvin": 2700}},
+"stress": {"dmx": ["Fire Inverted", "Fire", "Red"], "pi": ["Fire", "Magenta"], "casa": {"luce": 50, "kelvin": 3200}},
+"social": {"dmx": ["Sunset", "Magenta-Cyan", "Neon Party"], "pi": ["Sunset", "Magenta"], "casa": {"luce": 80, "kelvin": 3000}},
+"curiosity": {"dmx": ["Deep Purple", "Plasma", "Rainbow (Daslight)"], "pi": ["Magenta", "Sunset"], "casa": {"luce": 75, "kelvin": 5000}}
+}
+}

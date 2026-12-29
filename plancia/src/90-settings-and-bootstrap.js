@@ -12,6 +12,10 @@ function openSheet(){
       <p class="note">Cosa fa ogni controller MIDI collegato (Z1, LPD8, Impara MIDI, spento), la porta MIDI in uscita e le schede del motore audio (master, cuffia, luci).</p>
       <div class="row"><button class="btn primary" id="sDevices">Apri</button><button class="btn" id="sCtl" title="APC40, APC20, APC mini e altri controller: fader, pad e tasti sulle funzioni dello show (Show, luci, Regia), con Impara, LED, esporta e importa">🎛 Mappature controller</button></div>
     </section>
+    <section><h3 style="font-size:14px">Cosa può fare Gaia</h3>
+      <p class="note">I look della Regia, le patch di PatchDeck, le luci e i laser che Gaia può usare in uno show: li guardi e approvi quelli che ti piacciono.</p>
+      <div class="row"><a class="btn" href="/catalogo/" target="_blank" rel="noopener">Apri il catalogo</a></div>
+    </section>
     <section><h3 style="font-size:14px">Gaia</h3>
       <label class="chk"><input id="gOn" type="checkbox"> Collega a Gaia</label>
       <div class="row" style="align-items:flex-end"><label style="flex:1;min-width:160px">Profilo di rete<select id="gProf"></select></label>

@@ -2409,6 +2409,127 @@ mod tests {
         }
     }
 
+    /// catalogo di Gaia (docs/catalogo-gaia.md): disegna ogni look di plancia/catalogo/regia.json a 1080p con una
+    /// musica finta a 120 bpm e misura luminosita', movimento, colore, lampi e peso; salva miniatura e misure.
+    /// A pezzi, uno dopo l'altro: CAT_DA=0 CAT_N=40 CAT_OUT=cartella
+    /// cargo test --release -p gaia-video catalogo_misura -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn catalogo_misura() {
+        use serde_json::{json, Value};
+        let env = |k: &str| std::env::var(k).ok();
+        let (da, n) = (env("CAT_DA").and_then(|x| x.parse().ok()).unwrap_or(0usize), env("CAT_N").and_then(|x| x.parse().ok()).unwrap_or(3usize));
+        let out = std::path::PathBuf::from(env("CAT_OUT").expect("CAT_OUT"));
+        let cat: Value = serde_json::from_str(include_str!("../../plancia/catalogo/regia.json")).unwrap();
+        let mut c = comp();
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
+        const DT: f64 = 1.0 / 20.0;
+        let (mut t, mut righe) = (10.0, serde_json::Map::new());
+        for l in cat["look"].as_array().unwrap().iter().skip(da).take(n) {
+            let (id, g) = (l["id"].as_str().unwrap(), l["gen"].as_str().unwrap());
+            if g == "spectra" { continue; } // la disegna la CPU dallo spettro vero: qui resterebbe nera
+            let mut ch = json!({ "ch": 0, "src": g, "bus": "A", "fader": 1 });
+            if let Some(k) = l["campo"].as_str().filter(|k| !k.is_empty()) { ch[k] = l["valori"].clone(); }
+            if g == "blob" { ch["blob"]["can"] = json!(2); }
+            let mut e = eng(&json!({ "ch": [ch, json!({ "ch": 1, "src": "plasma", "bus": "A", "fader": 0 })] }), (1920, 1080));
+            e.audio_cfg.src = "in:".into();
+            let (mut foto, mut ms) = (Vec::<Vec<u8>>::new(), Vec::new());
+            // creste, testi e micelio preparano i dati in altri thread: si da' loro tempo vero
+            let lento = ["creste", "creste2", "testi", "micelio"].contains(&g);
+            let (mut su, mut rumore) = (crate::audio_in::Suono::default(), 1u32);
+            for k in 0..130 {
+                // gli ultimi 30 a 60 al secondo: il peso vero, le simulazioni a 20 recuperano piu' passi per volta
+                let dt = if k < 100 { DT } else { 1.0 / 60.0 };
+                if g == "spectra2" {
+                    // cassa, basso, accordo e piatti: lo Spectra vuole i campioni, non solo le bande
+                    for i in 0..(dt * 48000.0) as usize {
+                        let x = t + i as f64 / 48000.0;
+                        let (b, h, w) = (x % 0.5, (x + 0.25) % 0.5, x * std::f64::consts::TAU);
+                        rumore ^= rumore << 13; rumore ^= rumore >> 17; rumore ^= rumore << 5;
+                        let piatto = (rumore as f64 / u32::MAX as f64 - 0.5) * (-h * 40.0).exp() * 0.35;
+                        let cassa = (std::f64::consts::TAU * (50.0 * b + 6.0 * (1.0 - (-b * 30.0).exp()))).sin() * (-b * 9.0).exp() * 0.5;
+                        let acc = |d: f64| [220.0, 277.2, 329.6, 440.0, 880.0, 1760.0].iter().enumerate().map(|(n, f)| (w * f * d).sin() / (n + 1) as f64).sum::<f64>() * 0.1;
+                        let m = cassa + (w * 110.0).sin() * 0.12 + piatto;
+                        su.metti((m + acc(1.0)) as f32, (m + acc(1.003)) as f32);
+                    }
+                    c.sp2.suono = Some(su.clone());
+                }
+                t += dt;
+                let colpo = (-((t % 0.5) * 9.0)).exp() as f32;
+                e.audio_raw = Some([0.25 + 0.6 * colpo, 0.35, 0.3 + 0.25 * (-((t + 0.25) % 0.5 * 14.0) as f32).exp()]);
+                e.tick(t, dt, (0.0, false));
+                let (mut need, mut used) = (Default::default(), Vec::new());
+                e.guardati(&mut need, &mut used);
+                let mut sc = e.scene(&used);
+                let misura = (60..100).contains(&k);
+                let pv: Vec<(String, u32)> = if misura { vec![("pgm".into(), 320)] } else { vec![] };
+                sc.lighten(&need, &pv);
+                c.render(&sc, &[], &pv, None);
+                let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                if lento { std::thread::sleep(std::time::Duration::from_millis(12)); }
+                c.collect_previews();
+                if let (Some(g), true) = (c.take_gpu_ms(), k > 108) { ms.push(g.iter().take(3).sum::<f64>()); }
+                if let Some(p) = c.take_previews().pop() { foto.push(p.3); }
+            }
+            assert!(foto.len() > 20, "{id}: {} immagini", foto.len());
+            let lum = |p: &[u8]| (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0;
+            let medie: Vec<f64> = foto.iter().map(|f| f.chunks(4).map(lum).sum::<f64>() / (f.len() / 4) as f64).collect();
+            let luce = medie.iter().sum::<f64>() / medie.len() as f64;
+            let mossa = foto.windows(2).map(|w| w[0].chunks(4).zip(w[1].chunks(4)).map(|(a, b)| (lum(a) - lum(b)).abs()).sum::<f64>() / (w[0].len() / 4) as f64).sum::<f64>() / (foto.len() - 1) as f64 / DT;
+            // lampi: salite della luminosita' media di almeno il 10% del pieno seguite da una discesa uguale
+            let (mut lampi, mut giu, mut su, mut sale) = (0, medie[0], medie[0], false);
+            for m in &medie {
+                if sale { su = su.max(*m); if su - m > 0.1 { sale = false; giu = *m; lampi += 1; } } else { giu = giu.min(*m); if m - giu > 0.1 { sale = true; su = *m; } }
+            }
+            // colore: 12 spicchi della ruota pesati per saturazione e luce, sull'ultima immagine e su quella a meta'
+            let (mut ruota, mut sat, mut np, mut bianchi) = ([0f64; 12], 0.0, 0.0, 0.0);
+            for f in [&foto[foto.len() / 2], foto.last().unwrap()] {
+                for p in f.chunks(4) {
+                    let [r, g, b] = [p[0], p[1], p[2]].map(|x| x as f64 / 255.0);
+                    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+                    let d = mx - mn;
+                    np += 1.0;
+                    if lum(p) > 0.85 { bianchi += 1.0; }
+                    if d < 0.04 { continue; }
+                    let h = if mx == r { ((g - b) / d).rem_euclid(6.0) } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+                    ruota[(h * 2.0).round() as usize % 12] += d;
+                    sat += d;
+                }
+            }
+            let tot = ruota.iter().sum::<f64>().max(1e-9);
+            ms.sort_by(|a, b| a.total_cmp(b));
+            let q = |x: f64| (x * 1000.0).round() / 1000.0;
+            let m = json!({ "luce": q(luce), "moto": q(mossa), "lampi_s": q(lampi as f64 / (foto.len() as f64 * DT)), "sat": q(sat / np), "bianchi": q(bianchi / np), "ruota": ruota.map(|x| (x / tot * 100.0).round()), "gpu_ms": q(ms.get(ms.len() / 2).copied().unwrap_or(0.0)) });
+            eprintln!("{id:44} {m}");
+            let mut j = Vec::new();
+            let _ = jpeg_encoder::Encoder::new(&mut j, 72).encode(foto.last().unwrap(), 320, 180, jpeg_encoder::ColorType::Rgba);
+            std::fs::write(out.join(format!("{}.jpg", id.replace('/', "--"))), j).unwrap();
+            righe.insert(id.into(), m);
+        }
+        std::fs::write(out.join(format!("misure-{da:03}.json")), Value::Object(righe).to_string()).unwrap();
+    }
+
+    /// i look del catalogo sono fatti per questo motore: ogni sorgente esiste, ogni valore c'e' ed e' nei limiti
+    #[test]
+    fn catalogo_e_motore() {
+        use serde_json::{json, Value};
+        let cat: Value = serde_json::from_str(include_str!("../../plancia/catalogo/regia.json")).unwrap();
+        for l in cat["look"].as_array().unwrap() {
+            let (id, g, k) = (&l["id"], l["gen"].as_str().unwrap(), l["campo"].as_str().unwrap());
+            let mut ch = json!({ "ch": 0, "src": g });
+            if !k.is_empty() { ch[k] = l["valori"].clone(); }
+            let e = eng(&json!({ "ch": [ch] }), (640, 360));
+            assert!(matches!(e.chans[0].kind, Some(crate::engine::Kind::Gen(_) | crate::engine::Kind::Canvas)), "{id}: sorgente sconosciuta");
+            let st = e.state();
+            let ora = &st["ch"][0][k];
+            for (p, v) in l["valori"].as_object().unwrap() {
+                if p == "mix" && k == "cde" { continue; }
+                let uguale = match (v.as_f64(), ora[p].as_f64()) { (Some(a), Some(b)) => (a - b).abs() < 1e-3 * a.abs().max(1.0), _ => *v == ora[p] || v.as_str().is_some_and(|s| ora[p].as_str().is_some_and(|o| o.eq_ignore_ascii_case(s))) };
+                assert!(uguale, "{id}: {p} = {v}, il motore ha {}", ora[p]);
+            }
+        }
+    }
+
     /// tempi a 4K, prima e dopo: cargo test --release -p gaia-video misura_mix -- --ignored --nocapture
     #[test]
     #[ignore]

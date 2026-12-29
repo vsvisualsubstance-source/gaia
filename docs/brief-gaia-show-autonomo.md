@@ -186,7 +186,7 @@ Ordine rivisto il 26/12: prima lo show preparato con la musica scelta da Gaia, p
 
 | Fase | Cosa si fa | Cosa vedi alla fine | Come si verifica |
 |---|---|---|---|
-| **1. Catalogo** | File unico con look (generatore + preset), azioni, limiti, etichette: energia, colore, peso GPU. I preset della Regia diventano leggibili da tutti | Una pagina "Cosa può fare Gaia": guardi i look e approvi quelli che ti piacciono | Test: ogni preset e parametro esiste nel motore; un'azione fuori limite viene rifiutata |
+| **1. Catalogo** (29/12, [catalogo-gaia.md](catalogo-gaia.md)) | File unico con look (generatore + preset), azioni, limiti, etichette: energia, colore, peso GPU. I preset della Regia diventano leggibili da tutti | Una pagina "Cosa può fare Gaia": guardi i look e approvi quelli che ti piacciono | Test: ogni preset e parametro esiste nel motore; un'azione fuori limite viene rifiutata |
 | **2. Gaia scrive con la Regia** | Le clip della timeline Regia portano il loro look (punto 3 della sezione 2); Timeline da descrizione con tutti i look approvati | Descrivi lo show e compare un montaggio con Tessuto, Lava… | Stesso montaggio da Regia e da app Show: immagini uguali |
 | **3. Musica** | Mappa dei brani (intro, break, drop); passaggi sulle battute; luci e video agganciati alle sezioni vere dei brani scelti | Il cambio cade sul drop | Confronto con sezioni segnate a mano su alcuni brani; passaggi ascoltati |
 | **4. Show preparato** | Un comando solo: musica, luci, laser, PatchDeck e Regia insieme; pagina di approvazione; "MANO MIA" e PANIC completo (anche video) | **Il primo show vero**, approvato da te, eseguito dall'app Show | Controllo dello show senza errori; prova intera con guasti provocati, poi con una persona al laser |
