@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mappa dei brani</title>
+<link rel="stylesheet" href="/regia/fonts/fonts.css">
+<link rel="stylesheet" href="brani.css">
+</head>
+<body>
+<aside>
+  <h1>Mappa dei brani</h1>
+  <div class="cerca"><input id="q" type="search" placeholder="Cerca titolo, artista, cartella" aria-label="Cerca un brano">
+    <select id="f" aria-label="Quali brani"><option value="">Tutti</option><option value="da">Da controllare</option><option value="ok">Controllati</option></select></div>
+  <p id="conto" class="dim">Carico la libreria…</p>
+  <ul id="lista"></ul>
+</aside>
+<main id="corpo"><p class="vuoto">Scegli un brano. Ascolta un cambio e, se cade nel punto sbagliato, trascina il confine.</p></main>
+<div id="avviso" role="status" hidden></div>
+<script src="brani.js"></script>
+</body>
+</html>

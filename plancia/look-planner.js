@@ -78,7 +78,7 @@ function prepara(voci, sezioni, { gaia = null, seme = 1, quanti = 8 } = {}) {
 
 // il piano di Ollama ({video} per sezione) ricontrollato: -> {sections: [{video}], corrections, nomi}
 function sistema(plan, P, sezioni) {
-  const usati = new Set(), corrections = [...P.note]; let messi = 0, prima = null;
+  const usati = new Set(), quando = new Map(), corrections = [...P.note]; let messi = 0, prima = null;
   const pesante = id => P.voci.get(id)?.peso === 'pesante';
   const libero = id => !usati.has(id) && !(pesante(id) && prima && pesante(prima));
   const sections = sezioni.map((s, i) => {
@@ -87,8 +87,12 @@ function sistema(plan, P, sezioni) {
     // clip della cartella video: la sceglie Ollama dal nome. "Come prima" solo se l'energia non cambia molto
     const resta = !id && i && prima && Math.abs((+s.energy || 0) - (+sezioni[i - 1].energy || 0)) < 20;
     if (resta || (id && !look)) { if (id) prima = id; return { video: id }; }
-    if (!(look && rosa.includes(id) && libero(id))) { id = rosa.find(libero) || ''; if (id) messi++; }
-    if (id) { usati.add(id); prima = id; }
+    if (!(look && rosa.includes(id) && libero(id))) {
+      // finita la rosa (show lunghi) torna il look visto da piu' tempo: come un tema che ritorna
+      id = rosa.find(libero) || (sezioni.length > 12 ? rosa.filter(x => x !== prima && !(pesante(x) && prima && pesante(prima))).sort((a, b) => (quando.get(a) ?? -1) - (quando.get(b) ?? -1))[0] : '') || '';
+      if (id) messi++;
+    }
+    if (id) { usati.add(id); quando.set(id, i); prima = id; }
     return { video: id };
   });
   if (messi) corrections.push(`video: ${messi} look scelt${messi === 1 ? 'o' : 'i'} dal codice (energia, colori e umore della sezione, niente ripetizioni).`);

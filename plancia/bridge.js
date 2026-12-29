@@ -617,6 +617,22 @@ function sendMaybeGzip(req, res, contentType, body) {
   res.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : {}) });
   res.end(gz ? zlib.gzipSync(body, { level: 3 }) : body);
 }
+// mappa dei brani: GET /api/brani/mappa?id= (con l'onda), POST la stessa {sezioni, ok} = correzione a mano,
+// POST /api/brani/mappe {ids} = mappe per la timeline, GET /api/brani/fatte = brani controllati
+function braniRotta(req, res) {
+  const u = new URL(req.url, 'http://x'), p = u.pathname, id = u.searchParams.get('id') || '';
+  const json = (c, o) => { res.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
+  const esito = job => job.then(o => json(200, { ok: true, ...o }), e => json(400, { ok: false, error: e.code === 'ENOENT' ? 'brano senza analisi' : e.message }));
+  const corpo = fatto => { let b = ''; req.on('data', c => { b += c; if (b.length > 65536) req.destroy(); }); req.on('end', () => { let j; try { j = JSON.parse(b || '{}'); } catch { return json(400, { ok: false, error: 'JSON non valido' }); } fatto(j); }); };
+  if (p === '/api/brani/mappa' && req.method === 'GET') return esito(audioLib.mappa(id, { onda: true }));
+  if (p === '/api/brani/mappa' && req.method === 'POST') return corpo(j => esito(audioLib.salvaMappa(id, j)));
+  if (p === '/api/brani/mappe' && req.method === 'POST') return corpo(j => esito(Promise.all((Array.isArray(j.ids) ? j.ids : []).slice(0, 60).map(x => audioLib.mappa(String(x)).catch(() => null))).then(l => ({ mappe: l.filter(Boolean) }))));
+  if (p === '/api/brani/fatte' && req.method === 'GET') return esito(audioLib.mappeFatte().then(fatte => ({ fatte })));
+  if (p === '/brani') { res.writeHead(301, { location: '/brani/' }); return res.end(); }
+  const f = { '/brani/': ['index.html', 'text/html'], '/brani/brani.js': ['brani.js', 'text/javascript'], '/brani/brani.css': ['brani.css', 'text/css'] }[p];
+  if (!f || !['GET', 'HEAD'].includes(req.method)) return json(404, { ok: false, error: 'non trovato' });
+  fs.promises.readFile(path.join(__dirname, 'brani', f[0])).then(b => { res.writeHead(200, { 'content-type': f[1] + '; charset=utf-8', 'cache-control': 'no-cache' }); res.end(req.method === 'HEAD' ? undefined : b); }, () => json(404, { ok: false, error: 'non trovato' }));
+}
 // catalogo di Gaia (catalogo.js, 29/12): pagina /catalogo/ e /api/catalogo. Elenca e approva, non comanda
 const lookPlanner = require('./look-planner');
 const catalogo = require('./catalogo').create({ dataDir: path.dirname(STATE_FILE), getLayout: () => persistedState?.layout });
@@ -773,7 +789,7 @@ const server = http.createServer((req, res) => {
         // 29/12: i look della Regia dal catalogo approvato (look-planner.js); le clip della cartella le manda la pagina
         const sez = Array.isArray(j.outline?.sections) ? j.outline.sections : [], P = lookPlanner.prepara(catalogo.voci(), sez, { gaia: j.gaia, seme: +j.seme || 1 });
         const tutti = Array.isArray(j.lib?.video) ? j.lib.video : [], lib = P.lib.length ? [...P.lib, ...tutti.filter(x => String(x?.id).startsWith('m:'))] : tutti;
-        return stageAI.generateDept('video', { prompt, outline: j.outline, lib: { video: lib } }, (err, out) => {
+        return stageAI.generateDept('video', { prompt, outline: j.outline, lib: { video: lib }, rose: P.lib.length ? P.sezioni.map(s => s.rosa.slice(0, 5)) : null }, (err, out) => {
           if (err) return done(err);
           if (!P.lib.length) return done(null, { ...out, corrections: [...out.corrections, 'video: nessun look approvato nel catalogo di Gaia, usati solo i generatori semplici.'] });
           const r = lookPlanner.sistema(out.plan, P, sez);
@@ -812,6 +828,9 @@ const server = http.createServer((req, res) => {
   } else if (['/api/gdtf', '/api/mvr', '/api/mvr/export'].includes(req.url.split('?')[0]) && req.method === 'POST') {
     // GDTF -> modelli; MVR -> rig (luci, patch, posizioni); rig -> MVR
     gdtfMvrRoute(req, res);
+  } else if (/^\/(api\/)?brani(\/|$|\?)/.test(req.url)) {
+    // mappa dei brani (song-map.js, 29/12): pagina /brani/ e /api/brani/*. Non comanda il motore audio
+    braniRotta(req, res);
   } else if (req.url.split('?')[0] === '/api/audio/cues' && req.method === 'POST') {
     // Console Audio: cue e hot cue salvati con la traccia
     const id = new URL(req.url, 'http://plancia').searchParams.get('id') || '';

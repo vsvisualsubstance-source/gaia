@@ -19,6 +19,7 @@ const { clockPosition, clockReceive, clockAlive, clockUsable } = require('./vide
 const DECKS = ['A', 'B'];
 const PRELOAD_S = 30;        // il brano successivo si carica (fermo) sull'altro deck
 const SEEK_TOL_S = 0.3;      // scarto oltre il quale si riposiziona il deck
+const MIX_TOL_S = 0.025;     // 29/12: il brano che entra (ancora muto) si mette sul battito di quello che esce
 const LOAD_WAIT_MS = 4000;   // dopo un caricamento non si rimanda per questo tempo
 
 // cue -> segmenti in ordine: {start, end, track, len, fade, deck, cue, stop}
@@ -96,7 +97,17 @@ function audioCommands(want, eng, now, pend, ageMs = 0) {
     if (Math.abs(e.tempo || 0) > 1e-6) out.push({ cmd: 'deck.tempo', deck: k, value: 0 });
     if (Math.abs(e.nudge || 0) > 1e-6) out.push({ cmd: 'deck.nudge', deck: k, value: 0 });
     const epos = e.pos + (e.playing ? ageMs / 1000 * (e.rate || 1) : 0);
-    if (Math.abs(epos - w.pos) > SEEK_TOL_S && now - (p.seekAt || 0) > 500) { p.seekAt = now; out.push({ cmd: 'deck.seek', deck: k, pos: w.pos }); }
+    // in un passaggio contano i battiti: finche' il fader e' basso si corregge anche uno scarto piccolo,
+    // misurato sull'altro deck (che puo' essere qualche centesimo avanti o indietro sullo show)
+    const o = DECKS.find(x => x !== k), ow = want[o], oe = eng.decks[o];
+    let off = 0;
+    if (w.playing && e.playing && w.fader < 0.15 && ow?.playing && oe?.playing && oe.track === ow.track) {
+      off = oe.pos + ageMs / 1000 * (oe.rate || 1) - ow.pos;
+      if (Math.abs(off) <= SEEK_TOL_S && ow.fader > 0.85 && Math.abs(epos - w.pos - off) > MIX_TOL_S && now - (p.seekAt || 0) > 500) {
+        p.seekAt = now; out.push({ cmd: 'deck.seek', deck: k, pos: Math.max(0, w.pos + off) }); off = NaN;
+      }
+    }
+    if (!Number.isNaN(off) && Math.abs(epos - w.pos) > SEEK_TOL_S && now - (p.seekAt || 0) > 500) { p.seekAt = now; out.push({ cmd: 'deck.seek', deck: k, pos: w.pos }); }
     if (!!e.playing !== w.playing) out.push({ cmd: 'deck.play', deck: k, value: w.playing });
     if (m && Math.abs((m.fader ?? 1) - w.fader) > 0.005) out.push({ cmd: 'mix.ramp', ch: k, fader: w.fader, seconds: 0.12 });
   }

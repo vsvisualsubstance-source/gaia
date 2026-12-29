@@ -42,6 +42,7 @@ const appModules = [
   '64-dmx-models.js',
   '64-head-controls.js',
   '65-stage-ai.js',
+  '64-timeline-music.js',
   '65-timeline-ai.js',
   '66-video-timeline.js',
   '67-magicq-import.js',

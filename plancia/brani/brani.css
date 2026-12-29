@@ -1,0 +1,50 @@
+/* Mappa dei brani: stessi colori e caratteri della Plancia (plancia.css) */
+:root{color-scheme:dark;--bg:#0c0e11;--panel:#14171c;--panel2:#1b1f26;--line:#272c35;--line2:#353b46;--fg:#e9ebef;--dim:#98a0ad;--accent:#ffb23e;--ok:#4fd18b;--bad:#ff6d6d;
+  --display:"Barlow Condensed","Arial Narrow",sans-serif;--body:"Barlow",system-ui,sans-serif;--mono:"JetBrains Mono",Consolas,monospace}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 var(--body);display:grid;grid-template-columns:minmax(260px,340px) 1fr;height:100vh}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel2);border:1px solid var(--line2);border-radius:6px;padding:8px 14px;min-height:40px}
+button:disabled{opacity:.45;cursor:default}
+button.primo{background:var(--accent);border-color:var(--accent);color:#17120a;font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dim{color:var(--dim)}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:16px 0 0}
+h1{font:700 24px/1.1 var(--display);margin:0 16px 12px}
+.cerca{display:flex;gap:6px;padding:0 16px}
+.cerca input,.cerca select{background:var(--panel2);border:1px solid var(--line2);border-radius:6px;padding:7px 9px;min-height:38px;min-width:0}
+.cerca input{flex:1}
+.cerca select{width:112px}
+#conto{margin:8px 16px;font-size:13px}
+#lista{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1;border-top:1px solid var(--line)}
+#lista button{display:grid;grid-template-columns:1fr auto;gap:0 8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:8px 16px}
+#lista button:hover{background:var(--panel)}
+#lista button[aria-current=true]{background:var(--panel2)}
+#lista b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lista small{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lista i{font:12px var(--mono);color:var(--dim);align-self:center}
+#lista .fatto{color:var(--ok);font-style:normal}
+main{overflow-y:auto;padding:20px 24px;min-width:0}
+.vuoto{color:var(--dim);max-width:46ch;margin:18vh auto;text-align:center}
+h2{font:700 30px/1.1 var(--display);margin:0;overflow-wrap:anywhere}
+.sotto{margin:4px 0 16px;color:var(--dim)}
+.sotto .nota{color:var(--accent)}
+.brano{position:relative;user-select:none;touch-action:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.fascia{position:relative;height:46px}
+.sez{position:absolute;top:0;bottom:0;border:0;border-radius:0;min-height:0;padding:4px 7px;text-align:left;overflow:hidden;white-space:nowrap;color:#0b0d10;font:600 15px/1.2 var(--display);background:var(--c)}
+.sez small{display:block;font:11px var(--mono);opacity:.8}
+.sez[aria-pressed=true]{box-shadow:inset 0 0 0 3px #fff}
+canvas{display:block;width:100%;height:190px;cursor:pointer}
+.conf{position:absolute;top:0;bottom:0;width:15px;margin-left:-7px;cursor:ew-resize;padding:0;border:0;background:none;min-height:0;border-radius:0}
+.conf::after{content:"";position:absolute;left:7px;top:0;bottom:0;width:2px;background:#fff;opacity:.55}
+.conf:hover::after,.conf:focus-visible::after,.conf.su::after{opacity:1;width:3px}
+.testina{position:absolute;top:46px;bottom:0;width:2px;background:var(--accent);pointer-events:none}
+.riga{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.riga .ora{font:600 20px var(--mono);min-width:5.4em}
+.tipi button{border-left:6px solid var(--c)}
+.tipi button[aria-pressed=true]{background:var(--c);color:#0b0d10;font-weight:600}
+.fondo{border-top:1px solid var(--line);padding-top:14px}
+#avviso{position:fixed;right:20px;bottom:20px;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:12px 16px;max-width:44ch}
+#avviso.err{border-color:var(--bad)}
+@media (max-width:820px){body{grid-template-columns:1fr;grid-template-rows:38vh 1fr}aside{border-right:0;border-bottom:1px solid var(--line)}main{padding:16px}}

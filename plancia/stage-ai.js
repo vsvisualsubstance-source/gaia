@@ -222,19 +222,37 @@ const DEPTS = {
       'Regole: parli in poche sezioni (all\'inizio per accogliere, prima del momento forte, alla fine per salutare), zitta nelle altre. Niente emoji, niente virgolette. Segui l\'umore della sezione.'].join('\n'),
   },
 };
-function generateDept(dept, { prompt, outline, lib }, callback, model) {
+// scalette lunghe (sezioni prese dai brani, 29/12): a blocchi, un modello piccolo oltre le 12 sezioni perde il filo.
+// rose[i] = id adatti alla sezione i: ogni blocco vede solo i suoi
+const BLOCCO = 10;
+function generateDept(dept, { prompt, outline, lib, rose }, callback, model) {
   const D = DEPTS[dept];
   if (!D) return callback(new Error(`Reparto sconosciuto: ${dept}`));
   const sections = Array.isArray(outline?.sections) ? outline.sections : [];
   if (!sections.length) return callback(new Error('Manca la scaletta: fai prima il passo 1.'));
   // una voce per sezione, ogni campo presente (i modelli piccoli altrimenti danno [] o tolgono campi)
-  const schema = { type: 'object', required: ['sections'], properties: { sections: { type: 'array', minItems: sections.length, maxItems: sections.length, items: { type: 'object', required: D.fields, properties: D.item(lib || {}) } } } };
-  const user = `Show: ${String(prompt || '').slice(0, 1200)}\n\nScaletta (${sections.length} sezioni):\n${outlineText(sections)}\n\nRispondi con ${sections.length} sezioni, nello stesso ordine.`;
-  chat(D.system(lib || {}), schema, user, model, (err, out) => {
-    if (err) return callback(err);
+  const n = Math.ceil(sections.length / (sections.length > 12 ? BLOCCO : 12)), passo = Math.ceil(sections.length / n), fatte = [], tot = { seconds: 0 };
+  const blocco = k => {
+    const sez = sections.slice(k * passo, (k + 1) * passo);
+    const mie = n > 1 && rose ? new Set(rose.slice(k * passo, (k + 1) * passo).flat()) : null;
+    const l = mie ? { ...lib, video: (lib.video || []).filter(x => mie.has(x.id) || !String(x.id).startsWith('look:')) } : lib || {};
+    const schema = { type: 'object', required: ['sections'], properties: { sections: { type: 'array', minItems: sez.length, maxItems: sez.length, items: { type: 'object', required: D.fields, properties: D.item(l) } } } };
+    const user = `Show: ${String(prompt || '').slice(0, 1200)}\n\nScaletta (${n > 1 ? `parte ${k + 1} di ${n}, ` : ''}${sez.length} sezioni):\n${outlineText(sez)}\n\nRispondi con ${sez.length} sezioni, nello stesso ordine.`;
+    chat(D.system(l), schema, user, model, (err, out) => {
+      if (err) return callback(err);
+      const g = Array.isArray(out.plan?.sections) ? out.plan.sections : [];
+      // un blocco corto non deve spostare quelli dopo
+      if (k + 1 < n) while (g.length < sez.length) g.push({});
+      fatte.push(...g.slice(0, sez.length)); tot.seconds += +out.seconds || 0;
+      if (k + 1 < n) return blocco(k + 1);
+      fine({ ...out, plan: { ...out.plan, sections: fatte }, seconds: Math.round(tot.seconds * 10) / 10 });
+    }, { num_ctx: 8192 });
+  };
+  const fine = out => {
     const c = checkDept(dept, prompt, sections, out.plan, lib || {});
     callback(null, { ...out, plan: c.plan, corrections: c.corrections });
-  }, { num_ctx: 8192 });
+  };
+  blocco(0);
 }
 // stesso numero di sezioni della scaletta, solo id che esistono, regole del testo (checkTimeline) e dell'energia
 function checkDept(dept, prompt, outline, plan, lib) {
@@ -281,11 +299,16 @@ function checkDept(dept, prompt, outline, plan, lib) {
     if (st) corrections.push(`video: tolto il generatore Strobo da ${st} sezion${st === 1 ? 'e calma' : 'i calme'}.`);
   } else if (dept === 'gaia') {
     // Gaia parla poco: al massimo meta' delle sezioni; restano la prima, l'ultima e le piu' forti
-    const said = sections.map((s, i) => [i, s]).filter(([, s]) => s.say), max = Math.max(1, Math.ceil(sections.length / 2));
+    const said = sections.map((s, i) => [i, s]).filter(([, s]) => s.say), sec = outline.reduce((a, o) => a + (+o.seconds || 0), 0),
+      // con le sezioni prese dai brani sarebbero troppe: una battuta ogni 2 minuti circa
+      max = outline.some(o => o.tipo) ? Math.max(2, Math.round(sec / 120)) : Math.max(1, Math.ceil(sections.length / 2));
     if (said.length > max) {
-      const keep = new Set([said[0][0], said[said.length - 1][0], ...said.slice(1, -1).sort((a, b) => b[1].energy - a[1].energy).map(([i]) => i)].slice(0, max));
+      const via = [said[0][0], said[said.length - 1][0], ...said.slice(1, -1).sort((a, b) => b[1].energy - a[1].energy).map(([i]) => i)], keep = new Set();
+      // sulla musica: almeno 75 s tra una battuta e l'altra, se no parla in tre sezioni di fila
+      const quando = i => outline.slice(0, i).reduce((a, o) => a + (+o.seconds || 0), 0), largo = i => !outline.some(o => o.tipo) || [...keep].every(k => Math.abs(quando(k) - quando(i)) >= 75);
+      for (const i of via) if (keep.size < max && largo(i)) keep.add(i);
       said.forEach(([i, s]) => { if (!keep.has(i)) s.say = ''; });
-      corrections.push(`gaia: parlava in ${said.length} sezioni su ${sections.length}, tenute ${max}.`);
+      corrections.push(`gaia: parlava in ${said.length} sezioni su ${sections.length}, tenute ${keep.size}.`);
     }
   } else if (dept === 'patchdeck') {
     // senza patch all'inizio PatchDeck resta su quello che c'era: la prima in elenco; due uguali di fila = una

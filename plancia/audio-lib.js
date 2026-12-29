@@ -68,7 +68,7 @@ async function library(force) {
   if (!force && index && Date.now() - index.at < RESCAN_MS) return index.list;
   dirSeen = new Map();
   let names = [];
-  try { names = (await fs.promises.readdir(CACHE)).filter(n => n.endsWith('.json')); } catch { /* nessuna analisi ancora */ }
+  try { names = (await fs.promises.readdir(CACHE)).filter(n => n.endsWith('.json') && !n.endsWith('.sezioni.json')); } catch { /* nessuna analisi ancora */ }
   // 2/12/2026: 6000 analisi = 460 MB di JSON (forme d'onda, griglie) rilette per intero ogni 30 s:
   // il bridge si fermava mezzo secondo a liberare la memoria. Ora si rilegge solo un file cambiato
   // e si tengono i campi del riassunto; il riassunto si rifa' sempre (dischi collegati o no)
@@ -114,6 +114,56 @@ async function track(id) {
     } catch { /* file mancante: solo la panoramica */ }
   }
   return { ...summary(t, id), wave: { overview: t.wave?.overview || [], detail_b64: t.wave?.detail_b64 || '' }, wave_rate: 50, wave_fields: 3, cues: await cues(id) };
+}
+
+// Mappa del brano (song-map.js, 29/12): intro, break, drop... calcolata dall'onda e tenuta in memoria
+// finche' l'analisi non cambia; le correzioni a mano stanno in <id>.sezioni.json = {sezioni: [{t, tipo}], ok}
+const songMap = require('./song-map');
+const mappe = new Map();   // id -> { mtimeMs, t, m, onda }
+async function mappaCalcolata(id) {
+  validId(id);
+  const file = path.join(CACHE, id + '.json'), st = await fs.promises.stat(file), c = mappe.get(id);
+  if (c && c.mtimeMs === st.mtimeMs) return c;
+  const j = JSON.parse(await fs.promises.readFile(file, 'utf8')), t = summary(j, id);
+  let onda = null;
+  if (j.wave?.hires) { try { const w = await hiresWave(id); onda = { data: w.data, rate: w.rate, fields: 4, sqrt: true }; } catch { /* solo la panoramica */ } }
+  if (!onda && j.wave?.detail_b64) onda = { data: Buffer.from(j.wave.detail_b64, 'base64'), rate: 50, fields: 3, sqrt: false };
+  const m = songMap.mappa(t, onda), r = { mtimeMs: st.mtimeMs, t, m, onda: ondaPiccola(onda) };
+  mappe.set(id, r); if (mappe.size > 1500) mappe.delete(mappe.keys().next().value);
+  return r;
+}
+// per il disegno: 1200 punti, [bassi, tutto] 0..255 (picco del punto)
+function ondaPiccola(o, punti = 1200) {
+  if (!o) return [];
+  const n = Math.floor(o.data.length / o.fields), N = Math.min(punti, n), out = [];
+  const v = o.sqrt ? b => b : b => Math.round(Math.sqrt(b / 255) * 255);
+  for (let i = 0; i < N; i++) {
+    let l = 0, a = 0;
+    for (let p = Math.floor(i * n / N); p < Math.floor((i + 1) * n / N); p++) { const x = p * o.fields; if (o.data[x] > l) l = o.data[x]; for (let f = 0; f < o.fields; f++) if (o.data[x + f] > a) a = o.data[x + f]; }
+    out.push(v(l), v(a));
+  }
+  return out;
+}
+const sezioniFile = id => path.join(CACHE, validId(id) + '.sezioni.json');
+async function mappa(id, { onda = false } = {}) {
+  const c = await mappaCalcolata(id); let mano = null;
+  try { mano = JSON.parse(await fs.promises.readFile(sezioniFile(id), 'utf8')); } catch { /* nessuna correzione */ }
+  const s = mano ? songMap.correggi(c.m, mano.sezioni, c.t.seconds) : null;
+  return { id, title: c.t.title, artist: c.t.artist, seconds: c.t.seconds, bpm: c.t.bpm, ...c.m, ...(s ? { sezioni: s, sicura: true, note: [], mano: true } : {}), controllata: !!mano?.ok, ...(onda ? { onda: c.onda, auto: c.m.sezioni } : {}) };
+}
+// j = {sezioni: [{t, tipo}] (vuoto = quelle automatiche), ok: controllata da una persona}
+async function salvaMappa(id, j) {
+  const c = await mappaCalcolata(id), s = songMap.correggi(c.m, j?.sezioni, c.t.seconds), p = sezioniFile(id);
+  if (!s && !j?.ok) { await fs.promises.rm(p, { force: true }); return mappa(id, { onda: true }); }
+  await fs.promises.writeFile(p + '.tmp', JSON.stringify({ sezioni: s ? s.map(x => ({ t: x.t, tipo: x.tipo })) : [], ok: !!j?.ok, updated: new Date().toISOString() }));
+  await fs.promises.rename(p + '.tmp', p);
+  return mappa(id, { onda: true });
+}
+// brani gia' controllati o corretti a mano: {id: 'ok' | 'mano'}
+async function mappeFatte() {
+  const out = {}; let l = []; try { l = await fs.promises.readdir(CACHE); } catch { /* niente */ }
+  for (const n of l) if (n.endsWith('.sezioni.json')) { try { const j = JSON.parse(await fs.promises.readFile(path.join(CACHE, n), 'utf8')); out[n.slice(0, 16)] = j.sezioni?.length ? 'mano' : 'ok'; } catch { /* a meta' scrittura */ } }
+  return out;
 }
 
 // File audio di una traccia (per l'audio del video del Render): percorso
@@ -210,4 +260,4 @@ async function saveMusicRoots(list) {
   return clean;
 }
 
-module.exports = { CACHE, ROOT, isAbs, normDir, musicRoots, saveMusicRoots, cleanRoots, library, track, trackFile, cues, saveCues, fromFilename, playlists, savePlaylists, cleanPlaylists };
+module.exports = { CACHE, ROOT, isAbs, normDir, musicRoots, saveMusicRoots, cleanRoots, library, track, mappa, salvaMappa, mappeFatte, trackFile, cues, saveCues, fromFilename, playlists, savePlaylists, cleanPlaylists };

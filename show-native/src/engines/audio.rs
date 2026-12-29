@@ -16,6 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 const DECKS: [&str; 2] = ["A", "B"];
 const PRELOAD_S: f64 = 30.0;
 const SEEK_TOL_S: f64 = 0.3;
+/// 29/12: il brano che entra (ancora muto) si mette sul battito di quello che esce
+const MIX_TOL_S: f64 = 0.025;
 const LOAD_WAIT_MS: f64 = 4000.0;
 
 fn num(v: &Value) -> Option<f64> {
@@ -177,7 +179,23 @@ pub fn commands(want: &[Option<Want>; 2], eng: &Value, now: f64, pend: &mut [Pen
         let playing = e["playing"] == true;
         let rate = num(&e["rate"]).filter(|r| *r != 0.0).unwrap_or(1.0);
         let epos = num(&e["pos"]).unwrap_or(f64::NAN) + if playing { age_ms / 1000.0 * rate } else { 0.0 };
-        if (epos - w.pos).abs() > SEEK_TOL_S && now - p.seek_at > 500.0 {
+        // in un passaggio contano i battiti: finche' il fader e' basso si corregge anche uno scarto piccolo,
+        // misurato sull'altro deck (che puo' essere qualche centesimo avanti o indietro sullo show)
+        let (ow, oe) = (&want[1 - i], &eng["decks"][DECKS[1 - i]]);
+        let mut mixed = false;
+        if let Some(ow) = ow
+            && w.playing && playing && w.fader < 0.15 && ow.playing && ow.fader > 0.85
+            && oe["playing"] == true && oe["track"].as_str() == Some(ow.track.as_str())
+        {
+            let orate = num(&oe["rate"]).filter(|r| *r != 0.0).unwrap_or(1.0);
+            let off = num(&oe["pos"]).unwrap_or(f64::NAN) + age_ms / 1000.0 * orate - ow.pos;
+            if off.abs() <= SEEK_TOL_S && (epos - w.pos - off).abs() > MIX_TOL_S && now - p.seek_at > 500.0 {
+                p.seek_at = now;
+                mixed = true;
+                out.push(json!({ "cmd": "deck.seek", "deck": k, "pos": (w.pos + off).max(0.0) }));
+            }
+        }
+        if !mixed && (epos - w.pos).abs() > SEEK_TOL_S && now - p.seek_at > 500.0 {
             p.seek_at = now;
             out.push(json!({ "cmd": "deck.seek", "deck": k, "pos": w.pos }));
         }
@@ -486,5 +504,22 @@ mod tests {
         let paused = [Some(Want { playing: false, ..want[0].clone().unwrap() }), None];
         let eng2 = json!({ "decks": { "A": { "track": a, "pos": 30, "playing": true } }, "mix": { "A": { "fader": 1 }, "xfader": 0 } });
         assert_eq!(commands(&paused, &eng2, 9600.0, &mut pend, 0.0), vec![json!({ "cmd": "deck.play", "deck": "A", "value": false })]);
+    }
+
+    #[test]
+    fn il_brano_che_entra_si_mette_sul_battito() {
+        let (_, _, [a, b, _]) = fx();
+        let w = |fb: f64| [Some(Want { track: a.clone(), pos: 90.0, playing: true, fader: 1.0 - fb }), Some(Want { track: b.clone(), pos: 1.0, playing: true, fader: fb })];
+        // A e' avanti di 0,1 s sullo show, B parte 0,08 s in ritardo: B va a 1,1 (stesso scarto di A)
+        let eng = json!({ "decks": { "A": { "track": a, "pos": 90.1, "playing": true }, "B": { "track": b, "pos": 0.92, "playing": true } }, "mix": { "A": { "fader": 0.95 }, "B": { "fader": 0.05 }, "xfader": 0 } });
+        let mut pend: [Pend; 2] = Default::default();
+        let c = commands(&w(0.05), &eng, 9000.0, &mut pend, 0.0);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0]["cmd"].as_str(), c[0]["deck"].as_str()), (Some("deck.seek"), Some("B")));
+        assert!((c[0]["pos"].as_f64().unwrap() - 1.1).abs() < 1e-9);
+        // non subito un altro, e mai a brano gia' sentito
+        assert!(commands(&w(0.05), &eng, 9200.0, &mut pend, 0.0).is_empty());
+        let c = commands(&w(0.5), &eng, 19000.0, &mut pend, 0.0);
+        assert!(c.iter().all(|x| x["cmd"] == "mix.ramp"), "{c:?}");
     }
 }
