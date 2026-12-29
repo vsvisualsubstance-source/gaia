@@ -31,7 +31,7 @@ const SEEK_TOL_S = 0.3;      // scarto oltre il quale si riposiziona il deck
 const MIX_TOL_S = 0.012;     // 29/12: il brano che entra (ancora muto) si mette sul battito di quello che esce
 const LOAD_WAIT_MS = 4000;   // dopo un caricamento non si rimanda per questo tempo
 
-const MAX_FADE = 64;         // 32 battute a 120 BPM
+const MAX_FADE = 128;        // 64 battute a 120 BPM
 const RITMO_MAX = 0.25;      // quanto si puo' accelerare o rallentare un brano per i BPM dello show
 const RANGE = [0.08, 0.16, 0.5];   // corse del fader del tempo nel motore
 const EQ = [['hi', 'hi'], ['mid', 'mid'], ['lo', 'lo'], ['filter', 'fi']];   // [nel motore, nello stile]

@@ -63,7 +63,8 @@ Con più di 12 sezioni Ollama lavora a blocchi di circa 10 (`stage-ai.js`), circ
   ogni 6%). La scelta dei brani confronta la tonalità che si sentirà davvero.
 - Bridge e app Show mettono la velocità esatta sul deck, non il SYNC: così la posizione nel brano segue l'orologio dello show, come
   luci e video.
-- **32, 16, 8 o 4 battute sovrapposte**, quante ne vuole lo stile e ne lascia la coda del brano che esce; con battiti incerti una o due.
+- **Sovrapposte tante battute quante ne vuole lo stile**: un'Uscita calcolata si anticipa finché ci stanno, una a mano o imparata no
+  (allora 32, 16, 8 o 4, con lo stile in proporzione); con battiti incerti una o due.
 - **Allineamento:** il brano che entra, ancora muto, va sul battito dell'altro (tolleranza 12 ms). Col motore senza scheda: scarti
   da 4 a 11 ms, con velocità da −0,8% a +8,5%.
 - La traccia audio della Regia non cambia velocità: esportando uno show coi BPM, il resoconto conta i brani che andranno fuori col video.
@@ -75,8 +76,9 @@ Fader, alti, medi, bassi e filtro dei due canali durante il passaggio (`plancia/
 - **Schema di partenza**, 16 battute: chi entra ha solo i medi; dalla 4 alla 8 si scambiano gli alti; alla 8, in una battuta, i
   bassi; dalla 12 si chiude il fader di chi esce.
 - **Imparato dal vivo:** quando mixa una persona (`audio-learn.js`) il bridge registra le curve da quando il secondo brano si apre a
-  quando il primo si chiude. Legge lo stato del motore, quindi vale per Z1, Console e ogni controller. Con 3 passaggi di lunghezza
-  simile lo stile diventa quello: per ogni punto il valore di mezzo degli ultimi 12. Un brano fatto entrare 3 volte ha il suo stile.
+  quando il primo si chiude. Legge lo stato del motore, quindi vale per Z1, Console e ogni controller. Con 3 passaggi simili
+  (il più lungo non oltre una volta e mezza il più corto) lo stile diventa quello: per ogni **battuta**, contata da quando si apre il
+  secondo brano, il valore di mezzo degli ultimi 12. Uno scambio alla 23 resta alla 23 anche se i passaggi sono lunghi 31 e 45. Un brano fatto entrare 3 volte ha il suo stile.
   Assaggi, passaggi sotto 2 battute o sopra 64, timeline e autoplay non contano.
 - **A mano:** pagina `/brani/`, pulsante "Come mixi": si vedono le curve e si sceglie fra "Impara da come mixo" e "Decido io" (lunghezza,
   battuta degli alti, battuta dei bassi, scambio netto o graduale). "Decido io" vale per tutti i brani.

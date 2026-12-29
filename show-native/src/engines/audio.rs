@@ -21,7 +21,7 @@ const SEEK_TOL_S: f64 = 0.3;
 /// 29/12: il brano che entra (ancora muto) si mette sul battito di quello che esce
 const MIX_TOL_S: f64 = 0.012;
 const LOAD_WAIT_MS: f64 = 4000.0;
-const MAX_FADE: f64 = 64.0;
+const MAX_FADE: f64 = 128.0;
 /// quanto si puo' accelerare o rallentare un brano per i BPM dello show
 const RITMO_MAX: f64 = 0.25;
 /// corse del fader del tempo nel motore

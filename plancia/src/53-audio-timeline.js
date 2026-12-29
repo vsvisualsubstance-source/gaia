@@ -86,7 +86,7 @@ function openAudioCueEditor(w,cues,meta={}){
     <div class="ac-f">Cosa<div class="ac-kinds">${KINDS.map(([v,tx])=>`<button class="btn sm${k===v?' primary':' ghost'}" data-k="${v}">${tx}</button>`).join('')}</div></div>
     <div class="ac-f ac-what">${k==='stop'?'Sfuma e ferma<span class="hint">—</span>':`${k==='playlist'?'Playlist':'Brano'}<button class="btn sm ac-src" data-id="${esc(id)}" title="${esc(srcName(k,id))}">${esc(srcName(k,id)||'Scegli…')}</button>`}</div>
     ${k==='track'?`<label title="Punto del brano da cui parte. Scegliendo il brano si mette il suo Ingresso; 0:00 = dall'inizio">Parte da<input class="ac-in" data-in="${+c.in||0}" data-tx="${esc(formatCueTime(+c.in||0))}" value="${esc(formatCueTime(+c.in||0))}" inputmode="decimal"></label>`:'<span></span>'}
-    <label>Dissolvenza (s)<input class="ac-fade" type="number" min="0" max="64" step="0.5" value="${+c.fade||0}"></label>
+    <label>Dissolvenza (s)<input class="ac-fade" type="number" min="0" max="128" step="0.5" value="${+c.fade||0}"></label>
     <button class="btn sm danger ac-del" title="Togli">×</button></div>`}).join('');
   s.innerHTML=`<div class="sheet ac-sheet" role="dialog" aria-label="Timeline audio">
     <div class="top"><h3>Timeline audio</h3><button class="btn ghost" id="acClose">Chiudi</button></div>
@@ -100,7 +100,7 @@ function openAudioCueEditor(w,cues,meta={}){
   function read(){meta.bpm=s.querySelector('#acBpm').value.trim();return[...s.querySelectorAll('.acue-row')].map(r=>{const k=r.dataset.k,id=r.querySelector('.ac-src')?.dataset.id||'',v=r.querySelector('.ac-in'),era=cues[+r.dataset.v],old=era?.src;
     // testo non toccato: vale il valore intero (il testo ha meno decimali)
     const da=k!=='track'||!v?0:v.value===v.dataset.tx?+v.dataset.in:parseCueTime(v.value);
-    return{time:parseCueTime(r.querySelector('.ac-time').value),label:r.querySelector('.ac-label').value.trim(),fade:Math.max(0,Math.min(64,+r.querySelector('.ac-fade').value||0)),
+    return{time:parseCueTime(r.querySelector('.ac-time').value),label:r.querySelector('.ac-label').value.trim(),fade:Math.max(0,Math.min(128,+r.querySelector('.ac-fade').value||0)),
       ...(da===0?{}:{in:da}),...(era?.mix&&old?.id===id&&k!=='stop'?{mix:era.mix}:{}),src:k==='stop'?{kind:'stop'}:{kind:k,id,...(k==='playlist'&&old?.id===id&&old.punti?{punti:old.punti}:{})}}})}
   // ridisegna tenendo il punto dell'elenco, che con molte cue uscirebbe dalla vista
   const redo=cur=>{const sh=s.querySelector('.sheet'),li=s.querySelector('.vcue-list'),a=sh?.scrollTop||0,b=li?.scrollTop||0;openAudioCueEditor(w,cur,meta);s.querySelector('.sheet').scrollTop=a;s.querySelector('.vcue-list').scrollTop=b};

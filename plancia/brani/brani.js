@@ -30,19 +30,22 @@ async function come() {
   try { S = await api('/api/brani/stile'); } catch (e) { return avviso('Non letto: ' + e.message, true); }
   M = null; cambiato = false; audio.pause(); lista(); $('#come').setAttribute('aria-current', 'true'); disegnaStile();
 }
+// battuta in cui chi entra riprende una banda (a meta' strada), null = non l'aveva tolta
+const scambio = (s, k) => { const c = s.in[k], i = c.findIndex(v => v > -0.5); return i > 0 ? Math.round(i / (c.length - 1) * s.battute) : null; };
+const LUNGHI = [4, 8, 16, 24, 32, 48];
 function disegnaStile() {
   const s = S.stile, N = s.battute, X = b => 76 + b / N * 800, H = 74, m = S.mano || { battute: N, alti: N / 4, bassi: N / 2, netto: true };
   const riga = ([k, n], i) => { const y0 = 26 + i * H, y = v => y0 + H - 16 - (k === 'f' ? v : (v + 1) / 2) * (H - 24);
     const l = q => `<polyline class="${q}" points="${s[q][k].map((v, j) => `${X(j / (s[q][k].length - 1) * N).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>`;
     return `<text class="n" x="12" y="${y0 + H / 2}">${n}</text>${l('out')}${l('in')}`; };
-  const tacche = Array.from({ length: 5 }, (_, i) => i * N / 4).map(b => `<line x1="${X(b)}" x2="${X(b)}" y1="22" y2="${26 + 4 * H}"/><text x="${X(b)}" y="16" text-anchor="middle">${b}</text>`).join('');
+  const passo = N <= 16 ? 2 : N <= 32 ? 4 : 8, tacche = Array.from({ length: Math.floor(N / passo) + 1 }, (_, i) => i * passo).map(b => `<line x1="${X(b)}" x2="${X(b)}" y1="22" y2="${26 + 4 * H}"/><text x="${X(b)}" y="16" text-anchor="middle">${b}</text>`).join('');
   const sel = (id, max, v) => `<select id="${id}">${Array.from({ length: max }, (_, i) => `<option${i === v ? ' selected' : ''}>${i}</option>`).join('')}</select>`;
   $('#corpo').innerHTML = `<h2>Come mixi</h2>
-    <p class="sotto">Come Gaia passa da un brano all'altro nella timeline: ${N} battute. ${SDA[S.da]}</p>
+    <p class="sotto">Come Gaia passa da un brano all'altro nella timeline: ${N} battute. ${[['hi', 'alti'], ['lo', 'bassi']].map(([k, n]) => [n, scambio(s, k)]).filter(x => x[1]).map(([n, b]) => `${n} alla ${b}`).join(', ').replace(/^./, c => c.toUpperCase())}. ${SDA[S.da]}</p>
     <svg class="stile" viewBox="0 0 900 ${34 + 4 * H}" role="img" aria-label="Fader, alti, medi e bassi del brano che entra e di quello che esce, battuta per battuta">${tacche}${[['f', 'Fader'], ['hi', 'Alti'], ['mid', 'Medi'], ['lo', 'Bassi']].map(riga).join('')}</svg>
     <p class="leg"><b class="in">Brano che entra</b> · <b class="out">brano che esce</b> · numeri in alto: battute</p>
     <div class="riga"><button class="sc" data-stile="live" aria-pressed="${!S.mano}">Impara da come mixo</button><button class="sc" data-stile="mano" aria-pressed="${!!S.mano}">Decido io</button></div>
-    ${S.mano ? `<div class="riga" id="sm"><label>Lungo<select id="sb">${[4, 8, 16, 32].map(b => `<option value="${b}"${b === m.battute ? ' selected' : ''}>${b} battute</option>`).join('')}</select></label>
+    ${S.mano ? `<div class="riga" id="sm"><label>Lungo<select id="sb">${LUNGHI.map(b => `<option value="${b}"${b === m.battute ? ' selected' : ''}>${b} battute</option>`).join('')}</select></label>
       <label>Alti dalla battuta ${sel('sa', m.battute, m.alti)}</label><label>Bassi dalla battuta ${sel('sl', m.battute, m.bassi)}</label>
       <label><input type="checkbox" id="sn"${m.netto ? ' checked' : ''}> bassi scambiati in una battuta</label></div>`
     : `<p class="dim">${S.n < 3 ? `Passaggi registrati: ${S.n}. Ne servono almeno 3 simili: mixa a mano dalla Console o dal controller, con timeline e autoplay spenti.` : `Passaggi registrati: ${S.n}.${S.live ? '' : ' Sono troppo diversi fra loro per lunghezza: ne servono 3 simili.'}`}</p>`}
@@ -113,7 +116,7 @@ document.addEventListener('click', e => {
   if (b.dataset.id) apri(b.dataset.id);
   else if (b.id === 'come') come();
   else if (b.dataset.stile === 'live') { if (S.mano) salvaStile({ mano: null }, 'Vale quello che imparo da te.'); }
-  else if (b.dataset.stile === 'mano') { if (!S.mano) salvaStile({ mano: { battute: S.stile.battute } }, 'Schema a mano.'); }
+  else if (b.dataset.stile === 'mano') { if (!S.mano) { const s = S.stile; salvaStile({ mano: { battute: s.battute, alti: Math.max(0, (scambio(s, 'hi') ?? s.battute * 3 / 8 + 1) - 1 - Math.round(Math.max(1, s.battute / 4) / 2)), bassi: Math.max(0, (scambio(s, 'lo') ?? s.battute / 2) - 1) } }, 'Schema a mano.'); }; }
   else if (b.dataset.stile === 'scorda') { if (confirm(`Dimentico ${S.n === 1 ? 'il passaggio registrato' : `i ${S.n} passaggi registrati`}?`)) salvaStile({ scorda: true }, 'Dimenticati.'); }
   else if (b.dataset.i) { scelta = +b.dataset.i; disegna(); }
   else if (b.dataset.metti) metti(b.dataset.metti, audio.currentTime);

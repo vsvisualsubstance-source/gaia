@@ -120,6 +120,15 @@ test('brani: solo entro il 25%, prima i piu\' vicini; cambi e sezioni sulle batt
   assert.equal(z.outline, null); assert.match(z.warnings.join(), /nessun brano arriva a 124 BPM/);
   assert.equal(planAudio({ sections: [{ seconds: 300, energy: 80 }] }, l.map(x => x.t), { duration: 300 }).bpm, 120, 'senza BPM scritti: quelli del primo brano');
 });
+test('si contano le battute: lo scambio alla 23 resta alla 23 con passaggi di lunghezza diversa', () => {
+  const p = (battute, bassi) => { const n = battute * 2, c = f => Array.from({ length: n + 1 }, (_, i) => f(i / 2)), z = c(() => 0); return { a: 'a', b: 'b', battute, in: { f: c(b => Math.min(1, b / 4)), hi: z, mid: z, lo: c(b => (b < bassi ? -1 : 0)), fi: z }, out: { f: c(b => (b < battute ? 1 : 0)), hi: z, mid: z, lo: c(b => (b < bassi ? 0 : -1)), fi: z } }; };
+  const s = impara([p(31, 23), p(45, 22), p(33, 23), p(8, 4)]); assert.equal(s.battute, 32); assert.equal(s.in.lo.length, 33);
+  assert.deepEqual([s.in.lo[22], s.in.lo[23], s.out.lo[21], s.out.lo[23]], [-1, 0, 0, -1]);
+  const basso = p(32, 23); for (const v of ['in', 'out']) basso[v].f = basso[v].f.map(x => x * 0.8); basso.in.hi = basso.in.hi.map(() => -0.016);
+  const q = impara([basso, basso, basso]); assert.deepEqual([q.in.f[8], q.out.f[0], q.in.hi[8]], [1, 1, 0], 'fader a mezza corsa: niente scalini');
+  assert.equal(impara([p(8, 4), p(32, 16), p(16, 8)]), null, 'lunghezze troppo diverse');
+  assert.equal(parametri({ battute: 44 }).battute, 48);
+});
 test('ritmo e tonalita\' nella pagina come nel bridge', () => {
   for (const [s, b] of [[125, 125], [120, 100], [126, 63], [75, 150], [125, 100], [130, 95], [0, 120], [120, 0]]) { const r = ritmo(s, b); assert.equal(tlRitmo(s, b), r.ok ? r.rate : null); }
   assert.deepEqual([tlTonalita('8A', 1), tlTonalita('8A', 1.02), tlTonalita('8A', 1.06), tlTonalita('8A', 0.944), tlTonalita('?', 1.06)], ['8A', '8A', '3A', '1A', '?']);

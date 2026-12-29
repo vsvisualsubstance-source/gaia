@@ -1,17 +1,19 @@
 'use strict';
 // Come si mixa un passaggio (29/12/2026, docs/mappa-brani.md): fader, alti, medi, bassi e filtro del brano che
 // entra e di quello che esce. Schema di partenza: chi entra ha solo i medi, poi si scambiano gli alti, poi i bassi.
-//   stile = {battute, in: {f, hi, mid, lo, fi}, out: {...}}, ogni curva = PUNTI valori a distanza uguale sul passaggio
+//   stile = {battute, in: {f, hi, mid, lo, fi}, out: {...}}, ogni curva = valori a distanza uguale sul passaggio
 //   (f 0..1, le altre -1..1 come le manopole). La timeline lo porta con se' (layout.audioTimeline.mix).
 // Archivio <dati>/come-mixi.json = {mano: {battute, alti, bassi, netto} | null, passaggi: [gli ultimi, da audio-learn.js]}
-// Vale lo schema messo a mano; se no quello imparato (almeno MIN_PASSAGGI simili); se no quello di partenza.
+// Vale lo schema messo a mano; se no quello imparato (almeno MIN_PASSAGGI simili, contando le
+// battute da quando si apre il secondo brano: uno scambio alla 24 resta alla 24 anche se il passaggio e' piu' lungo); se no quello di partenza.
 // Senza schema a mano, un brano mixato cosi' tante volte a modo suo ha il suo stile. In fondo: startComeMixi legge e scrive l'archivio.
 
 const fs = require('fs');
 const path = require('path');
 
 const PUNTI = 17, MIN_PASSAGGI = 3, ULTIMI = 12, MAX_PASSAGGI = 60;
-const LUNGHI = [4, 8, 16, 32], BANDE = ['hi', 'mid', 'lo', 'fi'], CURVE = ['f', ...BANDE];
+const SIMILI = 1.5;      // passaggi dello stesso tipo: il piu' lungo non supera una volta e mezza il piu' corto
+const LUNGHI = [4, 8, 16, 24, 32, 48], BANDE = ['hi', 'mid', 'lo', 'fi'], CURVE = ['f', ...BANDE];
 const BASE = { battute: 16, alti: 4, bassi: 8, netto: true };
 
 const stringi = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -24,8 +26,9 @@ function valore(c, x) {
 const rampa = (b, da, a, v0, v1) => v0 + (v1 - v0) * stringi((b - da) / Math.max(1e-6, a - da), 0, 1);
 // gli estremi non si discutono: chi entra parte muto e finisce pieno e pulito, chi esce finisce muto
 function estremi(s) {
-  s.in.f[0] = 0; s.in.f[PUNTI - 1] = 1; s.out.f[PUNTI - 1] = 0;
-  for (const k of BANDE) s.in[k][PUNTI - 1] = 0;
+  const u = s.in.f.length - 1;
+  s.in.f[0] = 0; s.in.f[u] = 1; s.out.f[u] = 0;
+  for (const k of BANDE) s.in[k][u] = 0;
   return s;
 }
 function schema(p = BASE) {
@@ -38,20 +41,22 @@ function schema(p = BASE) {
 // schema a mano dalla pagina: numeri in regola, o null
 function parametri(j) {
   if (!j || typeof j !== 'object') return null;
-  const battute = LUNGHI.includes(+j.battute) ? +j.battute : BASE.battute, n = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : d);
+  const battute = +j.battute > 0 ? lungo(+j.battute) : BASE.battute, n = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : d);
   return { battute, alti: stringi(Math.round(n(j.alti, battute / 4)), 0, battute - 1), bassi: stringi(Math.round(n(j.bassi, battute / 2)), 0, battute - 1), netto: j.netto !== false };
 }
 const lungo = b => LUNGHI.reduce((x, y) => (Math.abs(Math.log(y / b)) < Math.abs(Math.log(x / b)) ? y : x));
-const buono = p => p && p.battute >= 2 && p.battute <= 64 && ['in', 'out'].every(v => CURVE.every(k => Array.isArray(p[v]?.[k]) && p[v][k].length === PUNTI && p[v][k].every(Number.isFinite)));
-// gli ultimi passaggi della lunghezza piu' usata, punto per punto il valore di mezzo. null = ancora pochi
+const buono = p => p && p.battute >= 2 && p.battute <= 64 && ['in', 'out'].every(v => CURVE.every(k => Array.isArray(p[v]?.[k]) && p[v][k].length > 1 && p[v][k].every(Number.isFinite)));
+// gli ultimi passaggi simili: battuta per battuta il valore di mezzo. null = ancora pochi
 function impara(passaggi) {
-  const l = (passaggi || []).filter(buono).slice(-ULTIMI), g = {};
-  for (const p of l) (g[lungo(p.battute)] ??= []).push(p);
-  const [n, m] = Object.entries(g).sort((a, b) => b[1].length - a[1].length || l.indexOf(b[1].at(-1)) - l.indexOf(a[1].at(-1)))[0] || [];
-  if (!m || m.length < MIN_PASSAGGI) return null;
-  const mezzo = a => { a.sort((x, y) => x - y); const i = a.length >> 1; return a.length % 2 ? a[i] : (a[i - 1] + a[i]) / 2; };
-  const lato = v => Object.fromEntries(CURVE.map(k => [k, Array.from({ length: PUNTI }, (_, i) => r3(mezzo(m.map(p => p[v][k][i]))))]));
-  return estremi({ battute: +n, in: lato('in'), out: lato('out') });
+  const l = (passaggi || []).filter(buono).slice(-ULTIMI); let m = [];
+  for (const p of l) { const g = l.filter(q => q.battute >= p.battute && q.battute <= p.battute * SIMILI); if (g.length > m.length || (g.length === m.length && l.indexOf(g.at(-1)) > l.indexOf(m.at(-1)))) m = g; }
+  if (m.length < MIN_PASSAGGI) return null;
+  const mezzo = a => a.sort((x, y) => x - y)[(a.length - 1) >> 1];
+  const N = Math.max(4, Math.round(mezzo(m.map(p => p.battute)) / 4) * 4);
+  // il fader conta rispetto a quanto era aperto quella volta; una manopola quasi al centro e' al centro
+  const val = (p, v, k, b) => { const x = valore(p[v][k], b / p.battute); return k === 'f' ? x / (Math.max(...p[v].f) || 1) : Math.abs(x) < 0.04 ? 0 : x; };
+  const lato = v => Object.fromEntries(CURVE.map(k => [k, Array.from({ length: N + 1 }, (_, b) => r3(mezzo(m.map(p => val(p, v, k, b)))))]));
+  return estremi({ battute: N, in: lato('in'), out: lato('out') });
 }
 // archivio -> cosa vale adesso
 function stili(j) {
@@ -64,7 +69,8 @@ function stili(j) {
 function passaggio(p, bpm) {
   const c = p.campioni, t0 = c[0]?.[0], T = c.length > 1 ? c.at(-1)[0] - t0 : 0, battute = T * bpm * (p.rate || 1) / 240;
   if (!(battute >= 2 && battute <= 64)) return null;
-  const curva = k => { let i = 0; return Array.from({ length: PUNTI }, (_, q) => { const t = t0 + T * q / (PUNTI - 1); while (i + 2 < c.length && c[i + 1][0] < t) i++;
+  const n = Math.ceil(battute * 2);   // un punto ogni mezza battuta
+  const curva = k => { let i = 0; return Array.from({ length: n + 1 }, (_, q) => { const t = t0 + T * q / n; while (i + 2 < c.length && c[i + 1][0] < t) i++;
     const [a, b] = [c[i], c[i + 1]]; return r3(a[k] + (b[k] - a[k]) * stringi((t - a[0]) / Math.max(1e-6, b[0] - a[0]), 0, 1)); }); };
   const lato = da => Object.fromEntries(CURVE.map((k, i) => [k, curva(da + i)]));
   const r = { a: p.a, b: p.b, battute: Math.round(battute * 10) / 10, in: lato(1), out: lato(6) };

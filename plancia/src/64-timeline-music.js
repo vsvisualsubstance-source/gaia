@@ -9,15 +9,16 @@ const tmModuli=t=>[1,.5,2].map(m=>t*m);
 
 // dove il brano lascia il posto al prossimo: secondi del brano. want = quando servirebbe (salto di energia), o null.
 // Un'Uscita messa a mano o imparata dal vivo (m.mix, bridge song-points.js) vale sempre
-function tmUscita(m,want=null){
+// lungo = secondi del passaggio: un'uscita calcolata si anticipa finche' ci sta
+function tmUscita(m,want=null,lungo=0){
   const S=m.sezioni,min=tmIngresso(m)+Math.min(45,m.seconds*.3);
   if(m.mix&&m.mix.da.out!=='auto')return m.mix.out;
   if(want!=null){const c=S.filter(s=>s.t>=min).sort((a,b)=>Math.abs(a.t-want)-Math.abs(b.t-want))[0];if(c&&Math.abs(c.t-want)<=20)return c.t}
+  const b=m.battuta||2,i0=m.inizio||0,sta=lungo?i0+Math.floor((m.seconds-lungo-i0)/b+.01)*b:Infinity;
   const u=S.find(s=>s.tipo==='uscita'&&s.t>=m.seconds*.5);
-  if(u&&u.t>=min)return u.t;
+  if(u&&u.t>=min)return sta>=min?Math.min(u.t,sta):u.t;
   // senza uscita: 8 battute prima della fine, sulla battuta
-  const b=m.battuta||2,n=Math.floor((m.seconds-(m.inizio||0))/b)-8;
-  return Math.max(min,(m.inizio||0)+n*b);
+  return Math.max(min,Math.min(sta,i0+(Math.floor((m.seconds-i0)/b)-8)*b));
 }
 // da dove parte il brano: l'Ingresso, o la sua prima battuta
 const tmIngresso=m=>m.mix?m.mix.in:m.inizio||0;
@@ -26,12 +27,12 @@ function tmScala(m,rate,bpm){
   const s=v=>v/rate;
   return{...m,bpm,seconds:s(m.seconds),inizio:s(m.inizio||0),battuta:s(m.battuta||240/m.bpm),sezioni:m.sezioni.map(z=>({...z,t:s(z.t),d:s(z.d)})),...(m.mix?{mix:{...m.mix,in:s(m.mix.in),out:s(m.mix.out)}}:{})};
 }
-// passaggio dal brano a al brano b: con lo stesso tempo si sovrappongono 32, 16, 8 o 4 battute (max = quante ne
-// vuole lo stile, song-mix.js), se no una sola
+// passaggio dal brano a al brano b: con lo stesso tempo si sovrappongono max battute (quante ne
+// vuole lo stile, song-mix.js) o, se non ci stanno, 32, 16, 8 o 4, se no una sola
 function tmPassaggio(a,b,coda,secco,max=8){
   const diff=Math.min(...tmModuli(b.bpm).map(x=>Math.abs(x-a.bpm)/a.bpm)),ok=a.sicura&&b.sicura&&diff<=.004,bar=240/a.bpm||2;
   if(secco)return{fade:Math.min(1,bar),mix:false};
-  for(const n of ok?[32,16,8,4].filter(x=>x<=max):[])if(n*bar<=coda+.01&&n*bar<=64)return{fade:n*bar,mix:true};
+  for(const n of ok?[max,...[32,16,8,4].filter(x=>x<max)]:[])if(n*bar<=coda+.01&&n*bar<=128)return{fade:n*bar,mix:true};
   return{fade:Math.max(.5,Math.min(ok?2*bar:bar,coda)),mix:false};
 }
 // Tutto ai BPM dello show (bpm; senza, quelli del primo brano): si scelgono solo brani che ci arrivano entro il 25%.
@@ -60,7 +61,7 @@ async function planMusic(outline,tracks,getMappa,{bpm=0,prompt='',duration=0,rnd
     picks.push(k);cues.push({time:k.time,label:at(X).name||`Musica ${cues.length+1}`,fade:k.fade,...(da>0?{in:da}:{}),...(st?{mix:st}:{}),src:{kind:'track',id:t.id}});
     // un salto forte di energia nella scaletta (40 o piu') cambia brano al confine piu' vicino
     const jump=bounds.find(b=>b.t>=X+45&&b.t<start+m.seconds-15&&b.t<=D-45&&Math.abs(+b.s.energy-E)>=40);
-    const out=tmUscita(m,jump?jump.t-start:null);
+    const out=tmUscita(m,jump?jump.t-start:null,m.sicura?(stile?.stile?.battute||0)*240/B:0);
     prev={t,m,start};X=start+out;coda=m.seconds-out;secco=!!jump&&Math.abs(X-jump.t)<=20&&+jump.s.energy>E;k.out=X;
   }
   if(!picks.length){warnings.push(senza?'musica: i brani adatti non hanno una mappa, rifai "Analizza…" nella Console Audio.':'musica: nessun brano adatto.');return vuoto}
