@@ -965,6 +965,8 @@ tr.au-played td{opacity:.55}.au-pl-tag{font-size:11px;padding:1px 6px;border-rad
 .tl-ai .tl-out td{white-space:nowrap}
 .tl-ai .tl-out input[type=range]{width:6em}
 .tl-ai textarea{min-height:4.5em;height:4.5em}
+.prep-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.prep-list b{display:inline-block;width:1.2em;text-align:center}.prep-list .attesa{opacity:.55}.prep-list .corso{color:var(--accent)}.prep-list .fatto b{color:var(--good,#4c9)}.prep-list .errore b{color:var(--bad)}.prep-list .hint.warn{border:0;padding:0}
+.prep-passi>summary{cursor:pointer}
 /* MANO MIA e PANIC (51c-mano.js): sopra a finestre ed editor, sempre raggiungibili */
 #manoBox{flex:none;display:flex;gap:4px;position:relative;z-index:70}
 #manoBox .btn{min-height:34px;padding:5px 10px;font-size:13px;white-space:nowrap;touch-action:manipulation}

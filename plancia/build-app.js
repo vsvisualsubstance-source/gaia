@@ -45,6 +45,7 @@ const appModules = [
   '65-stage-ai.js',
   '64-timeline-music.js',
   '65-timeline-ai.js',
+  '65-timeline-prepare.js',
   '66-video-timeline.js',
   '67-magicq-import.js',
   '68-fixture-library.js',

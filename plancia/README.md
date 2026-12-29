@@ -142,8 +142,26 @@ Tutti i numeri partono come float OSC.
 ## Timeline da descrizione (Ollama)
 
 Timeline → menu → **✨ Timeline da descrizione (Ollama)**: si descrive lo show a parole e la durata, e
-Ollama prepara la timeline in due passi (23/12/2026). Codice: `stage-ai.js` (bridge, prompt e
-controlli) e `src/65-timeline-ai.js` (finestra ed espansione in cue).
+Ollama prepara la timeline. Codice: `stage-ai.js` (bridge, prompt e controlli),
+`src/65-timeline-ai.js` (finestra, i singoli passi, espansione in cue) e
+`src/65-timeline-prepare.js` (il comando unico).
+
+**✨ Prepara tutto** (29/12/2026) fa tutti i passi in fila: scaletta, brani e sezioni vere, luci, laser,
+PatchDeck, video della Regia, battute di Gaia. Alla fine c'è un piano da guardare, con il controllo
+della timeline fatto come se fosse già applicato: sulla timeline va solo con **Applica**, a DMX Master
+solo con `⇪ TD`.
+
+- Un reparto che non riesce si riprova una volta, poi gli altri vanno avanti. Senza scaletta, senza
+  brani o senza Ollama ci si ferma: gli altri non avrebbero una base.
+- Un reparto che non si può fare (DMX Master che non pubblica scene, nessuna scena laser, PatchDeck non
+  collegato, nessun progetto aperto) si salta e la lista dice perché.
+- **Ferma** aspetta la fine del passo in corso e tiene quello che c'è; **Riprendi** fa solo il resto,
+  anche i reparti cancellati da "↻ Altri brani".
+- Si può chiudere la finestra mentre lavora. Il piano resta nel browser (`tl.piano`), anche ricaricando
+  la pagina, e vale solo per il progetto in cui è nato.
+- **Applica** è bloccato in scena, con uno show in corso o con la timeline che va.
+
+Gli stessi passi si possono fare uno alla volta ("Un passo alla volta"):
 
 1. **Scaletta**: sezioni con nome, durata ed energia 0–100 (`generateOutline`). La scaletta si può
    correggere a mano prima del passo 2. `checkOutline` sistema quello che un modello piccolo sbaglia:
@@ -170,7 +188,7 @@ Bridge: `GET /api/timeline-ai/models` (modelli di testo installati in Ollama),
 `STAGE_AI_MODEL` se installato, altrimenti il migliore fra quelli installati (qwen2.5 14b → 7b → 3b,
 llama3.1). Sulla touring c'è solo `qwen2.5:3b`: scaletta ~30 s, reparti ~45 s; con un modello più
 grande (msi) da provare. In modalità show Ollama è spento, quindi la finestra dice che non è
-raggiungibile. Test: `test/timeline-ai.test.js`, `test/demo-project.js`.
+raggiungibile. Test: `test/timeline-ai.test.js`, `test/timeline-prepare.test.js`, `test/demo-project.js`.
 
 ## Template
 
