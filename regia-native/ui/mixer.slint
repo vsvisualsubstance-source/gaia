@@ -231,6 +231,12 @@ export global Mix {
     in property <[ManCell]> man-cells;
     callback man-set(int, int, float);
     callback man-centro(int);
+    // in quanto arrivano manopole e look (rampe del motore); quanto manca a quelle in corso, "" = ferme
+    in property <[string]> rampa-opts;
+    in property <int> rampa-index;
+    in property <string> rampa-manca;
+    callback set-rampa(int);
+    callback rampa-stop(int);
     in-out property <int> pag-grp: 2;
     in property <[PagGrp]> pag-grps;
     in property <[PagCell]> pag-cells;

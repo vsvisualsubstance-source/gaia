@@ -2681,6 +2681,64 @@ mod tests {
         }
     }
 
+    /// da un look a un altro con una rampa di 1,5 s (rampe.rs): per ogni Tessuto lo scatto piu' grande mentre va, in
+    /// volte la differenza solita fra due fotogrammi, e i ms peggiori. RAMPA_UNO=1 un parametro per volta: dice chi
+    /// ricostruisce la scena. MAN_GEN e MAN_PAUSA come sopra
+    /// cargo test --release -p gaia-video rampe_misura -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn rampe_misura() {
+        use serde_json::{json, Value};
+        let env = |k: &str| std::env::var(k).unwrap_or_default();
+        let cat: Value = serde_json::from_str(&catalogo_testo()).unwrap();
+        let (gens, uno, pausa) = (env("MAN_GEN"), !env("RAMPA_UNO").is_empty(), env("MAN_PAUSA").parse::<u64>().unwrap_or(0));
+        let mut c = comp();
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.dat.aspetta(); c.prc.aspetta(); c.gri.aspetta();
+        for (g, _) in gaia_link::manopole::TUTTI {
+            if !gens.is_empty() && !gens.split(',').any(|x| x == g) || ["blob", "spectra2"].contains(&g) { continue; }
+            let l: Vec<&Value> = cat["look"].as_array().unwrap().iter().filter(|x| x["gen"] == g).collect();
+            let campo = l[0]["campo"].as_str().unwrap();
+            let (a, b) = (l[0]["valori"].as_object().unwrap(), l[l.len() / 2]["valori"].as_object().unwrap());
+            let mut casi: Vec<(String, Value)> = vec![("look".into(), json!(b))];
+            if uno { casi = b.iter().filter(|(k, v)| a.get(*k) != Some(v)).map(|(k, v)| (k.clone(), json!({ k.as_str(): v }))).collect(); }
+            for (nome, dove) in casi {
+                let mut e = eng(&json!({ "ch": [{ "ch": 0, "src": g, "bus": "A", "fader": 1, campo: a }] }), (960, 540));
+                let (mut t, mut prima, mut fermo, mut gira, mut ms) = (10.0f64, Vec::<u8>::new(), Vec::new(), Vec::new(), 0f64);
+                for f in 0..(if uno { 48 } else { 90 }) {
+                    if f == 24 { e.handle(&json!({ "cmd": "ch.set", "ch": 0, campo: dove, "ramp": if uno { 0.6 } else { 1.5 } })).unwrap(); }
+                    if f == 25 && e.state()["ch"][0]["ramp"].is_null() { break; } // solo valori che scattano
+                    t += 1.0 / 30.0;
+                    e.tick(t, 1.0 / 30.0, (0.0, false));
+                    let (mut need, mut used) = (Default::default(), Vec::new());
+                    e.guardati(&mut need, &mut used);
+                    let mut sc = e.scene(&used);
+                    let pv: Vec<(String, u32)> = if f >= 12 { vec![("pgm".into(), 320)] } else { vec![] };
+                    sc.lighten(&need, &pv);
+                    let da = std::time::Instant::now();
+                    c.render(&sc, &[], &pv, None);
+                    let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                    if f > 26 { ms = ms.max(da.elapsed().as_secs_f64() * 1000.0); }
+                    if ["creste2", "testi", "micelio"].contains(&g) { std::thread::sleep(std::time::Duration::from_millis(6)); }
+                    std::thread::sleep(std::time::Duration::from_millis(pausa));
+                    c.collect_previews();
+                    let Some(p) = c.take_previews().pop().map(|p| p.3) else { continue };
+                    if !prima.is_empty() {
+                        let d = p.iter().zip(&prima).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / p.len() as f64;
+                        // i primi fotogrammi dopo il comando sono quelli delle cose che scattano (Forma, Tipo)
+                        if f < 24 { fermo.push(d) } else if f > 27 { gira.push(d) }
+                    }
+                    prima = p;
+                }
+                if gira.is_empty() { continue; }
+                for v in [&mut gira, &mut fermo] { v.sort_by(|a, b| a.total_cmp(b)); }
+                let med = |v: &Vec<f64>| v.get(v.len() / 2).copied().unwrap_or(0.0);
+                let (giro, solito) = (*gira.last().unwrap(), med(&gira).max(med(&fermo)).max(0.3));
+                if uno && giro / solito <= 3.0 { continue; }
+                eprintln!("{g:10} {nome:8} scatto {:4.1}x ({giro:.1})  peggiore {ms:5.1} ms{}", giro / solito, if giro / solito > 4.0 && giro > 3.0 { "  SCATTA" } else { "" });
+            }
+        }
+    }
+
     /// il catalogo della Regia, o un altro elenco di look dato da CAT_JSON (solo quelli nuovi, quello da installare)
     fn catalogo_testo() -> String {
         std::env::var("CAT_JSON").map(|f| std::fs::read_to_string(f).unwrap()).unwrap_or_else(|_| include_str!("../../plancia/catalogo/regia.json").into())

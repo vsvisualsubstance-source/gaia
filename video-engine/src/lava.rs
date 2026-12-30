@@ -74,7 +74,7 @@ pub const NP: usize = PARAMS.len();
 /// bersagli dell'audio, nell'ordine della pagina
 #[allow(dead_code)]
 pub const TARGETS: [&str; 15] = ["Nessuno", "Spinta", "Altezza rilievo", "Gonfiore", "Pieghe a strati", "Grinze", "Grana e pelle", "Bolla nuova", "Particelle", "Luminosita'", "Rotazione tinta", "Rotazione luce", "Inversione colore", "Mix palette A / B", "Velocita'"];
-const INTS: [&str; 6] = ["inv", "dbass", "dmid", "dhigh", "dkick", "res"];
+pub const INTS: [&str; 6] = ["inv", "dbass", "dmid", "dhigh", "dkick", "res"];
 pub const COL_A: [&str; 5] = ["#7078ee", "#52ff78", "#a80078", "#ff5c78", "#00749c"];
 pub const COL_B: [&str; 5] = ["#1400a0", "#c8ff00", "#ff00a0", "#ff5a00", "#00c8b4"];
 

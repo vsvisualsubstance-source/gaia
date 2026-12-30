@@ -52,6 +52,8 @@ fn ora(s: &St) -> f64 { s.t0.elapsed().as_secs_f64() * 1000.0 + 1000.0 }
 /// la griglia e l'ora
 fn vj<R>(f: impl FnOnce(&mut Vj, f64) -> R) -> R { st(|s| { let t = ora(s); f(&mut s.v, t) }) }
 
+/// il tempo della griglia (Tap o kick)
+pub fn bpm() -> f64 { st(|s| s.v.bpm) }
 pub fn accesa() -> bool { st(|s| s.v.on) }
 
 // ---------- set ----------

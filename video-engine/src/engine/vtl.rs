@@ -205,8 +205,12 @@ impl Engine {
                 // la Regia rimanda la timeline a ogni tocco: lo stesso look non si riapplica, i ritocchi a mano restano
                 if c.look_on.as_ref().is_some_and(|o| Arc::ptr_eq(o, l) || **o == **l) { return; }
                 if !c.look_base.contains_key(&l.k) {
-                    if let Some(b) = parte(&c.cfg, &l.k) { c.look_base.insert(l.k.clone(), b); }
+                    // con una rampa in corso il canale vale quello dove stava arrivando
+                    let mut o = json!({ l.k.as_str(): parte(&c.cfg, &l.k) });
+                    c.rampe.arrivi(&c.cfg, &mut o);
+                    if !o[&l.k].is_null() { c.look_base.insert(l.k.clone(), o[&l.k].take()); }
                 }
+                c.rampe.lascia(&l.k);
                 // prima i valori del canale: quello che il look non dice non resta dalla clip di prima
                 let b = json!({ l.k.as_str(): c.look_base[&l.k] });
                 applica_parti(&mut c.cfg, &b);
@@ -216,6 +220,7 @@ impl Engine {
             None => {
                 c.look_on = None;
                 if c.look_base.is_empty() { return; }
+                for k in c.look_base.keys() { c.rampe.lascia(k); }
                 let b = json!(std::mem::take(&mut c.look_base));
                 applica_parti(&mut c.cfg, &b);
             }

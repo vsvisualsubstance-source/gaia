@@ -752,6 +752,26 @@ peggio possibile: a quel punto sono i Tessuti a essere troppi. Rimasto un canale
 
 Gli fps dell'uscita sono in alto nelle due Regie: `docs/regia-standalone.md`.
 
+## Rampe dei Tessuti (30/12/2026)
+
+Una rampa porta i parametri di un Tessuto da dove sono a dove li vuoi, in un certo tempo. La fa il motore a ogni
+fotogramma. Comando: `{cmd:"ch.set", ch, linee:{amp:0.8}, ramp:4}`, con `ramp` in secondi (massimo 600) accanto al blocco
+di uno o più generatori. Senza `ramp` tutto arriva subito, come prima.
+
+- **Numeri:** partono e arrivano morbidi. Se il parametro era già in viaggio, prosegue da dove si trova.
+- **Colori:** sfumano. **Angoli** (tinta): prendono la strada corta.
+- **Elenchi e quantità intere** (Forma, Tipo, seme): non si possono sfumare, scattano subito.
+- **Interruttori:** si accendono subito e si spengono all'arrivo.
+- **La mano vince:** un comando senza `ramp` sullo stesso parametro ferma la sua rampa. Le altre continuano.
+- `ramp:"stop"` lascia tutto dov'è in quel momento. Cambiando sorgente le rampe finiscono.
+- Stato e modello danno i valori **di arrivo**; `ramp` nello stato dice i secondi che mancano (null = ferma).
+- Un look di clip della timeline prende il posto delle rampe di quel Tessuto.
+
+Codice: `video-engine/src/rampe.rs`. Misura: test ignorato `rampe_misura` in `comp.rs`, da un look a un altro, confrontando
+la differenza fra due fotogrammi vicini. Dei 19 Tessuti misurati, 18 non fanno scatti. **Wireframe** scatta quando il look
+nuovo ha un'altra forma, perché la rete va ricostruita. Due parametri si muovono a piccoli gradini: `liv` di Creste e `sci`
+di Griglie. Blob e Spectra non sono misurati.
+
 ## Priorità a chi è in onda (27/12/2026)
 
 In onda = fader su con il bus che arriva al pubblico, crossfader in movimento, clip nella sua finestra,

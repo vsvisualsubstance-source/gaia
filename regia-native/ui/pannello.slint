@@ -419,7 +419,10 @@ export component FxSchede inherits Rectangle {
                 if Mix.pag-tab == 4 && Mix.man-ok: HorizontalLayout {
                     height: 26px;
                     spacing: 6px;
-                    Text { horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; text: "Al centro c'è il look com'è: a sinistra si toglie, a destra si spinge. Doppio clic = centro."; color: Theme.dim; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                    Text { horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; text: Mix.rampa-manca != "" ? "In viaggio: ancora " + Mix.rampa-manca : "Al centro c'è il look com'è: a sinistra si toglie, a destra si spinge. Doppio clic = centro."; color: Mix.rampa-manca != "" ? Theme.warn : Theme.dim; font-size: Mix.rampa-manca != "" ? 12px : 10px; vertical-alignment: center; overflow: elide; }
+                    if Mix.rampa-manca != "": Btn { text: "Ferma qui"; width: 74px; min-height: 26px; font-size: 11px; clicked => { Mix.rampa-stop(Mix.fx-ch); } }
+                    Text { text: "Arriva in"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                    Menu { width: 92px; list-width: 120px; text: Mix.rampa-opts[Mix.rampa-index]; fg: Mix.rampa-index > 0 ? Theme.warn : Theme.fg; opts: Mix.rampa-opts; index: Mix.rampa-index; picked(k) => { Mix.set-rampa(k); } }
                     Btn { text: "Torna al look"; width: 104px; min-height: 26px; font-size: 11px; enabled: Mix.man-girate; on: Mix.man-girate; on-color: Theme.warn; clicked => { Mix.man-centro(Mix.fx-ch); } }
                 }
                 if Mix.pag-tab == 4 && Mix.man-ok && Mix.pag-presets.length > 0: Titolo { text: "Look pronti"; }

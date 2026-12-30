@@ -150,8 +150,8 @@ secca, al massimo 3 lampi al secondo.
 ### Cosa serve per farle
 
 1. **Una tabella delle manopole** per ogni Tessuto: proposta calcolata dai look, poi rivista a occhio.
-2. **Rampe nel motore.** Oggi un look si applica tutto in un colpo e le automazioni non coprono i parametri dei
-   generatori. Serve "porta questi valori lì in N secondi", solo per i numeri: gli elenchi (Forma, Tipo) scattano.
+2. **Rampe nel motore: fatte** (30/12, 0.9.23). "Porta questi valori lì in N secondi", per numeri e colori; gli elenchi
+   (Forma, Tipo) scattano. Dettagli in [motore-video.md](motore-video.md), "Rampe dei Tessuti".
 3. **Parametri che non si possono sfumare.** Seme, qualità e quantità possono ricostruire la scena e fare uno
    scatto: vanno trovati e tolti dalle manopole.
 4. **Misure agli estremi.** Ogni manopola al minimo e al massimo con lo strumento che misura i look, per avere
@@ -207,7 +207,7 @@ data vanno aggiunti ai dati salvati.
 | 2 | Console: lista lunga e Prossimi | Utile subito, e prima del set di un'ora da registrare | Medio |
 | 3 | Manopole: tabella, scheda *Suona*, MIDI | Base per Gaia | Medio |
 | 4 | Regia: fascia fissa, blocco pannelli, tre misure | Va provato su msi e OPS | Medio |
-| 5 | Rampe nel motore, mosse e ricette per Gaia | Dopo le manopole | Grande |
+| 5 | Rampe nel motore (fatte, 0.9.23), mosse e ricette per Gaia (da fare) | Dopo le manopole | Grande |
 
 **Prima del punto 2:** completare l'analisi dei brani su D:.
 

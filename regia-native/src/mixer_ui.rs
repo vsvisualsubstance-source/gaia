@@ -415,6 +415,8 @@ pub fn refresh(ui: &AppWindow) {
                         _ => tab,
                     });
                 }
+                g.set_rampa_index(m.rampa as i32);
+                g.set_rampa_manca(c.ramp.filter(|x| *x > 0.0).map(|x| if x < 10.0 { format!("{x:.1} s") } else { format!("{x:.0} s") }).unwrap_or_default().into());
                 if tipo == 0 { g.set_pag_title(mixer::src_label(&c.src).into()); }
                 let v: &[f64] = match (pag, fonte.key()) {
                     (Some((n, _)), _) => &c.pag[n].v,
@@ -616,6 +618,9 @@ fn mix_act(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut Mixer) -> Option<Valu
         refresh(&ui);
     }
 }
+
+/// il bpm della griglia al mixer, per le rampe in battute
+pub fn tempo() { let b = crate::vj::bpm(); MIX.with(|m| m.borrow_mut().bpm = b); }
 
 /// callback del mixer (global Mix)
 pub fn wire(ui: &AppWindow, bridge: String) {
@@ -1097,11 +1102,20 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_man_cells(MAN.with(|m| ModelRc::from(m.clone())));
     g.on_man_set({
         let w = w.clone();
-        move |i, k, v| { crate::vj::a_mano(i); mix_act(&w, |m| m.man_set(i.max(0) as usize, k.max(0) as usize, v as f64)) }
+        move |i, k, v| { crate::vj::a_mano(i); tempo(); mix_act(&w, |m| m.man_set(i.max(0) as usize, k.max(0) as usize, v as f64)) }
+    });
+    g.set_rampa_opts(ModelRc::from(std::rc::Rc::new(VecModel::from(mixer::RAMPE.iter().map(|x| x.0.into()).collect::<Vec<slint::SharedString>>()))));
+    g.on_set_rampa({
+        let w = w.clone();
+        move |k| { MIX.with(|m| m.borrow_mut().rampa = (k.max(0) as usize).min(mixer::RAMPE.len() - 1)); if let Some(ui) = w.upgrade() { refresh(&ui); } }
+    });
+    g.on_rampa_stop({
+        let w = w.clone();
+        move |i| mix_act(&w, |m| m.man_ferma(i.max(0) as usize))
     });
     g.on_man_centro({
         let w = w.clone();
-        move |i| { crate::vj::a_mano(i); for v in MIX.with(|m| m.borrow_mut().man_centro(i.max(0) as usize)) { mix_act(&w, |_| Some(v)); } }
+        move |i| { crate::vj::a_mano(i); tempo(); for v in MIX.with(|m| m.borrow_mut().man_centro(i.max(0) as usize)) { mix_act(&w, |_| Some(v)); } }
     });
     g.on_set_pag({
         let w = w.clone();
@@ -1187,6 +1201,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_pag_preset({
         let w = w.clone();
         move |i, a, idx, name| {
+            tempo();
             let i = i.max(0) as usize;
             let say = |m: String| if let Some(ui) = w.upgrade() { crate::common::info(&ui, m) };
             // il primo Tessuto: i suoi preset stanno in preset_web.rs

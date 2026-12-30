@@ -69,7 +69,7 @@ pub const PARAMS: [(&str, f32, f32, f32); 39] = [
 /// bersagli dell'audio, nell'ordine della pagina
 #[allow(dead_code)]
 pub const TARGETS: [&str; 10] = ["Nessuno", "Spinta", "Altezza rilievo", "Contrasto rilievo", "Granuli", "Particelle", "Texture", "Rotazione", "Luminosita'", "Mix colori"];
-const INTS: [&str; 6] = ["res", "tex", "dbass", "dmid", "dhigh", "dkick"];
+pub const INTS: [&str; 6] = ["res", "tex", "dbass", "dmid", "dhigh", "dkick"];
 pub const NP: usize = PARAMS.len();
 fn ix(k: &str) -> usize { PARAMS.iter().position(|p| p.0 == k).unwrap() }
 

@@ -85,6 +85,7 @@ mod mapping;
 mod monitors;
 mod ndi_preview;
 mod protezione;
+mod rampe;
 mod ws;
 
 use serde_json::{Value, json};

@@ -862,6 +862,18 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## Rampe: "Arriva in" (0.9.23, 30/12/2026)
+
+Nella scheda **Suona** dei Tessuti, nelle due app. Il motore: "Rampe dei Tessuti" in `docs/motore-video.md`.
+
+- **Arriva in:** Subito, 1, 2, 4, 8, 16, 30 secondi, oppure 4, 8, 16 battute (al BPM della griglia VJ). Vale per le 8
+  manopole, i look e "Torna al look". I cursori di Regola restano immediati. La scelta non entra nel set.
+- La manopola mostra subito l'arrivo; accanto si legge "In viaggio: ancora X s".
+- **Ferma qui:** i valori restano a metà strada, le manopole si mettono dove sono arrivate e "Torna al look" riporta al look
+  di partenza (`Mixer::man_ferma`).
+- **Corretto:** scegliendo il layout con le frecce, Invio poteva far partire il CUT. Il menu ora è nostro
+  (`ui/tendina.slint`): le frecce spostano la scelta, Invio la applica, e finché è aperto i tasti non passano alla Regia.
+
 ## Disposizione (0.9.22, 30/12/2026)
 
 Punto 4 di `docs/valutazione-ui.md`, nelle due app.

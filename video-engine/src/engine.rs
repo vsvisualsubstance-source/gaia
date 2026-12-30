@@ -89,6 +89,7 @@ fn resolve_in(video_dir: &Path, src: &str) -> Result<PathBuf, String> {
 fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, video_dir: &Path) -> Option<Load> {
     let same_file = c.cfg.src == src && c.kind() == Kind::File && c.error.is_none();
     let path = resolve_in(video_dir, src);
+    if c.cfg.src != src { c.rampe.chiudi(&mut c.cfg); }
     c.cfg.src = src.to_string();
     c.cfg.looping = looping;
     c.paused = false;
@@ -163,6 +164,7 @@ fn load_into(c: &mut Chan, id: usize, src: &str, looping: bool, start: f64, vide
 fn tick_chan(c: &mut Chan, now: f64, dt: f64, clock: (f64, bool)) {
     if c.cfg.fx.hspin != 0.0 { c.hph = (c.hph + c.cfg.fx.hspin * dt as f32).rem_euclid(360.0); }
     c.velo = if (c.velo - c.velo_a).abs() < 0.002 { c.velo_a } else { c.velo + (c.velo_a - c.velo) * (1.0 - (-dt / 0.05).exp()) };
+    c.rampe.tick(&mut c.cfg, now);
     if let Some(mut d) = c.dis {
         // parte quando la clip nuova ha il primo frame; se non si apre si va al trasparente
         let attesa = c.error.is_none() && !matches!(c.kind(), Kind::Empty | Kind::Gen(_)) && !c.has_frame;
@@ -810,6 +812,8 @@ pub struct Chan {
     /// prima clip senza look, ed e' quelli che si salvano (`model`). 29/12/2026
     pub look_on: Option<std::sync::Arc<vtl::Look>>,
     pub look_base: std::collections::BTreeMap<String, Value>,
+    /// parametri dei Tessuti in movimento (rampe.rs)
+    pub rampe: crate::rampe::Rampe,
     pub dis: Option<Dis>,
     pub dis_n: u32,
     /// griglia VJ: quanto il layer e' nascosto oltre al fader (0 = si vede), e dove sta andando
@@ -1042,7 +1046,7 @@ pub struct Engine {
 
 pub fn clampf(v: f64, a: f64, b: f64) -> f64 { if v.is_nan() { a } else { v.clamp(a, b) } }
 
-fn ease(k: f64) -> f64 { 0.5 - 0.5 * (std::f64::consts::PI * k).cos() }
+pub fn ease(k: f64) -> f64 { 0.5 - 0.5 * (std::f64::consts::PI * k).cos() }
 
 fn hex_color(s: &str) -> Option<[f32; 3]> {
     let h = s.trim_start_matches('#');
@@ -1171,7 +1175,7 @@ impl Engine {
         if v["aud"].as_str() == Some("reset") { c.cfg.aud = Aud::default(); }
         if v["aud"].is_object() { c.cfg.aud.apply(&v["aud"]); }
         if v["txt"].is_object() { c.cfg.txt.apply(&v["txt"]); }
-        applica_parti(&mut c.cfg, v);
+        c.rampe.applica(&mut c.cfg, v, self.now);
         if let Some(o) = v["fx"].as_object() {
             apply_fx(&mut c.cfg.fx, o);
             if c.cfg.fx.hspin == 0.0 { c.hph = 0.0; }
@@ -2046,11 +2050,11 @@ impl Engine {
     }
 
     pub fn state(&self) -> Value {
-        let ch: Vec<Value> = self.chans.iter().enumerate().map(|(i, c)| {
+        let mut ch: Vec<Value> = self.chans.iter().enumerate().map(|(i, c)| {
             let p = c.player.as_ref();
             let pos = p.map(|p| if p.is_still() { 0.0 } else if c.cfg.looping { c.time.rem_euclid(p.duration) } else { c.time.clamp(0.0, p.duration) });
             json!({
-                "i": i, "src": c.cfg.src, "look": c.look_on.as_ref().map(|l| &l.nome), "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
+                "i": i, "src": c.cfg.src, "look": c.look_on.as_ref().map(|l| &l.nome), "ramp": c.rampe.manca(self.now).map(|x| (x * 10.0).round() / 10.0), "status": Engine::status(c), "fader": (c.cfg.fader * 1000.0).round() / 1000.0,
                 "bus": c.cfg.bus, "fit": c.cfg.fit, "crop": crop_json(&c.cfg.crop), "loop": c.cfg.looping, "speed": c.cfg.speed,
                 "blend": BLENDS.get(c.cfg.blend as usize).copied().unwrap_or("source-over"), "hue": c.cfg.hue,
                 "fx": fx_json(&c.cfg.fx), "aud": c.cfg.aud.json(),
@@ -2087,6 +2091,8 @@ impl Engine {
                 "clip": if c.is_clip() { json!({ "t": c.cfg.t, "d": c.cfg.d, "fi": c.cfg.fi, "fo": c.cfg.fo, "op": c.cfg.op }) } else { Value::Null },
             })
         }).collect();
+        // coi Tessuti in movimento: i valori d'arrivo, e quanto manca
+        for (o, c) in ch.iter_mut().zip(&self.chans) { c.rampe.arrivi(&c.cfg, o); }
         let live = self.live.as_ref().map(|l| {
             let q = &self.cues[l.cue];
             let c = &self.chans[l.ch];
@@ -2120,7 +2126,7 @@ impl Engine {
             "start": if c.kind() == Kind::File { c.time.max(0.0) } else { 0.0 },
             "txt": c.cfg.txt.json(), "tes": c.cfg.tes.json(), "spx": c.cfg.spx.json(), "cde": c.cfg.cde.json(), "crs": c.cfg.crs.json(), "lava": c.cfg.lava.json(), "cellule": c.cfg.cel.json(), "testi": c.cfg.tst.json(), "veli": c.cfg.vel.json(), "corde2": c.cfg.cd2.json(), "creste2": c.cfg.cr2.json(), "rilievo": c.cfg.ril.json(), "linee": c.cfg.lne.json(), "rette": c.cfg.rtt.json(), "fluido": c.cfg.flu.json(), "dati": c.cfg.dat.json(), "processi": c.cfg.prc.json(), "griglie": c.cfg.gri.json(), "plexus": c.cfg.plx.json(), "wireframe": c.cfg.wfr.json(), "cristalli": c.cfg.cri.json(), "micelio": c.cfg.mic.json(), "tavole": c.cfg.tav.json(), "blob": c.cfg.blb.json(), "spectra2": c.cfg.sp2.json(), "vol": c.cfg.vol, "amute": c.cfg.amute, "up": c.cfg.up,
         })).collect();
-        for (o, c) in ch.iter_mut().zip(&self.chans) { for (k, b) in &c.look_base { o[k] = b.clone(); } }
+        for (o, c) in ch.iter_mut().zip(&self.chans) { c.rampe.arrivi(&c.cfg, o); for (k, b) in &c.look_base { o[k] = b.clone(); } }
         let cues: Vec<Value> = self.cues.iter().map(|q| q.raw.clone()).collect();
         let live = self.live.as_ref().map(|l| json!({ "cue": l.cue, "ch": l.ch, "el": l.el, "paused": l.paused, "held": l.held }));
         // stato della Regia con i valori di adesso: canali, fader, crossfader e master possono essere

@@ -629,25 +629,38 @@ pub struct Chan {
     pub crop: [f64; 4],
     /// misura della sorgente dal motore ("1280x720"), "" per i generatori
     pub size: String,
+    /// parametri del Tessuto in movimento (rampe del motore): secondi che mancano
+    pub ramp: Option<f64>,
 }
+
+/// "Arriva in": in quanto le manopole e i look arrivano al valore scelto. Le battute col bpm della griglia VJ
+pub const RAMPE: [(&str, f64, bool); 10] = [
+    ("subito", 0.0, false), ("1 s", 1.0, false), ("2 s", 2.0, false), ("4 s", 4.0, false), ("8 s", 8.0, false), ("16 s", 16.0, false), ("30 s", 30.0, false),
+    ("4 battute", 4.0, true), ("8 battute", 8.0, true), ("16 battute", 16.0, true),
+];
 
 /// manopole girate su un canale: per ognuna la posizione e i parametri (posizione, valore del look, valore messo)
 struct Mano {
     tessuto: &'static str,
     pos: [f64; 8],
     par: [Vec<(usize, f64, f64)>; 8],
+    /// "Ferma qui" premuto: alla prossima lettura la manopola si mette dove sono rimasti i suoi parametri
+    ferma: [bool; 8],
 }
 impl Default for Mano {
-    fn default() -> Self { Mano { tessuto: "", pos: [0.5; 8], par: Default::default() } }
+    fn default() -> Self { Mano { tessuto: "", pos: [0.5; 8], par: Default::default(), ferma: [false; 8] } }
 }
 
 impl Default for Chan {
     fn default() -> Self {
-        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, pag: crate::pagina::home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
+        Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, pag: crate::pagina::home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new(), ramp: None }
     }
 }
 
 pub struct Mixer {
+    /// posizione in RAMPE
+    pub rampa: usize,
+    pub bpm: f64,
     mano: std::collections::HashMap<usize, Mano>,
     pub chans: Vec<Chan>,
     pub xf: f64,
@@ -709,6 +722,8 @@ pub struct Mixer {
 impl Default for Mixer {
     fn default() -> Self {
         Mixer {
+            rampa: 0,
+            bpm: 120.0,
             mano: Default::default(),
             chans: Vec::new(),
             xf: 0.0,
@@ -783,6 +798,7 @@ impl Mixer {
             let ch = &mut self.chans[i];
             ch.src = s("src", "");
             ch.status = s("status", "");
+            ch.ramp = c["ramp"].as_f64();
             ch.bus = s("bus", "A");
             ch.blend = s("blend", "source-over");
             ch.fit = s("fit", "cover");
@@ -840,6 +856,7 @@ impl Mixer {
                 ch.fader_to = c["fader_to"].as_f64();
             }
         }
+        for i in 0..self.chans.len() { self.man_fermate(i); }
         let m = &v["mix"];
         if !fresh(self.touch_xf) {
             if let Some(x) = m["xf"].as_f64() {
@@ -1149,6 +1166,12 @@ impl Mixer {
         }
         Some(json!({ "cmd": "ch.set", "ch": i, key: o }))
     }
+    /// lo stesso comando, ma ci arriva nel tempo scelto (il motore fa la strada; qui i cursori sono gia' all'arrivo)
+    fn piano(&self, m: Option<Value>) -> Option<Value> {
+        let (_, t, battute) = RAMPE[self.rampa.min(RAMPE.len() - 1)];
+        let d = if battute { t * 240.0 / self.bpm.clamp(30.0, 300.0) } else { t };
+        m.map(|mut m| { if d > 0.0 { m["ramp"] = json!((d * 1000.0).round() / 1000.0); } m })
+    }
     /// un cursore della pagina
     pub fn set_pag(&mut self, i: usize, k: usize, v: f64) -> Option<Value> {
         let (n, p) = self.pagina(i)?;
@@ -1271,9 +1294,44 @@ impl Mixer {
         if e.tessuto != g { *e = Mano { tessuto: g, ..Mano::default() }; }
         e.pos[k] = p;
         e.par[k] = messi.clone();
-        if g != "tessuto" { return self.pag_put(i, Value::Object(o)); }
+        e.ferma[k] = false;
+        if g != "tessuto" { let m = self.pag_put(i, Value::Object(o)); return self.piano(m); }
         for (j, _, x) in messi { self.chans[i].tes[j] = x; }
-        self.pag_msg(i, "tes", Value::Object(o))
+        let m = self.pag_msg(i, "tes", Value::Object(o));
+        self.piano(m)
+    }
+    /// "Ferma qui": il motore lascia i parametri dove sono; le manopole girate tengono il loro look di partenza
+    pub fn man_ferma(&mut self, i: usize) -> Option<Value> {
+        let g = self.man_par(i).map(|x| x.0);
+        let pos = self.man(i);
+        self.chans.get(i)?;
+        if let (Some(e), Some(pos)) = (self.mano.get_mut(&i).filter(|e| Some(e.tessuto) == g), pos) {
+            // una manopola superata da un altro comando (preset, cursore) non ha piu' un look suo
+            for k in 0..8 { e.ferma[k] = !e.par[k].is_empty() && pos[k] == Some(e.pos[k]); }
+        }
+        self.touch_fx[i] = None;
+        Some(json!({ "cmd": "ch.set", "ch": i, "ramp": "stop" }))
+    }
+    /// rampa ferma: posizione della manopola che somiglia di piu' ai valori rimasti a meta' strada
+    fn man_fermate(&mut self, i: usize) {
+        use gaia_link::manopole as man;
+        if self.chans[i].ramp.is_some() || !self.mano.get(&i).is_some_and(|e| e.ferma.contains(&true)) { return; }
+        let Some((g, par, v)) = self.man_par(i) else { return };
+        let v = v.to_vec();
+        let Some(e) = self.mano.get_mut(&i) else { return };
+        let ferma = std::mem::take(&mut e.ferma);
+        if e.tessuto != g { return; }
+        for k in (0..8).filter(|k| ferma[*k]) {
+            for x in &mut e.par[k] { x.2 = v[x.0]; }
+            let largo = |j: usize| (par[j].3 - par[j].2).max(1e-9);
+            let err = |p: f64| e.par[k].iter().filter_map(|(j, b, x)| {
+                let m = man::voci(g, k).iter().find(|f| f.0 == par[*j].0)?.1;
+                Some(((man::valore(m, *b, p).clamp(par[*j].2, par[*j].3) - x) / largo(*j)).powi(2))
+            }).sum::<f64>();
+            let casa = e.par[k].iter().all(|(j, b, x)| (b - x).abs() <= largo(*j) * 2e-3);
+            let p = (0..=200).map(|n| n as f64 / 200.0).filter(|p| (p - 0.5).abs() >= man::SCATTO).min_by(|a, b| err(*a).total_cmp(&err(*b)));
+            e.pos[k] = if casa { 0.5 } else { p.unwrap_or(0.5) };
+        }
     }
     /// tutte al centro: torna il look di partenza
     pub fn man_centro(&mut self, i: usize) -> Vec<Value> {
@@ -1363,7 +1421,8 @@ impl Mixer {
         let (p, _) = self.pagina(i)?;
         let ora = self.pag_look(i)?;
         self.pag_hist.entry((i, p)).or_default().0.esci(ora);
-        self.pag_put(i, o.clone())
+        let m = self.pag_put(i, o.clone());
+        self.piano(m)
     }
 
     /// i parametri Creste del canale per un preset (colori compresi, i cursori appena mossi sopra)
@@ -1443,7 +1502,8 @@ impl Mixer {
     pub fn tes_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
         let ora = self.tes_look(i)?;
         self.tes_hist.entry(i).or_default().esci(ora);
-        self.tes_put(i, p.clone())
+        let m = self.tes_put(i, p.clone());
+        self.piano(m)
     }
     /// l'aspetto del Tessuto del canale: tutto tranne audio e qualita'
     pub fn tes_look(&self, i: usize) -> Option<Value> {
@@ -1673,6 +1733,46 @@ mod tests {
         assert!(m.man(0).is_none() && m.man_set(0, 0, 1.0).is_none());
         m.chans[0].src = "lava".into();
         assert!(m.man(0).unwrap()[3].is_none() && m.man_set(0, 3, 1.0).is_none());
+    }
+
+    #[test]
+    fn manopole_con_la_rampa() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { src: "linee".into(), ..Default::default() });
+        m.touch_fx.push(None);
+        assert!(m.man_set(0, 2, 1.0).unwrap().get("ramp").is_none());
+        m.rampa = 3;
+        assert_eq!(m.man_set(0, 2, 0.8).unwrap()["ramp"], 4.0);
+        // 8 battute a 120 = 16 secondi; qui la manopola e' gia' all'arrivo
+        m.rampa = 8;
+        assert_eq!(m.man_set(0, 2, 0.6).unwrap()["ramp"], 16.0);
+        assert_eq!(m.man(0).unwrap()[2], Some(0.6));
+    }
+
+    #[test]
+    fn ferma_qui_tiene_il_look_di_partenza() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { src: "linee".into(), ..Default::default() });
+        m.touch_fx.push(None);
+        let n = crate::pagina::PAGINE.iter().position(|p| p.key == "linee").unwrap();
+        let casa = m.chans[0].pag[n].v.clone();
+        m.rampa = 3;
+        m.man_set(0, 2, 1.0);
+        let arrivo = m.chans[0].pag[n].v.clone();
+        let stato = |v: &[f64], ramp: Value| {
+            let o: Map<String, Value> = crate::pagina::PAGINE[n].par.iter().zip(v).map(|(f, x)| (f.0.to_string(), json!(x))).collect();
+            json!({ "ch": [{ "src": "linee", "ramp": ramp, "linee": o }] })
+        };
+        assert_eq!(m.man_ferma(0).unwrap()["ramp"], "stop");
+        // uno stato partito prima del comando non conta
+        m.adopt(&stato(&arrivo, json!(2.0)));
+        assert_eq!(m.man(0).unwrap()[2], Some(1.0));
+        let meta: Vec<f64> = casa.iter().zip(&arrivo).map(|(a, b)| (a + b) / 2.0).collect();
+        m.adopt(&stato(&meta, Value::Null));
+        let p = m.man(0).unwrap()[2].unwrap();
+        assert!(p > 0.6 && p < 0.95, "manopola a {p}");
+        m.man_centro(0);
+        assert_eq!(m.chans[0].pag[n].v, casa);
     }
 
     #[test]
