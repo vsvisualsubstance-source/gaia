@@ -1660,7 +1660,7 @@ impl Comp {
         // generatori: ognuno nella sua texture
         for cd in &sc.chans {
             // solo per l'anteprima: piccolo (le Creste no: a misura nuova rifanno il calcolo del campo)
-            let (gw, gh) = if cd.pv { self.small.res } else if cd.lite { crate::tessuto::light_res((w, h), crate::protezione::RIGHE) } else { (w, h) };
+            let (gw, gh) = if cd.pv { self.small.res } else if cd.lite > 0 { crate::tessuto::light_res((w, h), crate::protezione::righe(cd.lite)) } else { (w, h) };
             let tes = cd.gk != crate::engine::GK_BLOB && cd.righe().is_some();
             if tes { prova!(cd.ch, 0); }
             if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
@@ -1678,7 +1678,7 @@ impl Comp {
             if cd.gk == crate::engine::GK_PLEXUS { self.plx.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.plx, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_WIREFRAME { self.wfr.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.wfr, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CRISTALLI { self.cri.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cri, &cd.ear, cd.t, (gw, gh)); }
-            if cd.gk == crate::engine::GK_MICELIO { self.mic.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.mic, &cd.ear, cd.t, (gw, gh)); }
+            if cd.gk == crate::engine::GK_MICELIO { self.mic.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.mic, &cd.ear, cd.t, (gw, gh), cd.lite > 0); }
             if cd.gk == crate::engine::GK_TAVOLE { self.tav.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tav, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_SPECTRA2 { self.sp2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.sp2, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_RILIEVO { self.ril.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.ril, &cd.ear, cd.t, (gw, gh)); }
@@ -1696,7 +1696,7 @@ impl Comp {
             if blob(&cd) {
                 let sorg = self.guardata(&mut enc, sc, cd);
                 prova!(cd.ch, 0);
-                self.blb.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.blb, &cd.ear, cd.t, if cd.pv { self.small.res } else if cd.lite { crate::tessuto::light_res((w, h), crate::protezione::RIGHE) } else { (w, h) }, &sorg);
+                self.blb.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.blb, &cd.ear, cd.t, if cd.pv { self.small.res } else if cd.lite > 0 { crate::tessuto::light_res((w, h), crate::protezione::righe(cd.lite)) } else { (w, h) }, &sorg);
                 prova!(cd.ch, 1);
             }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
@@ -2479,6 +2479,78 @@ mod tests {
             let v = foto(&mut c, can, f0, f1, bus, xf);
             eprintln!("can {can} fader {f0} {f1} bus {bus} xf {xf}: {v:?}");
             assert!(vicino(v, vuole) || vicino([v[2], v[1], v[0]], vuole), "{v:?} {vuole:?}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn micelio_ridotto() {
+        use serde_json::json;
+        // Protezione fps su Micelio: ms e luce, normale e ridotto, a 60 e a 15 fotogrammi al secondo.
+        // `cargo test --release micelio_ridotto -- --ignored --nocapture`; MIC_DIR = cartella per le immagini
+        let dir = std::env::var("MIC_DIR").ok();
+        let mut c = comp();
+        c.mic.aspetta();
+        for (nome, v) in [("veli", json!({})), ("mandala", json!({ "vari": 0, "seme": 15, "copie": 5, "dist": 1.9, "pie": 0.85 })), ("rete", json!({ "vari": 6 })), ("sbieco", json!({ "vol": 0.8, "yaw": -28, "pit": -38 }))] {
+            for (dt, lite) in [(1.0 / 60.0, false), (1.0 / 60.0, true), (1.0 / 15.0, false), (1.0 / 15.0, true)] {
+                let mut e = eng(&json!({ "ch": [json!({ "ch": 0, "src": "micelio", "bus": "A", "fader": 1, "micelio": v })] }), (1920, 1080));
+                let (mut t, mut ms, mut luce, mut ultima) = (10.0, Vec::new(), Vec::new(), None);
+                for k in 0..90 {
+                    t += dt;
+                    e.tick(t, dt, (0.0, false));
+                    let (mut need, mut used) = (Default::default(), Vec::new());
+                    e.guardati(&mut need, &mut used);
+                    let mut sc = e.scene(&used);
+                    let pv: Vec<(String, u32)> = if k >= 80 { vec![("pgm".into(), 640)] } else { vec![] };
+                    sc.lighten(&need, &pv);
+                    for d in &mut sc.chans { d.lite = lite as u8; }
+                    c.render(&sc, &[], &pv, None);
+                    let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    c.collect_previews();
+                    if let (Some(g), true) = (c.take_gpu_ms(), k > 40) { ms.push(g.iter().take(3).sum::<f64>()); }
+                    if let Some(p) = c.take_previews().pop() { luce.push(p.3.chunks(4).map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 765.0).sum::<f64>() / (p.3.len() / 4) as f64); ultima = Some((p.1, p.2, p.3)); }
+                }
+                ms.sort_by(f64::total_cmp);
+                let l = luce.iter().sum::<f64>() / luce.len().max(1) as f64;
+                eprintln!("{nome:8} {:2.0} fps {}  {:6.2} ms  luce {l:.4}", 1.0 / dt, if lite { "ridotto" } else { "normale" }, ms.get(ms.len() / 2).copied().unwrap_or(f64::NAN));
+                if let (Some(d), Some((w, h, p))) = (&dir, ultima) { std::fs::write(format!("{d}/{nome}-{:.0}-{lite}-{w}x{h}.rgba", 1.0 / dt), p).unwrap(); }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn composizioni_ridotte() {
+        use serde_json::json;
+        // tre layer come nel set del 30/12, ai tre livelli della Protezione fps: ms della scheda video a 1080p
+        let mut c = comp();
+        c.mic.aspetta();
+        for v in [["micelio", "tavole", "rilievo"], ["micelio", "fluido", "linee"], ["rilievo", "micelio", "fluido"], ["cristalli", "veli", "rilievo"], ["processi", "tavole", "fluido"], ["plexus", "fluido", "linee"], ["micelio", "micelio", "rilievo"]] {
+            // COMBO = solo le composizioni che cominciano cosi'
+            if std::env::var("COMBO").is_ok_and(|f| !v.join("+").starts_with(&f)) { continue; }
+            let mut o = Vec::new();
+            for liv in 0..3u8 {
+                let ch: Vec<_> = v.iter().enumerate().map(|(i, s)| json!({ "ch": i, "src": s, "bus": "T", "fader": 1, "blend": if i == 0 { "source-over" } else { "screen" } })).collect();
+                let mut e = eng(&json!({ "ch": ch }), (1920, 1080));
+                let (mut t, mut ms) = (10.0, Vec::new());
+                for k in 0..60 {
+                    t += 1.0 / 60.0;
+                    e.tick(t, 1.0 / 60.0, (0.0, false));
+                    let (mut need, mut used) = (Default::default(), Vec::new());
+                    e.guardati(&mut need, &mut used);
+                    let mut sc = e.scene(&used);
+                    for d in &mut sc.chans { d.lite = liv; }
+                    c.render(&sc, &[], &[], None);
+                    let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                    std::thread::sleep(std::time::Duration::from_millis(6));
+                    c.collect_previews();
+                    if let (Some(g), true) = (c.take_gpu_ms(), k > 25) { ms.push(g.iter().take(3).sum::<f64>()); }
+                }
+                ms.sort_by(f64::total_cmp);
+                o.push(format!("{:5.1}", ms.get(ms.len() / 2).copied().unwrap_or(f64::NAN)));
+            }
+            eprintln!("{:30} intero/720/540: {} ms", v.join(" + "), o.join(" / "));
         }
     }
 

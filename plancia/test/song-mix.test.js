@@ -111,7 +111,7 @@ test('brani: solo entro il 25%, prima i piu\' vicini; cambi e sezioni sulle batt
   const r = await planMusic({ sections: [{ name: 'x', seconds: 700, energy: 80 }] }, l.map(x => x.t), async id => M[id], { bpm: 120, duration: 700, stile });
   assert.equal(r.bpm, 120); assert.equal(r.outline.bpm, 120); assert.deepEqual(r.mix, stile.stile);
   assert.deepEqual(r.picks.map(p => p.id).sort(), ['meta', 'p', 'q', 'r'].slice(0, r.picks.length).sort());
-  r.cues.filter(c => c.src.kind === 'track').forEach((c, i) => { const b = c.time / 2; vicino(b, Math.round(b), 0.002); if (i) assert.equal(c.fade, c.src.id === 'q' ? 16 : 32); assert.equal(!!c.mix, c.src.id === 'q'); });
+  r.cues.filter(c => c.src.kind === 'track').forEach((c, i) => { const b = c.time / 2; vicino(b, Math.round(b), 0.002); if (i) assert.equal(c.fade, c.src.id === 'q' ? 16 : 32); assert.equal(!!c.mix, i > 0 && c.src.id !== 'meta'); if (c.mix) assert.equal(c.mix.battute, c.src.id === 'q' ? 8 : 16); });
   let t = 0; for (const s of r.outline.sections) { vicino(t / 2, Math.round(t / 2), 0.01); t += s.seconds; }
   // il motore fa davvero quello che il piano ha contato: a ogni cambio il brano prima e' alla sua Uscita
   const segs = audioSegments(r.cues, new Map(l.map(x => [x.t.id, x.t.seconds])), new Map(), { bpm: r.bpm, mix: r.mix, bpms: new Map(l.map(x => [x.t.id, x.t.bpm])) }).filter(s => !s.stop);
@@ -119,6 +119,24 @@ test('brani: solo entro il 25%, prima i piu\' vicini; cambi e sezioni sulle batt
   const z = await planMusic({ sections: [{ name: 'x', seconds: 300, energy: 80 }] }, [canzone('lento', 90).t], async id => M[id], { bpm: 124, duration: 300 });
   assert.equal(z.outline, null); assert.match(z.warnings.join(), /nessun brano arriva a 124 BPM/);
   assert.equal(planAudio({ sections: [{ seconds: 300, energy: 80 }] }, l.map(x => x.t), { duration: 300 }).bpm, 120, 'senza BPM scritti: quelli del primo brano');
+});
+test('bassi scambiati su un multiplo di 8 battute del brano che entra', async () => {
+  const { tmScambio, tmStileBassi } = require('../src/64-timeline-music');
+  const m = (bassi, x = {}) => ({ inizio: 0.5, battuta: 2, bassi, ...x }), pieno = Array(200).fill(1), con = (da, a, v) => pieno.map((x, i) => (i >= da && i < a ? v : x));
+  const sc = (a, b, T = 96, di = 52) => { const k = tmScambio(a, b, T, 2, di); return k && [k.n, k.t, k.evento]; };
+  const A = { m: m(pieno), t: 200.5 }, B = { m: m(pieno), t: 0.5 };
+  assert.deepEqual(sc(A, B), [24, 48, '']); assert.deepEqual(sc(A, B, 96, 60), [32, 64, '']);
+  assert.deepEqual(sc(A, { m: m(pieno), t: 8.5 }), [32, 56, ''], 'conta dal brano, non da quando si apre');
+  assert.deepEqual(sc({ m: m(con(140, 200, 0.2)), t: 200.5 }, B), [40, 80, 'esce'], 'i bassi di chi esce finiscono alla 40');
+  assert.deepEqual(sc(A, { m: m(con(0, 32, 0.2)), t: 0.5 }), [32, 64, 'entra']);
+  assert.deepEqual(sc(A, B, 32, 16), [8, 16, ''], 'passaggio corto'); assert.equal(sc(A, B, 14, 8), null);
+  assert.deepEqual(sc(A, { m: { inizio: 0.5, battuta: 2 }, t: 0.5 }), [24, 48, ''], 'mappa vecchia, senza bassi');
+  const s = tmStileBassi(schema(), 48, 96, 2), v = (l, t) => valore(s[l].lo, t / 96);
+  assert.deepEqual([v('in', 46), v('out', 46), v('in', 48), v('out', 48), s.in.hi], [-1, 0, 0, -1, schema().in.hi]);
+  // dentro il piano: a mano non si tocca
+  const l = [canzone('p', 120), canzone('q', 120)], M = Object.fromEntries(l.map(x => [x.t.id, x.m])), piano = da => planMusic({ sections: [{ seconds: 400, energy: 80 }] }, l.map(x => x.t), async id => M[id], { bpm: 120, duration: 400, stile: { da, stile: schema({ battute: 32, alti: 8, bassi: 13, netto: true }) } });
+  let r = await piano('live'); assert.equal(r.picks[1].bassi.battuta % 8, 0); vicino(valore(r.cues[1].mix.in.lo, r.picks[1].bassi.t / r.cues[1].fade), 0);
+  r = await piano('mano'); assert.equal(r.cues[1].mix, undefined);
 });
 test('si contano le battute: lo scambio alla 23 resta alla 23 con passaggi di lunghezza diversa', () => {
   const p = (battute, bassi) => { const n = battute * 2, c = f => Array.from({ length: n + 1 }, (_, i) => f(i / 2)), z = c(() => 0); return { a: 'a', b: 'b', battute, in: { f: c(b => Math.min(1, b / 4)), hi: z, mid: z, lo: c(b => (b < bassi ? -1 : 0)), fi: z }, out: { f: c(b => (b < battute ? 1 : 0)), hi: z, mid: z, lo: c(b => (b < bassi ? 0 : -1)), fi: z } }; };

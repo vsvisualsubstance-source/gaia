@@ -45,6 +45,8 @@ impl Canale {
     fn pieno(&self) -> bool { !vuota(&self.src) }
 }
 fn vuota(s: &str) -> bool { s.is_empty() || s == "none" }
+/// Tessuti troppo pesanti per averne due insieme: nella griglia ne parte uno solo, a mano e da soli (30/12/2026)
+fn da_solo(s: &str) -> bool { s == "micelio" }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Atto {
@@ -394,7 +396,17 @@ impl Vj {
     pub fn cella(&self, l: usize, c: usize) -> Option<&Cella> { self.celle.get(&(l, c)) }
     fn colonne(&self, l: usize) -> Vec<usize> { self.celle.range((l, 0)..(l + 1, 0)).map(|x| x.0 .1).collect() }
     /// clip che gli automatismi possono scegliere
-    fn libere(&self, l: usize) -> Vec<usize> { self.colonne(l).into_iter().filter(|c| !self.celle[&(l, *c)].off).collect() }
+    fn libere(&self, l: usize) -> Vec<usize> {
+        let no = self.solo_altrove(l);
+        self.colonne(l).into_iter().filter(|c| { let q = &self.celle[&(l, *c)]; !q.off && !(no.is_some() && da_solo(&q.src)) }).collect()
+    }
+    /// un altro layer che ha gia' il Tessuto da tenere solo (o lo sta per caricare)
+    fn solo_altrove(&self, l: usize) -> Option<usize> {
+        (0..self.ch.len()).find(|k| *k != l && {
+            let viene = self.coda.get(k).map(|q| q.0).or(self.mx_kc.get(k).map(|q| q.col)).and_then(|c| self.celle.get(&(*k, c)));
+            da_solo(&self.ch[*k].src) || viene.is_some_and(|q| da_solo(&q.src))
+        })
+    }
     fn in_onda(&self, l: usize) -> Option<&Cella> { self.live.get(&l).and_then(|c| self.celle.get(&(l, *c))) }
     fn in_onda_esclusa(&self, l: usize) -> bool { self.in_onda(l).is_some_and(|q| q.off) }
     fn ha(&self, l: usize) -> bool { self.ch.get(l).is_some_and(|c| c.pieno()) }
@@ -473,7 +485,12 @@ impl Vj {
     }
     /// lancio a mano: con la quantizzazione aspetta il battito
     pub fn lancia(&mut self, l: usize, c: usize, now: f64) {
-        if !self.celle.contains_key(&(l, c)) { return; }
+        let Some(q) = self.celle.get(&(l, c)) else { return };
+        // chi ce l'ha adesso lo sta per lasciare (colonna lanciata intera): allora si puo'
+        if da_solo(&q.src) && let Some(k) = (0..self.ch.len()).find(|k| *k != l && da_solo(self.coda.get(k).and_then(|q| self.celle.get(&(*k, q.0))).map_or(&self.ch[*k].src, |q| &q.src))) {
+            self.dico(format!("Micelio è già su L{}: due insieme sono troppo pesanti. Prima cambia o svuota quel layer", k + 1));
+            return;
+        }
         self.mx_kc.remove(&l);
         if let Some(m) = &mut self.mx { m.insert(l); }
         if self.q == 0 { self.ora(l, c, 0.0, None); } else { let at = self.prossimo(self.q as f64, now); self.coda.insert(l, (c, at)); }
@@ -481,7 +498,9 @@ impl Vj {
     pub fn lancia_colonna(&mut self, c: usize, now: f64) {
         let v: Vec<usize> = (0..self.ch.len()).filter(|l| self.celle.contains_key(&(*l, c))).collect();
         if v.is_empty() { self.dico(format!("Colonna {} vuota", c + 1)); }
-        for l in v { self.lancia(l, c, now); }
+        // chi lascia il Micelio prima di chi lo prende
+        let (dopo, prima): (Vec<usize>, Vec<usize>) = v.into_iter().partition(|l| da_solo(&self.celle[&(*l, c)].src));
+        for l in prima.into_iter().chain(dopo) { self.lancia(l, c, now); }
     }
     pub fn svuota(&mut self, l: usize) { if l < self.ch.len() { self.svuota_ora(l); } }
     fn svuota_ora(&mut self, l: usize) {
@@ -494,7 +513,7 @@ impl Vj {
     }
     fn ora(&mut self, l: usize, c: usize, dis: f64, par: Option<Value>) {
         let Some(q) = self.celle.get(&(l, c)) else { return };
-        if l >= self.ch.len() { return; }
+        if l >= self.ch.len() || da_solo(&q.src) && (0..self.ch.len()).any(|k| k != l && da_solo(&self.ch[k].src)) { return; }
         let (src, par) = (q.src.clone(), par.unwrap_or_else(|| q.par.clone()));
         self.toccato.insert(l, self.lt);
         self.live.insert(l, c);
@@ -1004,7 +1023,8 @@ impl Vj {
         self.lt = now;
         self.senti(livello, now, dt);
         if self.on {
-            let via: Vec<(usize, usize)> = self.coda.iter().filter(|q| now >= q.1 .1).map(|(l, q)| (*l, q.0)).collect();
+            let mut via: Vec<(usize, usize)> = self.coda.iter().filter(|q| now >= q.1 .1).map(|(l, q)| (*l, q.0)).collect();
+            via.sort_by_key(|k| (self.celle.get(k).is_some_and(|q| da_solo(&q.src)), *k));
             for (l, c) in via { self.coda.remove(&l); self.ora(l, c, 0.0, None); }
         }
         let b = self.posizione(now).floor() as i64;
@@ -1332,6 +1352,40 @@ mod tests {
         let c: Vec<_> = o.iter().filter(|a| matches!(a.1, Atto::Carica { .. })).collect();
         assert!(c.len() == 1 && (3000.0..3040.0).contains(&c[0].0) && matches!(&c[0].1, Atto::Carica { l: 1, src, .. } if src == "wireframe"), "{c:?}");
         assert_eq!(v.live[&1], 2);
+    }
+
+    #[test]
+    fn mai_due_micelio() {
+        let carichi = |v: &Vj| v.ch.iter().filter(|c| c.src == "micelio").count();
+        let mut v = piena();
+        for l in 0..5 { v.metti(l, 4, "micelio", "Micelio"); }
+        v.lancia(1, 4, 1000.0);
+        v.fuori.clear();
+        // a mano: il secondo non parte, lo dice, e quel layer resta com'era
+        v.lancia(2, 4, 1000.0);
+        assert!(matches!(&v.fuori[..], [Atto::Dico(s)] if s.contains("L2")), "{:?}", v.fuori);
+        assert_eq!((carichi(&v), v.ch[2].src.as_str(), v.live[&2]), (1, "rette", 0));
+        // la colonna intera: resta dov'e', gli altri tengono la loro clip
+        v.lancia_colonna(4, 1000.0);
+        assert_eq!((carichi(&v), v.ch[1].src.as_str()), (1, "micelio"));
+        // una colonna che lo sposta da L2 a L1, subito e a tempo
+        for q in [0, 4] {
+            v.metti(0, 5, if q == 0 { "micelio" } else { "lava" }, "x");
+            v.metti(1, 5, if q == 0 { "rette" } else { "micelio" }, "x");
+            v.q = q;
+            v.lancia_colonna(5, 1100.0);
+            for i in 0..120 { v.giro(1100.0 + i as f64 * 33.0, 0.0); assert!(carichi(&v) <= 1); }
+            assert_eq!(v.ch[if q == 0 { 0 } else { 1 }].src, "micelio");
+        }
+        // automatismi: autopiloti, Mix che cambia le clip, colonne
+        v.q = 0;
+        v.mx_on = true;
+        v.mx_colonne = true;
+        v.mx_ev = "b4".into();
+        for l in 0..5 { v.metti_auto(l, Auto { on: true, ev: "b2".into(), m: "rand".into(), p: 1.0, pr: "sempre".into() }); }
+        let (mut t, mut visto) = (9000.0, 0);
+        for _ in 0..9000 { t += 1000.0 / 30.0; v.giro(t, 0.5); assert!(carichi(&v) <= 1); visto += carichi(&v); }
+        assert!(visto > 500, "ogni tanto uno si vede: {visto}");
     }
 
     #[test]

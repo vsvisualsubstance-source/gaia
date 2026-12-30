@@ -267,7 +267,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, lite: false, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, dat: c.cfg.dat, prc: c.cfg.prc, gri: c.cfg.gri, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
+    Some(ChanDraw { ch: id, lite: 0, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, dat: c.cfg.dat, prc: c.cfg.prc, gri: c.cfg.gri, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 20] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -486,8 +486,8 @@ pub fn crop_json(c: &[f64; 4]) -> Value {
 /// un canale da disegnare in questo frame
 pub struct ChanDraw {
     pub ch: usize,
-    /// Protezione fps: il Tessuto si disegna su un quadro di 720 righe (protezione.rs)
-    pub lite: bool,
+    /// Protezione fps: quanto e' ridotto il quadro del Tessuto (protezione.rs `righe`), 0 = intero
+    pub lite: u8,
     pub gk: u32, // 0 = video/immagine, poi 1 + indice in GENS
     pub a: f32,
     pub bus: u8, // 0 A, 1 B, 2 T
@@ -609,6 +609,13 @@ impl Scene {
         }
     }
 
+    /// due Micelio insieme non li regge nessuna scheda: con la Protezione fps accesa partono gia' ridotti tutti e due
+    /// (nella griglia VJ il secondo non parte proprio, gaia-link vj.rs)
+    pub fn due_micelio(&mut self, need: &Need) {
+        let v: Vec<usize> = (0..self.chans.len()).filter(|i| self.chans[*i].gk == GK_MICELIO && self.seen(&self.chans[*i], need)).collect();
+        if v.len() > 1 { for i in v { let d = &mut self.chans[i]; d.lite = d.lite.max(1); } }
+    }
+
     /// i canali con un Tessuto, per la Protezione fps (senza i ms)
     pub fn tessuti(&self, need: &Need) -> Vec<crate::protezione::Tes> {
         self.chans.iter().filter_map(|d| Some(crate::protezione::Tes { ch: d.ch, gk: d.gk, onda: self.seen(d, need), righe: d.righe()?.min(self.res.0.min(self.res.1)), ms: None })).collect()
@@ -646,7 +653,7 @@ impl ChanDraw {
             GK_VELI => q(self.vel.g("res")), GK_CORDE2 => q(self.cd2.g("res")), GK_CRESTE2 => q(self.cr2.g("res")),
             GK_RILIEVO => q(self.ril.g("res")), GK_LINEE => q(self.lne.g("res")), GK_RETTE => q(self.rtt.g("res")),
             GK_FLUIDO => q(self.flu.g("res")), GK_PLEXUS => q(self.plx.g("res")), GK_WIREFRAME => q(self.wfr.g("res")),
-            GK_CRISTALLI => q(self.cri.g("res")), GK_MICELIO => q(self.mic.p.g("res")), GK_TAVOLE => q(self.tav.g("res")),
+            GK_CRISTALLI => q(self.cri.g("res")), GK_MICELIO => q(self.mic.p.g("res")).max(if crate::micelio::pesante(&self.mic) { 1080 } else { 0 }), GK_TAVOLE => q(self.tav.g("res")),
             GK_BLOB => q(self.blb.g("res")), GK_SPECTRA2 => q(self.sp2.g("res")), GK_DATI => q(self.dat.g("res")),
             GK_PROCESSI => q(self.prc.g("res")), GK_GRIGLIE => q(self.gri.g("res")),
             _ => return None,

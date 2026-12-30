@@ -741,6 +741,16 @@ Pulsante in alto nelle due Regie, **spenta di casa**. Verde = accesa; arancio co
 - Con 12 s buoni (sopra il 95%) torna alla sua Qualità chi ci sta: serve posto entro l'85% del tempo di un fotogramma. Se
   la misura dice di no riprova dopo 5 minuti. Se ricade entro 25 s l'attesa raddoppia, fino a 2 minuti.
 - Chi esce dall'onda resta pronto ridotto, così rientrando non fa scatti.
+- **Dopo il set del 30/12** (0.9.24): 74 minuti, 347 riduzioni, perché ogni cambio di clip ricominciava da capo.
+  - Un Tessuto già ridotto se lo ricorda: quando torna, su qualunque canale, è leggero dal primo fotogramma. Lo dimentica
+    quando torna intero o si spegne la Protezione.
+  - Sotto la metà dei fotogrammi reagisce in 1 s invece di 3.
+  - **Secondo gradino, 540 righe:** solo se in onda sono già tutti a 720 e la scheda video è ancora sopra l'85%.
+  - **Micelio** ridotto disegna anche meno particelle (al massimo 262.144, copie comprese) con la stessa luce, e fa un passo solo
+    per fotogramma. La colonia non riparte. Due Micelio in onda insieme sono ridotti subito tutti e due.
+  - Il registro scrive a ogni mossa chi era in onda e i ms di ognuno: `| GPU 19.2 ms | in onda: CH1 rilievo 8.1 ms (720), ...`.
+- **Mai due Micelio nella griglia VJ:** se un layer ce l'ha già, autopiloti, Mix e composizioni non ne fanno partire un altro e un
+  lancio a mano non parte, con l'avviso. Una colonna che lo sposta da un layer all'altro funziona (`da_solo` in gaia-link/src/vj.rs).
 - **Il set non cambia:** la Qualità scritta nei cursori resta quella. Il compositore disegna su un quadro più piccolo
   (`ChanDraw::lite`), le simulazioni non ripartono; la scia riparte in un fotogramma.
 - Non tocca video, immagini, sorgenti semplici, le vecchie Corde e Creste, né le esportazioni.

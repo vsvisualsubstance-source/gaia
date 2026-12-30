@@ -35,6 +35,28 @@ function tmPassaggio(a,b,coda,secco,max=8){
   for(const n of ok?[max,...[32,16,8,4].filter(x=>x<max)]:[])if(n*bar<=coda+.01&&n*bar<=128)return{fade:n*bar,mix:true};
   return{fade:Math.max(.5,Math.min(ok?2*bar:bar,coda)),mix:false};
 }
+// Dove si scambiano i bassi (30/12/2026, da 39 passaggi suonati dal vivo, docs/mappa-brani.md): su un multiplo di 8
+// battute contate dall'inizio del brano che ENTRA. Fra 24, 32 e 40 si preferisce dove i bassi di chi esce finiscono o
+// quelli di chi entra arrivano; se no 24 o 32, la piu' vicina a come si mixa; se non ci stanno, il multiplo di 8 che ci sta.
+// a = {m, t}: brano che esce e i suoi secondi quando si apre l'altro; b uguale per chi entra (mappe ai BPM dello show);
+// T = secondi del passaggio, di = secondi a cui li scambia lo stile. -> {t: secondi nel passaggio, n: battuta, evento} o null
+function tmScambio(a,b,T,bar,di){
+  const c=[];for(let n=8;n<=64;n+=8){const t=n*b.m.battuta-(b.t-(b.m.inizio||0));if(t>=2*bar-.01&&t<=T-bar+.01)c.push({n,t})}
+  if(!c.length)return null;
+  // quattro battute prima e dopo; i valori sono in radice, al quadrato si separano meglio
+  const salto=(x,t)=>{const l=x.m.bassi||[],q=Math.round((x.t+t-(x.m.inizio||0))/x.m.battuta),k=(i,j)=>{const v=l.slice(Math.max(0,i),Math.max(0,j));return v.length?v.reduce((s,y)=>s+y*y,0)/v.length:0};return[k(q-4,q),k(q,q+4)]};
+  const evento=x=>{const[a0,a1]=salto(a,x.t),[b0,b1]=salto(b,x.t);return a0>.6&&a1<a0*.6?'esce':b1>.6&&b0<b1*.6?'entra':''};
+  const vicino=l=>l.slice().sort((x,y)=>Math.abs(x.t-di)-Math.abs(y.t-di)||x.n-y.n)[0];
+  const su=c.filter(x=>x.n>=24&&x.n<=40).map(x=>({...x,evento:evento(x)})),e=su.filter(x=>x.evento),f=su.filter(x=>x.n<40);
+  return{evento:'',...vicino(e.length?e:f.length?f:c)};
+}
+// secondi a cui uno stile scambia i bassi: quando chi entra passa la meta'
+function tmBassiStile(s,T){const l=s.in.lo,i=l.findIndex(v=>v>-.5);return i<0?T/2:i/(l.length-1)*T}
+// lo stile con i bassi scambiati a t secondi su T: mezza battuta di corsa, si arriva giusti sul battere
+function tmStileBassi(s,t,T,bar){
+  const n=Math.max(16,Math.round(T/bar*4)),c=(a,b)=>Array.from({length:n+1},(_,i)=>{const x=Math.max(0,Math.min(1,(i/n*T-t+bar/2)/(bar/2)));return Math.round((a+(b-a)*x)*1000)/1000||0});
+  return{...s,in:{...s.in,lo:c(-1,0)},out:{...s.out,lo:c(0,-1)}};
+}
 // Tutto ai BPM dello show (bpm; senza, quelli del primo brano): si scelgono solo brani che ci arrivano entro il 25%.
 // stile = come si mixa, da /api/brani/stile {stile, brani:{id: stile}}; torna anche {bpm, mix} per layout.audioTimeline
 async function planMusic(outline,tracks,getMappa,{bpm=0,prompt='',duration=0,rnd=0,seed=1,stile=null}={}){
@@ -67,6 +89,12 @@ async function planMusic(outline,tracks,getMappa,{bpm=0,prompt='',duration=0,rnd
   if(!picks.length){warnings.push(senza?'musica: i brani adatti non hanno una mappa, rifai "Analizza…" nella Console Audio.':'musica: nessun brano adatto.');return vuoto}
   // il passaggio finisce prima che entri il brano dopo
   picks.forEach((p,i)=>{const g=(picks[i+1]?.time??Infinity)-p.time;while(p.fade>g&&p.fade>1)p.fade/=2;cues[i].fade=p.fade=+p.fade.toFixed(3)});
+  // bassi sulle battute del brano che entra. "Decido io" nella pagina Come mixi vale cosi' com'e'
+  if(stile?.stile&&stile.da!=='mano')for(let i=1;i<picks.length;i++){
+    const p=picks[i],o=picks[i-1],bar=240/B,s=cues[i].mix||stile.stile;if(!p.mix||p.fade<4*bar-.01)continue;
+    const a=tmScala(await getMappa(o.id),o.rate,B),b=tmScala(await getMappa(p.id),p.rate,B),k=tmScambio({m:a,t:p.time-o.zero},{m:b,t:p.da/p.rate},p.fade,bar,tmBassiStile(s,p.fade));
+    if(k){cues[i].mix=tmStileBassi(s,k.t,p.fade,bar);p.bassi={battuta:k.n,evento:k.evento,t:+k.t.toFixed(3)}}
+  }
   // fine dello show: sul confine di battuta piu' vicino, con la sfumatura; se la musica finisce prima resta silenzio
   const ult=prev.start+prev.m.seconds;
   if(ult>D+.5)cues.push({time:+Math.max(0,D-4).toFixed(3),label:'Fine musica',fade:4,src:{kind:'stop',id:''}});
@@ -101,4 +129,4 @@ async function tmSezioni(picks,getMappa,D,at,{min=12,max=100,tetto=60}={}){
   return l.map(s=>{const o=at((s.t+s.f)/2);
     return{name:`${String(o.name||'').slice(0,28)} · ${TM_NOMI[s.tipo]}`.replace(/^ · /,''),seconds:+(s.f-s.t).toFixed(3),energy:tmEnergy(+(o.energy??50),s),mood:o.mood||'',colors:o.colors||'',tipo:s.tipo,brano:s.brano,titolo:s.titolo}});
 }
-if(typeof module==='object'&&module.exports){const T=require('./65-timeline-ai');globalThis.tlMusicPool??=T.tlMusicPool;globalThis.tlTrackScore??=T.tlTrackScore;globalThis.tlTrackEnergy??=T.tlTrackEnergy;globalThis.tlCamelotOk??=T.tlCamelotOk;globalThis.tlAlTempo??=T.tlAlTempo;globalThis.tlBpmShow??=T.tlBpmShow;globalThis.tlVeloci??=T.tlVeloci;module.exports={planMusic,tmScala,tmSezioni,tmUscita,tmIngresso,tmPassaggio,tmEnergy}}
+if(typeof module==='object'&&module.exports){const T=require('./65-timeline-ai');globalThis.tlMusicPool??=T.tlMusicPool;globalThis.tlTrackScore??=T.tlTrackScore;globalThis.tlTrackEnergy??=T.tlTrackEnergy;globalThis.tlCamelotOk??=T.tlCamelotOk;globalThis.tlAlTempo??=T.tlAlTempo;globalThis.tlBpmShow??=T.tlBpmShow;globalThis.tlVeloci??=T.tlVeloci;module.exports={planMusic,tmScala,tmSezioni,tmUscita,tmIngresso,tmPassaggio,tmEnergy,tmScambio,tmStileBassi}}

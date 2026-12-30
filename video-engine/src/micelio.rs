@@ -195,7 +195,7 @@ fn mappa(c: &Cibo) -> (usize, Vec<u8>) {
 const CAMPI: [&str; 84] = [
     "h", "tt", "asp", "nsp", "ost", "sd0", "sd1", "sde", "sa0", "sa1", "ra0", "ra1", "md0", "md1", "tre", "varz", "vars", "folla", "nutf", "bor", "nas", "spo", "ric", "bur", "seme", "kpas", "ksd", "kra", "mot", "amp", "pie", "mol", "att", "fog",
     "curs", "rug", "gra", "cur", "tm", "dep", "colm", "cols", "colt", "gcol", "nod", "spe", "F", "dist", "orto", "dimp", "px", "liv", "vol", "ril", "sfoc", "fuoco", "scin", "ts", "neb", "puls", "ondal", "rx", "ry", "uno", "W", "H", "aspv", "caso",
-    "dx", "dy", "dif", "dec", "ex", "ey", "ez", "nx", "ny", "z0", "z1", "z2", "z3", "z4", "z5", "z6",
+    "dx", "dy", "dif", "dec", "ex", "ey", "ez", "nx", "ny", "sal", "z1", "z2", "z3", "z4", "z5", "z6",
 ];
 /// onde, vista, colori, spettro
 const VEC: usize = 4 + 3 + 5 + 16;
@@ -353,9 +353,11 @@ fn nasci(q: vec2<f32>) -> vec3<f32> {
     return clamp(mix(tx(T, rip, i.uv), s / 9.0, u.dif) * u.dec, vec4<f32>(0.0), vec4<f32>(120.0));
 }
 fn posto(i: u32) -> vec2<i32> { let w = u32(u.W); return vec2<i32>(i32(i % w), i32(i / w)); }
+// una particella ogni `sal`, a caso nel gruppo: senza file ne' colonne vuote
+fn scelta(i: u32) -> vec2<i32> { let k = u32(u.sal); return posto(i * k + ((i * 2654435761u) >> 16u) % k); }
 struct DO { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) m: vec4<f32> };
 @vertex fn vs_dep(@builtin(vertex_index) i: u32) -> DO {
-    let a = textureLoad(S, posto(i), 0);
+    let a = textureLoad(S, scelta(i), 0);
     return DO(vec4<f32>(a.x * 2.0 - 1.0, 1.0 - a.y * 2.0, 0.0, 1.0), chi(a.w) * u.dep);
 }
 @fragment fn fs_dep(i: DO) -> @location(0) vec4<f32> { return i.m; }
@@ -403,11 +405,11 @@ struct PO { @location(0) p: vec4<f32>, @location(1) c: vec4<f32> };
 }
 struct QO { @builtin(position) pos: vec4<f32>, @location(0) q: vec2<f32>, @location(1) @interpolate(flat) c: vec4<f32> };
 @vertex fn vs_uno(@builtin(vertex_index) i: u32) -> QO {
-    let k = posto(i);
+    let k = scelta(i);
     return QO(vec4<f32>(textureLoad(S, k, 0).xy, 0.0, 1.0), vec2<f32>(0.0), vec4<f32>(textureLoad(T, k, 0).rgb, 0.0));
 }
 @vertex fn vs_qua(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> QO {
-    let k = posto(i);
+    let k = scelta(i);
     let p = textureLoad(S, k, 0);
     if (p.w < 0.5) { return QO(vec4<f32>(2.0, 2.0, 2.0, 1.0), vec2<f32>(0.0), vec4<f32>(0.0)); }
     let q = vec2<f32>(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
@@ -503,6 +505,13 @@ impl Pol {
         r.draw(0..v, 0..i);
     }
 }
+/// particelle disegnate in tutto, copie comprese, con la Protezione fps
+const POCHE: u32 = 512 * 512;
+/// una particella ogni quante si disegna per stare in `POCHE`
+fn salto(n: u32, copie: usize) -> u32 { (n * copie.clamp(1, 8) as u32).div_ceil(POCHE).max(1) }
+/// piu' particelle di quelle che la Protezione fps lascia: si puo' alleggerire anche se disegna gia' a 720 righe
+pub fn pesante(p: &Micelio) -> bool { let (w, h) = LATI[(p.p.g("num") as usize).min(4)]; salto(w * h, p.p.g("copie") as usize) > 1 }
+
 /// blocchi di uniform: quattro passi, otto copie
 const PASSO: usize = (NU * 4).next_multiple_of(256);
 const BLOCCHI: usize = 12;
@@ -587,9 +596,10 @@ impl Gpu {
     #[cfg(test)]
     pub fn aspetta(&mut self) { if self.kit.is_none() { self.kit = self.pronto.recv().ok(); } }
 
-    /// prepara il frame del canale nella sua texture di uscita. `ear`: bassi, medi, alti, kick
+    /// prepara il frame del canale nella sua texture di uscita. `ear`: bassi, medi, alti, kick. `lite`: Protezione fps,
+    /// meno particelle disegnate (stessa luce, la colonia non riparte) e un passo solo per fotogramma
     #[allow(clippy::too_many_arguments)]
-    pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, w: &Micelio, ear: &[f32; 4], t: f32, out_res: (u32, u32)) {
+    pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, ch: usize, w: &Micelio, ear: &[f32; 4], t: f32, out_res: (u32, u32), lite: bool) {
         let Some((kit, pol)) = &mut self.kit else { return };
         let (p, testo) = (&w.p, &w.scritta);
         let g = &mut Ctx { device, queue, enc };
@@ -736,16 +746,22 @@ impl Gpu {
         let der = |i: f64, f: f64| 1.0 + c.zg("der") * f * (0.5 * (c.tm * 0.31 * (1.0 + i * 0.17) + i * 2.3).sin() + 0.35 * (c.tm * 0.83 * (1.0 + i * 0.11) + i * 5.1).sin());
         // quanti passi: a 60 fotogrammi uno, se il motore rallenta al massimo tre
         let hh = (s * 60.0).min(4.0);
-        let passi = if hh < 0.01 { 0 } else { ((hh / 1.35).ceil() as usize).min(3) };
-        let h = if passi > 0 { hh / passi as f64 } else { 1.0 };
+        // ridotto uno solo: rincorrere il tempo costa di piu' proprio quando la scheda non ce la fa
+        let passi = if hh < 0.01 { 0 } else if lite { 1 } else { ((hh / 1.35).ceil() as usize).min(3) };
+        let h = if passi > 0 { (hh / passi as f64).min(2.0) } else { 1.0 };
         let dec = c.zg("dec").powf(h);
         let copie = gp("copie").max(1.0) as usize;
+        let sal = if lite { salto(n, copie) } else { 1 };
         let px = wf.min(hf) / 1080.0;
         let dimp = c.zg("dimp") * (1.0 + mm("dimp") * 2.0);
         // punti da un pixel quando bastano; di sbieco, da vicino o sfocati servono i quadratini
         let uno = dimp * px <= 1.5 && c.zg("sfoc") < 0.005 && (c.zg("orto") > 0.99 || (of[2] > 0.975 && (c.zg("vol").abs() + c.zg("ril").abs()) < dist * 0.3));
         let specie = gp("spec") + 1.0;
-        let blocco = |i: usize, rot: (f64, f64), bur: f64| -> Vec<f32> {
+        // la traccia: da ridotto la lasciano in meno, ognuna di piu'
+        let sal_t = if lite { salto(n, 1) } else { 1 };
+        // punti piu' radi e piu' forti si schiacciano nel finale: un poco di luce in piu' li riporta come prima
+        let resa = (sal as f64).powf(0.16);
+        let blocco = |i: usize, rot: (f64, f64), bur: f64, sal: u32| -> Vec<f32> {
             let mut u: Vec<f32> = Vec::with_capacity(PASSO / 4);
             u.extend(CAMPI.iter().map(|k| match *k {
                 "h" => h, "tt" => (c.ts * 60.0 + i as f64) % 4096.0, "asp" => aspv, "aspv" => aspv, "nsp" => specie, "ost" => if specie > 1.0 { c.zg("ost") } else { 0.0 },
@@ -753,8 +769,8 @@ impl Gpu {
                 "bur" => bur, "kpas" => 1.0 + mm("passo") * 2.5, "ksd" => (1.0 + mm("senso") * 2.0) * der(4.0, 1.0), "kra" => (1.0 + mm("svolta") * 1.6) * der(5.0, 1.0),
                 "amp" => c.zg("amp") * der(6.0, 0.7) * (1.0 + mm("amp") * 0.9), "att" => c.zg("att") * der(7.0, 1.0) * (1.0 + mm("att") * 2.0), "bor" | "nas" | "spo" | "seme" | "mot" | "colm" => gp(k),
                 "curs" => c.zg("curs") * der(1.0, 0.35), "gra" => c.zg("gra") * der(2.0, 1.0), "cur" => c.zg("cur") * der(3.0, 1.0), "tm" => c.tm * 0.22,
-                "dep" => 1.0 / dx / dy * (1.0 - dec) / n as f64, "colt" => c.colt, "gcol" => mm("gcol"), "spe" => if mm("spe") > 0.0 && self.spettro.is_some() { 1.0 } else { 0.0 },
-                "F" => 1.0 / (c.zg("fov") * rad / 2.0).tan(), "dist" => dist, "dimp" => dimp, "px" => px, "liv" => 0.17 * wf * hf / n as f64 / copie as f64, "ril" => c.zg("ril") + mm("ril") * 0.8,
+                "dep" => 1.0 / dx / dy * (1.0 - dec) / n as f64 * sal as f64, "colt" => c.colt, "gcol" => mm("gcol"), "spe" => if mm("spe") > 0.0 && self.spettro.is_some() { 1.0 } else { 0.0 },
+                "F" => 1.0 / (c.zg("fov") * rad / 2.0).tan(), "dist" => dist, "dimp" => dimp, "px" => px, "liv" => 0.17 * wf * hf / n as f64 / copie as f64 * sal as f64 * resa, "sal" => sal as f64, "ril" => c.zg("ril") + mm("ril") * 0.8,
                 "scin" => (c.zg("scin") + mm("scin") * 0.8).min(1.0), "ts" => c.ts % 1000.0, "ondal" => 1.6, "rx" => rot.0, "ry" => rot.1, "uno" => uno as u32 as f64, "W" => sw as f64, "H" => sh as f64, "caso" => (c.tm * 13.7) % 997.0,
                 "dx" => dx, "dy" => dy, "dif" => (c.zg("dif") * h).min(1.0), "dec" => dec, "ex" => eye[0], "ey" => eye[1], "ez" => eye[2], "nx" => wf, "ny" => hf,
                 k if k.starts_with('z') => 0.0,
@@ -769,8 +785,8 @@ impl Gpu {
             u
         };
         let mut dati = Vec::with_capacity(BLOCCHI * PASSO / 4);
-        for i in 0..4 { dati.extend(blocco(i, (1.0, 0.0), if i == 0 { (c.bur + mm("semina") * 0.06 * h).min(1.0) } else { 0.0 })); }
-        for i in 0..copie.min(8) { let (s, k) = (i as f64 * std::f64::consts::TAU / copie as f64).sin_cos(); dati.extend(blocco(0, (k, s), 0.0)); }
+        for i in 0..4 { dati.extend(blocco(i, (1.0, 0.0), if i == 0 { (c.bur + mm("semina") * 0.06 * h).min(1.0) } else { 0.0 }, sal_t)); }
+        for i in 0..copie.min(8) { let (s, k) = (i as f64 * std::f64::consts::TAU / copie as f64).sin_cos(); dati.extend(blocco(0, (k, s), 0.0, sal)); }
         queue.write_buffer(&c.ub, 0, bytemuck::cast_slice(&dati));
 
         // --- un passo della colonia ---
@@ -786,13 +802,13 @@ impl Gpu {
             co.s.swap(0, 1);
             pol.giro(g, &c.ub, i, &pol.diff, [v0, &co.t[0].view, v0, v0], &[&co.t[1].view], true, 3, 1);
             co.t.swap(0, 1);
-            pol.giro(g, &c.ub, i, &pol.dep, [&co.s[0].view, v0, v0, v0], &[&co.t[0].view], false, n, 1);
+            pol.giro(g, &c.ub, i, &pol.dep, [&co.s[0].view, v0, v0, v0], &[&co.t[0].view], false, n / sal_t, 1);
         }
         // --- la polvere ---
         for i in 0..copie.min(8) {
             pol.giro(g, &c.ub, 4 + i, &pol.prep, [&co.s[0].view, &co.t[0].view, v0, v0], &[&co.pr[0].view, &co.pr[1].view], true, 3, 1);
             let x = [&co.pr[0].view, &co.pr[1].view, v0, v0];
-            if uno { pol.giro(g, &c.ub, 4 + i, &pol.uno, x, &[&c.te.p.view], i == 0, n, 1); } else { pol.giro(g, &c.ub, 4 + i, &pol.qua, x, &[&c.te.p.view], i == 0, 4, n); }
+            if uno { pol.giro(g, &c.ub, 4 + i, &pol.uno, x, &[&c.te.p.view], i == 0, n / sal, 1); } else { pol.giro(g, &c.ub, 4 + i, &pol.qua, x, &[&c.te.p.view], i == 0, 4, n / sal); }
         }
 
         // --- finale ---
@@ -853,6 +869,22 @@ mod tests {
     }
 
     #[test]
+    fn ridotto() {
+        assert_eq!((salto(512 * 512, 1), salto(1024 * 1024, 1), salto(1024 * 1024, 5), salto(2048 * 2048, 8), salto(768 * 768, 0)), (1, 4, 20, 128, 3));
+        let mut m = Micelio::default();
+        assert!(pesante(&m));
+        m.apply(&json!({ "num": 0 }));
+        assert!(!pesante(&m));
+        m.apply(&json!({ "copie": 3 }));
+        assert!(pesante(&m));
+        // la scelta sta sempre dentro la colonia
+        for (n, k) in [(1024 * 1024u32, 20u32), (2048 * 2048, 128), (768 * 768, 3)] {
+            let top = (0..n / k).map(|i| i * k + (i.wrapping_mul(2_654_435_761) >> 16) % k).max().unwrap();
+            assert!(top < n);
+        }
+    }
+
+    #[test]
     fn nutrimento() {
         for nut in 0..6 {
             let t0 = std::time::Instant::now();
@@ -901,7 +933,7 @@ mod misure {
                 for _ in 0..n {
                     g.begin();
                     let mut enc = dev.create_command_encoder(&Default::default());
-                    g.frame(&dev, &q, &mut enc, 0, &p, &[0.0; 4], t, (3840, 2160));
+                    g.frame(&dev, &q, &mut enc, 0, &p, &[0.0; 4], t, (3840, 2160), false);
                     q.submit([enc.finish()]);
                     t += 1.0 / 60.0;
                 }

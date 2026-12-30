@@ -4,7 +4,7 @@
 // d'onda dell'analisi (bassi, medi, alti, tutto) e dalla griglia: niente nuova analisi, niente audio.
 //   battute(w, g, secondi) -> valori per battuta (0..1, rispetto al brano)
 //   mappa({seconds, bpm, first_beat, ...}, onda) -> { sezioni: [{t, d, battute, tipo, energia}], sicura, note,
-//     inizio: secondi della prima battuta, battuta: secondi di una battuta }
+//     inizio: secondi della prima battuta, battuta: secondi di una battuta, bassi: [quanti per battuta, 0..1] }
 // Funzioni pure; le correzioni a mano stanno in <cache>/<id>.sezioni.json (audio-lib.js).
 
 const TIPI = { intro: 'Intro', pieno: 'Pieno', break: 'Break', salita: 'Salita', drop: 'Drop', uscita: 'Uscita' };
@@ -102,7 +102,8 @@ function mappa(t, onda) {
     const da = i ? T(s.a) : 0, a = i + 1 < sez.length ? T(s.b) : seconds;
     return { t: tondo(da), d: tondo(a - da), battute: s.b - s.a, tipo: s.tipo, energia: Math.round(100 * Math.max(0, Math.min(1, max - min < 0.08 ? 0.75 : 0.15 + 0.85 * (s.forza - Math.min(min, max - 0.5)) / Math.max(0.5, max - min)))) };
   });
-  return { sezioni, sicura: !note.length, note, inizio: tondo(Math.max(0, t0)), battuta: tondo(lung, 1e6) };
+  // bassi = quanta cassa e basso c'e' in ogni battuta: dove finiscono o entrano si scambiano volentieri (scambio dei bassi)
+  return { sezioni, sicura: !note.length, note, inizio: tondo(Math.max(0, t0)), battuta: tondo(lung, 1e6), bassi: righe.map(r => tondo(r[0], 100)) };
 }
 
 // correzioni a mano: [{t, tipo}] in ordine -> sezioni intere, con le energie prese da quelle calcolate

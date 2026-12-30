@@ -746,14 +746,21 @@ impl App {
         if let Some((_, m)) = &tot { for t in &mut tes { t.ms = m.get(&t.ch).copied(); } }
         let hz = self.refresh.clamp(1.0, 60.0);
         let ora = self.started.elapsed().as_secs_f64();
-        if let Some(m) = self.prot.secondo(ora, self.sec_view.0 / hz, tot.map(|t| t.0), 1000.0 / hz, &tes) {
+        if let Some(m) = self.prot.secondo(ora, self.sec_view.0 / hz, tot.as_ref().map(|t| t.0), 1000.0 / hz, &tes) {
             let s = match m {
-                protezione::Mossa::Giu(c) => format!("protezione fps: {:.0} fps, CH{} a {} righe", self.sec_view.0, c + 1, protezione::RIGHE),
-                protezione::Mossa::Su(c) => format!("protezione fps: CH{} torna alla sua qualita'", c + 1),
+                protezione::Mossa::Giu(c, l) => format!("protezione fps: {:.0} fps, CH{} a {} righe", self.sec_view.0, c + 1, protezione::righe(l)),
+                protezione::Mossa::Su(c, 0) => format!("protezione fps: CH{} torna alla sua qualita'", c + 1),
+                protezione::Mossa::Su(c, l) => format!("protezione fps: CH{} torna a {} righe", c + 1, protezione::righe(l)),
             };
+            // chi c'era e quanto pesava: dal registro si capisce quali composizioni sono troppo
+            let chi: Vec<String> = tes.iter().filter(|t| t.onda).map(|t| {
+                let l = self.prot.livello(t.ch, t.gk);
+                format!("CH{} {}{}{}", t.ch + 1, self.engine.chans.get(t.ch).map_or("", |c| c.cfg.src.as_str()), t.ms.map_or(String::new(), |m| format!(" {m:.1} ms")), if l > 0 { format!(" ({})", protezione::righe(l)) } else { String::new() })
+            }).collect();
+            let s = format!("{s} | GPU {:.1} ms | in onda: {}", tot.as_ref().map_or(0.0, |t| t.0), chi.join(", "));
             self.line(&s);
         }
-        self.prot_giu = tes.iter().filter(|t| t.onda && self.prot.ridotto(t.ch, t.gk)).map(|t| t.ch).collect();
+        self.prot_giu = tes.iter().filter(|t| t.onda && self.prot.livello(t.ch, t.gk) > 0).map(|t| t.ch).collect();
     }
 
     fn periodic(&mut self) {
@@ -916,7 +923,10 @@ impl App {
             for (k, _) in &pv { self.pv_last.insert(k.clone(), now_i); }
         }
         scene.lighten(&need, &pv);
-        if self.engine.prot { for d in &mut scene.chans { d.lite = self.prot.ridotto(d.ch, d.gk); } }
+        if self.engine.prot {
+            for d in &mut scene.chans { d.lite = self.prot.livello(d.ch, d.gk); }
+            scene.due_micelio(&need);
+        }
         // sulla GPU salgono solo i frame dei canali che si disegnano in questo giro
         if let Some(c) = self.comp.as_mut() {
             for d in scene.chans.iter().filter(|d| d.gk == 0) {

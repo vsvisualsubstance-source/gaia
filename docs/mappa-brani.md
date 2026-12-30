@@ -80,6 +80,11 @@ Fader, alti, medi, bassi e filtro dei due canali durante il passaggio (`plancia/
   (il più lungo non oltre una volta e mezza il più corto) lo stile diventa quello: per ogni **battuta**, contata da quando si apre il
   secondo brano, il valore di mezzo degli ultimi 12. Uno scambio alla 23 resta alla 23 anche se i passaggi sono lunghi 31 e 45. Un brano fatto entrare 3 volte ha il suo stile.
   Assaggi, passaggi sotto 2 battute o sopra 64, timeline e autoplay non contano.
+- **Scambio dei bassi** (30/12, da 39 passaggi suonati): in 33 su 39 almeno uno dei due bassi si muove su un multiplo di 8 battute del
+  brano che **entra**. Il piano dalla descrizione lo rispetta (`tmScambio` in 64-timeline-music.js): fra 24, 32 e 40 preferisce
+  dove i bassi di chi esce finiscono o quelli di chi entra arrivano (`bassi` della mappa); se no 24 o 32, la più vicina a come si
+  mixa; nei passaggi corti il multiplo di 8 che ci sta. Si scrive nella cue (`mix`). Con "Decido io" non si tocca niente. Cue messe
+  a mano e playlist usano ancora lo stile generale.
 - **A mano:** pagina `/brani/`, pulsante "Come mixi": si vedono le curve e si sceglie fra "Impara da come mixo" e "Decido io" (lunghezza,
   battuta degli alti, battuta dei bassi, scambio netto o graduale). "Decido io" vale per tutti i brani.
 - **Nella timeline** lo stile è copiato (`audioTimeline.mix`, o `mix` in una cue): uno show già fatto non cambia, finché non si salva di

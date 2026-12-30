@@ -862,6 +862,12 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## Micelio e Protezione fps (0.9.24, 30/12/2026)
+
+- Nella griglia VJ parte **un solo Micelio**: il secondo non parte, né da solo né a mano, e un avviso dice su quale layer è già.
+- La Protezione fps si ricorda i Tessuti pesanti, reagisce prima e ha un secondo gradino a 540 righe; Micelio ridotto pesa circa
+  la metà. Dettagli in docs/motore-video.md, "Protezione fps".
+
 ## Rampe: "Arriva in" (0.9.23, 30/12/2026)
 
 Nella scheda **Suona** dei Tessuti, nelle due app. Il motore: "Rampe dei Tessuti" in `docs/motore-video.md`.
