@@ -6,6 +6,7 @@ use crate::{AppWindow, common, mixer_ui, outputs, sources};
 use gaia_link::link;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -32,6 +33,20 @@ pub fn send_quiet(v: Value) {
         let _ = tx.send(v.to_string());
     }
 }
+
+/// anteprime e stati mandati alla finestra e non ancora presi. Senza tetto, con la finestra occupata, si
+/// accumulavano in memoria: il 30/12/2026 la Standalone e' arrivata a 21 GB in meno di dieci minuti
+static ANTEPRIME: AtomicUsize = AtomicUsize::new(0);
+static STATI: AtomicUsize = AtomicUsize::new(0);
+/// un posto in coda: si libera da solo, anche se la finestra non c'e' piu' e la chiamata si butta
+struct Coda(&'static AtomicUsize);
+impl Coda {
+    fn entra(n: &'static AtomicUsize, max: usize) -> Option<Self> {
+        if n.fetch_add(1, Ordering::Relaxed) >= max { n.fetch_sub(1, Ordering::Relaxed); return None; }
+        Some(Self(n))
+    }
+}
+impl Drop for Coda { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::Relaxed); } }
 
 /// avvia il collegamento (una volta)
 pub fn start(url: String, ui: slint::Weak<AppWindow>) {
@@ -153,7 +168,7 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                             let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                             match v["type"].as_str() {
                                 Some("state") => {
-                                    let _ = ui.upgrade_in_event_loop(move |ui| on_state(&ui, &v));
+                                    if let Some(c) = Coda::entra(&STATI, 8) { let _ = ui.upgrade_in_event_loop(move |ui| { drop(c); on_state(&ui, &v) }); }
                                 }
                                 Some("model") => {
                                     let _ = ui.upgrade_in_event_loop(move |ui| crate::set::on_model(&ui, &v["model"]));
@@ -179,6 +194,8 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                             if b.len() <= 1 + n {
                                 continue;
                             }
+                            // prima di decodificare: se la finestra e' indietro questa anteprima si salta
+                            let Some(c) = Coda::entra(&ANTEPRIME, 24) else { continue };
                             let key = String::from_utf8_lossy(&b[1..1 + n]).to_string();
                             let mut dec = jpeg_decoder::Decoder::new(&b[1 + n..]);
                             let (Ok(rgb), Some(info)) = (dec.decode(), dec.info()) else { continue };
@@ -193,6 +210,7 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
                             }
                             let jpg = b[1 + n..].to_vec();
                             let _ = ui.upgrade_in_event_loop(move |ui| {
+                                drop(c);
                                 crate::vj::anteprima(&key, &jpg, &rgba);
                                 on_preview(&ui, key, w, h, rgba)
                             });
@@ -223,6 +241,11 @@ mod tests_fps {
 
     #[test]
     fn protezione_in_alto() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let mut v: Vec<_> = (0..5).filter_map(|_| Coda::entra(&N, 3)).collect();
+        assert_eq!((v.len(), N.load(Ordering::Relaxed)), (3, 3));
+        v.pop();
+        assert!(Coda::entra(&N, 3).is_some() && N.load(Ordering::Relaxed) == 2);
         assert_eq!(prot_giu(&json!({ "on": true, "giu": [1, 4] })), "CH2 CH5");
         assert_eq!(prot_giu(&json!({ "on": true, "giu": [0, 1, 2, 3] })), "4 Tessuti");
         assert_eq!(prot_giu(&Value::Null), "");
