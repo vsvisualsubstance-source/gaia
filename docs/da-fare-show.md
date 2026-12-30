@@ -115,6 +115,12 @@ sul msi della timeline da descrizione è poco importante per ora.
 - Latenza (note dell'8/12): buffer VBAN delle luci 40 → 30 → 20 ms, msi a 48 kHz ovunque, "Max Latency"
   di VB-Cable, crash di TD DMX col Setup sul msi.
 
+**Interfaccia (29/12/2026):** Regia, manopole dei Tessuti, mosse per Gaia ed elenco brani della Console:
+[valutazione-ui.md](valutazione-ui.md), con l'ordine consigliato.
+
+**TD e Gaia TD da riaprire (29/12/2026):** YOLO, MediaPipe, webcam contesa, copia di TD4Gaia ferma all'8/12. Punti di
+partenza nella sezione 7 di [valutazione-ui.md](valutazione-ui.md).
+
 **Da consegnare**
 - Setup nuovo della Regia (0.8.6) e di Gaia Show con undo, Spectra, Tessuto, standby e Verifica show:
   oggi ci sono solo sulla touring.

@@ -906,11 +906,11 @@ impl Mixer {
         }
     }
 
-    /// il canale si vede in programma (come la Regia web)
+    /// il canale si vede in programma (come la Regia web); uno vuoto non e' mai in onda (29/12/2026)
     pub fn on_air(&self, i: usize) -> bool {
         let Some(c) = self.chans.get(i) else { return false };
         let lvl = c.fader_to.unwrap_or(0.0).max(c.fader);
-        lvl > 0.001 && self.master > 0.001 && (c.bus == "T" || (c.bus == "A" && self.xf < 1.0) || (c.bus == "B" && self.xf > 0.0))
+        !c.src.is_empty() && lvl > 0.001 && self.master > 0.001 && (c.bus == "T" || (c.bus == "A" && self.xf < 1.0) || (c.bus == "B" && self.xf > 0.0))
     }
 
     // ---- comandi: aggiornano lo stato qui e tornano il messaggio per il motore ----
@@ -1783,6 +1783,9 @@ mod tests {
         assert_eq!((m.xf, m.trans.as_str(), m.tblend.as_str()), (0.25, "iris", "screen"));
         // in onda: CH1 su A (xf < 1), CH2 su B che sta salendo; CH3 a zero no
         assert!(m.on_air(0) && m.on_air(1) && !m.on_air(2));
+        // un canale vuoto non e' mai in onda, nemmeno col fader su
+        m.chans[2].fader = 1.0;
+        assert!(!m.on_air(2));
         // un fader toccato qui non torna indietro con lo stato vecchio
         m.set_fader(0, 0.3).unwrap();
         m.adopt(&state());

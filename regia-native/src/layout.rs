@@ -59,7 +59,8 @@ fn presets() -> Vec<(&'static str, &'static str, Lay)> {
         ("live", "Regia live / VJ", preset(&["ch", "insp"], &["pgm", "mix", "scn", "aud", "rec"], &[], &["rec"], 0.55, "bus")),
         ("teatro", "Teatro", preset(&["show"], &["pgm", "out", "mix"], &[], &["mix"], 0.54, "cues")),
         ("teatrovis", "Teatro + visual", preset(&["show", "ch", "insp"], &["pgm", "out", "mix", "aud", "scn"], &[], &["insp", "mix"], 0.54, "cues")),
-        ("timeline", "Timeline e montaggio", preset(&["ch", "insp"], &["pgm", "mix", "rec"], &["tl"], &["insp"], 0.5, "bus")),
+        // timeline e programma affiancati in alto: sotto le colonne la timeline restava fuori schermo anche a 1080p
+        ("timeline", "Timeline e montaggio", preset(&["tl", "ch"], &["pgm", "insp", "mix", "rec"], &[], &["mix", "rec"], 0.66, "none")),
         ("mapping", "Mapping e uscite", preset(&["out"], &["pgm", "mix"], &[], &[], 0.6, "outs")),
         ("vj", "VJ · griglia di clip", preset(&["vj"], &["pgm", "insp", "mix", "aud", "out"], &[], &["insp", "mix", "aud", "out"], 0.62, "none")),
     ]

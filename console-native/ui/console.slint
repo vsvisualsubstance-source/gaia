@@ -74,6 +74,9 @@ export struct TrackRow {
     deck: string,
     // BPM vicino a quello del master (anche a meta' o al doppio): si mixa senza forzare il tempo
     near: bool,
+    // copie dello stesso brano unite in questa riga, scarto dal BPM del master ("+1.2%")
+    copies: int,
+    delta: string,
     // posizione nella playlist mostrata (-1 = vista libreria)
     pl-index: int,
     // cartella musica scollegata o brano tolto dalla libreria: non si carica
@@ -174,6 +177,8 @@ component Deck inherits Rectangle {
     in property <bool> wave-3b;
     callback wave-mode();
     property <bool> grid-open: false;
+    // i due deck restano larghi uguali anche con uno vuoto
+    preferred-width: 500px;
     border-radius: 8px;
     border-width: 1px;
     border-color: d.master ? accent : Theme.line;
@@ -422,6 +427,121 @@ component Strip inherits Rectangle {
     }
 }
 
+// voce della colonna di sinistra (lista lunga): 0 tutta la libreria, 1 playlist, 2 cartella
+export struct SideRow {
+    kind: int,
+    name: string,
+    path: string,
+    depth: int,
+    count: int,
+    kids: bool,
+    open: bool,
+    sel: bool,
+}
+
+// larghezze delle colonne, uguali per intestazione e righe
+global Col {
+    out property <length> btn: 38px;
+    out property <length> bpm: 54px;
+    out property <length> key: 40px;
+    out property <length> lufs: 46px;
+    out property <length> len: 48px;
+    out property <length> pl: 32px;
+}
+
+component Head inherits Rectangle {
+    in property <string> t;
+    in property <bool> sel;
+    in property <bool> up;
+    in property <bool> enabled;
+    in property <bool> a-destra;
+    callback clicked;
+    min-width: 0px;
+    preferred-width: 0px;
+    Text {
+        width: parent.width;
+        text: root.t + (root.sel && root.enabled ? (root.up ? " ▲" : " ▼") : "");
+        color: root.sel && root.enabled ? Theme.fg : Theme.dim;
+        font-size: 11px;
+        horizontal-alignment: root.a-destra ? right : left;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Cella inherits Text {
+    color: Theme.dim;
+    font-size: 12px;
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+    preferred-width: 0px;
+}
+
+// deck ridotto della lista lunga: titolo, traccia intera, CUE, play e SYNC
+component MiniDeck inherits Rectangle {
+    in property <string> letter;
+    in property <DeckView> d;
+    in property <color> accent;
+    callback cmd(string, float);
+    callback cue(bool);
+    callback seek(float);
+    height: 64px;
+    horizontal-stretch: 1;
+    // larghezza uguale per i due deck, qualunque sia il titolo
+    min-width: 340px;
+    preferred-width: 340px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: d.master ? accent : Theme.line;
+    background: Theme.panel;
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 6px;
+        Text { text: root.letter; color: root.accent; font-size: 24px; font-weight: 800; vertical-alignment: center; }
+        Btn { text: "CUE"; width: 50px; on-color: Theme.bad; enabled: d.loaded; down => { root.cue(true); } up => { root.cue(false); } }
+        Btn {
+            text: d.playing ? "" : "▶";
+            width: 50px;
+            font-size: 18px;
+            on: d.playing;
+            enabled: d.loaded;
+            clicked => { root.cmd("deck.play", 0); }
+            if d.playing: HorizontalLayout {
+                alignment: center;
+                spacing: 5px;
+                padding-top: 17px;
+                padding-bottom: 17px;
+                Rectangle { width: 5px; background: Theme.ok; }
+                Rectangle { width: 5px; background: Theme.ok; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 10px;
+                height: 20px;
+                Cella { horizontal-stretch: 1; text: d.loaded ? d.title + (d.artist == "" ? "" : " · " + d.artist) : "— vuoto —"; color: Theme.fg; font-size: 13px; font-weight: 600; }
+                Text { text: d.key-text; color: d.key-match ? Theme.ok : d.key-weak ? Theme.dim : Theme.fg; font-size: 12px; vertical-alignment: center; }
+                Text { text: d.bpm; color: Theme.fg; font-size: 15px; font-weight: 700; vertical-alignment: center; }
+                Text { text: d.remain; color: d.ending ? Theme.bad : Theme.dim; font-size: 13px; vertical-alignment: center; }
+            }
+            Rectangle {
+                background: #111419;
+                border-radius: 4px;
+                clip: true;
+                Image { source: d.wave; width: parent.width; height: parent.height; image-fit: fill; }
+                Rectangle { x: 0; width: parent.width * d.frac; background: #00000066; }
+                Rectangle { x: parent.width * d.frac - 1px; width: 2px; background: Theme.fg; visible: d.loaded; }
+                TouchArea { clicked => { if (d.loaded) { root.seek(self.mouse-x / self.width); } } }
+            }
+        }
+        Btn { text: "SYNC"; width: 54px; font-size: 12px; on: d.sync; on-color: Theme.a; clicked => { root.cmd("deck.sync", 0); } }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Gaia · Console Audio";
     // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
@@ -575,7 +695,47 @@ export component AppWindow inherits Window {
     in property <int> played-count;
     in property <bool> bridge-on;
     in property <string> played-since;
-    property <bool> reset-ask: false;
+    // lista lunga: deck ridotti, cartelle a sinistra; righe fitte (28 px) o comode (40 px). Restano in console.json
+    in-out property <bool> long-list;
+    in-out property <bool> tight: true;
+    in-out property <bool> next-open: true;
+    callback pref(string, bool);
+    in property <[SideRow]> side;
+    callback side-pick(int, string);
+    callback side-open(string);
+    // filtri a un tocco
+    in property <bool> f-near;
+    in property <bool> f-key;
+    in property <bool> f-online;
+    in property <bool> f-dedup;
+    in property <bool> has-offline;
+    in property <string> master-ref;
+    callback chip(string);
+    // lista corta (playlist "Prossimi" del bridge)
+    in property <[TrackRow]> next;
+    callback next-move(int, int);
+    callback next-remove(int);
+    callback next-clear(bool);
+    callback next-suggest();
+    // riga scelta e tastiera
+    in-out property <string> sel-id;
+    callback row-pick(string);
+    callback list-key(string);
+    in-out property <int> folder-index;
+    property <length> row-h: root.tight ? 28px : 40px;
+    property <length> lista-w;
+    property <bool> con-cartella: root.lista-w > 860px;
+    property <bool> con-lufs: root.lista-w > 640px;
+    property <length> lista-y;
+    property <length> lista-h;
+    // porta la riga i dentro la parte visibile
+    public function porta(i: int) {
+        if (i * root.row-h < -root.lista-y) {
+            root.lista-y = -i * root.row-h;
+        } else if ((i + 1) * root.row-h > root.lista-h - root.lista-y) {
+            root.lista-y = root.lista-h - (i + 1) * root.row-h;
+        }
+    }
 
     VerticalLayout {
         padding: 8px;
@@ -630,6 +790,15 @@ export component AppWindow inherits Window {
                 Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * min(1, root.lights-level); background: Theme.ok; visible: root.lights-net; }
             }
             Btn {
+                text: "LISTA";
+                width: 64px;
+                min-height: 26px;
+                font-size: 11px;
+                on: root.long-list;
+                on-color: Theme.a;
+                clicked => { root.long-list = !root.long-list; root.pref("long", root.long-list); }
+            }
+            Btn {
                 text: "SCHEDE";
                 width: 74px;
                 min-height: 26px;
@@ -645,9 +814,36 @@ export component AppWindow inherits Window {
             InfoBtn { clicked => { root.info-open = true; } }
         }
         // dettaglio dei due deck, lungo e basso, uno sopra l'altro (come nei software DJ)
-        row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } scrub(p, dx) => { root.scrub("A", p, dx); } wheel(d, c) => { root.wheel("A", d, c); } }
-        DetailRow { letter: "B"; accent: Theme.b; img: root.detail-b; zoom-text: root.zoom-b; master: root.deck-b.master; zoom(d) => { root.zoom("B", d); } scrub(p, dx) => { root.scrub("B", p, dx); } wheel(d, c) => { root.wheel("B", d, c); } }
-        HorizontalLayout {
+        // (sempre presenti: il programma legge da qui la misura del disegno; nella lista lunga non occupano posto)
+        Rectangle {
+            height: root.long-list ? 0px : 180px;
+            visible: !root.long-list;
+            clip: true;
+            VerticalLayout {
+                height: 180px;
+                spacing: 8px;
+                row-a := DetailRow { letter: "A"; accent: Theme.a; img: root.detail-a; zoom-text: root.zoom-a; master: root.deck-a.master; zoom(d) => { root.zoom("A", d); } scrub(p, dx) => { root.scrub("A", p, dx); } wheel(d, c) => { root.wheel("A", d, c); } }
+                DetailRow { letter: "B"; accent: Theme.b; img: root.detail-b; zoom-text: root.zoom-b; master: root.deck-b.master; zoom(d) => { root.zoom("B", d); } scrub(p, dx) => { root.scrub("B", p, dx); } wheel(d, c) => { root.wheel("B", d, c); } }
+            }
+        }
+        if root.long-list: HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+            MiniDeck { letter: "A"; d: root.deck-a; accent: Theme.a; cmd(c, v) => { root.deck-cmd("A", c, v); } cue(down) => { root.deck-cue("A", down); } seek(f) => { root.deck-seek("A", f); } }
+            VerticalLayout {
+                width: 170px;
+                alignment: center;
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    Text { text: "A"; color: Theme.a; font-weight: 700; vertical-alignment: center; }
+                    HFader { horizontal-stretch: 1; opacity: root.xf-curve == 0 ? 0.35 : 1; value: root.xfader; changed(v) => { root.mix-set("", "xfader", v); } }
+                    Text { text: "B"; color: Theme.b; font-weight: 700; vertical-alignment: center; }
+                }
+            }
+            MiniDeck { letter: "B"; d: root.deck-b; accent: Theme.b; cmd(c, v) => { root.deck-cmd("B", c, v); } cue(down) => { root.deck-cue("B", down); } seek(f) => { root.deck-seek("B", f); } }
+        }
+        if !root.long-list: HorizontalLayout {
             spacing: 8px;
             vertical-stretch: 0;
             Deck {
@@ -787,8 +983,8 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     height: 34px;
-                    ComboBox {
-                        width: 220px;
+                    if !root.long-list: ComboBox {
+                        width: 180px;
                         model: root.views;
                         current-index <=> root.view-index;
                         selected => { root.view(self.current-index); }
@@ -797,12 +993,20 @@ export component AppWindow inherits Window {
                         horizontal-stretch: 2;
                         placeholder-text: "Cerca titolo, artista o cartella";
                         edited(t) => { root.filter(t); }
+                        // Invio: si passa alla lista con le frecce
+                        accepted => { fuoco.focus(); root.list-key("first"); }
                     }
-                    if !root.in-playlist: ComboBox {
+                    if !root.in-playlist && !root.long-list: ComboBox {
                         horizontal-stretch: 1;
                         model: root.folders;
+                        current-index <=> root.folder-index;
                         selected(f) => { root.folder(f); }
                     }
+                    // filtri rispetto al brano master (124.0 · 8A)
+                    if !root.in-playlist: Btn { text: "BPM ±6%"; width: 68px; font-size: 12px; on: root.f-near; enabled: root.master-ref != "" || root.f-near; clicked => { root.chip("near"); } }
+                    if !root.in-playlist: Btn { text: "Tonalità"; width: 68px; font-size: 12px; on: root.f-key; enabled: root.master-ref != "" || root.f-key; clicked => { root.chip("key"); } }
+                    if !root.in-playlist && root.has-offline: Btn { text: "Collegati"; width: 74px; font-size: 12px; on: root.f-online; on-color: Theme.a; clicked => { root.chip("online"); } }
+                    if !root.in-playlist: Btn { text: "1 copia"; width: 60px; font-size: 12px; on: root.f-dedup; on-color: Theme.a; clicked => { root.chip("dedup"); } }
                     Btn {
                         text: "✓ " + root.played-count + (root.hide-played-on ? " nascosti" : " suonati");
                         width: 116px;
@@ -812,7 +1016,7 @@ export component AppWindow inherits Window {
                         enabled: root.bridge-on;
                         clicked => { root.hide-played(); }
                     }
-                    ConfirmBtn {
+                    if root.long-list || root.panel == 1: ConfirmBtn {
                         label: "Nuova sessione";
                         ask: "Azzera i suonati?";
                         width: 130px;
@@ -839,7 +1043,15 @@ export component AppWindow inherits Window {
                         clicked => { root.panel = root.panel == 2 ? 0 : 2; }
                         if root.an-running: Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * root.an-frac; background: Theme.ok; }
                     }
-                    Text { text: root.tracks-info; color: Theme.dim; vertical-alignment: center; }
+                    Btn { text: root.tight ? "Fitte" : "Comode"; width: 64px; font-size: 12px; clicked => { root.tight = !root.tight; root.pref("tight", root.tight); } }
+                    Btn {
+                        text: "PROSSIMI " + root.next.length;
+                        width: 100px;
+                        font-size: 12px;
+                        on: root.next-open;
+                        on-color: Theme.a;
+                        clicked => { root.next-open = !root.next-open; root.pref("next", root.next-open); }
+                    }
                 }
                 // pannello PLAYLIST: nuova (vuota o dalla cartella), destinazione del +, gestione di quella mostrata
                 if root.panel == 1: HorizontalLayout {
@@ -964,77 +1176,184 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                // intestazione: tocco = ordina per quella colonna (di nuovo = al contrario); in una playlist vale il suo ordine
                 HorizontalLayout {
                     spacing: 8px;
-                    height: 22px;
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    Rectangle { width: 3 * 44px + 16px; }
-                    for c in [{k: "title", t: "Titolo"}, {k: "artist", t: "Artista"}, {k: "folder", t: "Cartella"}]: Rectangle {
+                    vertical-stretch: 1;
+                    // lista lunga: libreria, playlist e cartelle ad albero
+                    if root.long-list: Rectangle {
+                        width: 210px;
+                        border-radius: 6px;
+                        background: #00000033;
+                        ListView {
+                            width: 100%;
+                            height: 100%;
+                            for d in root.side: Rectangle {
+                                height: 30px;
+                                background: d.sel ? Theme.a.with-alpha(0.18) : transparent;
+                                TouchArea { clicked => { root.side-pick(d.kind, d.path); } }
+                                Text {
+                                    x: 26px + d.depth * 12px;
+                                    width: parent.width - self.x - 52px;
+                                    height: parent.height;
+                                    text: d.name;
+                                    color: d.sel ? Theme.a : d.kind == 2 ? Theme.fg : Theme.warn;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text { x: parent.width - 58px; width: 44px; height: parent.height; text: d.count; color: Theme.dim; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                                if d.kids: Rectangle {
+                                    x: d.depth * 12px;
+                                    width: 26px;
+                                    Text { text: d.open ? "▾" : "▸"; color: Theme.dim; font-size: 13px; }
+                                    TouchArea { clicked => { root.side-open(d.path); } }
+                                }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                            }
+                        }
+                    }
+                    centro := VerticalLayout {
                         horizontal-stretch: 1;
-                        Text {
-                            x: 0;
-                            text: root.in-playlist ? "" : c.t + (root.sort-key == c.k ? (root.sort-up ? " ▲" : " ▼") : "");
-                            color: root.sort-key == c.k ? Theme.fg : Theme.dim;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                        }
-                        TouchArea { enabled: !root.in-playlist; clicked => { root.sort(c.k); } }
-                    }
-                    for c in [{k: "bpm", t: "BPM"}, {k: "key", t: "Ton."}, {k: "lufs", t: "LUFS"}, {k: "seconds", t: "Durata"}]: Rectangle {
-                        width: c.k == "bpm" ? 60px : c.k == "key" ? 44px : 50px;
-                        Text {
-                            width: parent.width;
-                            text: root.in-playlist ? c.t : (root.sort-key == c.k ? (root.sort-up ? "▲ " : "▼ ") : "") + c.t;
-                            color: root.sort-key == c.k && !root.in-playlist ? Theme.fg : Theme.dim;
-                            font-size: 11px;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
-                        TouchArea { enabled: !root.in-playlist; clicked => { root.sort(c.k); } }
-                    }
-                    if root.in-playlist: Rectangle { width: 3 * 34px + 8px; }
-                }
-                ListView {
-                    for t in root.tracks: Rectangle {
-                        height: 40px;
-                        background: t.deck != "" ? #ffffff0d : transparent;
-                        // brano su un deck: barra col colore del deck
-                        Rectangle {
-                            x: 0;
-                            width: 3px;
-                            visible: t.deck != "";
-                            background: t.deck == "B" ? Theme.b : Theme.a;
-                        }
+                        spacing: 2px;
+                        // intestazione: tocco = ordina per quella colonna (di nuovo = al contrario); in una playlist vale il suo ordine
                         HorizontalLayout {
                             spacing: 8px;
+                            height: 22px;
                             padding-left: 4px;
                             padding-right: 4px;
-                            Btn { text: "A"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.a; enabled: !t.missing; clicked => { root.load("A", t.id); } }
-                            Btn { text: "B"; width: 44px; height: 34px; y: 3px; on: true; on-color: Theme.b; enabled: !t.missing; clicked => { root.load("B", t.id); } }
-                            Btn { text: "＋"; width: 44px; height: 34px; y: 3px; enabled: root.bridge-on && !t.missing; clicked => { root.pl-add(t.id); } }
-                            Rectangle {
-                                horizontal-stretch: 3;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Text {
-                                        text: (t.played ? "✓ " : "") + (t.deck != "" ? "[" + t.deck + "] " : "") + t.title;
-                                        color: t.missing ? Theme.bad : t.played && t.deck == "" ? Theme.dim : Theme.fg;
-                                        overflow: elide;
-                                    }
-                                    Text { text: t.artist == "" ? t.folder : t.artist + " · " + t.folder; color: Theme.dim; font-size: 11px; overflow: elide; }
+                            Text { width: 3 * Col.btn + 16px; text: root.tracks-info; color: Theme.dim; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                            Head { horizontal-stretch: 3; t: "Titolo"; sel: root.sort-key == "title"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("title"); } }
+                            Head { horizontal-stretch: 2; t: "Artista"; sel: root.sort-key == "artist"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("artist"); } }
+                            if root.con-cartella: Head { horizontal-stretch: 2; t: "Cartella"; sel: root.sort-key == "folder"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("folder"); } }
+                            Head { width: Col.bpm; a-destra: true; t: "BPM"; sel: root.sort-key == "bpm"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("bpm"); } }
+                            Head { width: Col.key; a-destra: true; t: "Ton."; sel: root.sort-key == "key"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("key"); } }
+                            if root.con-lufs: Head { width: Col.lufs; a-destra: true; t: "LUFS"; sel: root.sort-key == "lufs"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("lufs"); } }
+                            Head { width: Col.len; a-destra: true; t: "Durata"; sel: root.sort-key == "seconds"; up: root.sort-up; enabled: !root.in-playlist; clicked => { root.sort("seconds"); } }
+                            if root.in-playlist: Rectangle { width: 3 * Col.pl + 16px; }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            // frecce e pagina = scorre, Invio = sul deck libero, A / B = su quel deck, + = nei Prossimi
+                            fuoco := FocusScope {
+                                width: 0px;
+                                height: 0px;
+                                key-pressed(e) => {
+                                    if (e.text == Key.DownArrow) { root.list-key("down"); return accept; }
+                                    if (e.text == Key.UpArrow) { root.list-key("up"); return accept; }
+                                    if (e.text == Key.PageDown) { root.list-key("pgdn"); return accept; }
+                                    if (e.text == Key.PageUp) { root.list-key("pgup"); return accept; }
+                                    if (e.text == Key.Home) { root.list-key("first"); return accept; }
+                                    if (e.text == Key.Return) { root.list-key("load"); return accept; }
+                                    if (e.text == "a" || e.text == "A") { root.list-key("a"); return accept; }
+                                    if (e.text == "b" || e.text == "B") { root.list-key("b"); return accept; }
+                                    if (e.text == "+") { root.list-key("+"); return accept; }
+                                    return reject;
                                 }
                             }
-                            Text { text: t.bpm; color: t.near ? Theme.ok : (t.played ? Theme.dim : Theme.fg); width: 60px; horizontal-alignment: right; vertical-alignment: center; }
-                            Text { text: t.key; color: t.key-match ? Theme.ok : t.key-weak || t.played ? Theme.dim : Theme.fg; font-weight: t.key-match ? 700 : 400; width: 44px; horizontal-alignment: right; vertical-alignment: center; }
-                            Text { text: t.lufs; color: Theme.dim; width: 50px; horizontal-alignment: right; vertical-alignment: center; }
-                            Text { text: t.len; color: Theme.dim; width: 50px; horizontal-alignment: right; vertical-alignment: center; }
-                            if t.pl-index >= 0: Btn { text: "▲"; width: 34px; height: 34px; y: 3px; font-size: 11px; clicked => { root.pl-move(t.pl-index, -1); } }
-                            if t.pl-index >= 0: Btn { text: "▼"; width: 34px; height: 34px; y: 3px; font-size: 11px; clicked => { root.pl-move(t.pl-index, 1); } }
-                            if t.pl-index >= 0: Btn { text: "×"; width: 34px; height: 34px; y: 3px; font-size: 11px; on-color: Theme.bad; clicked => { root.pl-remove(t.pl-index); } }
+                            lista := ListView {
+                                width: 100%;
+                                height: 100%;
+                                content-y <=> root.lista-y;
+                                init => { root.lista-w = self.width; root.lista-h = self.visible-height; }
+                                changed width => { root.lista-w = self.width; }
+                                changed visible-height => { root.lista-h = self.visible-height; }
+                                for t in root.tracks: Rectangle {
+                                    height: root.row-h;
+                                    background: t.id == root.sel-id ? Theme.a.with-alpha(0.16) : t.deck != "" ? #ffffff0d : transparent;
+                                    // brano su un deck: barra col colore del deck
+                                    Rectangle {
+                                        x: 0;
+                                        width: 3px;
+                                        visible: t.deck != "";
+                                        background: t.deck == "B" ? Theme.b : Theme.a;
+                                    }
+                                    TouchArea {
+                                        clicked => { root.sel-id = t.id; root.row-pick(t.id); fuoco.focus(); }
+                                        double-clicked => { root.sel-id = t.id; root.row-pick(t.id); root.list-key("load"); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        padding-left: 4px;
+                                        padding-right: 4px;
+                                        padding-top: root.tight ? 1px : 3px;
+                                        padding-bottom: root.tight ? 2px : 4px;
+                                        Btn { text: "A"; width: Col.btn; min-height: 24px; font-size: 12px; on: true; on-color: Theme.a; enabled: !t.missing; clicked => { root.load("A", t.id); } }
+                                        Btn { text: "B"; width: Col.btn; min-height: 24px; font-size: 12px; on: true; on-color: Theme.b; enabled: !t.missing; clicked => { root.load("B", t.id); } }
+                                        Btn { text: "＋"; width: Col.btn; min-height: 24px; font-size: 12px; enabled: root.bridge-on && !t.missing; clicked => { root.pl-add(t.id); } }
+                                        Cella {
+                                            horizontal-stretch: 3;
+                                            text: (t.played ? "✓ " : "") + (t.deck != "" ? "[" + t.deck + "] " : "") + t.title + (t.copies > 1 ? "  ×" + t.copies : "");
+                                            color: t.missing ? Theme.bad : t.played && t.deck == "" ? Theme.dim : Theme.fg;
+                                            font-size: 13px;
+                                        }
+                                        Cella { horizontal-stretch: 2; text: t.artist; }
+                                        if root.con-cartella: Cella { horizontal-stretch: 2; text: t.folder; font-size: 11px; }
+                                        Cella { width: Col.bpm; text: t.bpm; color: t.near ? Theme.ok : t.played ? Theme.dim : Theme.fg; font-size: 13px; horizontal-alignment: right; }
+                                        Cella { width: Col.key; text: t.key; color: t.key-match ? Theme.ok : t.key-weak || t.played ? Theme.dim : Theme.fg; font-weight: t.key-match ? 700 : 400; font-size: 13px; horizontal-alignment: right; }
+                                        if root.con-lufs: Cella { width: Col.lufs; text: t.lufs; horizontal-alignment: right; }
+                                        Cella { width: Col.len; text: t.len; horizontal-alignment: right; }
+                                        if t.pl-index >= 0: Btn { text: "▲"; width: Col.pl; min-height: 24px; font-size: 11px; clicked => { root.pl-move(t.pl-index, -1); } }
+                                        if t.pl-index >= 0: Btn { text: "▼"; width: Col.pl; min-height: 24px; font-size: 11px; clicked => { root.pl-move(t.pl-index, 1); } }
+                                        if t.pl-index >= 0: Btn { text: "×"; width: Col.pl; min-height: 24px; font-size: 11px; on-color: Theme.bad; clicked => { root.pl-remove(t.pl-index); } }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                }
+                            }
                         }
-                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    }
+                    // lista corta: cosa si suona dopo
+                    if root.next-open: Rectangle {
+                        width: 300px;
+                        border-radius: 6px;
+                        background: #00000033;
+                        VerticalLayout {
+                            padding: 4px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 4px;
+                                Btn { text: "Suggerisci"; min-height: 28px; horizontal-stretch: 1; font-size: 12px; on: true; on-color: Theme.a; enabled: root.bridge-on; clicked => { root.next-suggest(); } }
+                                Btn { text: "Togli suonati"; min-height: 28px; width: 96px; font-size: 12px; enabled: root.bridge-on && root.next.length > 0; clicked => { root.next-clear(true); } }
+                                ConfirmBtn { label: "Svuota"; ask: "Sicuro?"; min-height: 28px; width: 64px; font-size: 12px; enabled: root.bridge-on && root.next.length > 0; confirmed => { root.next-clear(false); } }
+                            }
+                            if root.next.length == 0: Text {
+                                vertical-stretch: 1;
+                                text: "＋ su un brano lo mette qui.\nSuggerisci parte dal brano sul deck.";
+                                color: Theme.dim;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            if root.next.length > 0: ListView {
+                                vertical-stretch: 1;
+                                for t[i] in root.next: Rectangle {
+                                    height: 56px;
+                                    background: t.deck != "" ? #ffffff0d : transparent;
+                                    VerticalLayout {
+                                        padding: 2px;
+                                        padding-right: 8px;
+                                        Cella {
+                                            height: 20px;
+                                            text: (i + 1) + ". " + (t.played ? "✓ " : "") + (t.deck != "" ? "[" + t.deck + "] " : "") + t.title + (t.artist == "" ? "" : " · " + t.artist);
+                                            color: t.missing ? Theme.bad : t.played && t.deck == "" ? Theme.dim : Theme.fg;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            height: 30px;
+                                            Cella { horizontal-stretch: 1; text: t.bpm + (t.delta == "" ? "" : " " + t.delta); color: t.near ? Theme.ok : Theme.dim; font-size: 11px; }
+                                            Cella { width: 26px; text: t.key; color: t.key-match ? Theme.ok : Theme.dim; font-size: 11px; }
+                                            Btn { text: "A"; width: 34px; min-height: 28px; font-size: 12px; on: true; on-color: Theme.a; enabled: !t.missing; clicked => { root.load("A", t.id); } }
+                                            Btn { text: "B"; width: 34px; min-height: 28px; font-size: 12px; on: true; on-color: Theme.b; enabled: !t.missing; clicked => { root.load("B", t.id); } }
+                                            Btn { text: "▲"; width: 28px; min-height: 28px; font-size: 11px; enabled: i > 0; clicked => { root.next-move(i, i - 1); } }
+                                            Btn { text: "▼"; width: 28px; min-height: 28px; font-size: 11px; enabled: i < root.next.length - 1; clicked => { root.next-move(i, i + 1); } }
+                                            Btn { text: "×"; width: 28px; min-height: 28px; font-size: 11px; clicked => { root.next-remove(i); } }
+                                        }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                }
+                            }
+                        }
                     }
                 }
             }

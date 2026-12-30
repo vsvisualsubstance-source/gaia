@@ -354,11 +354,11 @@ fn settings_path() -> Option<std::path::PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("GaiaConsole").join("console.json"))
 }
 
-fn settings_read() -> serde_json::Value {
+pub(crate) fn settings_read() -> serde_json::Value {
     settings_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| json!({}))
 }
 
-fn settings_write(v: &serde_json::Value) {
+pub(crate) fn settings_write(v: &serde_json::Value) {
     if let Some(p) = settings_path() {
         let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
         let _ = std::fs::write(&p, serde_json::to_string_pretty(v).unwrap_or_default());

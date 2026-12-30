@@ -42,6 +42,21 @@ pub(crate) struct Lib {
     pub(crate) btx: Option<Sender<String>>,
     /// indirizzo http del bridge (127.0.0.1:8080), per sfogliare le cartelle
     pub(crate) host: String,
+    /// le playlist del bridge sono arrivate: prima non si salva niente, se no la lista vuota di qui
+    /// cancellerebbe quelle vere
+    pub(crate) pl_ready: bool,
+    /// filtri a un tocco: vicino al BPM del master, tonalita' compatibile, solo dischi collegati
+    pub(crate) near_only: bool,
+    pub(crate) key_only: bool,
+    pub(crate) online_only: bool,
+    /// lo stesso brano in piu' cartelle = una riga sola
+    pub(crate) dedup: bool,
+    /// albero delle cartelle: (percorso, brani dentro, ha sottocartelle), in ordine, e quelle aperte
+    pub(crate) tree: Vec<(String, usize, bool)>,
+    pub(crate) open: HashSet<String>,
+    /// brano scelto nella lista (tastiera)
+    pub(crate) sel: String,
+    pub(crate) next: Rc<VecModel<TrackRow>>,
 }
 
 impl Default for Lib {
@@ -65,16 +80,66 @@ impl Default for Lib {
             analyze: Value::Null,
             btx: None,
             host: String::new(),
+            pl_ready: false,
+            near_only: false,
+            key_only: false,
+            online_only: false,
+            dedup: true,
+            tree: Vec::new(),
+            open: HashSet::new(),
+            sel: String::new(),
+            next: Rc::new(VecModel::default()),
         }
     }
 }
 
 pub(crate) const ALL_FOLDERS: &str = "Tutte le cartelle";
 pub(crate) const ALL_TRACKS: &str = "Tutta la libreria";
+/// la lista corta e' una playlist come le altre, con questo id: la vedono Plancia e autoplay
+pub(crate) const PROSSIMI: &str = "pl-prossimi";
+/// quanti brani aggiunge SUGGERISCI
+const SUGGERITI: usize = 6;
 
 /// BPM vicino al master: entro il 6 %, anche a meta' o al doppio
 pub(crate) fn bpm_near(bpm: f64, master: f64) -> bool {
     bpm > 0.0 && master > 0.0 && [0.5, 1.0, 2.0].iter().any(|f| ((bpm * f) / master - 1.0).abs() <= 0.06)
+}
+
+/// scarto dal master in frazione (0.02 = +2 %), al tempo piu' vicino fra meta', uguale e doppio
+pub(crate) fn bpm_delta(bpm: f64, master: f64) -> Option<f64> {
+    if bpm <= 0.0 || master <= 0.0 {
+        return None;
+    }
+    [0.5, 1.0, 2.0].iter().map(|f| bpm * f / master - 1.0).min_by(|a, b| a.abs().total_cmp(&b.abs()))
+}
+
+/// stesso brano in cartelle diverse: artista, titolo e durata uguali (senza artista non si rischia)
+pub(crate) fn dup_key(t: &Track) -> Option<String> {
+    (!t.artist.is_empty() && !t.title.is_empty() && t.seconds > 0.0).then(|| format!("{}\u{1}{}\u{1}{}", t.artist.to_lowercase(), t.title.to_lowercase(), t.seconds.round()))
+}
+
+/// la cartella `f` o una sua sottocartella
+pub(crate) fn in_folder(folder: &str, f: &str) -> bool {
+    folder == f || (folder.starts_with(f) && folder.as_bytes().get(f.len()) == Some(&b'/'))
+}
+
+/// cartelle dei brani con le superiori, in ordine d'albero: (percorso, brani dentro, ha sottocartelle)
+pub(crate) fn folder_tree(all: &[Track]) -> Vec<(String, usize, bool)> {
+    let mut n: HashMap<&str, usize> = HashMap::new();
+    let mut kids: HashSet<&str> = HashSet::new();
+    for t in all.iter().filter(|t| !t.folder.is_empty()) {
+        let mut p = t.folder.as_str();
+        loop {
+            *n.entry(p).or_default() += 1;
+            let Some((up, _)) = p.rsplit_once('/').filter(|(u, _)| !u.is_empty()) else { break };
+            kids.insert(up);
+            p = up;
+        }
+    }
+    let mut v: Vec<(String, usize, bool)> = n.into_iter().map(|(p, c)| (p.to_string(), c, kids.contains(p))).collect();
+    // la barra prima di ogni altro carattere: le sottocartelle subito sotto la loro cartella
+    v.sort_by_cached_key(|x| x.0.to_lowercase().replace('/', "\u{1}"));
+    v
 }
 
 pub(crate) fn pl_tracks(p: &Value) -> Vec<String> {
@@ -104,8 +169,75 @@ pub(crate) fn new_pl_id() -> String {
 }
 
 impl Lib {
+    /// playlist senza la lista corta, nell'ordine del bridge
+    pub(crate) fn altre(&self) -> impl Iterator<Item = &Value> {
+        self.playlists.iter().filter(|p| p["id"] != PROSSIMI)
+    }
+
     pub(crate) fn playlist(&self, id: &str) -> Option<&Value> {
         self.playlists.iter().find(|p| p["id"] == id)
+    }
+
+    pub(crate) fn next_ids(&self) -> Vec<String> {
+        self.playlist(PROSSIMI).map(pl_tracks).unwrap_or_default()
+    }
+
+    /// cambia la lista corta; la crea la prima volta
+    pub(crate) fn next_edit(&mut self, f: impl FnOnce(&mut Vec<String>)) {
+        let mut list = self.playlists.clone();
+        let i = list.iter().position(|p| p["id"] == PROSSIMI).unwrap_or_else(|| {
+            list.push(json!({"id": PROSSIMI, "name": "Prossimi", "tracks": []}));
+            list.len() - 1
+        });
+        let mut t = pl_tracks(&list[i]);
+        f(&mut t);
+        list[i]["tracks"] = json!(t);
+        list[i]["updated"] = json!(iso_now());
+        self.save_playlists(list);
+    }
+
+    /// chiavi dei brani suonati: vale per tutte le copie dello stesso brano
+    fn played_keys(&self) -> HashSet<String> {
+        self.all.iter().filter(|t| self.played.contains(&t.id)).filter_map(dup_key).collect()
+    }
+
+    /// brani da mettere dopo: BPM vicino, tonalita' compatibile, volume simile, mai suonati. Ognuno si
+    /// sceglie rispetto a quello prima, a partire dall'ultimo dei Prossimi o dal deck master
+    pub(crate) fn suggest(&self) -> Vec<String> {
+        let next = self.next_ids();
+        let find = |id: &str| self.all.iter().find(|t| t.id == id);
+        let last = next.iter().rev().find_map(|id| find(id));
+        let bpm = if self.master_bpm > 0.0 { self.master_bpm } else { last.map(|t| t.bpm).unwrap_or(0.0) };
+        let from = last.or_else(|| self.decks.iter().find_map(|id| find(id)));
+        let mut key = from.map(|t| t.camelot.clone()).filter(|k| !k.is_empty()).unwrap_or_else(|| self.master_key.clone());
+        let mut lufs = from.and_then(|t| t.lufs);
+        let mut used: HashSet<String> = self.played_keys();
+        used.extend(next.iter().chain(&self.decks).filter_map(|id| find(id)).filter_map(dup_key));
+        let mut pool: Vec<&Track> = self
+            .all
+            .iter()
+            .filter(|t| !t.offline && !self.played.contains(&t.id) && !next.contains(&t.id) && !self.decks.contains(&t.id))
+            .filter(|t| (self.folder.is_empty() || in_folder(&t.folder, &self.folder)) && bpm_near(t.bpm, bpm))
+            .filter(|t| dup_key(t).is_none_or(|k| !used.contains(&k)))
+            .collect();
+        let mut out = Vec::new();
+        while out.len() < SUGGERITI {
+            let cost = |t: &Track| {
+                let b = bpm_delta(t.bpm, bpm).unwrap_or(1.0).abs() * 50.0;
+                let k = if key.is_empty() || t.camelot.is_empty() { 1.5 } else if library::key_match(&t.camelot, &key) { 0.0 } else { 4.0 };
+                let l = match (t.lufs, lufs) { (Some(a), Some(b)) => (a - b).abs() * 0.3, _ => 0.6 };
+                b + k + l
+            };
+            let Some(best) = pool.iter().copied().min_by(|a, b| cost(a).total_cmp(&cost(b)).then(a.id.cmp(&b.id))) else { break };
+            if !best.camelot.is_empty() {
+                key = best.camelot.clone();
+            }
+            lufs = best.lufs.or(lufs);
+            let k = dup_key(best);
+            pool.retain(|t| t.id != best.id && (k.is_none() || dup_key(t) != k));
+            out.push(best.id.clone());
+        }
+        out
     }
 
     pub(crate) fn row(&self, t: &Track, pl_index: i32) -> TrackRow {
@@ -126,6 +258,8 @@ impl Lib {
             key_match: !self.master_key.is_empty() && library::key_match(&t.camelot, &self.master_key),
             key_weak: !t.camelot.is_empty() && t.key_conf < 0.25,
             lufs: t.lufs.map(|v| format!("{v:.1}")).unwrap_or_default().into(),
+            copies: 1,
+            delta: bpm_delta(t.bpm, self.master_bpm).map(|d| format!("{:+.1}%", d * 100.0)).unwrap_or_default().into(),
         }
     }
 
@@ -142,11 +276,40 @@ impl Lib {
                 })
                 .collect();
         }
+        let pk = self.played_keys();
+        let suonato = |t: &Track| self.played.contains(&t.id) || (!pk.is_empty() && dup_key(t).is_some_and(|k| pk.contains(&k)));
         let mut list: Vec<&Track> = self
             .all
             .iter()
-            .filter(|t| (self.folder.is_empty() || t.folder == self.folder) && library::matches(t, &self.q) && !(self.hide_played && self.played.contains(&t.id)))
+            .filter(|t| (self.folder.is_empty() || in_folder(&t.folder, &self.folder)) && library::matches(t, &self.q) && !(self.hide_played && suonato(t)))
+            .filter(|t| !(self.online_only && t.offline))
+            // senza un brano sul deck master i filtri di BPM e tonalita' non hanno con che confrontare
+            .filter(|t| !(self.near_only && self.master_bpm > 0.0) || bpm_near(t.bpm, self.master_bpm))
+            .filter(|t| !(self.key_only && !self.master_key.is_empty()) || library::key_match(&t.camelot, &self.master_key))
             .collect();
+        let mut copies: HashMap<String, i32> = HashMap::new();
+        if self.dedup {
+            // delle copie resta quella su un deck, poi quella che si puo' caricare, poi la piu' analizzata
+            let score = |t: &Track| self.decks.contains(&t.id) as u8 * 4 + !t.offline as u8 * 2 + !t.camelot.is_empty() as u8;
+            let mut at: HashMap<String, usize> = HashMap::new();
+            let mut one: Vec<&Track> = Vec::with_capacity(list.len());
+            for t in list {
+                let Some(k) = dup_key(t) else { one.push(t); continue };
+                match at.get(&k) {
+                    Some(&i) => {
+                        *copies.entry(k).or_insert(1) += 1;
+                        if score(t) > score(one[i]) {
+                            one[i] = t;
+                        }
+                    }
+                    None => {
+                        at.insert(k, one.len());
+                        one.push(t);
+                    }
+                }
+            }
+            list = one;
+        }
         let key = |t: &Track| -> (f64, String) {
             match self.sort.as_str() {
                 "bpm" => (t.bpm, String::new()),
@@ -158,17 +321,26 @@ impl Lib {
                 _ => (0.0, format!("{}\u{1}{}", t.folder.to_lowercase(), t.title.to_lowercase())),
             }
         };
-        list.sort_by(|a, b| {
-            let (x, y) = (key(a), key(b));
+        let mut list: Vec<((f64, String), &Track)> = list.into_iter().map(|t| (key(t), t)).collect();
+        list.sort_by(|(x, _), (y, _)| {
             let o = x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal).then(x.1.cmp(&y.1));
             if self.up { o } else { o.reverse() }
         });
-        list.into_iter().take(3000).map(|t| self.row(t, -1)).collect()
+        list.into_iter()
+            .map(|(_, t)| {
+                let mut r = self.row(t, -1);
+                r.played = suonato(t);
+                if !copies.is_empty() {
+                    r.copies = dup_key(t).and_then(|k| copies.get(&k).copied()).unwrap_or(1);
+                }
+                r
+            })
+            .collect()
     }
 
     /// brani di una cartella (anche le sottocartelle), nell'ordine dei file (come la Plancia)
     pub(crate) fn folder_tracks(&self, f: &str) -> Vec<String> {
-        let mut v: Vec<&Track> = self.all.iter().filter(|t| t.folder == f || t.folder.starts_with(&format!("{f}/"))).collect();
+        let mut v: Vec<&Track> = self.all.iter().filter(|t| in_folder(&t.folder, f)).collect();
         v.sort_by_key(|t| t.path.to_lowercase());
         v.into_iter().map(|t| t.id.clone()).collect()
     }
@@ -191,6 +363,9 @@ impl Lib {
     /// salva le playlist sul bridge (le rimanda a tutti, Plancia compresa) e le tiene subito qui
     pub(crate) fn save_playlists(&mut self, list: Vec<Value>) {
         self.playlists = list;
+        if !self.pl_ready {
+            return;
+        }
         self.send(json!({"type": "audio_playlists_set", "playlists": self.playlists}));
     }
 
@@ -247,21 +422,20 @@ pub(crate) fn lib_refresh(ui: &AppWindow) {
         if !l.view.is_empty() && l.playlist(&l.view.clone()).is_none() {
             l.view.clear();
         }
-        if !l.target.is_empty() && l.playlist(&l.target.clone()).is_none() {
-            l.target.clear();
-        }
-        // senza scelta, il + aggiunge alla prima playlist (quella che la tendina mostra)
-        if l.target.is_empty() {
-            l.target = l.playlists.first().and_then(|p| p["id"].as_str()).unwrap_or("").to_string();
+        // senza scelta, il + aggiunge ai Prossimi
+        if l.target.is_empty() || l.playlist(&l.target.clone()).is_none() {
+            l.target = PROSSIMI.into();
         }
         let r = l.rows();
         let n = r.len();
         let pl = l.playlist(&l.view).cloned();
-        let filtered = !l.q.is_empty() || !l.folder.is_empty() || l.hide_played;
+        let filtered = !l.q.is_empty() || !l.folder.is_empty() || l.hide_played || l.online_only || l.near_only || l.key_only;
+        let doppi: i32 = r.iter().map(|x| x.copies - 1).sum();
         ui.set_tracks_info(match &pl {
             Some(p) => format!("{} brani", pl_tracks(p).len()).into(),
             None if l.all.is_empty() => "lettura della libreria...".into(),
             None if filtered => format!("{n} di {}", l.all.len()).into(),
+            None if doppi > 0 => format!("{n} · {doppi} doppioni").into(),
             None => format!("{} tracce", l.all.len()).into(),
         });
         ui.set_played_count(l.all.iter().filter(|t| l.played.contains(&t.id)).count() as i32);
@@ -291,14 +465,53 @@ pub(crate) fn lib_refresh(ui: &AppWindow) {
         if ui.get_view_index() != vi {
             ui.set_view_index(vi);
         }
-        let mut targets: Vec<SharedString> = l.playlists.iter().map(|p| SharedString::from(p["name"].as_str().unwrap_or("?"))).collect();
-        if targets.is_empty() {
-            targets.push("(nessuna playlist)".into());
-        }
+        // Prossimi per prima, anche se non e' ancora nata
+        let mut targets = vec![SharedString::from("Prossimi")];
+        targets.extend(l.altre().map(|p| SharedString::from(p["name"].as_str().unwrap_or("?"))));
         if changed(1, &targets) {
             ui.set_targets(ModelRc::new(VecModel::from(targets)));
         }
-        ui.set_target_index(l.playlists.iter().position(|p| p["id"] == l.target.as_str()).map(|i| i as i32).unwrap_or(0));
+        ui.set_target_index(l.altre().position(|p| p["id"] == l.target.as_str()).map(|i| i as i32 + 1).unwrap_or(0));
+        ui.set_folder_index(l.tree.iter().position(|x| x.0 == l.folder).map_or(0, |i| i as i32 + 1));
+        // filtri
+        ui.set_f_near(l.near_only);
+        ui.set_f_key(l.key_only);
+        ui.set_f_online(l.online_only);
+        ui.set_f_dedup(l.dedup);
+        ui.set_has_offline(l.all.iter().any(|t| t.offline));
+        ui.set_master_ref(if l.master_bpm > 0.0 { format!("{:.1}{}", l.master_bpm, if l.master_key.is_empty() { String::new() } else { format!(" · {}", l.master_key) }).into() } else { "".into() });
+        // lista corta
+        let by: HashMap<&str, &Track> = l.all.iter().map(|t| (t.id.as_str(), t)).collect();
+        let next: Vec<TrackRow> = l
+            .next_ids()
+            .iter()
+            .enumerate()
+            .map(|(i, id)| match by.get(id.as_str()) {
+                Some(t) => l.row(t, i as i32),
+                None => l.row(&Track { id: id.clone(), title: "(brano non più in libreria)".into(), offline: true, ..Default::default() }, i as i32),
+            })
+            .collect();
+        l.next.set_vec(next);
+        // colonna di sinistra della lista lunga: libreria, playlist, cartelle aperte
+        let mut side = vec![SideRow { kind: 0, name: ALL_TRACKS.into(), count: l.all.len() as i32, sel: l.view.is_empty() && l.folder.is_empty(), ..Default::default() }];
+        side.extend(l.playlists.iter().map(|p| {
+            let id = p["id"].as_str().unwrap_or("");
+            SideRow { kind: 1, name: p["name"].as_str().unwrap_or("?").into(), path: id.into(), count: pl_tracks(p).len() as i32, sel: l.view == id, ..Default::default() }
+        }));
+        side.extend(l.tree.iter().filter(|(p, ..)| p.match_indices('/').all(|(i, _)| l.open.contains(&p[..i]))).map(|(p, c, kids)| SideRow {
+            kind: 2,
+            name: p.rsplit('/').next().unwrap_or(p).into(),
+            path: p.clone().into(),
+            depth: p.matches('/').count() as i32,
+            count: *c as i32,
+            kids: *kids,
+            open: l.open.contains(p),
+            sel: l.view.is_empty() && l.folder == *p,
+        }));
+        let ss: Vec<SharedString> = side.iter().map(|r| format!("{r:?}").into()).collect();
+        if changed(3, &ss) {
+            ui.set_side(ModelRc::new(VecModel::from(side)));
+        }
         // analisi e cartelle musica
         let (t, f, run) = l.analyze_text();
         ui.set_an_text(t.into());
@@ -328,16 +541,125 @@ pub(crate) fn lib_refresh(ui: &AppWindow) {
 
 thread_local! {
     /// ultimi elenchi mostrati nelle tendine (viste, destinazioni) e nelle cartelle musica
-    pub(crate) static SHOWN: RefCell<[Vec<String>; 3]> = RefCell::new(Default::default());
+    pub(crate) static SHOWN: RefCell<[Vec<String>; 4]> = RefCell::new(Default::default());
 }
 
 pub(crate) fn set_folders(ui: &AppWindow) {
     LIB.with(|l| {
-        let l = l.borrow();
-        let mut folders: Vec<String> = l.all.iter().map(|t| t.folder.clone()).collect::<HashSet<_>>().into_iter().filter(|f| !f.is_empty()).collect();
-        folders.sort_by_key(|f| f.to_lowercase());
+        let mut l = l.borrow_mut();
+        l.tree = folder_tree(&l.all);
         let mut fm = vec![SharedString::from(ALL_FOLDERS)];
-        fm.extend(folders.into_iter().map(SharedString::from));
+        fm.extend(l.tree.iter().map(|x| SharedString::from(&x.0)));
         ui.set_folders(ModelRc::new(VecModel::from(fm)));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(id: &str, artist: &str, title: &str, folder: &str, bpm: f64, camelot: &str) -> Track {
+        Track { id: id.into(), artist: artist.into(), title: title.into(), folder: folder.into(), bpm, seconds: 300.0, camelot: camelot.into(), lufs: Some(-9.0), ..Default::default() }
+    }
+
+    fn lib() -> Lib {
+        Lib {
+            all: vec![
+                t("a", "Uno", "Alba", "Set/Techno", 124.0, "8A"),
+                Track { offline: true, ..t("b", "uno", "ALBA", "D:/musica", 124.0, "") },
+                t("c", "Due", "Notte", "Set/Techno/Buio", 126.0, "9A"),
+                t("d", "Tre", "Lento", "Set2", 90.0, "8A"),
+                t("e", "Quattro", "Lontano", "Set2", 125.0, "2B"),
+                t("f", "", "Traccia 01", "Set2", 62.5, "8B"),
+                t("g", "", "Traccia 01", "Set2", 0.0, ""),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn ids(v: &[TrackRow]) -> Vec<String> {
+        v.iter().map(|r| r.id.to_string()).collect()
+    }
+
+    #[test]
+    fn doppioni_uniti() {
+        let mut l = lib();
+        l.sort = "title".into();
+        let r = l.rows();
+        // resta la copia che si puo' caricare; senza artista non si unisce niente
+        assert_eq!(ids(&r), ["a", "d", "e", "c", "f", "g"]);
+        assert_eq!(r[0].copies, 2);
+        // suonata una copia, risulta suonata anche l'altra
+        l.played.insert("b".into());
+        assert!(l.rows()[0].played);
+        l.hide_played = true;
+        assert!(!ids(&l.rows()).contains(&"a".to_string()));
+        l.hide_played = false;
+        // sul deck c'e' la copia scollegata: si mostra quella
+        l.decks[0] = "b".into();
+        assert_eq!(l.rows()[0].id, "b");
+        l.dedup = false;
+        assert_eq!(l.rows().len(), 7);
+    }
+
+    #[test]
+    fn filtri() {
+        let mut l = lib();
+        // senza master i filtri non nascondono niente
+        l.near_only = true;
+        l.key_only = true;
+        assert_eq!(l.rows().len(), 6);
+        l.master_bpm = 124.0;
+        l.master_key = "8A".into();
+        l.key_only = false;
+        let mut v = ids(&l.rows());
+        v.sort();
+        assert_eq!(v, ["a", "c", "e", "f"]);
+        l.key_only = true;
+        let mut v = ids(&l.rows());
+        v.sort();
+        assert_eq!(v, ["a", "c", "f"]);
+        // una cartella porta con se' le sottocartelle, non quelle col nome che comincia uguale
+        l.near_only = false;
+        l.key_only = false;
+        l.folder = "Set".into();
+        let mut v = ids(&l.rows());
+        v.sort();
+        assert_eq!(v, ["a", "c"]);
+    }
+
+    #[test]
+    fn albero() {
+        let v = folder_tree(&lib().all);
+        let p: Vec<(&str, usize, bool)> = v.iter().map(|x| (x.0.as_str(), x.1, x.2)).collect();
+        assert_eq!(p, [("D:", 1, true), ("D:/musica", 1, false), ("Set", 2, true), ("Set/Techno", 2, true), ("Set/Techno/Buio", 1, false), ("Set2", 4, false)]);
+    }
+
+    #[test]
+    fn suggeriti() {
+        let mut l = lib();
+        assert!(l.suggest().is_empty());
+        l.decks[0] = "a".into();
+        l.master_bpm = 124.0;
+        l.master_key = "8A".into();
+        // mai quello sul deck (nemmeno la copia), mai quello fuori tempo; prima le tonalita' che si mixano
+        assert_eq!(l.suggest(), ["f", "e", "c"]);
+    }
+
+    #[test]
+    fn prossimi_non_cancella_le_playlist() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = lib();
+        l.btx = Some(tx);
+        // le playlist del bridge non sono ancora arrivate: resta tutto qui
+        l.next_edit(|t| t.push("a".into()));
+        assert!(rx.try_recv().is_err());
+        l.playlists = vec![json!({"id": "pl-abc", "name": "Sera", "tracks": ["c"]})];
+        l.pl_ready = true;
+        l.next_edit(|t| t.push("a".into()));
+        let m: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(m["playlists"][0]["id"], "pl-abc");
+        assert_eq!(m["playlists"][1]["id"], PROSSIMI);
+        assert_eq!(l.next_ids(), ["a"]);
+    }
 }

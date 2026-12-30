@@ -1,9 +1,10 @@
 //! Tasti della libreria, delle playlist, dell'analisi, delle cartelle musica, di chi comanda i
 //! deck e delle schede del motore.
 
+use crate::actions_deck::{settings_read, settings_write};
 use crate::*;
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -85,15 +86,14 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, cache: &PathBuf) {
         move |i| {
             lib_do(&w, |l| {
                 l.view = if i <= 0 { String::new() } else { l.playlists.get(i as usize - 1).and_then(|p| p["id"].as_str()).unwrap_or("").to_string() };
-                if !l.view.is_empty() {
-                    l.target = l.view.clone();
-                }
+                // il + va alla playlist mostrata; tornando alla libreria, di nuovo ai Prossimi
+                l.target = if l.view.is_empty() { PROSSIMI.into() } else { l.view.clone() };
             })
         }
     });
     ui.on_target({
         let w = w.clone();
-        move |i| lib_do(&w, |l| l.target = l.playlists.get(i.max(0) as usize).and_then(|p| p["id"].as_str()).unwrap_or("").to_string())
+        move |i| lib_do(&w, |l| l.target = if i <= 0 { PROSSIMI.into() } else { l.altre().nth(i as usize - 1).and_then(|p| p["id"].as_str()).unwrap_or(PROSSIMI).to_string() })
     });
     ui.on_pl_new({
         let w = w.clone();
@@ -205,6 +205,10 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, cache: &PathBuf) {
             let mut msg = String::new();
             lib_do(&w, |l| {
                 let target = l.target.clone();
+                if target == PROSSIMI {
+                    msg = next_add(l, id.as_str());
+                    return;
+                }
                 let Some(p) = l.playlist(&target).cloned() else {
                     msg = "Crea prima una playlist (PLAYLIST → Nuova) o scegline una.".into();
                     return;
@@ -226,6 +230,7 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, cache: &PathBuf) {
             say(&w, msg);
         }
     });
+    wire_liste(ui);
     ui.on_pl_move({
         let w = w.clone();
         move |i, dir| {
@@ -444,6 +449,192 @@ pub(crate) fn wire(ui: &AppWindow, tx: &Sender<String>, cache: &PathBuf) {
             };
             send(json!({"cmd": "out.set", "device": dev, "cue_device": cue, "tap_device": tap}));
             say(&w, format!("Schede del motore cambiate.{warn}"));
+        }
+    });
+}
+
+/// mette un brano in fondo ai Prossimi; torna il messaggio
+fn next_add(l: &mut Lib, id: &str) -> String {
+    if !l.pl_ready {
+        return "Plancia non collegata: i Prossimi non si possono cambiare.".into();
+    }
+    let title = l.all.iter().find(|t| t.id == id).map(|t| t.title.clone()).unwrap_or_default();
+    if l.next_ids().iter().any(|x| x == id) {
+        return format!("\"{title}\" è già nei Prossimi.");
+    }
+    l.next_edit(|t| t.push(id.to_string()));
+    format!("\"{title}\" aggiunto ai Prossimi ({}).", l.next_ids().len())
+}
+
+/// lista lunga, filtri, albero, Prossimi e tastiera (29/12/2026, docs/console-nativa.md)
+fn wire_liste(ui: &AppWindow) {
+    fn dopo(w: &slint::Weak<AppWindow>, f: impl FnOnce(&mut Lib) -> String) {
+        let m = LIB.with(|l| f(&mut l.borrow_mut()));
+        if let Some(ui) = w.upgrade() {
+            lib_refresh(&ui);
+            if !m.is_empty() {
+                info(&ui, m);
+            }
+        }
+    }
+    ui.set_next(ModelRc::from(LIB.with(|l| l.borrow().next.clone())));
+    // scelte della vista: restano alla prossima apertura
+    let st = settings_read();
+    ui.set_long_list(st["long"].as_bool().unwrap_or(false));
+    ui.set_tight(st["tight"].as_bool().unwrap_or(true));
+    ui.set_next_open(st["next"].as_bool().unwrap_or(true));
+    LIB.with(|l| l.borrow_mut().dedup = st["dedup"].as_bool().unwrap_or(true));
+    ui.on_pref(|k, on| {
+        let mut st = settings_read();
+        st[k.as_str()] = json!(on);
+        settings_write(&st);
+    });
+    let w = ui.as_weak();
+    ui.on_chip({
+        let w = w.clone();
+        move |k| {
+            dopo(&w, |l| {
+                match k.as_str() {
+                    "near" => l.near_only = !l.near_only,
+                    "key" => l.key_only = !l.key_only,
+                    "online" => l.online_only = !l.online_only,
+                    _ => {
+                        l.dedup = !l.dedup;
+                        let mut st = settings_read();
+                        st["dedup"] = json!(l.dedup);
+                        settings_write(&st);
+                    }
+                }
+                String::new()
+            })
+        }
+    });
+    ui.on_side_pick({
+        let w = w.clone();
+        move |kind, path| {
+            dopo(&w, |l| {
+                l.view = if kind == 1 { path.to_string() } else { String::new() };
+                l.folder = if kind == 2 { path.to_string() } else { String::new() };
+                l.target = if kind == 1 { path.to_string() } else { PROSSIMI.into() };
+                String::new()
+            })
+        }
+    });
+    ui.on_side_open({
+        let w = w.clone();
+        move |path| {
+            dopo(&w, |l| {
+                if !l.open.remove(path.as_str()) {
+                    l.open.insert(path.to_string());
+                }
+                String::new()
+            })
+        }
+    });
+    ui.on_next_move({
+        let w = w.clone();
+        move |i, to| {
+            dopo(&w, |l| {
+                l.next_edit(|t| {
+                    if (i as usize) < t.len() {
+                        let x = t.remove(i as usize);
+                        t.insert((to.max(0) as usize).min(t.len()), x);
+                    }
+                });
+                String::new()
+            })
+        }
+    });
+    ui.on_next_remove({
+        let w = w.clone();
+        move |i| {
+            dopo(&w, |l| {
+                l.next_edit(|t| {
+                    if (i as usize) < t.len() {
+                        t.remove(i as usize);
+                    }
+                });
+                String::new()
+            })
+        }
+    });
+    ui.on_next_clear({
+        let w = w.clone();
+        move |solo_suonati| {
+            dopo(&w, |l| {
+                let played = l.played.clone();
+                let n = l.next_ids().len();
+                l.next_edit(|t| t.retain(|id| solo_suonati && !played.contains(id)));
+                format!("{} brani tolti dai Prossimi.", n - l.next_ids().len())
+            })
+        }
+    });
+    ui.on_next_suggest({
+        let w = w.clone();
+        move || {
+            dopo(&w, |l| {
+                let v = l.suggest();
+                if v.is_empty() {
+                    return if l.master_bpm > 0.0 || !l.next_ids().is_empty() {
+                        format!("Nessun altro brano adatto{}.", if l.folder.is_empty() { "" } else { " in questa cartella" })
+                    } else {
+                        "Carica un brano su un deck: i suggerimenti partono da quello.".into()
+                    };
+                }
+                let n = v.len();
+                l.next_edit(|t| t.extend(v));
+                format!("{n} brani suggeriti: BPM vicino, tonalità e volume simili, non ancora suonati.")
+            })
+        }
+    });
+    ui.on_row_pick(move |id| LIB.with(|l| l.borrow_mut().sel = id.to_string()));
+    // tastiera sulla lista: su, giu', pagina, Invio = deck libero, A, B, + = Prossimi
+    ui.on_list_key({
+        let w = w.clone();
+        move |k| {
+            let Some(ui) = w.upgrade() else { return };
+            let rows = LIB.with(|l| l.borrow().model.clone());
+            let n = rows.row_count();
+            if n == 0 {
+                return;
+            }
+            let sel = LIB.with(|l| l.borrow().sel.clone());
+            let at = (0..n).find(|&i| rows.row_data(i).is_some_and(|r| r.id == sel.as_str()));
+            let go = |i: usize| {
+                let id = rows.row_data(i).map(|r| r.id).unwrap_or_default();
+                LIB.with(|l| l.borrow_mut().sel = id.to_string());
+                ui.set_sel_id(id);
+                ui.invoke_porta(i as i32);
+            };
+            match k.as_str() {
+                "down" => return go(at.map_or(0, |i| (i + 1).min(n - 1))),
+                "up" => return go(at.map_or(0, |i| i.saturating_sub(1))),
+                "pgdn" => return go(at.map_or(0, |i| (i + 12).min(n - 1))),
+                "pgup" => return go(at.map_or(0, |i| i.saturating_sub(12))),
+                "first" => return go(0),
+                _ => {}
+            }
+            let Some(r) = at.and_then(|i| rows.row_data(i)) else { return };
+            if k == "+" {
+                ui.invoke_pl_add(r.id);
+                return;
+            }
+            if r.missing {
+                return info(&ui, format!("\"{}\" è su un disco non collegato.", r.title));
+            }
+            // da tastiera non si toglie mai un brano che sta suonando
+            let busy = [ui.get_deck_a().playing, ui.get_deck_b().playing];
+            let k = match k.as_str() {
+                "a" => 0,
+                "b" => 1,
+                _ if !busy[0] && (busy[1] || !ui.get_deck_a().loaded) => 0,
+                _ if !busy[1] => 1,
+                _ => 0,
+            };
+            if busy[k] {
+                return info(&ui, if busy[0] && busy[1] { "I due deck stanno suonando.".into() } else { format!("Il deck {} sta suonando.", LETTERS[k]) });
+            }
+            ui.invoke_load(LETTERS[k].into(), r.id);
         }
     });
 }

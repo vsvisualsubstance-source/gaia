@@ -232,7 +232,32 @@ Correzione LIVE ↔ TIMELINE (1/12): il pulsante sembrava non funzionare.
   TIMELINE due volte la accende, LIVE due volte la spegne e la console torna su LIVE. Sul bridge
   vero ho provato solo una modifica con lo stesso stato, che risponde `shared_saved`.
 
+## Lista lunga, filtri e Prossimi (29/12)
+
+- **LISTA** (barra in alto): deck ridotti con traccia intera, CUE, play e SYNC, crossfader in mezzo e tutto il
+  resto dello schermo ai brani. A 1366×863 le righe passano da 3 a 22. EQ e fader restano nella vista di prima.
+- **Righe Fitte** (28 px) o **Comode** (40 px). Titolo, artista, cartella, BPM, tonalità, LUFS e durata hanno
+  colonne vere, allineate all'intestazione; Cartella e LUFS spariscono se la finestra è stretta.
+- **A sinistra**, nella lista lunga: libreria, playlist e cartelle ad albero. Una cartella mostra anche le
+  sottocartelle (vale anche per la tendina della vista di prima).
+- **Filtri:** `BPM ±6%` e `Tonalità` rispetto al brano master, `Collegati` (nasconde i dischi assenti), `1 copia`.
+- **1 copia** (acceso di casa) unisce lo stesso brano in cartelle diverse: artista, titolo e durata al secondo uguali.
+  Mostra `×N`; resta la copia che si può caricare. Senza artista non unisce niente. Suonata una copia, risultano
+  suonate tutte.
+- **PROSSIMI** è la playlist `pl-prossimi` del bridge: la vedono anche Plancia e autoplay, e resta alla
+  prossima apertura. Il ＋ della libreria va lì, se non si sceglie un'altra playlist.
+- **Suggerisci** aggiunge 6 brani. Ognuno si sceglie rispetto a quello prima: BPM entro il 6% del master,
+  tonalità compatibile, volume simile. Mai suonati, mai doppioni, mai su un disco assente. Se è scelta una
+  cartella, cerca solo lì.
+- **Tastiera** (dopo un tocco su una riga, o Invio nella ricerca): frecce e pagina scorrono, Invio carica sul
+  deck libero, `A` / `B` su quel deck, `+` nei Prossimi. Da tastiera non si sostituisce mai un brano che suona.
+- **Playlist al sicuro:** finché quelle del bridge non sono arrivate, la console non ne salva nessuna. Prima una
+  modifica fatta in quel momento poteva cancellarle.
+- L'elenco non si ferma più a 3.000 brani.
+- Vista, righe, Prossimi aperti e `1 copia` restano in `console.json`.
+
 ## Da fare
 
-- scorciatoie da tastiera;
+- colonne energia, voto e ultima volta suonato;
+- preascolto in cuffia dalla lista;
 - poi la Regia video con gli stessi componenti.

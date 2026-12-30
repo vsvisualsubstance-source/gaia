@@ -131,7 +131,8 @@ pub(crate) fn frame(ui: &AppWindow) {
             };
             if k == 0 { ui.set_phase_a(pv) } else { ui.set_phase_b(pv) }
         }
-        for k in 0..2 {
+        // nella lista lunga il dettaglio non si vede: non si disegna
+        for k in 0..if ui.get_long_list() { 0 } else { 2 } {
             let d = &r[k];
             let span = ZOOMS[d.zoom] * d.rate.max(0.1); // secondi di traccia = secondi veri x velocita'
             let ticks = r[k].ph_show.map(|ms| ms / 1000.0);

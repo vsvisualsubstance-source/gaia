@@ -163,7 +163,11 @@ pub(crate) fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<
                                 Some("audio_playlists") => {
                                     let list = v["playlists"].as_array().cloned().unwrap_or_default();
                                     let _ = ui.upgrade_in_event_loop(move |ui| {
-                                        LIB.with(|l| l.borrow_mut().playlists = list);
+                                        LIB.with(|l| {
+                                            let mut l = l.borrow_mut();
+                                            l.playlists = list;
+                                            l.pl_ready = true;
+                                        });
                                         lib_refresh(&ui);
                                     });
                                 }
@@ -218,7 +222,10 @@ pub(crate) fn bridge_link(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<
                     }
                 }
             }
-            let _ = ui.upgrade_in_event_loop(|ui| ui.set_bridge_on(false));
+            let _ = ui.upgrade_in_event_loop(|ui| {
+                LIB.with(|l| l.borrow_mut().pl_ready = false);
+                ui.set_bridge_on(false);
+            });
             while rx.try_recv().is_ok() {}
             std::thread::sleep(Duration::from_secs(3));
         })

@@ -392,13 +392,14 @@ component CueList inherits VerticalLayout {
         padding-left: 6px;
         padding-right: 6px;
         Lbl { text: "#"; width: 44px; }
-        Lbl { text: "Nome"; horizontal-stretch: 2; min-width: 60px; }
+        // preferred-width 0: le colonne elastiche non dipendono dal testo, se no intestazione e righe si sfalsano
+        Lbl { text: "Nome"; horizontal-stretch: 2; preferred-width: 0px; min-width: 60px; }
         Lbl { text: "Canale"; width: 64px; }
-        Lbl { text: "Sorgente"; horizontal-stretch: 2; min-width: 60px; }
+        Lbl { text: "Sorgente"; horizontal-stretch: 2; preferred-width: 0px; min-width: 60px; }
         Lbl { text: "Entrata"; width: 50px; }
         Lbl { text: "Sfuma altri"; width: 64px; }
-        Lbl { text: "Al termine"; horizontal-stretch: 2; min-width: 60px; }
-        Lbl { text: "Note"; horizontal-stretch: 2; min-width: 40px; }
+        Lbl { text: "Al termine"; horizontal-stretch: 2; preferred-width: 0px; min-width: 60px; }
+        Lbl { text: "Note"; horizontal-stretch: 2; preferred-width: 0px; min-width: 40px; }
         Lbl { text: "Exp"; width: 30px; }
     }
     lv := ListView {
@@ -450,13 +451,13 @@ component CueList inherits VerticalLayout {
                 padding-left: 6px;
                 padding-right: 6px;
                 Cell { text: r.num; width: 44px; font-weight: 700; color: r.live ? Theme.bad : r.sb ? Theme.ok : Theme.fg; }
-                Cell { text: r.name != "" ? r.name : "—"; horizontal-stretch: 2; min-width: 60px; }
+                Cell { text: r.name != "" ? r.name : "—"; horizontal-stretch: 2; preferred-width: 0px; min-width: 60px; }
                 Cell { text: r.chl; width: 64px; color: r.audio ? Theme.ok : Theme.fg; }
-                Cell { text: (r.missing ? "⚠ " : "") + r.srcl; horizontal-stretch: 2; min-width: 60px; color: r.missing ? Theme.bad : Theme.fg; }
+                Cell { text: (r.missing ? "⚠ " : "") + r.srcl; horizontal-stretch: 2; preferred-width: 0px; min-width: 60px; color: r.missing ? Theme.bad : Theme.fg; }
                 Cell { text: r.fi; width: 50px; }
                 Cell { text: r.xo; width: 64px; }
-                Cell { text: r.endl; horizontal-stretch: 2; min-width: 60px; color: Theme.dim; }
-                Cell { text: r.note; horizontal-stretch: 2; min-width: 40px; color: Theme.dim; }
+                Cell { text: r.endl; horizontal-stretch: 2; preferred-width: 0px; min-width: 60px; color: Theme.dim; }
+                Cell { text: r.note; horizontal-stretch: 2; preferred-width: 0px; min-width: 40px; color: Theme.dim; }
                 CheckBox { width: 30px; checked: r.exp; toggled => { Sh.set-exp(r.k, self.checked); } }
             }
         }
