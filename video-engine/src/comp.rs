@@ -818,13 +818,20 @@ struct Timer {
     period: f64,                            // ns per scatto
     sum: [f64; TAPPE],
     n: u32,
+    /// Protezione fps: canali misurati in ogni buffer di `rd`, poi somme dall'ultima richiesta
+    chi: Vec<Vec<usize>>,
+    ps: f64,
+    pn: u32,
+    pc: std::collections::HashMap<usize, (f64, u32)>,
 }
 const TAPPE: usize = 5;
+/// Tessuti misurati uno per uno (due tempi ciascuno, dopo quelli delle tappe)
+const PROVE: usize = 16;
 
 impl Timer {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) { return None; }
-        let k = TAPPE as u32 + 1;
+        let k = (TAPPE + 1 + PROVE * 2) as u32;
         let size = k as u64 * 8;
         Some(Self {
             qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("tempi"), ty: wgpu::QueryType::Timestamp, count: k }),
@@ -833,16 +840,27 @@ impl Timer {
             period: queue.get_timestamp_period() as f64,
             sum: [0.0; TAPPE],
             n: 0,
+            chi: vec![Vec::new(); 3],
+            ps: 0.0,
+            pn: 0,
+            pc: Default::default(),
         })
     }
 
     fn collect(&mut self) {
-        for (buf, st) in &self.rd {
+        for ((buf, st), chi) in self.rd.iter().zip(&self.chi) {
             if st.load(Ordering::Acquire) != 2 { continue; }
             if let Ok(v) = buf.get_mapped_range(..) {
                 let t: Vec<u64> = v.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
                 for i in 0..TAPPE { self.sum[i] += t[i + 1].saturating_sub(t[i]) as f64 * self.period / 1e6; }
                 self.n += 1;
+                let ms = |a: usize, b: usize| t[b].saturating_sub(t[a]) as f64 * self.period / 1e6;
+                self.ps += ms(0, TAPPE);
+                self.pn += 1;
+                for (i, ch) in chi.iter().enumerate() {
+                    let e = self.pc.entry(*ch).or_default();
+                    (e.0, e.1) = (e.0 + ms(TAPPE + 1 + i * 2, TAPPE + 2 + i * 2), e.1 + 1);
+                }
             }
             buf.unmap();
             st.store(0, Ordering::Release);
@@ -852,6 +870,8 @@ impl Timer {
 
 pub struct Comp {
     timer: Option<Timer>,
+    /// misura i Tessuti uno per uno (Protezione fps accesa)
+    pub misura: bool,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -1114,7 +1134,7 @@ impl Comp {
         let p_crs = full(&m_crs, "fs_crs");
         let timer = Timer::new(&device, &queue);
         Self {
-            timer, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, dat, prc, gri, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), usc: HashMap::new(), mascheraio: Mascheraio::new(), ibuf, icount: idx.len() as u32,
+            timer, misura: false, instance, adapter, device, queue, layout, pl, smp, p_ch, p_tx, p_bl, p_bl0, p_tr0, p_dis, sfuma: Vec::new(), libere: Vec::new(), p_tr, p_blur, p_depth, p_stereo, scratch: Vec::new(), small: Small::default(), alias: Vec::new(), opaque: Vec::new(), pv_drawn: Vec::new(), full_path: false, p_pts, p_y, p_uv, p_rgb, st_bgl, p_st, vsr, rtx: Vec::new(), fresh: Vec::new(), hnd_shader, p_hnd: HashMap::new(), rec: None, rec_ready: Vec::new(), rec_drops: 0, parts: HashMap::new(), tes, cde, crs, lava, cel, tst, vel, cd2, cr2, ril, lne, rtt, flu, dat, prc, gri, plx, wfr, cri, mic, tav, blb, sp2, cpx, p_crs, prg, canvas: Vec::new(), out_shader, p_out: HashMap::new(), usc: HashMap::new(), mascheraio: Mascheraio::new(), ibuf, icount: idx.len() as u32,
             dummy, black, nv12: Vec::new(), chan: Vec::new(), bus: Vec::new(), res: (0, 0), ubufs: Vec::new(), upos: 0, frame_no: 0, previews: HashMap::new(), pv_ready: Vec::new(), wins: Vec::new(), adapter_name, attesa: 0.0, invio: 0.0, init_ms: (dev_ms, t_pipe.elapsed().as_millis()),
         }
     }
@@ -1521,6 +1541,15 @@ impl Comp {
         Some(r)
     }
 
+    /// come sopra, per la Protezione fps: ms in tutto e per canale con un Tessuto (se `misura`)
+    pub fn take_prot_ms(&mut self) -> Option<(f64, std::collections::HashMap<usize, f64>)> {
+        let t = self.timer.as_mut()?;
+        let (s, n) = (std::mem::take(&mut t.ps), std::mem::take(&mut t.pn));
+        let pc = std::mem::take(&mut t.pc);
+        if n == 0 { return None; }
+        Some((s / n as f64, pc.into_iter().map(|(ch, (s, n))| (ch, s / n.max(1) as f64)).collect()))
+    }
+
     pub fn take_previews(&mut self) -> Vec<(String, u32, u32, Vec<u8>)> { std::mem::take(&mut self.pv_ready) }
 
     /// frame registrati riletti dalla GPU: (NV12 w*h*3/2, pts), in ordine di tempo
@@ -1620,12 +1649,20 @@ impl Comp {
         let tslot = self.timer.as_ref().and_then(|t| t.rd.iter().position(|r| r.1.load(Ordering::Acquire) == 0));
         macro_rules! tappa { ($k:expr) => { if let (Some(_), Some(t)) = (tslot, &self.timer) { enc.write_timestamp(&t.qs, $k); } } }
         tappa!(0);
+        // Protezione fps accesa: anche il tempo di ogni Tessuto
+        let mut chi: Vec<usize> = Vec::new();
+        macro_rules! prova { ($ch:expr, $fine:expr) => { if self.misura && chi.len() < PROVE {
+            tappa!((TAPPE + 1 + chi.len() * 2) as u32 + $fine);
+            if $fine == 1 { chi.push($ch); }
+        } } }
 
         self.foto_dissolvenze(&mut enc, sc);
         // generatori: ognuno nella sua texture
         for cd in &sc.chans {
             // solo per l'anteprima: piccolo (le Creste no: a misura nuova rifanno il calcolo del campo)
-            let (gw, gh) = if cd.pv { self.small.res } else { (w, h) };
+            let (gw, gh) = if cd.pv { self.small.res } else if cd.lite { crate::tessuto::light_res((w, h), crate::protezione::RIGHE) } else { (w, h) };
+            let tes = cd.gk != crate::engine::GK_BLOB && cd.righe().is_some();
+            if tes { prova!(cd.ch, 0); }
             if cd.gk == 11 { self.step_particles(&mut enc, cd, w, h); }
             if cd.gk == crate::engine::GK_TESSUTO { self.tes.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.tes, &cd.ear, cd.t, cd.hue, (gw, gh), cd.pv); }
             if cd.gk == crate::engine::GK_CORDE { self.cde.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cde, cd.cear, cd.t, (gw, gh)); }
@@ -1649,6 +1686,7 @@ impl Comp {
             if cd.gk == crate::engine::GK_CORDE2 { self.cd2.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cd2, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CELLULE { self.cel.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.cel, &cd.ear, cd.t, (gw, gh)); }
             if cd.gk == crate::engine::GK_CRESTE { self.crs.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.crs, cd.t, (w, h)); }
+            if tes { prova!(cd.ch, 1); }
         }
         tappa!(1);
 
@@ -1657,7 +1695,9 @@ impl Comp {
         for cd in sc.chans.iter().filter(|c| !blob(c)).chain(sc.chans.iter().filter(blob)) {
             if blob(&cd) {
                 let sorg = self.guardata(&mut enc, sc, cd);
-                self.blb.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.blb, &cd.ear, cd.t, if cd.pv { self.small.res } else { (w, h) }, &sorg);
+                prova!(cd.ch, 0);
+                self.blb.frame(&self.device, &self.queue, &mut enc, cd.ch, &cd.blb, &cd.ear, cd.t, if cd.pv { self.small.res } else if cd.lite { crate::tessuto::light_res((w, h), crate::protezione::RIGHE) } else { (w, h) }, &sorg);
+                prova!(cd.ch, 1);
             }
             while self.chan.len() <= cd.ch { self.chan.push(None); }
             while self.small.chan.len() <= cd.ch { self.small.chan.push(None); }
@@ -2028,9 +2068,11 @@ impl Comp {
         tappa!(5);
         let t_invio = std::time::Instant::now();
         if let (Some(k), Some(t)) = (tslot, &self.timer) {
-            enc.resolve_query_set(&t.qs, 0..TAPPE as u32 + 1, &t.res, 0);
-            enc.copy_buffer_to_buffer(&t.res, 0, &t.rd[k].0, 0, (TAPPE as u64 + 1) * 8);
+            let n = TAPPE + 1 + chi.len() * 2;
+            enc.resolve_query_set(&t.qs, 0..n as u32, &t.res, 0);
+            enc.copy_buffer_to_buffer(&t.res, 0, &t.rd[k].0, 0, n as u64 * 8);
         }
+        if let (Some(k), Some(t)) = (tslot, &mut self.timer) { t.chi[k] = chi; }
         self.queue.submit([enc.finish()]);
         self.prg.inviato();
         self.blb.inviato();
@@ -2540,6 +2582,103 @@ mod tests {
             righe.insert(id.into(), m);
         }
         std::fs::write(out.join(format!("misure-{da:03}.json")), Value::Object(righe).to_string()).unwrap();
+    }
+
+    /// le 8 manopole dei Tessuti (gaia-link/src/manopole.rs) su un look per Tessuto: si gira ognuna dal centro ai due
+    /// estremi con la musica finta. Per ogni estremo: luce, bianchi, ms della scheda video, quanto cambia
+    /// l'immagine e lo scatto piu' grande mentre gira (volte la differenza solita fra due fotogrammi).
+    /// MAN_GEN=lava,linee (vuoto = tutti), MAN_LOOK=n, MAN_SOLO=1 un parametro per volta
+    /// cargo test --release -p gaia-video manopole_misura -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn manopole_misura() {
+        use gaia_link::manopole as man;
+        use serde_json::{json, Value};
+        let env = |k: &str| std::env::var(k).unwrap_or_default();
+        let cat: Value = serde_json::from_str(&catalogo_testo()).unwrap();
+        let (gens, nl, solo) = (env("MAN_GEN"), env("MAN_LOOK").parse().unwrap_or(0usize), !env("MAN_SOLO").is_empty());
+        let mut c = comp();
+        c.cel.aspetta(); c.tst.aspetta(); c.vel.aspetta(); c.cd2.aspetta(); c.cr2.aspetta(); c.ril.aspetta(); c.lne.aspetta(); c.rtt.aspetta(); c.flu.aspetta(); c.dat.aspetta(); c.prc.aspetta(); c.gri.aspetta(); c.plx.aspetta(); c.wfr.aspetta(); c.cri.aspetta(); c.mic.aspetta(); c.tav.aspetta(); c.blb.aspetta(); c.sp2.aspetta(); c.cri.in_fila = true; c.wfr.in_fila = true; c.plx.in_fila = true;
+        for (g, tab) in man::TUTTI {
+            if !gens.is_empty() && !gens.split(',').any(|x| x == g) { continue; }
+            let dati = cat["generatori"].as_array().unwrap().iter().find(|x| x["key"] == g).unwrap();
+            let l = cat["look"].as_array().unwrap().iter().filter(|x| x["gen"] == g).nth(nl).unwrap();
+            let campo = l["campo"].as_str().unwrap();
+            let par = |k: &str| dati["par"].as_array().unwrap().iter().find(|p| p["k"] == k).unwrap_or_else(|| panic!("{g}: {k}"));
+            eprintln!("\n== {}", l["id"].as_str().unwrap());
+            let mut casi: Vec<(String, Vec<man::Voce>)> = vec![("com'e'".into(), vec![])];
+            for (k, v) in tab.iter().enumerate() {
+                if solo { casi.extend(v.iter().map(|x| (format!("{} {}", man::NOMI[k], x.0), vec![*x]))); } else if !v.is_empty() { casi.push((man::NOMI[k].into(), v.to_vec())); }
+            }
+            let mut centro: Vec<u8> = Vec::new();
+            for (nome, voci) in casi {
+                for fine in if voci.is_empty() { vec![0.5] } else { vec![0.0, 1.0] } {
+                    let mut val = l["valori"].clone();
+                    if g == "blob" { val["can"] = json!(2); }
+                    if g == "tavole" { val["cdur"] = json!(0.6); }
+                    let base: Vec<f64> = voci.iter().map(|x| val[x.0].as_f64().or(par(x.0)["base"].as_f64()).unwrap()).collect();
+                    let mut e = eng(&json!({ "ch": [{ "ch": 0, "src": g, "bus": "A", "fader": 1, campo: val }, { "ch": 1, "src": "plasma", "bus": "A", "fader": 0 }] }), (1280, 720));
+                    e.audio_cfg.src = "in:".into();
+                    let mut su = crate::audio_in::Suono::default();
+                    let (mut t, mut prima, mut ms, mut gira, mut fermo, mut foto) = (10.0f64, Vec::<u8>::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                    for f in 0..64 {
+                        if (30..50).contains(&f) && !voci.is_empty() {
+                            let p = 0.5 + (fine - 0.5) * (f - 29) as f64 / 20.0;
+                            let o: serde_json::Map<String, Value> = voci.iter().zip(&base).map(|(x, b)| {
+                                let (q, v) = (par(x.0), man::valore(x.1, *b, p));
+                                let v = v.clamp(q["min"].as_f64().unwrap(), q["max"].as_f64().unwrap());
+                                (x.0.to_string(), json!(if q["unita"] == "n" { v.round() } else { v }))
+                            }).collect();
+                            e.handle(&json!({ "cmd": "ch.set", "ch": 0, campo: o })).unwrap();
+                        }
+                        // lo Spectra vuole i campioni: cassa, basso e un accordo
+                        if g == "spectra2" {
+                            for i in 0..1600 {
+                                let x = t + i as f64 / 48000.0;
+                                let w = x * std::f64::consts::TAU;
+                                let m = (w * 55.0).sin() * (-(x % 0.5) * 9.0).exp() * 0.5 + [110.0, 220.0, 277.2, 440.0, 1760.0, 5200.0].iter().map(|f| (w * f).sin() * 0.06).sum::<f64>();
+                                su.metti(m as f32, m as f32);
+                            }
+                            c.sp2.suono = Some(su.clone());
+                        }
+                        t += 1.0 / 30.0;
+                        let colpo = (-((t % 0.5) * 9.0)).exp() as f32;
+                        e.audio_raw = Some([0.25 + 0.6 * colpo, 0.35, 0.3]);
+                        e.tick(t, 1.0 / 30.0, (0.0, false));
+                        let (mut need, mut used) = (Default::default(), Vec::new());
+                        e.guardati(&mut need, &mut used);
+                        let mut sc = e.scene(&used);
+                        let pv: Vec<(String, u32)> = if f >= 18 { vec![("pgm".into(), 320)] } else { vec![] };
+                        sc.lighten(&need, &pv);
+                        c.render(&sc, &[], &pv, None);
+                        let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                        if ["creste2", "testi", "micelio"].contains(&g) { std::thread::sleep(std::time::Duration::from_millis(6)); }
+                        // MAN_PAUSA=20: lascia respirare la scheda se c'e' un motore in onda
+                        std::thread::sleep(std::time::Duration::from_millis(env("MAN_PAUSA").parse().unwrap_or(0)));
+                        c.collect_previews();
+                        if let (Some(x), true) = (c.take_gpu_ms(), f > 51) { ms.push(x.iter().take(3).sum::<f64>()); }
+                        let Some(p) = c.take_previews().pop().map(|p| p.3) else { continue };
+                        if !prima.is_empty() {
+                            let d = p.iter().zip(&prima).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / p.len() as f64;
+                            if (30..52).contains(&f) { gira.push(d) } else if f < 30 { fermo.push(d) }
+                        }
+                        if f > 51 { foto = p.clone(); }
+                        prima = p;
+                    }
+                    for v in [&mut ms, &mut gira, &mut fermo] { v.sort_by(|a, b| a.total_cmp(b)); }
+                    let med = |v: &Vec<f64>| v.get(v.len() / 2).copied().unwrap_or(0.0);
+                    let lum = |p: &[u8]| (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0;
+                    let n = foto.len() as f64 / 4.0;
+                    let luce = foto.chunks(4).map(lum).sum::<f64>() / n;
+                    let bianchi = foto.chunks(4).filter(|p| lum(p) > 0.85).count() as f64 / n;
+                    if voci.is_empty() { centro = foto.clone(); }
+                    let cambia = foto.iter().zip(&centro).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / foto.len() as f64;
+                    let (giro, solito) = (gira.last().copied().unwrap_or(0.0), med(&gira).max(med(&fermo)).max(0.3));
+                    eprintln!("{:26} {}  luce {luce:.3} bianchi {:4.1}%  {:4.1} ms  cambia {cambia:5.1}  scatto {:4.1}x ({giro:.1}){}", nome, if fine < 0.5 { "<" } else if fine > 0.5 { ">" } else { "=" }, bianchi * 100.0, med(&ms), giro / solito,
+                        if giro / solito > 4.0 && giro > 3.0 { "  SCATTA" } else { "" });
+                }
+            }
+        }
     }
 
     /// il catalogo della Regia, o un altro elenco di look dato da CAT_JSON (solo quelli nuovi, quello da installare)

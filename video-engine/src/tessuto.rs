@@ -97,7 +97,7 @@ impl Params {
         for (i, p) in PARAMS.iter().enumerate() { m.insert(p.0.into(), json!((self.0[i] * 1000.0).round() / 1000.0)); }
         Value::Object(m)
     }
-    fn g(&self, k: &str) -> f32 { self.0[ix(k)] }
+    pub fn g(&self, k: &str) -> f32 { self.0[ix(k)] }
     /// spinte dell'audio sui bersagli (la M della pagina), 0..2
     fn mods(&self, ear: &Ear) -> [f32; 10] {
         let mut m = [0f32; 10];

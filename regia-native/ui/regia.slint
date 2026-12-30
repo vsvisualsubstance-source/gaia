@@ -4,7 +4,7 @@
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Btn, ConfirmBtn, HFader, InfoBtn, InfoPanel } from "../../ui-kit/widgets.slint";
-import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, PagGrp, PagBtn, PagStrip } from "mixer.slint";
+import { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, ManCell, PagGrp, PagBtn, PagStrip } from "mixer.slint";
 import { Out, OutRow } from "outs.slint";
 import { Ws, PanelRow, Workspace, WsMenu } from "workspace.slint";
 import { Sh, CueRow, StripBlk } from "scaletta.slint";
@@ -12,7 +12,7 @@ import { Tl, TlRow, TlBox, TlKey, TlTick } from "timeline.slint";
 import { Rec } from "rec.slint";
 import { Vj, VjCell, VjRow } from "vj.slint";
 import { Midi, MidiRow, MidiPort, MidiPanel, MidiBar } from "midi.slint";
-export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec, Midi, MidiRow, MidiPort, Vj, VjCell, VjRow }
+export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, ManCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec, Midi, MidiRow, MidiPort, Vj, VjCell, VjRow }
 
 export component AppWindow inherits Window {
     title: root.locked ? root.lock-title + " · Regia" : root.project-mode ? "Gaia · Regia · " + root.set-name : "Regia Standalone · " + root.set-name;
@@ -69,6 +69,11 @@ export component AppWindow inherits Window {
     // fps dell'uscita: testo, spiegazione e quanto va bene (0 nessuna uscita, 1 bene, 2 cala, 3 male)
     in property <string> fps-text: "— fps";
     in property <int> fps-liv;
+    // Protezione fps del motore: c'e' (motori vecchi no), accesa, canali ridotti adesso ("CH2 CH3")
+    in property <bool> prot-ok;
+    in property <bool> prot-on;
+    in property <string> prot-giu;
+    callback prot-toggle();
     in property <string> info;
     in property <string> error;
 
@@ -119,6 +124,8 @@ export component AppWindow inherits Window {
                 border-color: fps-t.color.with-alpha(0.5);
                 fps-t := Text { text: root.fps-text; color: root.fps-liv == 0 ? Theme.dim : root.fps-liv == 1 ? Theme.ok : root.fps-liv == 2 ? Theme.warn : Theme.bad; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             }
+            // verde = accesa, arancio = sta riducendo dei Tessuti
+            if root.connected && root.prot-ok: Btn { text: root.prot-giu != "" ? "Protezione · " + root.prot-giu : "Protezione fps"; width: root.prot-giu != "" ? 190px : 112px; min-height: 28px; font-size: 12px; on: root.prot-on; on-color: root.prot-giu != "" ? Theme.warn : Theme.ok; clicked => { root.prot-toggle(); } }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
             Text {
                 text: root.error != "" ? root.error : root.info;

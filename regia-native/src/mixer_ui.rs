@@ -3,7 +3,7 @@
 //! comandi al motore) e' in mixer.rs; qui solo dallo stato all'interfaccia e ritorno.
 
 use crate::mixer::{self, Mixer};
-use crate::{AppWindow, AudRow, ChanRow, CrsCol, CrsSw, FxRow, Mix, PagBtn, PagCell, PagGrp, PagStrip, TxtRow, common, engine, sources};
+use crate::{AppWindow, AudRow, ChanRow, CrsCol, CrsSw, FxRow, Mix, PagBtn, ManCell, PagCell, PagGrp, PagStrip, TxtRow, common, engine, sources};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -30,6 +30,7 @@ thread_local! {
     static PAG_NOW: std::cell::Cell<usize> = const { std::cell::Cell::new(99) };
     static PAG_COLS_MODEL: Rc<VecModel<CrsCol>> = Rc::new(VecModel::default());
     /// pannello a schede: cursori del gruppo aperto, della scheda Colori e della scheda Audio
+    static MAN: Rc<VecModel<ManCell>> = Rc::new(VecModel::default());
     static CELLS: [Rc<VecModel<PagCell>>; 3] = std::array::from_fn(|_| Rc::new(VecModel::default()));
     static GRPS: Rc<VecModel<PagGrp>> = Rc::new(VecModel::default());
     /// cursori della vista Modificati, tenuti fermi finche' non si riapre: canale, pagina, posizioni
@@ -135,6 +136,25 @@ fn prima_page(g: &Mix, key: &str) {
     g.set_pag_preset_index(0);
     g.set_pag_righe(ModelRc::new(VecModel::from(if riga.is_empty() { vec![] } else { vec![ModelRc::new(VecModel::from(riga))] })));
     g.set_pag_grp(2);
+}
+
+/// scheda Suona: le 8 manopole del Tessuto aperto
+fn man_sync(g: &Mix, p: crate::gruppi::Fonte, m: Option<[Option<f64>; 8]>) {
+    use gaia_link::manopole as man;
+    g.set_man_ok(m.is_some());
+    let Some(m) = m else { return };
+    g.set_man_girate(m.iter().flatten().any(|p| *p != 0.5));
+    let righe = m.iter().enumerate().map(|(k, v)| {
+        let nomi: Vec<String> = man::voci(p.key(), k).iter().filter(|x| x.1 != man::Modo::On).filter_map(|x| p.par().iter().find(|f| f.0 == x.0)).map(|f| crate::gruppi::corto(f.1)).collect();
+        let v = v.unwrap_or(0.5);
+        let q = ((v - 0.5) * 200.0).round();
+        ManCell {
+            name: man::NOMI[k].into(), c_e: !nomi.is_empty(), value: v as f32,
+            muove: if nomi.is_empty() { "questo Tessuto non l'ha".into() } else { nomi.join(" · ").into() },
+            text: if nomi.is_empty() { "".into() } else if v == 0.5 { "look".into() } else { format!("{q:+.0}").replace('-', "−").into() },
+        }
+    }).collect();
+    MAN.with(|x| common::model_sync(x, righe));
 }
 
 /// cursori e gruppi del pannello a schede
@@ -386,7 +406,10 @@ pub fn refresh(ui: &AppWindow) {
                     // la scheda aperta resta, se c'e' anche qui; da un video a un generatore si apre il generatore
                     let tab = g.get_pag_tab();
                     g.set_pag_tab(match tipo {
-                        0 if tab < 2 => 3,
+                        0 if tab < 2 || tab == 4 => 3,
+                        // da qualcosa senza manopole a un Tessuto: Suona; fra due Tessuti resta la scheda di prima
+                        1 | 3 if tab == 4 || (tab == 0 && !gaia_link::manopole::ha(Fonte::di(prima).key())) || (tab == 3 && prima == gruppi::N_NIENTE) => 4,
+                        _ if tab == 4 => 0,
                         1 | 5 if tab == 1 => 1,
                         1.. if tab == 1 || (tab == 3 && prima == gruppi::N_NIENTE) => 0,
                         _ => tab,
@@ -402,6 +425,7 @@ pub fn refresh(ui: &AppWindow) {
                     _ => &[],
                 };
                 schede_sync(&g, fonte, n, fc, v);
+                man_sync(&g, fonte, m.man(fc as usize));
             }
             if let Some((n, pg)) = pag {
                 let c = &m.chans[fc as usize].pag[n];
@@ -528,6 +552,7 @@ pub fn cursore(ui: &AppWindow, n: usize) -> Option<(usize, usize, f64, f64, f64,
     let g = ui.global::<Mix>();
     let c = usize::try_from(g.get_fx_ch()).ok()?;
     let tab = g.get_pag_tab();
+    if tab == 4 { return None; } // le manopole: midi.rs, Vera::vero
     if tab == 3 {
         let f = mixer::FX.get(n)?;
         return Some((c, n, f.2, f.3, with(|m| m.chans.get(c).map(|x| x.fx[n]))?, true));
@@ -1067,6 +1092,15 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.on_crs_act({
         let w = w.clone();
         move |i, a| mix_act(&w, |m| m.crs_act(i.max(0) as usize, a.max(0) as usize))
+    });
+    g.set_man_cells(MAN.with(|m| ModelRc::from(m.clone())));
+    g.on_man_set({
+        let w = w.clone();
+        move |i, k, v| mix_act(&w, |m| m.man_set(i.max(0) as usize, k.max(0) as usize, v as f64))
+    });
+    g.on_man_centro({
+        let w = w.clone();
+        move |i| for v in MIX.with(|m| m.borrow_mut().man_centro(i.max(0) as usize)) { mix_act(&w, |_| Some(v)); }
     });
     g.on_set_pag({
         let w = w.clone();

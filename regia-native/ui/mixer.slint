@@ -78,6 +78,14 @@ export struct FxRow {
 }
 
 // pannello Effetti a schede (ui/pannello.slint): un cursore (n = 0) o una scelta fra n voci
+// una delle 8 manopole del Tessuto (scheda Suona): posizione 0..1, 0,5 = il look com'e'; spenta = questo Tessuto non l'ha
+export struct ManCell {
+    name: string,
+    muove: string,
+    text: string,
+    value: float,
+    c-e: bool,
+}
 export struct PagCell {
     i: int,
     label: string,
@@ -214,7 +222,13 @@ export global Mix {
     in-out property <string> pag-preset-name;
     in-out property <int> pag-bank;
     in property <[CrsCol]> pag-cols;
-    in-out property <int> pag-tab: 0;
+    // 0 Regola (i gruppi), 1 Colori, 2 Audio, 3 Effetti canale, 4 Suona (le 8 manopole, solo i Tessuti)
+    in-out property <int> pag-tab: 4;
+    in property <bool> man-ok;
+    in property <bool> man-girate;
+    in property <[ManCell]> man-cells;
+    callback man-set(int, int, float);
+    callback man-centro(int);
     in-out property <int> pag-grp: 2;
     in property <[PagGrp]> pag-grps;
     in property <[PagCell]> pag-cells;

@@ -37,6 +37,8 @@ pub enum Arg {
     Canale,
     Scena,
     Cursore,
+    /// una delle 8 manopole del Tessuto (gaia-link/src/manopole.rs)
+    Manopola,
     /// pad della griglia VJ, 8 per riga dal basso (la pagina la dice la griglia)
     Pad,
     Colonna,
@@ -45,7 +47,7 @@ pub enum Arg {
 }
 /// chiave, nome, continua (fader) o a colpo (tasto), a cosa si riferisce
 pub type Fun = (&'static str, &'static str, bool, Arg);
-pub const FUN: [Fun; 64] = [
+pub const FUN: [Fun; 65] = [
     ("fader", "Fader del canale", true, Arg::Canale),
     ("xf", "Crossfader A/B", true, Arg::No),
     ("master", "Master", true, Arg::No),
@@ -56,6 +58,7 @@ pub const FUN: [Fun; 64] = [
     ("pkal", "Programma: caleidoscopio", true, Arg::No),
     ("pwht", "Programma: bianchi in colore", true, Arg::No),
     ("slot", "Cursore del pannello aperto", true, Arg::Cursore),
+    ("man", "Manopola del Tessuto (canale aperto o selezionato)", true, Arg::Manopola),
     ("auto", "AUTO del canale", false, Arg::Canale),
     ("sel", "Seleziona il canale", false, Arg::Canale),
     ("busa", "Canale sul bus A", false, Arg::Canale),
@@ -149,6 +152,7 @@ pub fn args(t: &str) -> (Vec<String>, usize) {
         Arg::Pad => ((0..64).map(pad).collect(), arg_n(t)),
         Arg::Compo => ((1..=8).map(|k| format!("Composizione {k}")).collect(), arg_n(t)),
         Arg::Colonna => ((1..=8).map(|k| format!("Colonna {k}")).collect(), arg_n(t)),
+        Arg::Manopola => (gaia_link::manopole::NOMI.iter().map(|n| n.to_string()).collect(), arg_n(t)),
         Arg::Cursore => ((1..=SLOTS).map(|k| format!("Cursore {k}")).collect(), arg_n(t)),
     }
 }
@@ -179,7 +183,7 @@ pub fn valida(t: &str) -> bool {
         _ => fun(t).is_some_and(|f| match f.3 {
             Arg::No => p.len() == 1,
             Arg::Canale => p.len() == 2 && ch(p[1]),
-            Arg::Scena | Arg::Colonna | Arg::Compo => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 8),
+            Arg::Scena | Arg::Colonna | Arg::Compo | Arg::Manopola => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 8),
             Arg::Pad => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < 64),
             Arg::Cursore => p.len() == 2 && p[1].parse::<usize>().is_ok_and(|k| k < SLOTS),
         }),

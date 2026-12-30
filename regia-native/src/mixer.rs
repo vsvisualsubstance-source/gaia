@@ -6,7 +6,7 @@
 //! che torna 4 volte al secondo. Un controllo toccato qui da meno di un secondo non si fa
 //! riportare indietro dallo stato (arriva in ritardo).
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
 /// generatori del motore, nell'ordine e con i nomi della Regia web (GENS, senza "Testo")
@@ -631,6 +631,16 @@ pub struct Chan {
     pub size: String,
 }
 
+/// manopole girate su un canale: per ognuna la posizione e i parametri (posizione, valore del look, valore messo)
+struct Mano {
+    tessuto: &'static str,
+    pos: [f64; 8],
+    par: [Vec<(usize, f64, f64)>; 8],
+}
+impl Default for Mano {
+    fn default() -> Self { Mano { tessuto: "", pos: [0.5; 8], par: Default::default() } }
+}
+
 impl Default for Chan {
     fn default() -> Self {
         Chan { src: String::new(), status: String::new(), bus: "A".into(), blend: "source-over".into(), fit: "cover".into(), looping: true, hue: 0.0, fader: 0.0, fader_to: None, info: String::new(), fx: fx_home(), aud: AUD_HOME, txt: Value::Null, tes: tes_home(), spx: spx_home(), cde: cde_home(), crs: crs_home(), crs_raw: Value::Null, pag: crate::pagina::home(), pos: 0.0, dur: 0.0, paused: false, vol: 1.0, amute: false, has_audio: false, up: 0.0, crop: [0.0; 4], size: String::new() }
@@ -638,6 +648,7 @@ impl Default for Chan {
 }
 
 pub struct Mixer {
+    mano: std::collections::HashMap<usize, Mano>,
     pub chans: Vec<Chan>,
     pub xf: f64,
     pub xf_to: Option<f64>,
@@ -698,6 +709,7 @@ pub struct Mixer {
 impl Default for Mixer {
     fn default() -> Self {
         Mixer {
+            mano: Default::default(),
             chans: Vec::new(),
             xf: 0.0,
             xf_to: None,
@@ -1218,6 +1230,56 @@ impl Mixer {
         let c = crate::tinte::nuova(pg, &self.pag_snapshot(i)?, &self.pal_modo, self.pal_tema.as_ref(), self.pal_ult.entry(i).or_default());
         self.pag_put(i, c)
     }
+    /// le 8 manopole del Tessuto sul canale (gaia-link/src/manopole.rs): cursori del generatore, None = non ne ha
+    fn man_par(&self, i: usize) -> Option<(&'static str, &'static [crate::pagina::Par], &[f64])> {
+        let c = self.chans.get(i)?;
+        if c.src == "tessuto" { return Some(("tessuto", &TES, &c.tes)); }
+        self.pagina(i).map(|(n, p)| (p.key, p.par, &c.pag[n].v[..]))
+    }
+    /// posizioni 0..1 (0,5 = il look com'e'; None = manopola spenta). Se un parametro e' cambiato da un'altra parte
+    /// (preset, casuale, cursore) la sua manopola torna al centro: quello di adesso e' il nuovo look
+    pub fn man(&self, i: usize) -> Option<[Option<f64>; 8]> {
+        let (g, par, v) = self.man_par(i)?;
+        let m = self.mano.get(&i).filter(|m| m.tessuto == g);
+        Some(std::array::from_fn(|k| {
+            if gaia_link::manopole::voci(g, k).is_empty() { return None; }
+            let Some(m) = m else { return Some(0.5) };
+            let mio = m.par[k].iter().all(|(j, _, x)| (v[*j] - x).abs() <= (par[*j].3 - par[*j].2) * 2e-3);
+            Some(if mio { m.pos[k] } else { 0.5 })
+        }))
+    }
+    pub fn man_set(&mut self, i: usize, k: usize, p: f64) -> Option<Value> {
+        use gaia_link::manopole as man;
+        let ora = (*self.man(i)?.get(k)?)?;
+        let (g, par, v) = self.man_par(i)?;
+        // dal centro: il look di partenza e' quello di adesso
+        let base: Vec<(usize, f64)> = match self.mano.get(&i).filter(|m| m.tessuto == g && ora != 0.5) {
+            Some(m) => m.par[k].iter().map(|x| (x.0, x.1)).collect(),
+            None => man::voci(g, k).iter().filter_map(|x| par.iter().position(|f| f.0 == x.0)).map(|j| (j, v[j])).collect(),
+        };
+        let p = if (p - 0.5).abs() < man::SCATTO { 0.5 } else { p.clamp(0.0, 1.0) };
+        let mut o = Map::new();
+        let mut messi = Vec::new();
+        for (j, b) in base {
+            let m = man::voci(g, k).iter().find(|x| x.0 == par[j].0)?.1;
+            let x = man::valore(m, b, p);
+            let x = match self.pagina(i) { Some((_, pg)) => pg.clean(j, x), None => (x.clamp(par[j].2, par[j].3) * 1000.0).round() / 1000.0 };
+            o.insert(par[j].0.into(), json!(x));
+            messi.push((j, b, x));
+        }
+        let e = self.mano.entry(i).or_default();
+        if e.tessuto != g { *e = Mano { tessuto: g, ..Mano::default() }; }
+        e.pos[k] = p;
+        e.par[k] = messi.clone();
+        if g != "tessuto" { return self.pag_put(i, Value::Object(o)); }
+        for (j, _, x) in messi { self.chans[i].tes[j] = x; }
+        self.pag_msg(i, "tes", Value::Object(o))
+    }
+    /// tutte al centro: torna il look di partenza
+    pub fn man_centro(&mut self, i: usize) -> Vec<Value> {
+        let Some(m) = self.man(i) else { return vec![] };
+        (0..8).filter(|k| m[*k].is_some_and(|p| p != 0.5)).filter_map(|k| self.man_set(i, k, 0.5)).collect()
+    }
     /// pulsanti della sezione (Pagina::act)
     pub fn pag_act(&mut self, i: usize, a: usize) -> Option<Value> {
         use crate::pagina::Act;
@@ -1561,6 +1623,57 @@ fn mmss(s: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// le manopole muovono parametri veri, numerici, e ogni Tessuto le ha
+    #[test]
+    fn manopole_e_tessuti() {
+        use gaia_link::manopole as man;
+        for (g, t) in man::TUTTI {
+            let (par, scelte): (&[crate::pagina::Par], fn(&str) -> &'static [&'static str]) = match crate::pagina::di(g) {
+                Some(k) => (crate::pagina::PAGINE[k].par, crate::pagina::PAGINE[k].scelte),
+                None => (&TES, |u| if matches!(u, "res" | "tex" | "tgt") { &["x"] } else { &[] }),
+            };
+            for (k, m) in t.iter().flat_map(|x| x.iter()) {
+                let f = par.iter().find(|f| f.0 == *k).unwrap_or_else(|| panic!("{g}: {k}"));
+                assert_eq!(!scelte(f.5).is_empty(), *m == man::Modo::On, "{g}: {k}");
+            }
+        }
+        assert!(crate::pagina::PAGINE.iter().all(|p| man::ha(p.key)));
+    }
+
+    #[test]
+    fn manopole_sul_canale() {
+        let mut m = Mixer::default();
+        m.chans.push(Chan { src: "linee".into(), ..Default::default() });
+        m.touch_fx.push(None);
+        let (n, p) = m.pagina(0).unwrap();
+        let k = |x: &str| p.par.iter().position(|f| f.0 == x).unwrap();
+        assert_eq!(m.man(0).unwrap(), [Some(0.5); 8]);
+        // Forma in su: fusione, onde e torsione insieme, in un messaggio solo
+        let o = m.man_set(0, 2, 1.0).unwrap();
+        assert_eq!(o["linee"], json!({ "fus": 1.0, "amp": 1.7, "tw": 0.8 }));
+        assert_eq!(m.man(0).unwrap()[2], Some(1.0));
+        // indietro: i valori tornano quelli del look, senza deriva
+        m.man_set(0, 2, 0.3);
+        m.man_set(0, 2, 0.505);
+        assert_eq!((m.chans[0].pag[n].v[k("amp")], m.chans[0].pag[n].v[k("fus")], m.man(0).unwrap()[2]), (1.0, 0.0, Some(0.5)));
+        // un cursore mosso a mano (o un preset): quella manopola torna al centro e riparte da li', le altre restano
+        m.man_set(0, 2, 1.0);
+        m.man_set(0, 0, 1.0);
+        m.set_pag(0, k("amp"), 0.5);
+        assert_eq!((m.man(0).unwrap()[2], m.man(0).unwrap()[0]), (Some(0.5), Some(1.0)));
+        m.man_set(0, 2, 1.0);
+        assert_eq!(m.chans[0].pag[n].v[k("amp")], 0.85);
+        assert_eq!(m.man_centro(0).len(), 2);
+        assert_eq!((m.chans[0].pag[n].v[k("amp")], m.man(0).unwrap()), (0.5, [Some(0.5); 8]));
+        // il primo Tessuto; un altro generatore non ne ha; la Lava non ha la Camera
+        m.chans[0].src = "tessuto".into();
+        assert_eq!(m.man_set(0, 3, 1.0).unwrap()["tes"], json!({ "zoom": 0.95 }));
+        m.chans[0].src = "plasma".into();
+        assert!(m.man(0).is_none() && m.man_set(0, 0, 1.0).is_none());
+        m.chans[0].src = "lava".into();
+        assert!(m.man(0).unwrap()[3].is_none() && m.man_set(0, 3, 1.0).is_none());
+    }
 
     #[test]
     fn lava_casuali_avanti_e_indietro() {

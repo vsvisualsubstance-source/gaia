@@ -470,6 +470,17 @@ impl Vera<'_> {
     fn ch(&self, t: &str) -> usize {
         if mm::arg(t) == Some("s") { self.ui.global::<Mix>().get_sel_ch().max(0) as usize } else { mm::arg_n(t) }
     }
+    /// con la scheda Suona aperta i primi 8 cursori del pannello sono le 8 manopole
+    fn vero(&self, t: &str) -> String {
+        let g = self.ui.global::<Mix>();
+        if t.starts_with("slot:") && g.get_fx_ch() >= 0 && g.get_pag_tab() == 4 && mm::arg_n(t) < 8 { t.replace("slot:", "man:") } else { t.into() }
+    }
+    /// canale delle manopole: quello del pannello aperto, se no il selezionato
+    fn man_ch(&self) -> i32 {
+        let g = self.ui.global::<Mix>();
+        if g.get_fx_ch() >= 0 { g.get_fx_ch() } else { g.get_sel_ch().max(0) }
+    }
+    fn man(&self, t: &str) -> Option<f64> { with(|m| m.man(self.man_ch() as usize))?[mm::arg_n(t).min(7)] }
     /// cursore: canale, posizione, corsa, valore, effetto del canale (true) o del generatore
     fn cursore(&self, t: &str) -> Option<(usize, usize, f64, f64, f64, bool)> {
         let p: Vec<&str> = t.split(':').collect();
@@ -505,6 +516,8 @@ impl mm::Regia for Vera<'_> {
                     let g = self.ui.global::<Mix>();
                     g.invoke_open_fx(g.get_sel_ch());
                 }
+                let t = &self.vero(t);
+                if t.starts_with("man:") { return self.man(t); }
                 self.cursore(t).map(|(_, _, lo, hi, v, _)| ((v - lo) / (hi - lo)).clamp(0.0, 1.0))
             }
         }
@@ -520,6 +533,8 @@ impl mm::Regia for Vera<'_> {
             "vint" => crate::vj::val(self.ui, "int", 0, v as f32),
             p @ ("pcon" | "plim" | "pgli" | "pkal" | "pwht") => if let Some(k) = prog(p) { g.invoke_set_prog(k as i32, v as f32) },
             _ => {
+                let t = &self.vero(t);
+                if t.starts_with("man:") { return g.invoke_man_set(self.man_ch(), mm::arg_n(t) as i32, v as f32); }
                 if let Some((c, k, lo, hi, _, fx)) = self.cursore(t) {
                     let x = (lo + v * (hi - lo)) as f32;
                     if fx { g.invoke_set_fx(c as i32, k as i32, x) } else { g.invoke_set_pag(c as i32, k as i32, x) }
@@ -571,8 +586,11 @@ impl mm::Regia for Vera<'_> {
                 // le schede che ci sono per questo canale (pannello.slint)
                 let tipo = g.get_pag_tipo();
                 let ok = |k: i32| k > 1 || (k == 0 && tipo > 0) || (k == 1 && (tipo == 1 || tipo == 5));
-                let mut k = (g.get_pag_tab() + 1) % 4;
-                while !ok(k) { k = (k + 1) % 4; }
+                // Suona sta prima delle altre
+                let man = g.get_man_ok();
+                let dopo = |k: i32| if k == 3 && man { 4 } else { (k + 1) % if k == 4 { 5 } else { 4 } };
+                let mut k = dopo(g.get_pag_tab());
+                while k != 4 && !ok(k) { k = dopo(k); }
                 g.set_pag_tab(k);
                 g.invoke_pag_vista();
             }
@@ -678,6 +696,10 @@ fn luce(ui: &AppWindow, t: &str) -> Luce {
         "tlplay" => on(ui.global::<Tl>().get_playing(), Col::Verde),
         "rec" => on(ui.global::<Rec>().get_on(), Col::Rosso),
         "rnd" | "hprev" | "hnext" | "pprev" | "pnext" => l(if mixer_ui::ha_casuale(c) { 1 } else { 0 }, if t.starts_with('p') { Col::Azzurro } else { Col::Viola }),
+        "slot" | "man" if r.vero(t).starts_with("man:") => match r.man(t) {
+            Some(v) => Luce { s: if v == 0.5 { 1 } else { 2 }, col: Col::Azzurro, v },
+            None => l(0, Col::Verde),
+        },
         "slot" | "par" | "fx" => match r.cursore(t) {
             Some((_, _, lo, hi, v, _)) => { let v = (v - lo) / (hi - lo); Luce { s: if v > 0.5 { 2 } else { 1 }, col: Col::Azzurro, v } }
             None => l(0, Col::Verde),

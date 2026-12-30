@@ -862,6 +862,26 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## Protezione fps e scheda Suona (0.9.20, 30/12/2026)
+
+**Protezione fps:** pulsante in alto, accanto agli fps, spento di casa. Se l'uscita rallenta, il motore riduce da solo la
+qualità dei Tessuti più pesanti in onda e la rimette quando c'è posto. Verde = accesa, arancione = sta riducendo quei canali.
+La Qualità scritta nel set non cambia. Con un motore vecchio il pulsante non si vede. Regole in `docs/motore-video.md`.
+
+**Suona:** nel pannello di ogni Tessuto la prima scheda ha **8 manopole**, le stesse per tutti: Energia, Densità, Forma,
+Camera, Luce, Colore, Scia, Disturbo. I cursori uno per uno restano nelle altre schede ("Generatore" ora si chiama "Regola").
+
+- **Al centro c'è il look** così com'è; girando, ogni manopola sposta insieme 1-5 parametri. Tornando al centro, tutto torna
+  esatto. Doppio clic = quella al centro; **Torna al look** = tutte.
+- Una manopola che per quel Tessuto non ha senso è spenta.
+- Scegliere un altro look fa ripartire le manopole dal centro. Toccare a mano un cursore fa ripartire solo la manopola che
+  lo muove.
+- La posizione delle manopole non entra nel set: nel set ci sono i valori dei parametri.
+- **MIDI:** con la scheda Suona aperta, i comandi `slot:0`-`slot:7` (le manopole dell'APC40) muovono le 8 manopole senza
+  rifare la mappa. Per averle sempre, anche col pannello chiuso: `man:0`-`man:7`, sul canale aperto o selezionato.
+- **Codice:** tabelle in `gaia-link/src/manopole.rs` (le useranno anche le mosse di Gaia), stato in `mixer.rs`, componente
+  `Manopola` in `ui/pannello.slint`. Misura: `cargo test --release -p gaia-video manopole_misura -- --ignored --nocapture`.
+
 ## Fps e preset della Regia web (0.9.19, 30/12/2026)
 
 **Fps dell'uscita**, sempre in alto nelle due app (anche col player bloccato): quelli mostrati e quelli dello schermo, `60/60 fps`.

@@ -76,6 +76,13 @@ impl Fps {
     }
 }
 
+/// canali che la Protezione fps sta riducendo: "CH2 CH3", oltre tre "5 Tessuti"
+fn prot_giu(p: &Value) -> String {
+    let g: Vec<u64> = p["giu"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
+    if g.len() > 3 { return format!("{} Tessuti", g.len()); }
+    g.iter().map(|c| format!("CH{}", c + 1)).collect::<Vec<_>>().join(" ")
+}
+
 /// stato del motore: monitor, canali, finestre, uscite in onda, mixer, sorgenti
 fn on_state(ui: &AppWindow, v: &Value) {
     outputs::adopt(v);
@@ -88,6 +95,9 @@ fn on_state(ui: &AppWindow, v: &Value) {
     let (t, l) = FPS.with(|f| f.borrow_mut().stato(&v["out"], std::time::Instant::now()));
     ui.set_fps_text(t.into());
     ui.set_fps_liv(l);
+    ui.set_prot_ok(v["prot"].is_object());
+    ui.set_prot_on(v["prot"]["on"] == true);
+    ui.set_prot_giu(prot_giu(&v["prot"]).into());
     let was = ui.get_connected();
     ui.set_connected(true);
     slint::ComponentHandle::global::<crate::Mix>(ui).set_engine_off(false);
@@ -210,6 +220,13 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
 mod tests_fps {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn protezione_in_alto() {
+        assert_eq!(prot_giu(&json!({ "on": true, "giu": [1, 4] })), "CH2 CH5");
+        assert_eq!(prot_giu(&json!({ "on": true, "giu": [0, 1, 2, 3] })), "4 Tessuti");
+        assert_eq!(prot_giu(&Value::Null), "");
+    }
 
     #[test]
     fn fps_in_alto() {

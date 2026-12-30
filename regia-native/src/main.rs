@@ -125,6 +125,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     ui.on_open_site(|| { let _ = std::process::Command::new("explorer").arg("https://visualsubstance.xyz").spawn(); });
     // Guida della Standalone: guida\index.html accanto all'exe (Setup) o nel sorgente (prove)
+    ui.on_prot_toggle({ let w = ui.as_weak(); move || { if let Some(ui) = w.upgrade() { engine::send(serde_json::json!({ "cmd": "prot", "on": !ui.get_prot_on() })); } } });
     ui.on_guide_open(|| {
         let near = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("guida").join("index.html")));
         let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("guida").join("index.html");

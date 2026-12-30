@@ -7,6 +7,7 @@
 
 pub mod attesa;
 pub mod link;
+pub mod manopole;
 pub mod maschere;
 pub mod regia;
 pub mod vj;

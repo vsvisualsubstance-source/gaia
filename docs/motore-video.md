@@ -730,9 +730,25 @@ una pagina del browser. Nel motore:
 - **Leggera:** non serve. I Tessuti si disegnano già al massimo a 1080 righe anche con l'uscita 4K, e ognuno ha la sua
   **Qualità** (Leggera, Normale, Alta, 4K pieno).
 - **Meno layer quando cala:** c'è, solo per gli automatismi della griglia VJ (`Vj::sforzo`, sotto l'80% per 4 s).
-- **Manca:** abbassare da sola la qualità dei Tessuti quando gli fps calano, con i canali messi a mano. Proposta:
-  **Protezione fps**, spenta di casa. Sotto il 90% per 3 s i Tessuti in onda passano a "Leggera", uno alla volta dal più
-  pesante; tornano come prima dopo 12 s buoni. Cambia solo nel motore, mai nel set.
+- **Mancava:** abbassare da sola la qualità dei Tessuti messi a mano. Ora c'è la **Protezione fps**, qui sotto.
+
+### Protezione fps
+
+Pulsante in alto nelle due Regie, **spenta di casa**. Verde = accesa; arancio con i canali = li sta riducendo.
+
+- Sotto il 90% degli fps dello schermo (al massimo 60) per 3 s, un Tessuto in onda passa a 720 righe. Se non basta, dopo
+  altri 3 s il prossimo. Si parte dal più pesante, misurato sulla scheda video.
+- Con 12 s buoni (sopra il 95%) torna alla sua Qualità chi ci sta: serve posto entro l'85% del tempo di un fotogramma. Se
+  la misura dice di no riprova dopo 5 minuti. Se ricade entro 25 s l'attesa raddoppia, fino a 2 minuti.
+- Chi esce dall'onda resta pronto ridotto, così rientrando non fa scatti.
+- **Il set non cambia:** la Qualità scritta nei cursori resta quella. Il compositore disegna su un quadro più piccolo
+  (`ChanDraw::lite`), le simulazioni non ripartono; la scia riparte in un fotogramma.
+- Non tocca video, immagini, sorgenti semplici, le vecchie Corde e Creste, né le esportazioni.
+- Codice `video-engine/src/protezione.rs`; comando `{"cmd":"prot","on":true}`, stato `prot: {on, giu: [canali]}`. Resta
+  accesa al riavvio del motore, ma non entra nei set.
+
+Prova su touring (780M, quattro Tessuti "4K pieno", uscita 4K in finestra): da 12 a 34 fps in 12 secondi. Il
+peggio possibile: a quel punto sono i Tessuti a essere troppi. Rimasto un canale solo, torna pieno da sé e resta a 60.
 
 Gli fps dell'uscita sono in alto nelle due Regie: `docs/regia-standalone.md`.
 

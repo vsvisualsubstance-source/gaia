@@ -3,7 +3,7 @@
 
 import { LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme, Btn } from "../../ui-kit/widgets.slint";
-import { Mix, CrsCol, PagCell } from "mixer.slint";
+import { Mix, CrsCol, PagCell, ManCell } from "mixer.slint";
 import { MidiSpot } from "midi.slint";
 import { Vj, Cb } from "vj.slint";
 
@@ -184,6 +184,48 @@ component Griglia inherits Rectangle {
     }
 }
 
+// una manopola: parte dal centro, a sinistra toglie, a destra spinge; doppio clic = il look com'e'
+component Manopola inherits Rectangle {
+    in property <ManCell> c;
+    callback changed(float);
+    property <float> start;
+    property <float> drag;
+    property <float> k: 1;
+    property <float> v: ta.pressed ? root.drag : root.c.value;
+    property <bool> mossa: root.v != 0.5;
+    property <color> tono: root.mossa ? Theme.warn : Theme.a;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: !root.c.c-e ? Theme.line : ta.pressed ? Theme.fg : ta.has-hover ? Theme.dim : Theme.line2;
+    background: Theme.bg;
+    opacity: root.c.c-e ? 1 : 0.4;
+    clip: true;
+    // la barra sta sotto, cosi' non passa sui testi
+    if root.c.c-e: Rectangle { x: 9px; y: parent.height - 9px; width: parent.width - 18px; height: 4px; border-radius: 2px; background: Theme.line2; }
+    if root.c.c-e: Rectangle { x: 9px + (parent.width - 18px) * min(0.5, root.v); y: parent.height - 9px; width: (parent.width - 18px) * abs(root.v - 0.5); height: 4px; background: root.tono; }
+    if root.c.c-e: Rectangle { x: parent.width / 2; y: parent.height - 12px; width: 1px; height: 10px; background: Theme.dim; }
+    if root.c.c-e: Rectangle { x: 9px + (parent.width - 18px) * root.v - 2px; y: parent.height - 13px; width: 5px; height: 12px; border-radius: 2px; background: root.tono; }
+    Text { x: 9px; y: 4px; width: parent.width - 18px - val.width; text: root.c.name; color: Theme.fg; font-size: 14px; font-weight: 800; overflow: elide; }
+    val := Text { x: parent.width - self.width - 9px; y: 5px; text: root.c.text; color: root.mossa ? Theme.warn : Theme.dim; font-size: 12px; font-weight: 700; }
+    Text { x: 9px; y: 24px; width: parent.width - 18px; text: root.c.muove; color: Theme.dim; font-size: 10px; overflow: elide; }
+    ta := TouchArea {
+        enabled: root.c.c-e;
+        mouse-cursor: root.c.c-e ? ew-resize : default;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.start = root.c.value;
+                root.drag = root.c.value;
+                root.k = e.modifiers.shift ? 0.1 : 1;
+            }
+        }
+        moved => {
+            root.drag = clamp(root.start + (self.mouse-x - self.pressed-x) / self.width * root.k, 0, 1);
+            root.changed(root.drag);
+        }
+        double-clicked => { root.drag = 0.5; root.changed(0.5); }
+    }
+}
+
 component Titolo inherits Text { color: Theme.dim; font-size: 11px; font-weight: 700; height: 18px; vertical-alignment: center; }
 
 // campioni in fila; si modifica solo quello scelto
@@ -320,7 +362,8 @@ export component FxSchede inherits Rectangle {
         }
         HorizontalLayout {
             height: 28px;
-            for t[k] in ["Generatore", "Colori", "Audio", "Effetti canale"]: Scheda {
+            if Mix.man-ok: Scheda { text: "Suona"; on: Mix.pag-tab == 4; clicked => { Mix.pag-tab = 4; Mix.pag-vista(); } }
+            for t[k] in [Mix.man-ok ? "Regola" : "Generatore", "Colori", "Audio", "Effetti canale"]: Scheda {
                 // Generatore se il canale ne ha uno, Colori per le pagine Tessuto e le Creste
                 property <bool> c-e: k > 1 || (k == 0 && Mix.pag-tipo > 0) || (k == 1 && (Mix.pag-tipo == 1 || Mix.pag-tipo == 5));
                 visible: self.c-e; max-width: self.c-e ? 10000px : 0px; horizontal-stretch: self.c-e ? 1 : 0;
@@ -351,6 +394,41 @@ export component FxSchede inherits Rectangle {
                 alignment: start;
                 spacing: 6px;
                 padding-right: 10px;
+                if Mix.pag-tab == 4 && Mix.man-ok: Rectangle {
+                    property <int> mc: root.width >= 700px ? 4 : 2;
+                    property <length> cw: (self.width - (self.mc - 1) * 6px) / self.mc;
+                    height: 8 / self.mc * 54px - 6px;
+                    for c[k] in Mix.man-cells: Manopola {
+                        x: mod(k, parent.mc) * (parent.cw + 6px);
+                        y: floor(k / parent.mc) * 54px;
+                        width: parent.cw;
+                        height: 48px;
+                        c: c;
+                        changed(v) => { Mix.man-set(Mix.fx-ch, k, v); }
+                        if c.c-e: MidiSpot { key: "man:" + k; }
+                    }
+                }
+                if Mix.pag-tab == 4 && Mix.man-ok: HorizontalLayout {
+                    height: 26px;
+                    spacing: 6px;
+                    Text { horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; text: "Al centro c'è il look com'è: a sinistra si toglie, a destra si spinge. Doppio clic = centro."; color: Theme.dim; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                    Btn { text: "Torna al look"; width: 104px; min-height: 26px; font-size: 11px; enabled: Mix.man-girate; on: Mix.man-girate; on-color: Theme.warn; clicked => { Mix.man-centro(Mix.fx-ch); } }
+                }
+                if Mix.pag-tab == 4 && Mix.man-ok && Mix.pag-presets.length > 0: Titolo { text: "Look pronti"; }
+                if Mix.pag-tab == 4 && Mix.man-ok: Rectangle {
+                    property <int> pc: root.cols + 1;
+                    property <length> pw: (self.width - (self.pc - 1) * 4px) / self.pc;
+                    height: ceil(Mix.pag-presets.length / self.pc) * 28px;
+                    for p[k] in Mix.pag-presets: Btn {
+                        x: mod(k, parent.pc) * (parent.pw + 4px);
+                        y: floor(k / parent.pc) * 28px;
+                        width: parent.pw;
+                        height: 25px;
+                        min-height: 25px;
+                        text: p; font-size: 11px;
+                        clicked => { Mix.pag-preset-index = k; Mix.pag-preset(Mix.fx-ch, 0, k, ""); }
+                    }
+                }
                 // Tessuto Testi: frasi, parole e carattere dell'utente nel primo gruppo
                 if Mix.pag-tab == 0 && Mix.pag-testi && Mix.pag-grp == 2: HorizontalLayout {
                     spacing: 8px;

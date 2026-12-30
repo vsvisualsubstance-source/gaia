@@ -84,6 +84,7 @@ mod devices;
 mod mapping;
 mod monitors;
 mod ndi_preview;
+mod protezione;
 mod ws;
 
 use serde_json::{Value, json};
@@ -218,6 +219,8 @@ struct App {
     /// l'ultimo giro in ritardo: per un po' le anteprime pesanti si fanno da parte
     late_at: Option<Instant>,
     lates: Vec<Instant>,          // ritardi dell'ultimo secondo
+    prot: protezione::Protezione,
+    prot_giu: Vec<usize>,         // i ridotti che il pubblico vede
     tight: (Instant, u64),        // in affanno fino a, durata dell'ultima volta (s)
     /// salvataggio del modello: ultimo scritto su disco ed eventuale errore da riportare
     saved: Arc<std::sync::Mutex<(u64, Option<String>)>>,
@@ -398,6 +401,7 @@ impl App {
             "rtx_ch": self.comp.as_ref().map(|c| c.rtx_chans()).unwrap_or_default(),
             "windows": self.comp.as_ref().map(|c| c.wins.iter().map(|x| json!({ "id": x.id, "mon": x.mon, "res": format!("{}x{}", x.size().0, x.size().1) })).collect::<Vec<_>>()),
         });
+        s["prot"] = json!({ "on": self.engine.prot, "giu": self.prot_giu });
         let e = self.engine.clock_err;
         s["clock"] = json!({
             "master": master, "via": via, "age_ms": age.map(|a| a.round()), "pos": (pos * 100.0).round() / 100.0, "playing": playing,
@@ -730,6 +734,27 @@ impl App {
         self.last_save = Instant::now();
     }
 
+    /// Protezione fps (protezione.rs), una volta al secondo. Durante un'esportazione decide solo l'utente
+    fn proteggi(&mut self) {
+        if let Some(c) = self.comp.as_mut() { c.misura = self.engine.prot; }
+        if !self.engine.prot { self.prot.spegni(); self.prot_giu.clear(); return; }
+        let Some((tot, chi)) = self.comp.as_mut().map(|c| (c.take_prot_ms(), c.wins.is_empty())) else { return };
+        if chi || self.export.is_some() { return; }
+        let need = self.need();
+        let mut tes = self.engine.scene(&self.prot.canali()).tessuti(&need);
+        if let Some((_, m)) = &tot { for t in &mut tes { t.ms = m.get(&t.ch).copied(); } }
+        let hz = self.refresh.clamp(1.0, 60.0);
+        let ora = self.started.elapsed().as_secs_f64();
+        if let Some(m) = self.prot.secondo(ora, self.sec_view.0 / hz, tot.map(|t| t.0), 1000.0 / hz, &tes) {
+            let s = match m {
+                protezione::Mossa::Giu(c) => format!("protezione fps: {:.0} fps, CH{} a {} righe", self.sec_view.0, c + 1, protezione::RIGHE),
+                protezione::Mossa::Su(c) => format!("protezione fps: CH{} torna alla sua qualita'", c + 1),
+            };
+            self.line(&s);
+        }
+        self.prot_giu = tes.iter().filter(|t| t.onda && self.prot.ridotto(t.ch, t.gk)).map(|t| t.ch).collect();
+    }
+
     fn periodic(&mut self) {
         let now = Instant::now();
         if now.duration_since(self.last_sec).as_secs_f64() >= 1.0 {
@@ -737,6 +762,7 @@ impl App {
             self.sec_view = (self.sec.redraws as f64 / secs, self.sec.late_redraws, self.sec.gap_max * 1000.0);
             self.sec = Stats::default();
             self.last_sec = now;
+            self.proteggi();
         }
         // stato alle interfacce: 4 volte al secondo (e subito dopo un comando)
         if now.duration_since(self.last_state).as_millis() >= 250 {
@@ -889,6 +915,7 @@ impl App {
             for (k, _) in &pv { self.pv_last.insert(k.clone(), now_i); }
         }
         scene.lighten(&need, &pv);
+        if self.engine.prot { for d in &mut scene.chans { d.lite = self.prot.ridotto(d.ch, d.gk); } }
         // sulla GPU salgono solo i frame dei canali che si disegnano in questo giro
         if let Some(c) = self.comp.as_mut() {
             for d in scene.chans.iter().filter(|d| d.gk == 0) {
@@ -1425,7 +1452,7 @@ fn main() -> anyhow::Result<()> {
         o, clock, engine, comp: None, monitors: Vec::new(), wins_rev: 0, forced_window: false, fixed: HashMap::new(), last_mon_check: now, pv_want: HashMap::new(), pv_req: HashMap::new(), pv_until: now, pv_last: HashMap::new(), ndi_pv: ndi_preview::NdiPreviews::new(jpeg_tx.clone()), jpeg_tx, canvas_tx, canvas_rx,
         recorder: None, export: None, rec_stopping: false, rec_next: now, rec_last: None, ndi_ips: ndi_ips.clone().unwrap_or_default(), sources: devices::start(),
         text_tx, text_last: HashMap::new(), spx_tx, spx_last: HashMap::new(),
-        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_calm: now, load_slow: None, late_at: None, lates: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,
+        audio_in: audio_in::AudioIn::new(arg("--audio-in-port").and_then(|p| p.parse().ok()).unwrap_or(audio_in::VBAN_PORT)), monitor: String::new(), ws_rx, clients, load_tx, load_rx, load_queue: Vec::new(), load_calm: now, load_slow: None, late_at: None, lates: Vec::new(), prot: Default::default(), prot_giu: Vec::new(), tight: (now, 0), saved: Default::default(), save_no: 0, mqtt,
         win: Stats::default(), total: Stats::default(), sec: Stats::default(), sec_view: (0.0, 0, 0.0), err_win: (0, 0.0, 0.0), err_total: (0, 0.0, 0.0),
         started: now, t_prev: 0.0, last_report: now, last_sec: now, last_state: now, last_mqtt: now, last_health: now, last_save: now, quit: false,
         health_packets: 0, last_redraw: None, persi: None, cause: Default::default(), tappe: [0.0; 7], fine_giro: None, righe_rit: 0, refresh: 60.0, log,

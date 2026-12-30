@@ -265,7 +265,7 @@ fn draw_of(c: &Chan, id: usize, used: bool) -> Option<ChanDraw> {
     let color = if gk == 1 { [0.0; 3] } else { c.cfg.color };
     let mut fx = c.cfg.fx;
     fx.fhue += c.hph;
-    Some(ChanDraw { ch: id, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, dat: c.cfg.dat, prc: c.cfg.prc, gri: c.cfg.gri, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
+    Some(ChanDraw { ch: id, lite: false, gk, a, bus, blend: c.cfg.blend, color, hue: c.cfg.hue as f32, t: c.time as f32, fit, crop: c.cfg.crop.map(|x| x as f32), fx, up: c.cfg.up as f32, still: c.player.as_ref().is_some_and(|p| p.is_still()), tes: c.cfg.tes, ear: [0.0; 4], cde: c.cfg.cde, cear: Default::default(), crs: c.cfg.crs, cel: c.cfg.cel, tst: c.cfg.tst.clone(), vel: c.cfg.vel, cd2: c.cfg.cd2, cr2: c.cfg.cr2, ril: c.cfg.ril, lne: c.cfg.lne, rtt: c.cfg.rtt, flu: c.cfg.flu, dat: c.cfg.dat, prc: c.cfg.prc, gri: c.cfg.gri, plx: c.cfg.plx, wfr: c.cfg.wfr, cri: c.cfg.cri, mic: c.cfg.mic.clone(), tav: c.cfg.tav, blb: c.cfg.blb, sp2: c.cfg.sp2, lava: c.cfg.lava, pv: false, dis })
 }
 /// blend mode della Regia (canvas globalCompositeOperation), nell'ordine dello shader
 pub const BLENDS: [&str; 20] = ["source-over", "lighter", "screen", "multiply", "overlay", "difference", "exclusion", "lighten", "darken",
@@ -484,6 +484,8 @@ pub fn crop_json(c: &[f64; 4]) -> Value {
 /// un canale da disegnare in questo frame
 pub struct ChanDraw {
     pub ch: usize,
+    /// Protezione fps: il Tessuto si disegna su un quadro di 720 righe (protezione.rs)
+    pub lite: bool,
     pub gk: u32, // 0 = video/immagine, poi 1 + indice in GENS
     pub a: f32,
     pub bus: u8, // 0 A, 1 B, 2 T
@@ -605,6 +607,11 @@ impl Scene {
         }
     }
 
+    /// i canali con un Tessuto, per la Protezione fps (senza i ms)
+    pub fn tessuti(&self, need: &Need) -> Vec<crate::protezione::Tes> {
+        self.chans.iter().filter_map(|d| Some(crate::protezione::Tes { ch: d.ch, gk: d.gk, onda: self.seen(d, need), righe: d.righe()?.min(self.res.0.min(self.res.1)), ms: None })).collect()
+    }
+
     /// toglie i canali che non si vedono; quelli che servono alle anteprime di questo frame (`due`)
     /// restano ma si disegnano piccoli
     pub fn lighten(&mut self, need: &Need, due: &[(String, u32)]) {
@@ -621,6 +628,27 @@ impl Scene {
             d.pv
         });
         self.chans = v;
+    }
+}
+
+impl ChanDraw {
+    /// righe massime a cui il Tessuto disegna con la sua Qualita' (come nelle `frame` dei moduli); None = non e' un
+    /// Tessuto che si puo' ridurre (video, sorgenti semplici, le vecchie Corde e Creste)
+    pub fn righe(&self) -> Option<u32> {
+        let q = |v: f32| [720, 1080, 1440, 2160][(v as usize).min(3)];
+        Some(match self.gk {
+            GK_TESSUTO => if self.tes.g("res") > 0.5 { 1440 } else { 1080 },
+            GK_LAVA => q(self.lava.g("res") + 1.0),
+            GK_TESTI => q(self.tst.p.g("res") + 1.0),
+            GK_CELLULE => q(self.cel.g("res")),
+            GK_VELI => q(self.vel.g("res")), GK_CORDE2 => q(self.cd2.g("res")), GK_CRESTE2 => q(self.cr2.g("res")),
+            GK_RILIEVO => q(self.ril.g("res")), GK_LINEE => q(self.lne.g("res")), GK_RETTE => q(self.rtt.g("res")),
+            GK_FLUIDO => q(self.flu.g("res")), GK_PLEXUS => q(self.plx.g("res")), GK_WIREFRAME => q(self.wfr.g("res")),
+            GK_CRISTALLI => q(self.cri.g("res")), GK_MICELIO => q(self.mic.p.g("res")), GK_TAVOLE => q(self.tav.g("res")),
+            GK_BLOB => q(self.blb.g("res")), GK_SPECTRA2 => q(self.sp2.g("res")), GK_DATI => q(self.dat.g("res")),
+            GK_PROCESSI => q(self.prc.g("res")), GK_GRIGLIE => q(self.gri.g("res")),
+            _ => return None,
+        })
     }
 }
 
@@ -969,6 +997,8 @@ pub struct Engine {
     pub master: f64,
     master_fade: Option<Fade>,
     pub blackout: bool,
+    /// Protezione fps accesa (protezione.rs); si salva col modello del motore, non col set
+    pub prot: bool,
     pub video_dir: PathBuf,
     now: f64,
     pub dirty: bool, // modello da salvare
@@ -1023,7 +1053,7 @@ fn hex_color(s: &str) -> Option<[f32; 3]> {
 
 impl Engine {
     pub fn new(video_dir: PathBuf, n: usize) -> Self {
-        let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, pre: Pre::default(), pre_serial: 0, notes: Vec::new(), live: None, master: 1.0, master_fade: None, blackout: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
+        let mut e = Self { chans: Vec::new(), cues: Vec::new(), sb: 0, pre: Pre::default(), pre_serial: 0, notes: Vec::new(), live: None, master: 1.0, master_fade: None, blackout: false, prot: false, video_dir, now: 0.0, dirty: false, clock_err: (0, 0.0, 0.0), clock_playing: false,
             xf: 0.0, xf_fade: None, trans: 0, tblend: 5, res: (1920, 1080), outputs: Vec::new(), outputs_rev: 0, regia_model: Value::Null, prog: Default::default(), prog_giu: 0.0, regia_frame: Value::Null, regia_at: None,
             vtl: vtl::Vtl::default(), link: None, au: acue::AudioShow::default(),
             audio_cfg: AudioCfg::default(), audio_raw: None, aenv: [0.0; 5], avg_low: 0.0, last_beat: -1.0, colpi: 0, gli_t: 0.0,
@@ -1375,6 +1405,8 @@ impl Engine {
                 let d = v["fade"].as_f64().unwrap_or(0.0);
                 if d > 0.0 { self.master_fade = Some(Fade { from: self.master, to, t0: self.now, d }); } else { self.master = to; self.master_fade = None; }
             }
+            // Protezione fps: solo nel motore, fuori dal set
+            "prot" => self.prot = v["on"].as_bool().unwrap_or(!self.prot),
             "blackout" => self.blackout = v["on"].as_bool().unwrap_or(!self.blackout),
             // crossfader A/B, con dissolvenza fatta dal motore (Regia nativa: AUTO e CUT)
             "xf" => {
@@ -2113,7 +2145,7 @@ impl Engine {
             r
         }).collect();
         rf["ch"] = json!(rows);
-        json!({ "v": 1, "link": { "on": self.link.is_some() }, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })).or_else(|| crate::audio::console_state().map(|a| json!({ "con": { "clips": a["clips"], "tracks": a["tracks"] } }))), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
+        json!({ "v": 1, "prot": self.prot, "link": { "on": self.link.is_some() }, "aout": crate::audio::local_state().map(|a| json!({ "device": a["device"], "vol": a["vol"], "mon": a["mon"] })).or_else(|| crate::audio::console_state().map(|a| json!({ "con": { "clips": a["clips"], "tracks": a["tracks"] } }))), "scenes": self.scenes, "audio_in": { "src": self.audio_cfg.src, "gain": self.audio_cfg.gain, "release": self.audio_cfg.release, "beat": self.audio_cfg.beat_th },
                 "channels": ch, "cues": cues, "sb": self.sb, "master": self.master_fade.map(|f| f.to).unwrap_or(self.master), "live": live, "regia": { "model": rm, "frame": rf } })
     }
 
@@ -2145,6 +2177,7 @@ impl Engine {
         if let Some(sc) = m["scenes"].as_array() {
             for (k, x) in sc.iter().take(SCENES).enumerate() { self.scenes[k] = if x.is_object() { x.clone() } else { Value::Null }; }
         }
+        self.prot = m["prot"].as_bool().unwrap_or(false);
         if m["link"]["on"].as_bool() == Some(true) && self.link.is_none() { self.link_cmd(&json!({ "on": true })); }
         if m["aout"].is_object() {
             crate::audio::set_local(m["aout"]["device"].as_str(), m["aout"]["vol"].as_f64(), m["aout"]["mon"].as_bool());
