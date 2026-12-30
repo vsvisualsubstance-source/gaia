@@ -8,7 +8,8 @@ Full HD, ridimensionamento di Windows al 125-150%, tocco.
 > Console: `docs/console-nativa.md`).
 > **30/12:** fps dell'uscita e preset dalla Regia web (0.9.19); **Protezione fps** e punto 3, le 8 manopole con la
 > scheda *Suona* e il MIDI (0.9.20): `docs/regia-standalone.md`. Delle proposte del §2 mancano le miniature dei look, il
-> campo Cerca, Blocca e A/B. I punti 4 e 5 sono da fare.
+> campo Cerca, Blocca e A/B. Fatto anche il punto 4, la disposizione (0.9.22); del §1 mancano il layout Show e le miniature
+> dei look. Resta il punto 5.
 
 ## In breve
 

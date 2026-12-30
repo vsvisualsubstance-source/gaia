@@ -401,6 +401,11 @@ fn file() -> std::path::PathBuf { crate::local::data_dir().join("vj.json") }
 /// i 10 layer pronti: la griglia si accende
 fn prepara() {
     if mixer_ui::with(|m| m.chans.len()) < LAYER { engine::send(mixer_ui::with(|m| m.count(LAYER))); }
+    // subito, nello stesso giro: uno stato vecchio del motore (con meno canali) puo' arrivare prima degli atti della griglia,
+    // che sui canali non ancora visti andrebbero persi (layer nuovi sul bus A in Normal)
+    for l in 0..LAYER {
+        for (k, x) in [("bus", "T"), ("blend", if l == 0 { "source-over" } else { "screen" })] { manda(mixer_ui::with(|m| m.set_ch(l, k, json!(x)))); }
+    }
     engine::send(mixer_ui::with(|m| m.set_xf(0.0)));
     let v = mixer_ui::with(|m| m.chans.iter().map(|c| Canale { src: c.src.clone(), fader: c.fader, blend: c.blend.clone() }).collect::<Vec<_>>());
     cambia(|g, t| { g.vedi(v, t); g.prepara(); });
@@ -427,6 +432,12 @@ pub fn intensita() -> f64 { st(|s| if s.v.int_on { s.v.int } else { 1.0 }) }
 /// per i LED: battito, fermo, autopilota del layer, mix acceso
 pub fn stato(k: &str, l: usize) -> bool {
     vj(|v, t| match k { "tap" => v.posizione(t).rem_euclid(1.0) < 0.25, "fermo" => v.fermo, "auto" => v.auto_di(l).on, "mix" => v.mx_on, _ => v.on })
+}
+
+/// una mano sulle regolazioni del layer: per un minuto gli automatismi non lo cambiano (il pulsante Tieni si accende)
+pub fn a_mano(l: i32) {
+    let Ok(l) = usize::try_from(l) else { return };
+    vj(|v, t| if v.on { let x = v.tieni.entry(l).or_insert(0.0); *x = x.max(t + 60_000.0); });
 }
 
 /// comandi del pannello e del controller: chiave, due numeri

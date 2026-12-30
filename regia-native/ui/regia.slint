@@ -10,6 +10,7 @@ import { Ws, PanelRow, Workspace, WsMenu } from "workspace.slint";
 import { Sh, CueRow, StripBlk } from "scaletta.slint";
 import { Tl, TlRow, TlBox, TlKey, TlTick } from "timeline.slint";
 import { Rec } from "rec.slint";
+import { Fascia } from "fascia.slint";
 import { Vj, VjCell, VjRow } from "vj.slint";
 import { Midi, MidiRow, MidiPort, MidiPanel, MidiBar } from "midi.slint";
 export { Mix, ChanRow, PickItem, FxRow, AudRow, TxtRow, BinRow, CrsCol, CrsSw, PagCell, ManCell, PagGrp, PagBtn, PagStrip, Out, OutRow, Ws, PanelRow, Sh, CueRow, StripBlk, Tl, TlRow, TlBox, TlKey, TlTick, Rec, Midi, MidiRow, MidiPort, Vj, VjCell, VjRow }
@@ -45,6 +46,8 @@ export component AppWindow inherits Window {
     // layout a pannelli (ui/workspace.slint): Maiusc+1...9
     callback layout-key(int);
     in-out property <bool> ws-menu: false;
+    // bordo destro del pulsante Pannelli: il menu si apre sotto
+    property <length> pan-x;
     // Informazioni (ui-kit InfoPanel): versione e licenze dal programma
     in property <string> app-version;
     in property <bool> has-licenses;
@@ -80,6 +83,10 @@ export component AppWindow inherits Window {
     callback mix-key(string);
     public function focus-mixer() { ws.grab(); }
     changed connected => { Out.connected = self.connected; }
+    // misura dell'interfaccia (Ws.mis)
+    changed width => { Ws.win-w = self.width; }
+    init => { Ws.win-w = self.width; }
+    property <bool> stretta: Ws.mis == 0;
 
     VerticalLayout {
         padding: 8px;
@@ -99,16 +106,16 @@ export component AppWindow inherits Window {
             }
             if root.standalone && !root.locked: HorizontalLayout {
                 spacing: 6px;
-                ConfirmBtn { label: "Nuovo set"; ask: "Svuota tutto?"; width: 104px; min-height: 28px; font-size: 12px; enabled: root.connected; confirmed => { root.set-new(); } }
-                ConfirmBtn { label: "Set di prova"; ask: "Carica la prova?"; width: 110px; min-height: 28px; font-size: 12px; enabled: root.connected; confirmed => { root.set-demo(); } }
+                ConfirmBtn { label: "Nuovo set"; ask: "Svuota tutto?"; width: root.stretta ? 88px : 104px; min-height: 28px; font-size: 12px; enabled: root.connected; confirmed => { root.set-new(); } }
+                if !root.stretta: ConfirmBtn { label: "Set di prova"; ask: "Carica la prova?"; width: 110px; min-height: 28px; font-size: 12px; enabled: root.connected; confirmed => { root.set-demo(); } }
                 Btn { text: root.open-text; width: root.project-mode ? 110px : 64px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-open(); } }
                 Btn { text: root.save-text; width: root.project-mode ? 150px : 64px; min-height: 28px; font-size: 12px; enabled: root.connected; on: root.set-dirty; on-color: Theme.warn; clicked => { root.set-save(false); } }
-                Btn { text: root.save-as-text; width: 130px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-save(true); } }
-                Btn { text: "Annulla"; width: 70px; min-height: 28px; font-size: 12px; enabled: root.connected && root.can-undo; clicked => { root.set-undo(false); ws.grab(); } }
-                Btn { text: "Ripeti"; width: 62px; min-height: 28px; font-size: 12px; enabled: root.connected && root.can-redo; clicked => { root.set-undo(true); ws.grab(); } }
-                Text { text: "Layout"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
-                ComboBox { width: 220px; height: 28px; model: Ws.lay-names; current-index: Ws.lay-index; selected => { Ws.load(self.current-index); ws.grab(); } }
-                Btn { text: "Pannelli…"; width: 96px; min-height: 28px; font-size: 12px; on: root.ws-menu; on-color: Theme.a; clicked => { root.ws-menu = !root.ws-menu; } }
+                Btn { text: root.stretta && !root.project-mode ? "Salva come…" : root.save-as-text; width: root.stretta ? 96px : 130px; min-height: 28px; font-size: 12px; enabled: root.connected; clicked => { root.set-save(true); } }
+                Btn { text: root.stretta ? "Ann." : "Annulla"; width: root.stretta ? 42px : 70px; min-height: 28px; font-size: 12px; enabled: root.connected && root.can-undo; clicked => { root.set-undo(false); ws.grab(); } }
+                Btn { text: root.stretta ? "Rip." : "Ripeti"; width: root.stretta ? 40px : 62px; min-height: 28px; font-size: 12px; enabled: root.connected && root.can-redo; clicked => { root.set-undo(true); ws.grab(); } }
+                if !root.stretta: Text { text: "Layout"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                ComboBox { width: root.stretta ? 170px : 220px; height: 28px; model: Ws.lay-names; current-index: Ws.lay-index; selected => { Ws.load(self.current-index); ws.grab(); } }
+                Btn { text: Ws.edit ? "Fine modifica" : "Pannelli…"; width: Ws.edit ? 100px : root.stretta ? 80px : 96px; min-height: 28px; font-size: 12px; on: root.ws-menu || Ws.edit; on-color: Ws.edit ? Theme.warn : Theme.a; clicked => { if (Ws.edit) { Ws.edit-toggle(); ws.grab(); } else { root.pan-x = self.absolute-position.x + self.width; root.ws-menu = !root.ws-menu; } } }
                 Text { text: root.set-name + (root.set-note != "" ? "  " + root.set-note : ""); color: root.set-dirty ? Theme.warn : Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; min-width: root.project-mode ? 260px : 0px; max-width: root.project-mode ? 440px : 260px; }
             }
             if root.engine-own && root.connected: ConfirmBtn { label: "Spegni motore"; ask: "Spegni l'uscita?"; width: 120px; min-height: 28px; font-size: 12px; enabled: !root.engine-busy; confirmed => { root.engine-power(false); } }
@@ -125,7 +132,7 @@ export component AppWindow inherits Window {
                 fps-t := Text { text: root.fps-text; color: root.fps-liv == 0 ? Theme.dim : root.fps-liv == 1 ? Theme.ok : root.fps-liv == 2 ? Theme.warn : Theme.bad; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             }
             // verde = accesa, arancio = sta riducendo dei Tessuti
-            if root.connected && root.prot-ok: Btn { text: root.prot-giu != "" ? "Protezione · " + root.prot-giu : "Protezione fps"; width: root.prot-giu != "" ? 190px : 112px; min-height: 28px; font-size: 12px; on: root.prot-on; on-color: root.prot-giu != "" ? Theme.warn : Theme.ok; clicked => { root.prot-toggle(); } }
+            if root.connected && root.prot-ok: Btn { text: root.prot-giu != "" ? "Protezione · " + root.prot-giu : root.stretta ? "Prot. fps" : "Protezione fps"; width: root.prot-giu != "" ? 190px : root.stretta ? 76px : 112px; min-height: 28px; font-size: 12px; on: root.prot-on; on-color: root.prot-giu != "" ? Theme.warn : Theme.ok; clicked => { root.prot-toggle(); } }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
             Text {
                 text: root.error != "" ? root.error : root.info;
@@ -163,8 +170,11 @@ export component AppWindow inherits Window {
             clicked => { root.ws-menu = false; }
           }
           if root.standalone && root.ws-menu: WsMenu {
-            x: 520px;
+            // sotto il suo pulsante
+            x: clamp(root.pan-x - parent.absolute-position.x - self.width, 0px, max(0px, parent.width - self.width - 8px));
             y: 0;
+            con-demo: root.stretta && root.connected;
+            demo => { root.set-demo(); }
             closed => { root.ws-menu = false; ws.grab(); }
           }
           if Midi.enabled && Midi.open && !Midi.learn: MidiPanel {
@@ -180,6 +190,7 @@ export component AppWindow inherits Window {
             width: parent.width - 24px;
           }
         }
+        if root.standalone && !root.locked: Fascia { compatta: root.stretta; }
     }
 
     if root.info-open: InfoPanel {

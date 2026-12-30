@@ -26,6 +26,23 @@ export global Ws {
     in property <[PanelRow]> zl;
     in property <[PanelRow]> zr;
     in property <[PanelRow]> zf;
+    // finestra larga: "Canale selezionato" in una colonna sua, in mezzo
+    in property <[PanelRow]> zm;
+    // finestra stretta: a destra il programma e sotto una scheda per volta (riga con id "schede")
+    in property <[string]> schede;
+    in property <int> scheda;
+    callback apri-scheda(int);
+    // spostare, nascondere e ridimensionare i pannelli: solo con "Modifica layout"
+    in-out property <bool> edit;
+    callback edit-toggle();
+    // misura: scelta (0 automatica, poi compatta, normale, larga) e quella in uso (0, 1, 2)
+    in-out property <int> mis-scelta;
+    in-out property <length> win-w: 1920px;
+    out property <int> mis: root.mis-scelta > 0 ? root.mis-scelta - 1 : root.win-w < 1500px ? 0 : root.win-w <= 2400px ? 1 : 2;
+    callback mis-scegli(int);
+    callback mis-cambiata();
+    // altezza che si vede senza scorrere
+    in-out property <length> vh: 900px;
     in property <float> split: 0.53;
     // menu dei layout (pronti, i miei, versioni modificate) e quello in uso
     in property <[string]> lay-names;
@@ -119,7 +136,9 @@ component MediaBody inherits VerticalLayout {
         spacing: 6px;
         height: 28px;
         Text { text: "Adatta"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
-        ComboBox { width: 130px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(Mix.sel-ch, self.current-index); } }
+        ComboBox { width: 110px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(Mix.sel-ch, self.current-index); } }
+        Text { text: "Fusione"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+        ComboBox { width: 116px; model: Mix.blend-opts; current-index: root.c.blend-index; selected => { Mix.blend(Mix.sel-ch, self.current-index); } }
         Rectangle { horizontal-stretch: 1; }
         if Mix.tp-up-able: Btn { text: "Azzera ritaglio"; width: 116px; min-height: 26px; font-size: 11px; clicked => { Mix.tp-crop-reset(); } }
     }
@@ -185,54 +204,69 @@ component Pnl inherits Rectangle {
     property <length> fixed: root.drag-h > 0 ? root.drag-h : root.p.h * 1px;
     property <length> inner: root.zw - 18px;
     border-radius: 8px;
-    border-width: 1px;
+    border-width: root.p.id == "schede" ? 0px : 1px;
     border-color: rs.has-hover || root.drag-h > 0 ? Theme.a : Theme.line;
-    background: Theme.panel;
+    background: root.p.id == "schede" ? transparent : Theme.panel;
     clip: true;
-    height: root.p.col ? 40px : root.fixed > 0 ? root.fixed : vl.preferred-height;
+    height: root.p.id == "schede" ? 32px : root.p.col ? 40px : root.fixed > 0 ? root.fixed : vl.preferred-height;
+    if root.p.id == "schede": HorizontalLayout {
+        spacing: 4px;
+        for t[k] in Ws.schede: Btn { text: t; horizontal-stretch: 1; min-width: 40px; preferred-width: 10px; min-height: 32px; font-size: 11px; on: Ws.scheda == k; on-color: Theme.a; clicked => { Ws.apri-scheda(k); } }
+    }
     vl := VerticalLayout {
+        visible: root.p.id != "schede";
         padding: 8px;
         spacing: 8px;
         alignment: start;
-        HorizontalLayout {
+        // una scheda ha gia' il suo nome sopra
+        if !(root.p.zone == "S" && root.p.id != "pgm"): HorizontalLayout {
             height: 24px;
             spacing: 4px;
             Text { text: root.p.title; color: Theme.fg; font-size: 14px; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
             if root.p.id == "pgm" && !root.p.col: ComboBox { width: 190px; height: 24px; model: Ws.pgm-sub-opts; current-index: Ws.pgm-sub; selected => { Ws.set-pgm-sub(self.current-index); } }
-            PBtn { text: root.p.zone == "L" ? "SX" : root.p.zone == "R" ? "DX" : "LARGO"; min-width: 52px; clicked => { Ws.cycle(root.p.id); } }
-            PBtn { text: "▲"; clicked => { Ws.move(root.p.id, -1); } }
-            PBtn { text: "▼"; clicked => { Ws.move(root.p.id, 1); } }
-            PBtn { text: root.p.col ? "+" : "–"; on: root.p.col; on-color: Theme.a; clicked => { Ws.toggle-col(root.p.id); } }
-            if !Ws.locked: PBtn { text: "×"; clicked => { Ws.hide(root.p.id); } }
+            if Ws.edit: PBtn { text: root.p.zone == "L" ? "SX" : root.p.zone == "R" ? "DX" : "LARGO"; min-width: 52px; clicked => { Ws.cycle(root.p.id); } }
+            if Ws.edit: PBtn { text: "▲"; clicked => { Ws.move(root.p.id, -1); } }
+            if Ws.edit: PBtn { text: "▼"; clicked => { Ws.move(root.p.id, 1); } }
+            if root.p.zone != "S" && root.p.zone != "M": PBtn { text: root.p.col ? "+" : "–"; on: root.p.col; on-color: Theme.a; clicked => { Ws.toggle-col(root.p.id); } }
+            if !Ws.locked && Ws.edit: PBtn { text: "×"; clicked => { Ws.hide(root.p.id); } }
         }
-        if !root.p.col && root.p.id == "vj": VjPanel { w: root.inner; }
+        if !root.p.col && root.p.id == "vj": VjPanel { w: root.inner; vh: Ws.vh; }
         if !root.p.col && root.p.id == "ch": Flickable {
-            height: 500px;
-            content-width: max(self.width, Mix.chans.length * 178px);
+            height: Ws.mis == 0 ? 330px : Ws.mis == 1 ? 470px : 500px;
+            content-width: max(self.width, Mix.chans.length * (Ws.mis == 0 ? 114px : Ws.mis == 1 ? 140px : 178px));
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for c in Mix.chans: Strip { c: c; }
+                for c in Mix.chans: Strip { c: c; mis: Ws.mis; }
             }
         }
         // nella griglia VJ, con un Tessuto aperto, le manopole stanno subito sotto il programma
         if !root.p.col && root.p.id == "insp" && Mix.chans.length > 0 && !(Vj.on && Mix.fx-ch != -1 && Mix.man-ok): MediaBody { }
-        if !root.p.col && root.p.id == "insp" && Mix.fx-ch != -1: FxSchede { width: root.inner; height: Mix.pag-tab == 1 && Mix.pag-tipo == 1 ? 630px : 570px; }
+        if !root.p.col && root.p.id == "insp" && Mix.fx-ch != -1: FxSchede { compatta: Ws.mis == 0; width: root.inner; height: Mix.pag-tab == 1 && Mix.pag-tipo == 1 ? 630px : 570px; }
         if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch != -1: TxtPanel { width: root.inner; height: 560px; }
         if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch == -1: Note { text: "Tocca il nome di un canale (CH1, CH2…) per sceglierlo; FX e TESTO aprono qui effetti, reattività audio e testo."; }
         if !root.p.col && root.p.id == "pgm": Monitor {
-            height: root.inner / Mix.aspect + 34px;
+            // finestra stretta: sotto deve restare posto per la scheda
+            height: min(root.inner / Mix.aspect + 34px, root.p.zone == "S" ? max(180px, Ws.vh * 0.36) : 10000px);
             title: Mix.prog-n > 0 ? "PROGRAMMA · FX" : "PROGRAMMA";
             img: Mix.pgm;
             has: Mix.has-pgm;
             accent: Theme.bad;
             live: true;
         }
-        if !root.p.col && root.p.id == "pgm" && Ws.pgm-sub == 0: HorizontalLayout {
+        if !root.p.col && root.p.id == "pgm" && Ws.pgm-sub == 0 && Mix.bus-usati && root.p.zone != "S": HorizontalLayout {
             spacing: 8px;
             height: (root.inner - 8px) / 2 / Mix.aspect + 34px;
             Monitor { title: "BUS A"; img: Mix.bus-a; has: Mix.has-a; accent: Theme.a; live: Mix.xf < 1; }
             Monitor { title: "BUS B"; img: Mix.bus-b; has: Mix.has-b; accent: Theme.b; live: Mix.xf > 0; }
+        }
+        // nessun canale su A o B: due miniature
+        if !root.p.col && root.p.id == "pgm" && Ws.pgm-sub == 0 && !(Mix.bus-usati && root.p.zone != "S"): HorizontalLayout {
+            spacing: 8px;
+            height: 84px;
+            alignment: start;
+            Monitor { width: 100px; title: "BUS A"; img: Mix.bus-a; has: Mix.has-a; accent: Theme.a; live: Mix.bus-usati && Mix.xf < 1; }
+            Monitor { width: 100px; title: "BUS B"; img: Mix.bus-b; has: Mix.has-b; accent: Theme.b; live: Mix.bus-usati && Mix.xf > 0; }
         }
         if !root.p.col && root.p.id == "pgm" && (Ws.pgm-sub == 1 || Ws.pgm-sub == 3): CueMons { }
         if !root.p.col && root.p.id == "pgm" && (Ws.pgm-sub == 2 || Ws.pgm-sub == 3): Note { text: "Anteprime delle uscite: nel pannello Uscite e mapping (editor)."; }
@@ -275,12 +309,12 @@ component Pnl inherits Rectangle {
     }
     // bordo basso: trascina per l'altezza, doppio clic = automatica
     Rectangle {
-        visible: !root.p.col;
+        visible: !root.p.col && Ws.edit;
         y: parent.height - 7px;
         height: 7px;
         background: rs.has-hover || root.drag-h > 0 ? #3ea6ff40 : transparent;
         rs := TouchArea {
-            enabled: !root.p.col;
+            enabled: !root.p.col && Ws.edit;
             mouse-cursor: row-resize;
             moved => {
                 if (self.pressed) {
@@ -317,8 +351,15 @@ export component Workspace inherits Rectangle {
     property <float> live-split: -1;
     property <float> sp: root.live-split >= 0 ? root.live-split : Ws.split;
     property <length> w: sv.visible-width - 4px;
-    property <length> lw: Ws.zl.length == 0 ? 0 : root.one ? root.w : (root.w - 14px) * root.sp;
-    property <length> rw: Ws.zr.length == 0 ? 0 : root.one ? root.w : (root.w - 14px) * (1 - root.sp);
+    // colonna di mezzo (finestra larga)
+    property <length> mw: Ws.zm.length == 0 ? 0px : clamp(root.w * 0.27, 560px, 820px) + 12px;
+    property <length> lw: Ws.zl.length == 0 ? 0 : root.one ? root.w : (root.w - 14px - root.mw) * root.sp;
+    property <length> rw: Ws.zr.length == 0 ? 0 : root.one ? root.w : (root.w - 14px - root.mw) * (1 - root.sp);
+    property <length> vis-h: sv.visible-height;
+    changed vis-h => { Ws.vh = root.vis-h; }
+    property <int> mis: Ws.mis;
+    changed mis => { Ws.mis-cambiata(); }
+    init => { Ws.vh = root.vis-h; }
     fs := FocusScope {
         x: 0;
         y: 0;
@@ -386,10 +427,11 @@ export component Workspace inherits Rectangle {
                             background: ta.has-hover || root.live-split >= 0 ? Theme.a : Theme.line;
                         }
                         ta := TouchArea {
+                            enabled: Ws.edit;
                             mouse-cursor: col-resize;
                             moved => {
                                 if (self.pressed) {
-                                    root.live-split = clamp((parent.x + self.mouse-x) / (root.w - 14px), 0.2, 0.8);
+                                    root.live-split = clamp((parent.x + self.mouse-x) / (root.w - 14px - root.mw), 0.2, 0.8);
                                 }
                             }
                             pointer-event(e) => {
@@ -401,6 +443,8 @@ export component Workspace inherits Rectangle {
                             double-clicked => { root.live-split = -1; Ws.reset-split(); }
                         }
                     }
+                    if Ws.zm.length > 0: Zone { rows: Ws.zm; zw: root.mw - 12px; width: root.mw - 12px; }
+                    if Ws.zm.length > 0: Rectangle { width: 12px; }
                     if Ws.zr.length > 0: Zone { rows: Ws.zr; zw: root.rw; width: root.rw; }
                 }
                 if Ws.zf.length > 0: Zone { rows: Ws.zf; zw: root.w; }
@@ -413,6 +457,8 @@ export component Workspace inherits Rectangle {
 // menu "Pannelli": quali si vedono, salva il layout, aggiorna, annulla, elimina
 export component WsMenu inherits Rectangle {
     callback closed();
+    callback demo();
+    in property <bool> con-demo;
     property <string> name;
     width: 380px;
     height: vl.preferred-height;
@@ -430,10 +476,24 @@ export component WsMenu inherits Rectangle {
             Text { text: "Pannelli visibili"; color: Theme.fg; font-size: 14px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
             Btn { text: "Chiudi"; width: 70px; min-height: 26px; font-size: 12px; clicked => { root.closed(); } }
         }
-        for t[i] in Ws.titles: CheckBox {
-            text: t;
-            checked: Ws.vis[i];
-            toggled => { Ws.set-vis(i, self.checked); }
+        Btn { text: Ws.edit ? "Fine modifica layout" : "Modifica layout (sposta, ridimensiona, nascondi)"; min-height: 32px; font-size: 12px; on: Ws.edit; on-color: Theme.warn; clicked => { Ws.edit-toggle(); if (Ws.edit) { root.closed(); } } }
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Misura"; color: Theme.fg; font-size: 13px; vertical-alignment: center; }
+            ComboBox { horizontal-stretch: 1; model: ["Automatica", "Compatta", "Normale", "Larga"]; current-index: Ws.mis-scelta; selected => { Ws.mis-scegli(self.current-index); } }
+        }
+        // due colonne: il menu sta intero anche in una finestra bassa
+        Rectangle {
+            height: ceil(Ws.titles.length / 2) * 28px;
+            for t[i] in Ws.titles: CheckBox {
+                x: mod(i, 2) * parent.width / 2;
+                y: floor(i / 2) * 28px;
+                width: parent.width / 2 - 6px;
+                height: 26px;
+                text: t;
+                checked: Ws.vis[i];
+                toggled => { Ws.set-vis(i, self.checked); }
+            }
         }
         Text { text: "Salva il layout attuale"; color: Theme.fg; font-size: 13px; font-weight: 700; }
         HorizontalLayout {
@@ -445,11 +505,12 @@ export component WsMenu inherits Rectangle {
             }
             Btn { text: "Salva"; width: 70px; min-height: 30px; font-size: 12px; enabled: root.name != ""; clicked => { Ws.save-as(root.name); root.name = ""; } }
         }
+        if root.con-demo: ConfirmBtn { label: "Carica il set di prova"; ask: "Carica la prova?"; min-height: 30px; font-size: 12px; confirmed => { root.demo(); root.closed(); } }
         if Ws.can-update: Btn { text: Ws.update-label; min-height: 30px; font-size: 12px; clicked => { Ws.update(); } }
         if Ws.can-reset: Btn { text: Ws.reset-label; min-height: 30px; font-size: 12px; clicked => { Ws.reset(); } }
         if Ws.can-delete: ConfirmBtn { label: Ws.delete-label; ask: "Conferma eliminazione"; min-height: 30px; font-size: 12px; confirmed => { Ws.delete(); } }
         Text {
-            text: "Maiusc+1…9 cambia layout · SX / DX / LARGO sposta il pannello · ▲ ▼ lo riordina · – lo comprime · trascina il divisore tra le colonne (doppio clic = com'era) e il bordo basso di un pannello (doppio clic = altezza automatica)";
+            text: "Maiusc+1…9 cambia layout. Con Modifica layout: SX / DX / LARGO sposta il pannello · ▲ ▼ lo riordina · × lo nasconde · trascina il divisore tra le colonne (doppio clic = com'era) e il bordo basso di un pannello (doppio clic = altezza automatica)";
             color: Theme.dim;
             font-size: 11px;
             wrap: word-wrap;

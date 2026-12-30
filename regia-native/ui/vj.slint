@@ -118,6 +118,8 @@ export global Vj {
     callback salvato(string, string);
     // righe: 0 clip, 1 autopilota
     in-out property <int> vista;
+    // le righe di comandi in piu'
+    in-out property <bool> altro;
     // cella trascinata e dove cadrebbe (-1 = niente)
     in-out property <int> tr-l: -1;
     in-out property <int> tr-c: -1;
@@ -218,8 +220,9 @@ component Riga inherits HorizontalLayout {
     in property <VjRow> r;
     // larghezza di una cella con lo spazio
     in property <length> passo;
+    in property <length> alta: 46px;
     spacing: 4px;
-    height: 46px;
+    height: root.alta;
     HorizontalLayout {
         width: 308px;
         spacing: 3px;
@@ -243,7 +246,7 @@ component Riga inherits HorizontalLayout {
     }
     if Vj.vista == 0: HorizontalLayout {
         spacing: 4px;
-        for q in root.r.celle: Cella { width: root.passo - 4px; q: q; l: root.r.l; passo-x: root.passo; passo-y: 50px; }
+        for q in root.r.celle: Cella { width: root.passo - 4px; q: q; l: root.r.l; passo-x: root.passo; passo-y: root.alta + 4px; }
     }
     if Vj.vista == 1: HorizontalLayout {
         spacing: 5px;
@@ -281,61 +284,76 @@ component Fila inherits Rectangle {
 export component VjPanel inherits VerticalLayout {
     // larghezza utile del pannello
     in property <length> w;
+    // altezza che si vede: le righe si stringono perche' L1, in basso, resti in vista
+    in property <length> vh: 900px;
+    property <bool> stretto: root.w < 900px;
+    property <length> riga: clamp((root.vh - 152px - (Vj.altro ? 136px : 0px)) / max(1, Vj.righe.length) - 4px, 30px, 46px);
     property <length> passo: max(60px, (root.w - 312px) / 8);
     spacing: 6px;
-    // tempo
+    // due righe sempre in vista: tempo e mix; il resto sta sotto "Altro"
     HorizontalLayout {
         spacing: 5px;
         height: 30px;
-        P { text: Vj.on ? "GRIGLIA ACCESA" : "Accendi griglia"; width: 118px; on: Vj.on; clicked => { Vj.act("on", 0, 0); } }
-        ConfirmBtn { label: "Svuota i layer"; ask: "Svuota tutto?"; width: 104px; min-height: 28px; font-size: 12px; enabled: Vj.on; confirmed => { Vj.act("reset", 0, 0); } }
+        P { text: root.stretto ? "GRIGLIA" : Vj.on ? "GRIGLIA ACCESA" : "Accendi griglia"; width: root.stretto ? 70px : 118px; on: Vj.on; clicked => { Vj.act("on", 0, 0); } }
         Rectangle { width: 12px; height: 12px; y: 9px; border-radius: 6px; background: Vj.batte ? (Vj.uno ? Theme.bad : Theme.ok) : Theme.line2; }
         Text { text: Vj.bpm; width: 50px; color: Theme.fg; font-size: 17px; font-weight: 700; vertical-alignment: center; }
         P { text: "Tap"; width: 42px; clicked => { Vj.act("tap", 0, 0); } MidiSpot { key: "vtap"; } }
         P { text: "1"; width: 26px; clicked => { Vj.act("uno", 0, 0); } MidiSpot { key: "vuno"; } }
+        P { text: "dal kick"; width: 62px; on: Vj.kick; clicked => { Vj.act("kick", 0, 0); } }
+        if !root.stretto: L { text: "Lancio"; }
+        Cb { width: 100px; model: Vj.lanci; v: Vj.q; selected => { Vj.act("q", self.current-index, 0); } }
+        Rectangle { min-width: 20px; max-width: 120px; horizontal-stretch: 1; Rectangle { height: 8px; border-radius: 4px; background: Theme.line; clip: true; Rectangle { x: 0; width: parent.width * clamp(Vj.livello, 0, 1); background: Theme.ok; } } }
+        if !root.stretto: L { text: Vj.energia; width: 70px; }
+        P { text: Vj.fermo ? "FERMI" : "Ferma autopiloti"; width: 108px; on: Vj.fermo; on-color: Theme.bad; clicked => { Vj.act("fermo", 0, 0); } MidiSpot { key: "vhold"; } }
+        Rectangle { }
+        P { text: Vj.altro ? "Meno" : "Altro…"; width: 64px; on: Vj.altro; on-color: Theme.a; clicked => { Vj.altro = !Vj.altro; } }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        height: 28px;
+        L { text: "Mix"; }
+        P { text: "‹ Prec"; width: 54px; enabled: Vj.on; clicked => { Vj.act("mix", 2, 0); } MidiSpot { key: "vmixp"; } }
+        P { text: "Succ ›"; width: 54px; enabled: Vj.on; clicked => { Vj.act("mix", 1, 0); } MidiSpot { key: "vmixn"; } }
+        P { text: "Nuovo"; width: 54px; enabled: Vj.on; clicked => { Vj.act("mix", 0, 0); } }
+        P { text: "Autopilota"; width: 76px; on: Vj.mx-on; clicked => { Vj.act("mix-on", 0, 0); } MidiSpot { key: "vmix"; } }
+        P { text: "Libera"; width: 54px; clicked => { Vj.act("mix-via", 0, 0); } }
+        P { text: "Palette"; width: 60px; clicked => { Vj.act("pal", 0, 0); } MidiSpot { key: "vpal"; } }
+        P { text: "Intensità"; width: 66px; on: Vj.int-on; clicked => { Vj.act("int", 0, 0); } }
+        HFader { min-width: 70px; max-width: 130px; horizontal-stretch: 1; height: 28px; value: Vj.int; lo: 0; hi: 1; home: 1; centre-mark: false; changed(x) => { Vj.val("int", 0, x); } MidiSpot { key: "vint"; } }
+        if !root.stretto: L { text: "Dissolvenza"; }
+        Cb { width: 100px; model: Vj.dissolvenze; v: Vj.xfd; selected => { Vj.act("xfd", self.current-index, 0); } }
+        L { text: Vj.mx-s; horizontal-stretch: 2; min-width: 0px; preferred-width: 10px; overflow: elide; }
+    }
+    // genere e tempo a mano
+    if Vj.altro: HorizontalLayout {
+        spacing: 5px;
+        height: 28px;
+        L { text: "Genere"; }
+        for n[i] in Vj.generi: P { text: n; width: 74px; font-size: 11px; on: Vj.genere == i; on-color: Theme.a; enabled: Vj.on; clicked => { Vj.act("genere", i, 0); } }
+        Rectangle { width: 120px; pr := ComboBox { width: 100%; height: 28px; model: Vj.preset; enabled: Vj.on; current-index: -1; selected => { Vj.act("preset", self.current-index, 0); self.current-index = -1; } } }
+        L { text: "Bpm"; }
         P { text: "−"; width: 26px; clicked => { Vj.act("bpm+", -1, 0); } }
         P { text: "+"; width: 26px; clicked => { Vj.act("bpm+", 1, 0); } }
         P { text: "÷2"; width: 30px; clicked => { Vj.act("bpm*", 0, 0); } }
         P { text: "×2"; width: 30px; clicked => { Vj.act("bpm*", 1, 0); } }
-        P { text: "dal kick"; width: 62px; on: Vj.kick; clicked => { Vj.act("kick", 0, 0); } }
-        L { text: "Lancio"; }
-        Cb { width: 100px; model: Vj.lanci; v: Vj.q; selected => { Vj.act("q", self.current-index, 0); } }
-        Rectangle { min-width: 40px; max-width: 120px; horizontal-stretch: 1; Rectangle { height: 8px; border-radius: 4px; background: Theme.line; clip: true; Rectangle { x: 0; width: parent.width * clamp(Vj.livello, 0, 1); background: Theme.ok; } } }
-        L { text: Vj.energia; width: 70px; }
-        P { text: Vj.fermo ? "FERMI" : "Ferma autopiloti"; width: 108px; on: Vj.fermo; on-color: Theme.bad; clicked => { Vj.act("fermo", 0, 0); } MidiSpot { key: "vhold"; } }
-        Rectangle { }
-    }
-    // genere, dissolvenza, glitch
-    HorizontalLayout {
-        spacing: 5px;
-        height: 28px;
-        L { text: "Genere"; }
-        for n[i] in Vj.generi: P { text: n; width: 78px; font-size: 11px; on: Vj.genere == i; on-color: Theme.a; enabled: Vj.on; clicked => { Vj.act("genere", i, 0); } }
-        L { text: "o preset"; }
-        Rectangle { width: 136px; pr := ComboBox { width: 100%; height: 28px; model: Vj.preset; enabled: Vj.on; current-index: -1; selected => { Vj.act("preset", self.current-index, 0); self.current-index = -1; } } }
-        L { text: "Dissolvenza"; }
-        Cb { width: 130px; model: Vj.dissolvenze; v: Vj.xfd; selected => { Vj.act("xfd", self.current-index, 0); } }
         Rectangle { }
     }
     // che colori prendono i Tessuti quando cambiano a caso
-    HorizontalLayout {
+    if Vj.altro: HorizontalLayout {
         spacing: 5px;
         height: 28px;
         L { text: "Palette nei casuali"; }
         Cb { width: 180px; model: Vj.pal-modi; v: Vj.pal-m; selected => { Vj.act("pal-m", self.current-index, 0); } }
         if Vj.pal-m == 4: Cb { width: 160px; model: Vj.pal-lib; v: Vj.pal-k; selected => { Vj.act("pal-k", self.current-index, 0); } }
         if Vj.pal-m == 4 && Vj.pal-k == 0: Cb { width: 110px; model: Vj.pal-evs; v: Vj.pal-ev; selected => { Vj.act("pal-ev", self.current-index, 0); } }
-        P { text: "Cambia"; width: 62px; clicked => { Vj.act("pal", 0, 0); } MidiSpot { key: "vpal"; } }
         for c in Vj.pal-t: VerticalLayout { alignment: center; Rectangle { width: 16px; height: 16px; background: c; } }
         L { text: Vj.pal-n; }
         Rectangle { }
     }
     // chi si vede
-    HorizontalLayout {
+    if Vj.altro: HorizontalLayout {
         spacing: 5px;
         height: 28px;
-        P { text: "Intensità"; width: 66px; on: Vj.int-on; clicked => { Vj.act("int", 0, 0); } }
-        HFader { min-width: 70px; max-width: 130px; horizontal-stretch: 1; height: 28px; value: Vj.int; lo: 0; hi: 1; home: 1; centre-mark: false; changed(x) => { Vj.val("int", 0, x); } MidiSpot { key: "vint"; } }
         L { text: "Visibili"; }
         Cb { width: 66px; model: ["tutti", "2", "3", "4", "5", "6"]; v: Vj.maxv; selected => { Vj.act("maxv", self.current-index, 0); } }
         L { text: "Rotazione"; }
@@ -345,23 +363,19 @@ export component VjPanel inherits VerticalLayout {
         P { text: "Fondo + 1"; width: 70px; font-size: 11px; on: Vj.fondo1; clicked => { Vj.act("fondo1", 0, 0); } }
         L { text: "Glitch"; }
         Cb { width: 108px; model: Vj.glitch; v: Vj.gl; selected => { Vj.act("gl", self.current-index, 0); } }
-        if Vj.gl > 0: HFader { width: 90px; height: 28px; value: Vj.gl-max; lo: 0.05; hi: 1; home: 0.6; centre-mark: false; changed(x) => { Vj.val("gl-max", 0, x); } }
+        if Vj.gl > 0: HFader { width: 80px; height: 28px; value: Vj.gl-max; lo: 0.05; hi: 1; home: 0.6; centre-mark: false; changed(x) => { Vj.val("gl-max", 0, x); } }
         Rectangle { }
     }
-    // mix
-    HorizontalLayout {
+    // come cambia il Mix da solo
+    if Vj.altro: HorizontalLayout {
         spacing: 5px;
         height: 28px;
-        L { text: "Mix"; }
-        P { text: "‹ Prec"; width: 54px; enabled: Vj.on; clicked => { Vj.act("mix", 2, 0); } MidiSpot { key: "vmixp"; } }
-        P { text: "Succ ›"; width: 54px; enabled: Vj.on; clicked => { Vj.act("mix", 1, 0); } MidiSpot { key: "vmixn"; } }
-        P { text: "Nuovo"; width: 54px; enabled: Vj.on; clicked => { Vj.act("mix", 0, 0); } }
-        P { text: "Autopilota"; width: 76px; on: Vj.mx-on; clicked => { Vj.act("mix-on", 0, 0); } MidiSpot { key: "vmix"; } }
+        L { text: "Mix automatico ogni"; }
         Cb { width: 104px; model: Vj.evs; v: Vj.mx-ev; selected => { Vj.act("mix-ev", self.current-index, 0); } }
         Cb { width: 128px; model: Vj.cosa; v: Vj.mx-w; selected => { Vj.act("mix-w", self.current-index, 0); } }
         P { text: "Anche clip"; width: 74px; font-size: 11px; on: Vj.mx-col; clicked => { Vj.act("mix-col", 0, 0); } }
-        P { text: "Libera"; width: 54px; clicked => { Vj.act("mix-via", 0, 0); } }
-        L { text: Vj.mx-s; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; overflow: elide; }
+        Rectangle { }
+        ConfirmBtn { label: "Svuota i layer"; ask: "Svuota tutto?"; width: 104px; min-height: 28px; font-size: 12px; enabled: Vj.on; confirmed => { Vj.act("reset", 0, 0); } }
     }
     // intestazione: vista e colonne
     HorizontalLayout {
@@ -385,7 +399,7 @@ export component VjPanel inherits VerticalLayout {
     if !Vj.on: L { text: "Accendi la griglia: prepara 10 layer sopra A e B (L1 il fondo in Normal, gli altri in Screen). I canali fuori dalla griglia si svuotano."; wrap: word-wrap; color: Theme.warn; }
     VerticalLayout {
         spacing: 4px;
-        for r in Vj.righe: Riga { r: r; passo: root.passo; }
+        for r in Vj.righe: Riga { r: r; passo: root.passo; alta: root.riga; }
     }
     // composizioni salvate
     HorizontalLayout {

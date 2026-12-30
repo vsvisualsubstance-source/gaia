@@ -862,6 +862,25 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## Disposizione (0.9.22, 30/12/2026)
+
+Punto 4 di `docs/valutazione-ui.md`, nelle due app.
+
+- **Fascia in basso** (`ui/fascia.slint`) in tutti i layout: transizione, durata, crossfader, CUT, AUTO, master, nero. Col
+  player bloccato non c'è, e questi comandi restano nel pannello Mix.
+- **Modifica layout** (menu Pannelli): SX/DX/LARGO, ▲ ▼, × e i bordi da trascinare ci sono solo lì. "–" resta sempre.
+- **Misure:** compatta (finestra sotto 1500), normale, larga (oltre 2400), oppure a mano (`misura.txt` nella cartella dei
+  dati, per macchina). Il layout salvato non cambia con la misura: `disponi()` in `layout.rs` ricava al momento le schede
+  (compatta) e la colonna di mezzo (larga). In modifica si vede sempre il layout vero.
+- **Bus A e B** grandi solo se li usa un canale con una sorgente, altrimenti due miniature.
+- **Layout Tessuto:** programma grande, manopole e look accanto. È l'ottavo dei pronti: il primo layout salvato passa da
+  Maiusc+8 a Maiusc+9.
+- **Griglia VJ:** due file di comandi, il resto in "Altro…". "Ferma autopiloti" e i 10 layer si vedono anche a 1366×728.
+- **Tieni automatico:** muovere una manopola o un cursore del Tessuto tiene il layer per 60 s (`vj::a_mano`).
+- **Corretto:** accendendo la griglia con meno di 10 canali, i layer nuovi restavano sul bus A in Normal. Il canale svuotato
+  non tiene più l'ultima miniatura.
+- **Provato** in finestre 1366×728 e 1920×1040. La misura larga solo scelta a mano a 1920: manca uno schermo oltre 2400.
+
 ## P e FX nella griglia VJ (0.9.21, 30/12/2026)
 
 Accanto a T e F, per ogni layer, come 🎨 e ⚙ della pagina:

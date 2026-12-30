@@ -52,7 +52,7 @@ fn preset(l: &[&str], r: &[&str], f: &[&str], col: &[&str], split: f64, sub: &st
     Lay { z: [ids(l), ids(r), ids(f)], col: ids(col), split, pgm_sub: sub.into(), h: BTreeMap::new(), mode: "cols".into(), free: json!({}) }
 }
 
-/// i 7 layout pronti (6 della v8, VJ della v56): chiave, nome, layout
+/// gli 8 layout pronti (6 della v8, VJ della v56, Tessuto del 30/12): chiave, nome, layout
 fn presets() -> Vec<(&'static str, &'static str, Lay)> {
     vec![
         ("completo", "Completo", preset(&["ch", "insp"], &["pgm", "mix", "rec", "aud", "scn"], &["show", "tl", "out", "keys"], &[], 0.53, "bus")),
@@ -63,6 +63,8 @@ fn presets() -> Vec<(&'static str, &'static str, Lay)> {
         ("timeline", "Timeline e montaggio", preset(&["tl", "ch"], &["pgm", "insp", "mix", "rec"], &[], &["mix", "rec"], 0.66, "none")),
         ("mapping", "Mapping e uscite", preset(&["out"], &["pgm", "mix"], &[], &[], 0.6, "outs")),
         ("vj", "VJ · griglia di clip", preset(&["vj"], &["pgm", "insp", "mix", "aud", "out"], &[], &["insp", "mix", "aud", "out"], 0.62, "none")),
+        // per creare un look: programma grande, manopole accanto (load() apre l'FX del canale scelto)
+        ("tessuto", "Tessuto · crea un look", preset(&["pgm", "ch"], &["insp"], &[], &[], 0.6, "none")),
     ]
 }
 
@@ -105,11 +107,16 @@ struct UiState {
     mods: BTreeMap<String, Lay>,
     /// chiavi del menu, nello stesso ordine dei nomi
     menu: Vec<String>,
+    /// finestra stretta: pannelli a schede sotto il programma, e quella aperta
+    schede: Vec<String>,
+    scheda: String,
+    /// finestra larga: pannello nella colonna di mezzo
+    mezzo: Option<String>,
 }
 
 impl Default for UiState {
     fn default() -> Self {
-        UiState { cur: "b:completo".into(), lay: presets()[0].2.clone(), saved: BTreeMap::new(), mods: BTreeMap::new(), menu: vec![] }
+        UiState { cur: "b:completo".into(), lay: presets()[0].2.clone(), saved: BTreeMap::new(), mods: BTreeMap::new(), menu: vec![], schede: vec![], scheda: String::new(), mezzo: None }
     }
 }
 
@@ -213,6 +220,18 @@ fn store() {
     let _ = std::fs::write(layout_file(), to_value().to_string());
 }
 
+/// come si dispongono le colonne nella misura in uso: schede a destra (stretta), pannello in mezzo (larga).
+/// Il layout salvato non cambia; con "Modifica layout" si vede com'e' davvero.
+fn disponi(l: &Lay, mis: i32, libero: bool) -> (Vec<String>, Option<String>) {
+    let altri: Vec<String> = l.z[1].iter().filter(|x| *x != "pgm" && known(x)).cloned().collect();
+    if libero && mis == 0 && l.z[1].iter().any(|x| x == "pgm") && altri.len() > 1 {
+        return (altri, None);
+    }
+    let resta = |k: usize| l.z[k].iter().any(|x| x != "insp");
+    let mezzo = libero && mis == 2 && resta(0) && resta(1) && l.z[..2].iter().flatten().any(|x| x == "insp");
+    (vec![], mezzo.then(|| "insp".to_string()))
+}
+
 /// stato -> interfaccia
 fn push() {
     let Some(ui) = UIW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) else { return };
@@ -225,10 +244,25 @@ fn push() {
         if !list.contains(&bk) || (u.cur.starts_with("m:") && !u.mods.contains_key(&bk)) {
             u.cur = "b:completo".into();
         }
+        let (schede, mezzo) = disponi(&u.lay, g.get_mis(), !g.get_edit() && !g.get_locked());
+        if !schede.is_empty() && !schede.contains(&u.scheda) {
+            // la prima aperta nel layout, se no la prima
+            u.scheda = schede.iter().find(|x| !u.lay.col.contains(x)).unwrap_or(&schede[0]).clone();
+        }
+        u.schede = schede;
+        u.mezzo = mezzo;
+        let nomi: Vec<SharedString> = u.schede.iter().map(|id| match id.as_str() { "insp" => "Canale", "mix" => "Mix", "rec" => "Registra", "out" => "Uscite", x => title(x) }.into()).collect();
+        g.set_schede(ModelRc::new(VecModel::from(nomi)));
+        g.set_scheda(u.schede.iter().position(|x| *x == u.scheda).unwrap_or(0) as i32);
+        g.set_zm(ModelRc::new(VecModel::from(u.mezzo.iter().map(|id| PanelRow { id: id.as_str().into(), title: title(id).into(), zone: "M".into(), col: false, h: 0.0 }).collect::<Vec<_>>())));
         let rows = |k: usize| -> ModelRc<PanelRow> {
+            if k == 1 && !u.schede.is_empty() {
+                let v = ["pgm", "schede", u.scheda.as_str()].map(|id| PanelRow { id: id.into(), title: title(id).into(), zone: "S".into(), col: false, h: 0.0 });
+                return ModelRc::new(VecModel::from(v.to_vec()));
+            }
             let v: Vec<PanelRow> = u.lay.z[k]
                 .iter()
-                .filter(|id| known(id))
+                .filter(|id| known(id) && u.mezzo.as_ref() != Some(id))
                 .filter_map(|id| PANELS.iter().find(|p| p.0 == id))
                 .map(|p| PanelRow {
                     id: p.0.into(),
@@ -282,7 +316,8 @@ fn zone_of(l: &Lay, id: &str) -> Option<usize> {
 pub fn shown(id: &str) -> bool {
     UI.with(|u| {
         let u = u.borrow();
-        known(id) && zone_of(&u.lay, id).is_some() && !u.lay.col.iter().any(|c| c == id)
+        if !u.schede.is_empty() && (id == "pgm" || u.schede.iter().any(|x| x == id)) { return id == "pgm" || u.scheda == id; }
+        known(id) && zone_of(&u.lay, id).is_some() && (u.mezzo.as_deref() == Some(id) || !u.lay.col.iter().any(|c| c == id))
     })
 }
 
@@ -327,6 +362,13 @@ fn load(key: &str) {
         dirty();
         push();
         toast(format!("Layout: {}", lay_name(key)));
+        // il layout per creare un look parte dalle manopole del canale scelto
+        if base_key(key) == "b:tessuto" {
+            if let Some(ui) = UIW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) {
+                let m = ui.global::<crate::Mix>();
+                if m.get_fx_ch() < 0 { m.invoke_open_fx(m.get_sel_ch().max(0)); }
+            }
+        }
     }
 }
 
@@ -349,6 +391,10 @@ pub fn reveal(id: &str) {
     if shown(id) {
         return;
     }
+    // finestra stretta: basta cambiare scheda, il layout non si tocca
+    if UI.with(|u| { let mut u = u.borrow_mut(); let si = u.schede.iter().any(|x| x == id); if si { u.scheda = id.into(); } si }) {
+        return push();
+    }
     let hidden = UI.with(|u| zone_of(&u.borrow().lay, id).is_none());
     if hidden {
         set_vis(id, true);
@@ -361,8 +407,31 @@ fn title(id: &str) -> &'static str {
     PANELS.iter().find(|p| p.0 == id).map(|p| p.1).unwrap_or("")
 }
 
+/// misura scelta a mano: di questa macchina, non del set
+fn misura_file() -> std::path::PathBuf { crate::local::data_dir().join("misura.txt") }
+
 fn wire(ui: &AppWindow) {
     let g = ui.global::<Ws>();
+    g.set_mis_scelta(std::fs::read_to_string(misura_file()).ok().and_then(|t| t.trim().parse().ok()).filter(|x| (0..4).contains(x)).unwrap_or(0));
+    g.on_mis_cambiata(push);
+    let w = ui.as_weak();
+    g.on_mis_scegli(move |i| if let Some(ui) = w.upgrade() {
+        let i = i.clamp(0, 3);
+        ui.global::<Ws>().set_mis_scelta(i);
+        let _ = std::fs::write(misura_file(), i.to_string());
+        push();
+    });
+    let w = ui.as_weak();
+    g.on_edit_toggle(move || if let Some(ui) = w.upgrade() {
+        let g = ui.global::<Ws>();
+        g.set_edit(!g.get_edit());
+        push();
+        toast(if g.get_edit() { "Modifica layout: sposta, ridimensiona e nascondi i pannelli" } else { "Pannelli bloccati" }.into());
+    });
+    g.on_apri_scheda(|i| {
+        UI.with(|u| { let mut u = u.borrow_mut(); if let Some(x) = u.schede.get(i.max(0) as usize).cloned() { u.scheda = x; } });
+        push();
+    });
     g.on_load(|i| {
         let key = UI.with(|u| u.borrow().menu.get(i.max(0) as usize).cloned());
         if let Some(k) = key {
@@ -508,6 +577,19 @@ mod tests {
         assert_eq!(l.split, 0.8);
         assert_eq!(l.pgm_sub, "bus");
         assert_eq!(l.h.len(), 1);
+    }
+
+    #[test]
+    fn misure() {
+        let l = |k: &str| presets().into_iter().find(|p| p.0 == k).unwrap().2;
+        // stretta: schede sotto il programma, solo se ce n'e' piu' d'una
+        assert_eq!(disponi(&l("vj"), 0, true).0, ["insp", "mix", "aud", "out"]);
+        assert!(disponi(&l("tessuto"), 0, true).0.is_empty());
+        assert!(disponi(&l("vj"), 0, false).0.is_empty(), "in modifica si vede il layout vero");
+        // normale: come salvato; larga: il canale in mezzo, se le due colonne restano piene
+        assert_eq!(disponi(&l("completo"), 1, true), (vec![], None));
+        assert_eq!(disponi(&l("completo"), 2, true).1.as_deref(), Some("insp"));
+        assert_eq!(disponi(&l("tessuto"), 2, true).1, None);
     }
 
     #[test]

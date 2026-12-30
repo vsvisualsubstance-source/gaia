@@ -226,7 +226,7 @@ pub fn refresh(ui: &AppWindow) {
                     on_air: m.on_air(i),
                     bad: c.status.starts_with("errore") || c.src.starts_with("x:") || c.status.starts_with("non supportato"),
                     thumb: t.get(&i).cloned().unwrap_or_default(),
-                    has_thumb: t.contains_key(&i),
+                    has_thumb: t.contains_key(&i) && !matches!(c.src.as_str(), "" | "none"),
                     aud_on: m.aud_on(i),
                     fx_n: m.fx_mod(i).len() as i32,
                 })
@@ -474,6 +474,7 @@ pub fn refresh(ui: &AppWindow) {
             });
         }
         g.set_xf(m.xf as f32);
+        g.set_bus_usati(m.chans.iter().any(|c| !matches!(c.src.as_str(), "" | "none") && (c.bus == "A" || c.bus == "B")));
         g.set_xf_fading(m.xf_to.is_some());
         g.set_master(m.master as f32);
         g.set_prog_ok(m.prog_ok);
@@ -537,7 +538,7 @@ pub fn preview(ui: &AppWindow, key: &str, w: usize, h: usize, rgba: &[u8]) {
             CH_MODEL.with(|cm| {
                 if let Some(mut r) = cm.row_data(i) {
                     r.thumb = image;
-                    r.has_thumb = true;
+                    r.has_thumb = with(|m| m.chans.get(i).is_some_and(|c| !matches!(c.src.as_str(), "" | "none")));
                     cm.set_row_data(i, r);
                 }
             });
@@ -1096,15 +1097,15 @@ pub fn wire(ui: &AppWindow, bridge: String) {
     g.set_man_cells(MAN.with(|m| ModelRc::from(m.clone())));
     g.on_man_set({
         let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| m.man_set(i.max(0) as usize, k.max(0) as usize, v as f64))
+        move |i, k, v| { crate::vj::a_mano(i); mix_act(&w, |m| m.man_set(i.max(0) as usize, k.max(0) as usize, v as f64)) }
     });
     g.on_man_centro({
         let w = w.clone();
-        move |i| for v in MIX.with(|m| m.borrow_mut().man_centro(i.max(0) as usize)) { mix_act(&w, |_| Some(v)); }
+        move |i| { crate::vj::a_mano(i); for v in MIX.with(|m| m.borrow_mut().man_centro(i.max(0) as usize)) { mix_act(&w, |_| Some(v)); } }
     });
     g.on_set_pag({
         let w = w.clone();
-        move |i, k, v| mix_act(&w, |m| {
+        move |i, k, v| { crate::vj::a_mano(i); mix_act(&w, |m| {
             let (i, k, v) = (i.max(0) as usize, k.max(0) as usize, v as f64);
             match m.chans.get(i)?.src.as_str() {
                 "spectra" => m.set_spx(i, k, v),
@@ -1113,7 +1114,7 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                 "creste" => m.set_crs(i, k, v),
                 _ => m.set_pag(i, k, v),
             }
-        })
+        }) }
     });
     g.on_pag_act({
         let w = w.clone();

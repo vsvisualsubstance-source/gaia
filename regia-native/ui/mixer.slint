@@ -195,6 +195,8 @@ export global Mix {
     callback add-ch();
     callback del-ch();
     callback blackout-off();
+    // un canale con una sorgente sta su A o B
+    in property <bool> bus-usati: true;
     // risoluzione a cui disegna il motore ("1920x1080")
     in property <string> res;
     callback set-res(int, int);
@@ -453,7 +455,9 @@ export component SmallNum inherits Rectangle {
 // striscia di un canale
 export component Strip inherits Rectangle {
     in property <ChanRow> c;
-    width: 172px;
+    // 0 compatta (fusione e adattamento stanno in "Canale selezionato"), 1 normale, 2 larga
+    in property <int> mis: 2;
+    width: root.mis == 0 ? 108px : root.mis == 1 ? 134px : 172px;
     border-radius: 6px;
     background: c.on-air ? #ff5d5d0c : Theme.panel;
     border-width: c.on-air ? 2px : 1px;
@@ -477,7 +481,7 @@ export component Strip inherits Rectangle {
                 MidiSpot { key: "sel:" + root.c.i; }
             }
             Text {
-                text: root.c.on-air ? "IN ONDA" : "";
+                text: !root.c.on-air ? "" : root.mis == 2 ? "IN ONDA" : "●";
                 color: Theme.bad;
                 font-size: 10px;
                 font-weight: 700;
@@ -517,7 +521,7 @@ export component Strip inherits Rectangle {
             }
             sta := TouchArea { clicked => { Mix.open-pick(root.c.i); } }
         }
-        Text { text: root.c.info; color: Theme.dim; font-size: 10px; height: 13px; overflow: elide; }
+        if root.mis > 0: Text { text: root.c.info; color: Theme.dim; font-size: 10px; height: 13px; overflow: elide; }
         HorizontalLayout {
             spacing: 3px;
             height: 30px;
@@ -526,8 +530,8 @@ export component Strip inherits Rectangle {
             Btn { text: "T"; horizontal-stretch: 1; min-width: 20px; min-height: 28px; font-size: 13px; on: root.c.bus == "T"; on-color: Theme.warn; clicked => { Mix.bus(root.c.i, "T"); } MidiSpot { key: "bust:" + root.c.i; } }
             Btn { text: "FX"; horizontal-stretch: 1; min-width: 26px; min-height: 28px; font-size: 12px; on: root.c.aud-on || root.c.fx-n > 0 || Mix.fx-ch == root.c.i; on-color: Mix.fx-ch == root.c.i ? Theme.warn : Theme.b; clicked => { Mix.open-fx(root.c.i); } FxBollo { x: parent.width - 12px; y: -4px; n: root.c.fx-n; } MidiSpot { key: "fxo:" + root.c.i; } }
         }
-        ComboBox { height: 30px; model: Mix.blend-opts; current-index: root.c.blend-index; selected => { Mix.blend(root.c.i, self.current-index); } }
-        ComboBox { height: 30px; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(root.c.i, self.current-index); } }
+        if root.mis > 0: Rectangle { height: 30px; ComboBox { width: 100%; height: 100%; model: Mix.blend-opts; current-index: root.c.blend-index; selected => { Mix.blend(root.c.i, self.current-index); } } }
+        if root.mis > 0: Rectangle { height: 30px; ComboBox { width: 100%; height: 100%; model: Mix.fit-opts; current-index: root.c.fit-index; selected => { Mix.fit(root.c.i, self.current-index); } } }
         HorizontalLayout {
             spacing: 6px;
             vertical-stretch: 1;
@@ -744,23 +748,24 @@ export component MixBody inherits VerticalLayout {
             clicked => { Mix.set-fade(t); }
         }
     }
-    Section { text: "Crossfader"; }
-    HorizontalLayout {
+    // crossfader, CUT, AUTO, master e nero stanno nella fascia in basso; qui solo nel player bloccato, che non l'ha
+    if Mix.locked: Section { text: "Crossfader"; }
+    if Mix.locked: HorizontalLayout {
         spacing: 4px;
         height: 40px;
         Text { text: "A"; color: Theme.a; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
         HFader { horizontal-stretch: 1; height: 40px; value: Mix.xf; lo: 0; hi: 1; home: 0; centre-mark: true; changed(v) => { Mix.set-xf(v); } MidiSpot { key: "xf"; } }
         Text { text: "B"; color: Theme.b; font-size: 16px; font-weight: 800; vertical-alignment: center; width: 14px; }
     }
-    HorizontalLayout {
+    if Mix.locked: HorizontalLayout {
         spacing: 6px;
         height: 46px;
         Btn { text: "CUT"; horizontal-stretch: 1; font-size: 15px; clicked => { Mix.cut(); } MidiSpot { key: "cut"; } }
         Btn { text: "AUTO"; horizontal-stretch: 1; font-size: 15px; on: Mix.xf-fading; on-color: Theme.warn; clicked => { Mix.auto-x(); } MidiSpot { key: "autox"; } }
     }
-    Section { text: "Master · " + round(Mix.master * 100) + " %"; }
-    HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } MidiSpot { key: "master"; } }
-    Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } MidiSpot { key: "ftb"; } }
+    if Mix.locked: Section { text: "Master · " + round(Mix.master * 100) + " %"; }
+    if Mix.locked: HFader { height: 40px; value: Mix.master; lo: 0; hi: 1; home: 1; centre-mark: false; changed(v) => { Mix.set-master(v); } MidiSpot { key: "master"; } }
+    if Mix.locked: Btn { text: "FTB · dissolvenza a nero"; min-height: 44px; font-size: 13px; on: Mix.master < 0.999 || Mix.master-fading; on-color: Theme.bad; clicked => { Mix.ftb(); } MidiSpot { key: "ftb"; } }
     Section { text: "Canali: " + Mix.chans.length; }
     HorizontalLayout {
         spacing: 6px;
