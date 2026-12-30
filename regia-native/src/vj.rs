@@ -302,6 +302,7 @@ pub fn refresh(ui: &AppWindow) {
     let g = ui.global::<VjUi>();
     let blend: Vec<i32> = mixer_ui::with(|m| m.chans.iter().map(|c| mixer::index_of(&mixer::BLENDS, &c.blend) as i32).collect());
     let audio = mixer_ui::with(|m| m.aud_src != "off");
+    let tes: Vec<bool> = mixer_ui::with(|m| m.chans.iter().map(|c| crate::pagina::di(&c.src).is_some()).collect());
     let tema = mixer_ui::with(|m| m.pal_tema.clone()).unwrap_or_default();
     st(|s| {
         let t = ora(s);
@@ -318,6 +319,7 @@ pub fn refresh(ui: &AppWindow) {
             VjRow {
                 l: l as i32,
                 pieno: !v.ch[l].src.is_empty(),
+                tes: !v.ch[l].src.is_empty() && tes.get(l) == Some(&true),
                 vis: v.visibile(l) as f32,
                 perche: v.perche(l).into(),
                 fader: v.ch[l].fader as f32,

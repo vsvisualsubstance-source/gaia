@@ -11,7 +11,7 @@ import { OutsBar, OutsView } from "outs.slint";
 import { Sh, ShowPanel, CueMons } from "scaletta.slint";
 import { Tl, TlPanel } from "timeline.slint";
 import { Rec, RecPanel } from "rec.slint";
-import { VjPanel } from "vj.slint";
+import { VjPanel, Vj } from "vj.slint";
 
 export struct PanelRow {
     id: string,
@@ -215,7 +215,8 @@ component Pnl inherits Rectangle {
                 for c in Mix.chans: Strip { c: c; }
             }
         }
-        if !root.p.col && root.p.id == "insp" && Mix.chans.length > 0: MediaBody { }
+        // nella griglia VJ, con un Tessuto aperto, le manopole stanno subito sotto il programma
+        if !root.p.col && root.p.id == "insp" && Mix.chans.length > 0 && !(Vj.on && Mix.fx-ch != -1 && Mix.man-ok): MediaBody { }
         if !root.p.col && root.p.id == "insp" && Mix.fx-ch != -1: FxSchede { width: root.inner; height: Mix.pag-tab == 1 && Mix.pag-tipo == 1 ? 630px : 570px; }
         if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch != -1: TxtPanel { width: root.inner; height: 560px; }
         if !root.p.col && root.p.id == "insp" && Mix.fx-ch == -1 && Mix.txt-ch == -1: Note { text: "Tocca il nome di un canale (CH1, CH2…) per sceglierlo; FX e TESTO aprono qui effetti, reattività audio e testo."; }

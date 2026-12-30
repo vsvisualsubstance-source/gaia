@@ -33,6 +33,8 @@ export struct VjChip {
 export struct VjRow {
     l: int,
     pieno: bool,
+    // la palette si puo' cambiare
+    tes: bool,
     vis: float,
     perche: string,
     fader: float,
@@ -219,7 +221,7 @@ component Riga inherits HorizontalLayout {
     spacing: 4px;
     height: 46px;
     HorizontalLayout {
-        width: 262px;
+        width: 308px;
         spacing: 3px;
         P { text: "×"; width: 24px; enabled: root.r.pieno; clicked => { Vj.act("svuota", root.r.l, 0); } MidiSpot { key: "vclr:" + root.r.l; } }
         Rectangle {
@@ -233,8 +235,11 @@ component Riga inherits HorizontalLayout {
         }
         P { text: "T"; width: 24px; enabled: root.r.pieno; clicked => { Vj.act("caso", root.r.l, 1); } MidiSpot { key: "vrnd:" + root.r.l; } }
         P { text: "F"; width: 24px; enabled: root.r.pieno; clicked => { Vj.act("caso", root.r.l, 0); } MidiSpot { key: "vfan:" + root.r.l; } }
+        // solo i colori del Tessuto; FX = pannello a destra, sulla scheda Suona se c'e' un Tessuto
+        P { text: "P"; width: 24px; enabled: root.r.tes; clicked => { Vj.act("pal-l", root.r.l, 0); } MidiSpot { key: "vpll:" + root.r.l; } }
+        P { text: "FX"; width: 30px; enabled: root.r.pieno; on: Mix.fx-ch == root.r.l; on-color: Theme.warn; clicked => { Mix.open-fx(root.r.l); } MidiSpot { key: "fxo:" + root.r.l; } }
         P { text: "Tieni"; width: 40px; font-size: 11px; on: root.r.tieni; on-color: Theme.warn; clicked => { Vj.act("tieni", root.r.l, 0); } }
-        Cb { width: 100px; model: Mix.blend-opts; v: root.r.blend; selected => { Mix.blend(root.r.l, self.current-index); } }
+        Cb { width: 86px; model: Mix.blend-opts; v: root.r.blend; selected => { Mix.blend(root.r.l, self.current-index); } }
     }
     if Vj.vista == 0: HorizontalLayout {
         spacing: 4px;
@@ -276,7 +281,7 @@ component Fila inherits Rectangle {
 export component VjPanel inherits VerticalLayout {
     // larghezza utile del pannello
     in property <length> w;
-    property <length> passo: max(60px, (root.w - 266px) / 8);
+    property <length> passo: max(60px, (root.w - 312px) / 8);
     spacing: 6px;
     // tempo
     HorizontalLayout {
@@ -363,7 +368,7 @@ export component VjPanel inherits VerticalLayout {
         spacing: 4px;
         height: 28px;
         HorizontalLayout {
-            width: 262px;
+            width: 308px;
             spacing: 3px;
             P { text: "Clip"; width: 46px; on: Vj.vista == 0; on-color: Theme.a; clicked => { Vj.vista = 0; } }
             P { text: "Autopilota layer"; width: 108px; font-size: 11px; on: Vj.vista == 1; on-color: Theme.a; clicked => { Vj.vista = 1; } }

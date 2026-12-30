@@ -862,6 +862,15 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## P e FX nella griglia VJ (0.9.21, 30/12/2026)
+
+Accanto a T e F, per ogni layer, come 🎨 e ⚙ della pagina:
+
+- **P:** palette nuova, il resto del Tessuto non cambia. Spento se sul layer non c'è un Tessuto con palette. MIDI `vpll:k`.
+- **FX:** apre "Canale selezionato" sul layer in onda, sulla scheda Suona se è un Tessuto. Il pannello si apre da solo anche
+  se era chiuso. Con la griglia accesa la parte "media" del canale si nasconde, così le manopole stanno subito sotto il
+  programma. MIDI `fxo:k`; col pannello aperto anche "seleziona canale" (`sel:k`) lo porta su un altro layer.
+
 ## Protezione fps e scheda Suona (0.9.20, 30/12/2026)
 
 **Protezione fps:** pulsante in alto, accanto agli fps, spento di casa. Se l'uscita rallenta, il motore riduce da solo la
