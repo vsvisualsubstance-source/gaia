@@ -125,6 +125,18 @@ thread_local! {
     pub static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
+/// dove stanno i preset salvati (uguali in Standalone e in modalita' progetto)
+pub fn cartella() -> PathBuf {
+    #[cfg(test)]
+    if let Some(d) = TEST_DIR.with(|d| d.borrow().clone()) {
+        return d;
+    }
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let d = base.join("RegiaStandalone");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
 impl Pagina {
     pub fn is_int(&self, k: usize) -> bool {
         let u = self.par[k].5;
@@ -185,14 +197,7 @@ impl Pagina {
         !AUDIO.contains(&k) && k != "res" && !self.fissi.contains(&k)
     }
     fn path(&self) -> PathBuf {
-        #[cfg(test)]
-        if let Some(d) = TEST_DIR.with(|d| d.borrow().clone()) {
-            return d.join(self.file);
-        }
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        let d = base.join("RegiaStandalone");
-        let _ = std::fs::create_dir_all(&d);
-        d.join(self.file)
+        cartella().join(self.file)
     }
     fn saved(&self) -> Vec<(String, Value)> {
         let txt = std::fs::read_to_string(self.path()).unwrap_or_default();
@@ -328,6 +333,40 @@ mod tests {
         for g in crate::mixer::GENS.iter().chain(crate::show::GENS.iter()) {
             assert!(GENS.contains(&g.0), "{}", g.0);
         }
+    }
+
+    /// file esportati davvero dalle pagine della Regia web v66 con i cursori a caso (30/12/2026)
+    fn esportato(key: &str) -> String {
+        std::fs::read_to_string(format!("{}/prove/preset/{key}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn preset_esportati_dalla_regia_web() {
+        let dir = std::env::temp_dir().join(format!("gaia-pre-web-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        TEST_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+        let mut persi = Vec::new();
+        for p in PAGINE {
+            let txt = esportato(p.key);
+            let web: Value = serde_json::from_str(&txt).unwrap();
+            p.import(&txt).unwrap();
+            for (n, o) in web.as_object().unwrap() {
+                let q = p.get(n).unwrap();
+                for (k, x) in o.as_object().unwrap() {
+                    // cose che il motore non ha: snare e taratura, SVG caricati a mano, pausa, adattamento, trascinare col mouse
+                    if matches!(k.as_str(), "asnare" | "dsnare" | "rkick" | "rsnare" | "gs" | "nsvg" | "svgn" | "pau" | "pull" | "fit") { continue; }
+                    if AUDIO.contains(&k.as_str()) || k == "res" || p.fissi.contains(&k.as_str()) { continue; }
+                    let ok = match x.as_f64() {
+                        Some(x) => p.par.iter().position(|f| f.0 == k).is_some_and(|j| (p.clean(j, x) - x).abs() < 1e-3 && q[k] == json!(x)),
+                        None => q[k] == *x,
+                    };
+                    if !ok { persi.push(format!("{} {k}: web {x} app {}", p.key, q[k])); }
+                }
+            }
+        }
+        TEST_DIR.with(|d| *d.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(persi.is_empty(), "{}", persi.join("\n"));
     }
 
     #[test]

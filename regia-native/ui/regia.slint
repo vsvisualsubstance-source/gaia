@@ -66,6 +66,9 @@ export component AppWindow inherits Window {
     in property <bool> engine-busy;
     callback engine-power(bool);
     in property <string> status;
+    // fps dell'uscita: testo, spiegazione e quanto va bene (0 nessuna uscita, 1 bene, 2 cala, 3 male)
+    in property <string> fps-text: "— fps";
+    in property <int> fps-liv;
     in property <string> info;
     in property <string> error;
 
@@ -108,6 +111,14 @@ export component AppWindow inherits Window {
             // Ableton Link anche qui, con qualunque layout (lo stesso della barra della Timeline)
             if root.engine-own && root.connected: Btn { text: "LINK"; width: 50px; min-height: 28px; font-size: 11px; on: Tl.link-on; on-color: Theme.ok; clicked => { Tl.link-toggle(); } }
             if root.engine-own && root.connected && Tl.link-on: Text { text: Tl.link-s; color: Theme.dim; font-size: 11px; vertical-alignment: center; width: 200px; overflow: elide; }
+            // sempre in vista, anche col player bloccato
+            if root.connected: Rectangle {
+                width: 102px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: fps-t.color.with-alpha(0.5);
+                fps-t := Text { text: root.fps-text; color: root.fps-liv == 0 ? Theme.dim : root.fps-liv == 1 ? Theme.ok : root.fps-liv == 2 ? Theme.warn : Theme.bad; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
             Text { text: root.status; color: Theme.dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 10px; }
             Text {
                 text: root.error != "" ? root.error : root.info;

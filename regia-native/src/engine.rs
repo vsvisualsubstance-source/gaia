@@ -40,16 +40,54 @@ pub fn start(url: String, ui: slint::Weak<AppWindow>) {
     link_thread(url, ui, rx);
 }
 
+thread_local! {
+    static FPS: std::cell::RefCell<Fps> = const { std::cell::RefCell::new(Fps { persi: None, quando: None, di: 0 }) };
+}
+
+/// gli fps in alto (30/12/2026): quelli mostrati, quelli dello schermo e i fotogrammi persi da poco
+struct Fps {
+    persi: Option<u64>,
+    quando: Option<std::time::Instant>,
+    di: u64,
+}
+impl Fps {
+    /// testo e livello: 0 nessuna uscita aperta, 1 bene, 2 sotto il 95% o fotogrammi persi negli ultimi 5 s, 3 sotto l'80%
+    fn stato(&mut self, out: &Value, ora: std::time::Instant) -> (String, i32) {
+        let tot = out["lost_total"].as_u64().unwrap_or(0);
+        // motore ripartito: il conto ricomincia
+        let nuovi = tot.saturating_sub(self.persi.unwrap_or(tot));
+        self.persi = Some(tot);
+        if self.quando.is_some_and(|t| ora.duration_since(t).as_secs_f64() > 5.0) {
+            (self.quando, self.di) = (None, 0);
+        }
+        if nuovi > 0 {
+            self.quando = Some(ora);
+            self.di += nuovi;
+        }
+        let aperta = out["windows"].as_array().is_some_and(|w| !w.is_empty());
+        let (Some(f), Some(r), true) = (out["fps"].as_f64(), out["refresh"].as_f64().filter(|r| *r > 1.0), aperta) else { return ("uscita spenta".into(), 0) };
+        let q = f / r;
+        let mut t = format!("{f:.0}/{r:.0} fps");
+        // sotto il 95% lo dicono gia' gli fps
+        if self.di > 0 && q >= 0.95 {
+            t += &format!(" −{}", self.di);
+        }
+        (t, if q < 0.8 { 3 } else if q < 0.95 || self.di > 0 { 2 } else { 1 })
+    }
+}
+
 /// stato del motore: monitor, canali, finestre, uscite in onda, mixer, sorgenti
 fn on_state(ui: &AppWindow, v: &Value) {
     outputs::adopt(v);
     let st = format!(
-        "Motore video · {} monitor · uscita {} · {} frame/s",
+        "Motore video · {} monitor · uscita {}",
         v["monitors"].as_array().map(|m| m.len()).unwrap_or(0),
-        v["out"]["res"].as_str().unwrap_or("?"),
-        v["out"]["fps"].as_f64().map(|f| format!("{f:.0}")).unwrap_or("?".into())
+        v["out"]["res"].as_str().unwrap_or("?")
     );
     ui.set_status(st.into());
+    let (t, l) = FPS.with(|f| f.borrow_mut().stato(&v["out"], std::time::Instant::now()));
+    ui.set_fps_text(t.into());
+    ui.set_fps_liv(l);
     let was = ui.get_connected();
     ui.set_connected(true);
     slint::ComponentHandle::global::<crate::Mix>(ui).set_engine_off(false);
@@ -166,4 +204,26 @@ fn link_thread(url: String, ui: slint::Weak<AppWindow>, rx: Receiver<String>) {
             std::thread::sleep(Duration::from_secs(2));
         })
         .expect("thread motore video");
+}
+
+#[cfg(test)]
+mod tests_fps {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn fps_in_alto() {
+        let o = |f: f64, r: f64, persi: u64| json!({ "fps": f, "refresh": r, "lost_total": persi, "windows": [{}] });
+        let (mut x, t) = (Fps { persi: None, quando: None, di: 0 }, Instant::now());
+        // i persi di prima di collegarsi non contano
+        assert_eq!(x.stato(&o(60.0, 59.94, 900), t), ("60/60 fps".into(), 1));
+        assert_eq!(x.stato(&o(59.0, 60.0, 903), t), ("59/60 fps −3".into(), 2));
+        assert_eq!(x.stato(&o(60.0, 60.0, 903), t + Duration::from_secs(4)).1, 2);
+        assert_eq!(x.stato(&o(60.0, 60.0, 903), t + Duration::from_secs(6)), ("60/60 fps".into(), 1));
+        assert_eq!(x.stato(&o(55.0, 60.0, 903), t).1, 2);
+        assert_eq!(x.stato(&o(40.0, 60.0, 953), t), ("40/60 fps".into(), 3));
+        // schermo 4K a 30 Hz: 30 e' giusto
+        assert_eq!(x.stato(&o(30.0, 30.0, 0), t + Duration::from_secs(9)), ("30/30 fps".into(), 1));
+        assert_eq!(x.stato(&json!({ "fps": 60.0, "refresh": 60.0, "windows": [] }), t).1, 0);
+    }
 }

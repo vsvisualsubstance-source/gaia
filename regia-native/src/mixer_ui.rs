@@ -122,7 +122,7 @@ fn prima_page(g: &Mix, key: &str) {
     let b = |t: &str, hist, k: usize| PagBtn { text: t.into(), hist, k: k as i32, midi: "".into() };
     let (title, note, presets, mut riga): (&str, &str, Vec<&str>, Vec<PagBtn>) = match key {
         "spectra" => ("Spectra", "Analizza il suono scelto nel pannello Audio: clip, cue audio, ingresso.", vec![], vec![]),
-        "tessuto" => ("Tessuto", "Le bande muovono la materia; la sorgente si sceglie nel pannello Audio.", mixer::TES_PRE.iter().map(|p| p.0).collect(),
+        "tessuto" => ("Tessuto", "Le bande muovono la materia; la sorgente si sceglie nel pannello Audio.", vec![],
             vec![b("‹ Precedente", false, 1), b("Casuale", false, 0), b("Successivo ›", false, 2)]),
         "corde" => ("Corde cinetiche", "A caso: quattro movimenti a caso.", vec![], mixer::CDE_MIX.iter().enumerate().map(|(k, p)| b(p.0, false, k)).collect()),
         "creste" => ("Creste", "Forme dal seed: le calcola il motore, un attimo per ognuno.", vec![], mixer::CRS_ACT.iter().enumerate().map(|(k, p)| b(p, false, k)).collect()),
@@ -131,7 +131,7 @@ fn prima_page(g: &Mix, key: &str) {
     con_midi(&mut riga);
     g.set_pag_title(title.into());
     g.set_pag_note(note.into());
-    g.set_pag_presets(strs(presets));
+    if key == "tessuto" { g.set_pag_presets(strs(crate::preset_web::tes_nomi())); } else { g.set_pag_presets(strs(presets)); }
     g.set_pag_preset_index(0);
     g.set_pag_righe(ModelRc::new(VecModel::from(if riga.is_empty() { vec![] } else { vec![ModelRc::new(VecModel::from(riga))] })));
     g.set_pag_grp(2);
@@ -573,7 +573,7 @@ pub fn preset_nomi(c: usize) -> Option<(String, Vec<String>)> {
     let src = with(|m| m.chans.get(c).map(|x| x.src.clone()))?;
     if let Some(k) = crate::pagina::di(&src) { return Some((src, crate::pagina::PAGINE[k].names())); }
     match src.as_str() {
-        "tessuto" => Some((src, mixer::TES_PRE.iter().map(|p| p.0.to_string()).collect())),
+        "tessuto" => Some((src, crate::preset_web::tes_nomi())),
         "creste" => Some((src, crate::crs_preset::names())),
         "corde" => Some((src, vec![])),
         _ => None,
@@ -1153,14 +1153,51 @@ pub fn wire(ui: &AppWindow, bridge: String) {
         let w = w.clone();
         move |i, a, idx, name| {
             let i = i.max(0) as usize;
-            // il primo Tessuto ha i suoi preset fissi
-            if a == 0 && MIX.with(|m| m.borrow().chans.get(i).is_some_and(|c| c.src == "tessuto")) {
-                return mix_act(&w, |m| m.tes_preset(i, idx.max(0) as usize));
+            let say = |m: String| if let Some(ui) = w.upgrade() { crate::common::info(&ui, m) };
+            // il primo Tessuto: i suoi preset stanno in preset_web.rs
+            if a != 3 && MIX.with(|m| m.borrow().chans.get(i).is_some_and(|c| c.src == "tessuto")) {
+                use crate::preset_web as pw;
+                let picked = pw::tes_nomi().get(idx.max(0) as usize).cloned();
+                match a {
+                    0 => {
+                        let Some(p) = picked.as_deref().and_then(pw::tes_get) else { return say("Scegli un preset".into()) };
+                        mix_act(&w, |m| m.tes_preset(i, &p));
+                        say(format!("Preset «{}» su CH{}", picked.unwrap_or_default(), i + 1));
+                    }
+                    1 => {
+                        let Some(s) = MIX.with(|m| m.borrow().tes_look(i)) else { return };
+                        match pw::tes_salva(&name, &s) { Ok(()) => say(format!("Preset «{}» salvato", name.trim())), Err(e) => say(format!("Preset non salvato: {e}")) }
+                    }
+                    _ => {
+                        let Some(n) = picked else { return };
+                        match pw::tes_elimina(&n) { Ok(()) => say(format!("Preset «{n}» eliminato")), Err(e) => say(format!("Preset non eliminato: {e}")) }
+                    }
+                }
+                if a != 0 { if let Some(ui) = w.upgrade() { ui.global::<Mix>().set_pag_presets(strs(pw::tes_nomi())); } }
+                return;
+            }
+            // importa: qualunque pannello, ogni preset va al suo Tessuto
+            if a == 3 {
+                let Some(src) = MIX.with(|m| m.borrow().chans.get(i).map(|c| c.src.clone())) else { return };
+                let w = w.clone();
+                std::thread::spawn(move || {
+                    let Some(f) = rfd::FileDialog::new().set_title("Preset dei Tessuti (esportati dalla Regia web o dalla Regia) o un set della Regia web").add_filter("JSON", &["json"]).pick_file() else { return };
+                    let r = std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| crate::preset_web::importa(&t, &src));
+                    let _ = w.upgrade_in_event_loop(move |ui| {
+                        // il pannello puo' essere cambiato mentre si sceglieva il file
+                        let g = ui.global::<Mix>();
+                        if let Some((k, n)) = usize::try_from(g.get_fx_ch()).ok().and_then(preset_nomi) {
+                            if k == "tessuto" || crate::pagina::di(&k).is_some() { g.set_pag_presets(strs(n)); }
+                        }
+                        let titolo = crate::pagina::di(&src).map_or("Tessuto", |k| crate::pagina::PAGINE[k].title);
+                        crate::common::info(&ui, match r { Ok(v) => crate::preset_web::detto(&v, titolo), Err(e) => format!("Import non riuscito: {e}") });
+                    });
+                });
+                return;
             }
             let Some((_, pg)) = MIX.with(|m| m.borrow().pagina(i)) else { return };
             let names = pg.names();
             let picked = names.get(idx.max(0) as usize).cloned();
-            let say = |m: String| if let Some(ui) = w.upgrade() { crate::common::info(&ui, m) };
             let list = |w: &slint::Weak<AppWindow>| if let Some(ui) = w.upgrade() {
                 ui.global::<Mix>().set_pag_presets(strs(pg.names()));
             };
@@ -1184,19 +1221,6 @@ pub fn wire(ui: &AppWindow, bridge: String) {
                         Ok(()) => { list(&w); say(format!("Preset «{n}» eliminato")); }
                         Err(e) => say(format!("Preset non eliminato: {e}")),
                     }
-                }
-                3 => {
-                    let w = w.clone();
-                    std::thread::spawn(move || {
-                        let Some(f) = rfd::FileDialog::new().set_title(format!("Preset {} (JSON esportato dalla pagina o dalla Regia)", pg.title)).add_filter("JSON", &["json"]).pick_file() else { return };
-                        let r = std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| pg.import(&t));
-                        let _ = w.clone().upgrade_in_event_loop(move |ui| {
-                            if PAG_NOW.with(|p| p.get()) < crate::pagina::NPAG && std::ptr::eq(crate::pagina::PAGINE[PAG_NOW.with(|p| p.get())], pg) {
-                                ui.global::<Mix>().set_pag_presets(strs(pg.names()));
-                            }
-                            crate::common::info(&ui, match r { Ok(n) => format!("Preset importati: {n}"), Err(e) => format!("Import non riuscito: {e}") });
-                        });
-                    });
                 }
                 _ => {}
             }

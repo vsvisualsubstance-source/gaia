@@ -720,6 +720,22 @@ Misure e immagini: `misura_linee`, `foto_linee`.
 - Decisi (storia): l'interfaccia nativa è Slint (`docs/console-nativa.md`, `docs/regia-standalone.md`);
   l'audio dei file video passa dal motore audio (VBAN :6981, striscia VIDEO della Console).
 
+## Serve una modalità leggera? (30/12/2026)
+
+La Regia web ha tre cose: **Leggera** (Tessuti a 30 fps e risoluzione al 75%, massimo 3 layer), **Risparmio** (chi non si
+vede riposa) e **Protezione fps** (sotto 45 cala la risoluzione, sotto 30 toglie un layer). Servono perché lì ogni Tessuto è
+una pagina del browser. Nel motore:
+
+- **Risparmio:** c'è già ed è sempre acceso ("Priorità a chi è in onda", qui sotto).
+- **Leggera:** non serve. I Tessuti si disegnano già al massimo a 1080 righe anche con l'uscita 4K, e ognuno ha la sua
+  **Qualità** (Leggera, Normale, Alta, 4K pieno).
+- **Meno layer quando cala:** c'è, solo per gli automatismi della griglia VJ (`Vj::sforzo`, sotto l'80% per 4 s).
+- **Manca:** abbassare da sola la qualità dei Tessuti quando gli fps calano, con i canali messi a mano. Proposta:
+  **Protezione fps**, spenta di casa. Sotto il 90% per 3 s i Tessuti in onda passano a "Leggera", uno alla volta dal più
+  pesante; tornano come prima dopo 12 s buoni. Cambia solo nel motore, mai nel set.
+
+Gli fps dell'uscita sono in alto nelle due Regie: `docs/regia-standalone.md`.
+
 ## Priorità a chi è in onda (27/12/2026)
 
 In onda = fader su con il bus che arriva al pubblico, crossfader in movimento, clip nella sua finestra,

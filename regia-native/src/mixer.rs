@@ -1378,19 +1378,13 @@ impl Mixer {
 
     /// un preset del Tessuto: tutti i parametri ai valori iniziali, poi quelli del preset (qualita' e
     /// audio restano come sono)
-    pub fn tes_preset(&mut self, i: usize, p: usize) -> Option<Value> {
-        let pre = TES_PRE.get(p)?;
+    pub fn tes_preset(&mut self, i: usize, p: &Value) -> Option<Value> {
         let ora = self.tes_look(i)?;
         self.tes_hist.entry(i).or_default().esci(ora);
-        let mut o: serde_json::Map<String, Value> = TES.iter().filter(|f| !tes_fisso(f.0)).map(|f| (f.0.to_string(), json!(f.4))).collect();
-        o.insert("gran".into(), json!(TES_GRAN));
-        for (k, x) in pre.1 {
-            o.insert(k.to_string(), json!(x));
-        }
-        self.tes_put(i, Value::Object(o))
+        self.tes_put(i, p.clone())
     }
     /// l'aspetto del Tessuto del canale: tutto tranne audio e qualita'
-    fn tes_look(&self, i: usize) -> Option<Value> {
+    pub fn tes_look(&self, i: usize) -> Option<Value> {
         let c = self.chans.get(i)?;
         Some(Value::Object(TES.iter().zip(c.tes).filter(|(f, _)| !tes_fisso(f.0)).map(|(f, x)| (f.0.to_string(), json!(x))).collect()))
     }
@@ -1873,7 +1867,7 @@ mod tests {
         m.set_tes(0, k("res"), 1.0).unwrap();
         m.set_tes(0, k("tex"), 3.4).unwrap();
         assert_eq!(m.chans[0].tes[k("tex")], 3.0);
-        let cmd = m.tes_preset(0, 3).unwrap(); // Lava
+        let cmd = m.tes_preset(0, &crate::preset_web::tes_get("Lava").unwrap()).unwrap();
         assert_eq!((cmd["tes"]["tex"].as_f64(), cmd["tes"]["flow"].as_f64()), (Some(4.0), Some(0.9)));
         // qualita' e audio restano, il resto torna ai valori iniziali piu' il preset
         assert_eq!((m.chans[0].tes[k("abass")], m.chans[0].tes[k("res")], m.chans[0].tes[k("tri")]), (0.8, 1.0, 0.0));

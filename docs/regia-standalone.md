@@ -862,6 +862,27 @@ Il pannello "Clip VJ" della v56 nelle due app: 10 layer per fino a 64 colonne, l
   Riaprendo la Regia quello che è in onda non cambia colore da solo.
 - **Non ancora:** ottimizzatore della griglia, miniature dei file prima del primo lancio.
 
+## Fps e preset della Regia web (0.9.19, 30/12/2026)
+
+**Fps dell'uscita**, sempre in alto nelle due app (anche col player bloccato): quelli mostrati e quelli dello schermo, `60/60 fps`.
+Verde va bene; arancione sotto il 95%, o `−3` = fotogrammi persi negli ultimi 5 secondi; rosso sotto l'80%; `uscita spenta`
+senza finestre aperte. Li conta il motore sullo schermo, non l'anteprima della Regia.
+
+**Preset dei Tessuti dalla Regia web:** FX del canale → **Salva…** → **Importa…**. Va bene ognuno di questi file:
+
+- **Esporta** del pannello completo di un Tessuto (`tessuto_lava_preset.json`...);
+- **Esporta preset** del primo Tessuto: prima l'app non lo leggeva, e di quel Tessuto non salvava niente;
+- il **set** salvato dalla Regia web: ci sono dentro i preset fatti con "Salva preset" nelle regolazioni live;
+- i file di preset dell'app (`%LOCALAPPDATA%\RegiaStandalone\*-preset.json`).
+
+Ogni preset va al suo Tessuto, qualunque pannello sia aperto, e il messaggio dice quale. Un nome uguale a un preset pronto
+diventa "(importato)", quindi il file esportato dalla pagina porta sempre anche "Corrente".
+
+- **Non passano** (come per i preset dell'app): quantità audio, velocità generale, qualità.
+- **Il motore non li ha:** snare, SVG caricati a mano, pausa. Nel primo Tessuto nemmeno i colori: vengono dalla tinta del canale.
+- **Prova:** 21 file esportati davvero dalle pagine della v66 con i cursori a caso (`regia-native/prove/preset`), confrontati
+  valore per valore nei test. Codice: `regia-native/src/preset_web.rs`.
+
 ## Slice e maschere per uscita (0.9.16, 28/12/2026)
 
 Come nella Regia v56 e nell'Advanced Output di Resolume, in **Uscite e mapping** delle due app.
