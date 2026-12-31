@@ -745,7 +745,10 @@ Pulsante in alto nelle due Regie, **spenta di casa**. Verde = accesa; arancio co
   - Un Tessuto già ridotto se lo ricorda: quando torna, su qualunque canale, è leggero dal primo fotogramma. Lo dimentica
     quando torna intero o si spegne la Protezione.
   - Sotto la metà dei fotogrammi reagisce in 1 s invece di 3.
-  - **Secondo gradino, 540 righe:** solo se in onda sono già tutti a 720 e la scheda video è ancora sopra l'85%.
+  - **Secondo gradino, 540 righe:** solo se in onda sono già tutti a 720 e la scheda video è ancora sopra l'85%. Micelio si ferma a 720:
+    a 540 perde un quarto della luce. Chi pesa meno di 0,3 ms non si tocca.
+  - Controllo del 31/12 su tutti i 21 Tessuti (`peso_di_ogni_tessuto`, `tessuti_ridotti_uguali`): la misura per canale torna, e
+    ridotti hanno la stessa luce a meno dell'animazione. Appena avviato il motore un Tessuto può segnare 0 ms: sta preparando gli shader.
   - **Micelio** ridotto disegna anche meno particelle (al massimo 262.144, copie comprese) con la stessa luce, e fa un passo solo
     per fotogramma. La colonia non riparte. Due Micelio in onda insieme sono ridotti subito tutti e due.
   - Il registro scrive a ogni mossa chi era in onda e i ms di ognuno: `| GPU 19.2 ms | in onda: CH1 rilievo 8.1 ms (720), ...`.

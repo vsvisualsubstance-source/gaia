@@ -21,6 +21,8 @@ const RICADE: f64 = 25.0;
 const TETTO: f64 = 120.0;
 /// se la misura dice che non c'e' posto si riprova lo stesso, ma molto piu' di rado
 const RARO: f64 = 25.0;
+/// ms sotto i quali ridurre un Tessuto non serve (o non disegna ancora: shader in preparazione)
+const NIENTE: f64 = 0.3;
 /// quota del fotogramma che la scheda video puo' usare dopo aver restituito la qualita'
 const PIENO: f64 = 0.85;
 
@@ -90,8 +92,9 @@ impl Protezione {
             let (attesa, fra) = if q < 0.5 { (CROLLO, CROLLO * 2.0) } else { (LENTO, LENTO) };
             if ora - da < attesa || self.cambio.is_some_and(|c| ora - c < fra) { return None; }
             let peso = |t: &Tes| (t.ms.unwrap_or(0.0), t.righe);
-            // prima tutti a 720; poi, solo se il limite e' davvero la scheda video, a 540
-            let scelto = |liv: u8| tes.iter().filter(|t| t.onda && t.righe > righe(liv) && self.livello(t.ch, t.gk) < liv)
+            // prima tutti a 720; poi, solo se il limite e' davvero la scheda video, a 540. Micelio no: a 540 perde un
+            // quarto della luce e risparmia poco
+            let scelto = |liv: u8| tes.iter().filter(|t| t.onda && (liv < 2 || t.gk != crate::engine::GK_MICELIO) && t.ms.is_none_or(|m| m > NIENTE) && t.righe > righe(liv) && self.livello(t.ch, t.gk) < liv)
                 .max_by(|a, b| peso(a).0.total_cmp(&peso(b).0).then(a.righe.cmp(&b.righe)).then(b.ch.cmp(&a.ch))).map(|t| (*t, liv));
             let (t, liv) = scelto(1).or_else(|| if gpu.is_some_and(|g| g > budget * PIENO) { scelto(2) } else { None })?;
             if self.su.is_some_and(|s| ora - s < RICADE) { self.attesa = (self.attesa * 2.0).min(TETTO); }
@@ -228,6 +231,9 @@ mod tests {
         assert_eq!(gira(&mut p, 0, 10, 0.3, 30.0, &v), [(1, Mossa::Giu(0, 1)), (3, Mossa::Giu(1, 1)), (5, Mossa::Giu(0, 2)), (7, Mossa::Giu(1, 2))]);
         assert_eq!(gira(&mut p, 10, 60, 1.0, 1.0, &v), [(22, Mossa::Su(1, 1)), (34, Mossa::Su(1, 0)), (46, Mossa::Su(0, 1)), (58, Mossa::Su(0, 0))]);
         let mut p = Protezione::default();
-        assert_eq!(gira(&mut p, 0, 30, 0.7, 8.0, &v).len(), 2, "la scheda video ha posto: il limite e' altrove");
+        assert!(gira(&mut p, 0, 30, 0.7, 8.0, &[t(0, 1080, 0.0)]).is_empty(), "chi non pesa non si riduce");
+        let m = Tes { gk: crate::engine::GK_MICELIO, ..t(0, 1080, 20.0) };
+        assert_eq!(gira(&mut Protezione::default(), 0, 30, 0.7, 30.0, &[m]), [(3, Mossa::Giu(0, 1))]);
+        assert_eq!(gira(&mut p, 30, 60, 0.7, 8.0, &v).len(), 2, "la scheda video ha posto: il limite e' altrove");
     }
 }

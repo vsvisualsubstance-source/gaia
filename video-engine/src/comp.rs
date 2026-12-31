@@ -2521,6 +2521,75 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn peso_di_ogni_tessuto() {
+        use serde_json::json;
+        // la Protezione fps misura davvero ogni Tessuto? ms del canale contro ms di tutti i generatori, e da quando disegna
+        let mut c = comp();
+        c.misura = true;
+        for s in ["tessuto", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido", "dati", "processi", "griglie", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2"] {
+            let mut e = eng(&json!({ "ch": [{ "ch": 0, "src": s, "bus": "T", "fader": 1 }] }), (1920, 1080));
+            let (mut t, mut r, t0, mut dopo) = (10.0, Vec::new(), std::time::Instant::now(), f64::NAN);
+            while r.len() < 40 && t0.elapsed().as_secs_f64() < 8.0 {
+                t += 1.0 / 60.0;
+                e.tick(t, 1.0 / 60.0, (0.0, false));
+                let sc = e.scene(&[]);
+                c.render(&sc, &[], &[], None);
+                let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                c.collect_previews();
+                if let (Some((_, m)), Some(g)) = (c.take_prot_ms(), c.take_gpu_ms()) {
+                    let x = m.get(&0).copied().unwrap_or(f64::NAN);
+                    if x > 0.05 { if dopo.is_nan() { dopo = t0.elapsed().as_secs_f64(); } r.push((x, g[0] + g[1])); }
+                }
+            }
+            r.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let m = r.get(r.len() / 2).copied().unwrap_or((f64::NAN, f64::NAN));
+            eprintln!("peso {s:10} canale {:5.2} ms, generatori {:5.2} ms, disegna dopo {dopo:.1} s", m.0, m.1);
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn tessuti_ridotti_uguali() {
+        use serde_json::json;
+        // ogni Tessuto ai tre livelli della Protezione fps: ms e luce. Da ridotto deve costare meno e avere la stessa luce
+        let mut c = comp();
+        for s in ["tessuto", "lava", "cellule", "testi", "veli", "corde2", "creste2", "rilievo", "linee", "rette", "fluido", "dati", "processi", "griglie", "plexus", "wireframe", "cristalli", "micelio", "tavole", "blob", "spectra2"] {
+            // TES = solo questi
+            if std::env::var("TES").is_ok_and(|f| !f.split(',').any(|x| x == s)) { continue; }
+            // un motore solo, acceso da un po': i livelli si alternano, cosi' l'animazione conta uguale per tutti
+            let mut o = vec![(0.0, 0.0); 3];
+            let mut e = eng(&json!({ "ch": [{ "ch": 0, "src": s, "bus": "T", "fader": 1 }] }), (1920, 1080));
+            let mut t = 10.0;
+            for (giro, liv) in [0u8, 1, 2, 0, 2, 1, 0].into_iter().enumerate() {
+                let (mut ms, mut luce) = (Vec::new(), Vec::new());
+                let (t0, ti) = (std::time::Instant::now(), t);
+                while luce.len() < 16 && t0.elapsed().as_secs_f64() < 5.0 {
+                    t += 1.0 / 30.0;
+                    e.tick(t, 1.0 / 30.0, (0.0, false));
+                    let mut sc = e.scene(&[]);
+                    for d in &mut sc.chans { d.lite = liv; }
+                    c.render(&sc, &[], &[("pgm".into(), 320)], None);
+                    let _ = c.device.poll(wgpu::PollType::wait_indefinitely());
+                    std::thread::sleep(std::time::Duration::from_millis(4));
+                    c.collect_previews();
+                    let g = c.take_gpu_ms().map(|g| g[0] + g[1]);
+                    if let (Some(p), true) = (c.take_previews().pop(), t > ti + 0.4 && g.is_some_and(|g| g > 0.3)) {
+                        ms.push(g.unwrap());
+                        luce.push(p.3.chunks(4).map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 765.0).sum::<f64>() / (p.3.len() / 4) as f64);
+                    }
+                }
+                ms.sort_by(f64::total_cmp);
+                // il primo giro scalda e basta
+                if giro > 0 { let q = &mut o[liv as usize]; q.0 += ms.get(ms.len() / 2).copied().unwrap_or(f64::NAN) / 2.0; q.1 += luce.iter().sum::<f64>() / luce.len().max(1) as f64 / 2.0; }
+            }
+            let k = |i: usize| (o[i].1 / o[0].1 - 1.0) * 100.0;
+            eprintln!("uguale {s:10} {:5.1} / {:5.1} / {:5.1} ms, luce {:.3} {:+.0}% {:+.0}%", o[0].0, o[1].0, o[2].0, o[0].1, k(1), k(2));
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn composizioni_ridotte() {
         use serde_json::json;
         // tre layer come nel set del 30/12, ai tre livelli della Protezione fps: ms della scheda video a 1080p
