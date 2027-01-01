@@ -100,6 +100,10 @@ fn fix_show(o: &Value) -> Value {
         }
         q
     }).collect::<Vec<_>>());
+    // 31/12: scelta oltre la fine (scaletta vuota con "sel": 0): la finestra andava in crash all'apertura
+    let n = s["cues"].as_array().map_or(0, |a| a.len()) as i64;
+    s["sel"] = json!(s["sel"].as_i64().unwrap_or(-1).clamp(-1, n - 1));
+    s["sb"] = json!(s["sb"].as_i64().unwrap_or(0).clamp(0, n));
     s
 }
 

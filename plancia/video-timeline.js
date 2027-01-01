@@ -69,10 +69,12 @@ function layeredVideoState(cues, t, opts = {}) {
 function videoCommands(prev, next, opts = {}) {
   const out = [];
   for (const d of ['A', 'B']) {
-    const p = next['patch' + d];
-    if (p != null && p !== prev['patch' + d]) out.push({ action: 'enable', service: `load_x${p}_${d.toLowerCase()}` });
-    const s = next['show' + d];
-    if (s != null && s !== prev['show' + d]) out.push({ action: s ? 'enable' : 'disable', service: `deck_${d.toLowerCase()}` });
+    const p = next['patch' + d], s = next['show' + d], cambia = s != null && s !== prev['show' + d];
+    // 31/12: accendendo un deck PatchDeck ci rimette l'ultima patch che aveva, e quella precaricata
+    // si perde (show con sempre le stesse due patch): prima si accende, poi si carica, sempre
+    if (cambia && s) out.push({ action: 'enable', service: `deck_${d.toLowerCase()}` });
+    if (p != null && (p !== prev['patch' + d] || (cambia && s))) out.push({ action: 'enable', service: `load_x${p}_${d.toLowerCase()}` });
+    if (cambia && !s) out.push({ action: 'disable', service: `deck_${d.toLowerCase()}` });
   }
   if (opts.mix && next.mix != null && (prev.mix == null || Math.abs(next.mix - prev.mix) >= 0.005))
     out.push({ action: 'set', param: 'deck_mix', value: next.mix });

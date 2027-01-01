@@ -78,6 +78,9 @@ function registra(st, s, now, su) {
   if (p.fine && st[p.e]?.id !== p.a) { st.pass = null; st.passaggi.push({ a: p.a, b: p.b, rate: p.rate, campioni: p.campioni.slice(0, p.fine) }); }
 }
 
+// suona una persona? traccia AUDIO dello show o del progetto spenta (anche se l'app Show ha preso le tracce) e niente autoplay
+const suonaLui = (traccia, autoplay) => !traccia?.active && !autoplay;
+
 function startAudioLearn({ engine, isManual, salva, salvaPassaggio = () => {}, log = console.log, now = () => Date.now() }) {
   const st = nuovo();
   const timer = setInterval(() => {
@@ -87,4 +90,4 @@ function startAudioLearn({ engine, isManual, salva, salvaPassaggio = () => {}, l
   return { stop: () => clearInterval(timer) };
 }
 
-module.exports = { nuovo, passo, canale, startAudioLearn, MIN_ONDA_S, FERMO_S };
+module.exports = { nuovo, passo, suonaLui, canale, startAudioLearn, MIN_ONDA_S, FERMO_S };

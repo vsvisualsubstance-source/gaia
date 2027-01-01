@@ -45,11 +45,11 @@ test('layered state: each field from the last cue that sets it', () => {
 test('commands: only what changes, in the PatchDeck form the tablet uses', () => {
   const none = { patchA: null, patchB: null, showA: null, showB: null, fx: {} };
   assert.deepEqual(videoCommands(none, layeredVideoState(CUES, 0)), [
-    { action: 'enable', service: 'load_x10_a' }, { action: 'enable', service: 'deck_a' }, { action: 'disable', service: 'deck_b' }, // "solo A" spegne anche B
+    { action: 'enable', service: 'deck_a' }, { action: 'enable', service: 'load_x10_a' }, { action: 'disable', service: 'deck_b' }, // "solo A" spegne anche B
     { action: 'set', param: 'edge', value: 0.2 }]);
   const at15 = layeredVideoState(CUES, 15), at25 = layeredVideoState(CUES, 25);
   assert.deepEqual(videoCommands(at15, at25), [
-    { action: 'disable', service: 'deck_a' }, { action: 'enable', service: 'deck_b' }, { action: 'set', param: 'mirror', value: 0.8 }]);
+    { action: 'disable', service: 'deck_a' }, { action: 'enable', service: 'deck_b' }, { action: 'enable', service: 'load_x5_b' }, { action: 'set', param: 'mirror', value: 0.8 }]);
   assert.deepEqual(videoCommands(at25, at25), []);
   // dopo un seek all'indietro si ricalcola: da 35 a 15 tornano patch A 10 e solo A visibile
   assert.deepEqual(videoCommands(layeredVideoState(CUES, 35), at15).map(c => c.service || c.param), ['load_x10_a', 'deck_b', 'edge']);
@@ -85,8 +85,8 @@ test('crossfade with deck_mix: both decks on during the fade, mix computed from 
   assert.deepEqual([s15.showA, s15.showB, s15.mix], [false, true, 1]);   // finita: solo B
   assert.equal(layeredVideoState(FADE, 21).mix, 0);
   // comandi: deck_mix solo se PatchDeck lo pubblica, e solo se cambia
-  assert.deepEqual(videoCommands(s9, s12, { mix: true }), [{ action: 'enable', service: 'deck_b' }, { action: 'set', param: 'deck_mix', value: 0.5 }]);
-  assert.deepEqual(videoCommands(s9, s12), [{ action: 'enable', service: 'deck_b' }]);
+  assert.deepEqual(videoCommands(s9, s12, { mix: true }), [{ action: 'enable', service: 'deck_b' }, { action: 'enable', service: 'load_x2_b' }, { action: 'set', param: 'deck_mix', value: 0.5 }]);
+  assert.deepEqual(videoCommands(s9, s12), [{ action: 'enable', service: 'deck_b' }, { action: 'enable', service: 'load_x2_b' }]);
   assert.deepEqual(videoCommands(s12, s15, { mix: true }), [{ action: 'disable', service: 'deck_a' }, { action: 'set', param: 'deck_mix', value: 1 }]);
   assert.deepEqual(videoCommands(s12, { ...s12, mix: 0.502 }, { mix: true }), []); // sotto la soglia: niente messaggio
 });

@@ -127,11 +127,17 @@ pub fn layered(cues: &[Value], t: f64, preload: f64) -> St {
 pub fn commands(prev: &St, next: &St, mix: bool) -> Vec<Value> {
     let mut out = Vec::new();
     for (d, p, pp, s, ps) in [("a", next.patch_a, prev.patch_a, next.show_a, prev.show_a), ("b", next.patch_b, prev.patch_b, next.show_b, prev.show_b)] {
-        if let Some(p) = p.filter(|p| Some(*p) != pp) {
+        let s = s.filter(|s| Some(*s) != ps);
+        // 31/12: accendendo un deck PatchDeck ci rimette l'ultima patch che aveva, e quella precaricata
+        // si perde (show con sempre le stesse due patch): prima si accende, poi si carica, sempre
+        if s == Some(true) {
+            out.push(json!({ "action": "enable", "service": format!("deck_{d}") }));
+        }
+        if let Some(p) = p.filter(|p| Some(*p) != pp || s == Some(true)) {
             out.push(json!({ "action": "enable", "service": format!("load_x{p}_{d}") }));
         }
-        if let Some(s) = s.filter(|s| Some(*s) != ps) {
-            out.push(json!({ "action": if s { "enable" } else { "disable" }, "service": format!("deck_{d}") }));
+        if s == Some(false) {
+            out.push(json!({ "action": "disable", "service": format!("deck_{d}") }));
         }
     }
     if let Some(m) = next.mix.filter(|m| mix && prev.mix.is_none_or(|p| (m - p).abs() >= 0.005)) {
@@ -348,10 +354,10 @@ mod tests {
         let c = cues();
         assert_eq!(
             commands(&St::empty(), &st(&c, 0.0), false),
-            vec![json!({"action": "enable", "service": "load_x10_a"}), json!({"action": "enable", "service": "deck_a"}), json!({"action": "disable", "service": "deck_b"}), json!({"action": "set", "param": "edge", "value": 0.2})]
+            vec![json!({"action": "enable", "service": "deck_a"}), json!({"action": "enable", "service": "load_x10_a"}), json!({"action": "disable", "service": "deck_b"}), json!({"action": "set", "param": "edge", "value": 0.2})]
         );
         let (a15, a25) = (st(&c, 15.0), st(&c, 25.0));
-        assert_eq!(commands(&a15, &a25, false), vec![json!({"action": "disable", "service": "deck_a"}), json!({"action": "enable", "service": "deck_b"}), json!({"action": "set", "param": "mirror", "value": 0.8})]);
+        assert_eq!(commands(&a15, &a25, false), vec![json!({"action": "disable", "service": "deck_a"}), json!({"action": "enable", "service": "deck_b"}), json!({"action": "enable", "service": "load_x5_b"}), json!({"action": "set", "param": "mirror", "value": 0.8})]);
         assert!(commands(&a25, &a25, false).is_empty());
         let back: Vec<String> = commands(&st(&c, 35.0), &a15, false).iter().map(|x| x["service"].as_str().or(x["param"].as_str()).unwrap().to_string()).collect();
         assert_eq!(back, vec!["load_x10_a", "deck_b", "edge"]);
@@ -374,8 +380,8 @@ mod tests {
         let s15 = st(&f, 15.0);
         assert_eq!((s15.show_a, s15.show_b, s15.mix), (Some(false), Some(true), Some(1.0)));
         assert_eq!(st(&f, 21.0).mix, Some(0.0));
-        assert_eq!(commands(&s9, &s12, true), vec![json!({"action": "enable", "service": "deck_b"}), json!({"action": "set", "param": "deck_mix", "value": 0.5})]);
-        assert_eq!(commands(&s9, &s12, false), vec![json!({"action": "enable", "service": "deck_b"})]);
+        assert_eq!(commands(&s9, &s12, true), vec![json!({"action": "enable", "service": "deck_b"}), json!({"action": "enable", "service": "load_x2_b"}), json!({"action": "set", "param": "deck_mix", "value": 0.5})]);
+        assert_eq!(commands(&s9, &s12, false), vec![json!({"action": "enable", "service": "deck_b"}), json!({"action": "enable", "service": "load_x2_b"})]);
         assert_eq!(commands(&s12, &s15, true), vec![json!({"action": "disable", "service": "deck_a"}), json!({"action": "set", "param": "deck_mix", "value": 1.0})]);
         assert!(commands(&s12, &St { mix: Some(0.502), ..s12.clone() }, true).is_empty());
     }

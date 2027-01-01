@@ -1178,9 +1178,10 @@ const audioAnalyze = require('./audio-analyze').startAudioAnalyze({ broadcast, o
 const clockReport = require('./clock-health').startClockReport({ id: 'bridge-' + require('os').hostname().toLowerCase(), name: 'Bridge Plancia · ' + require('os').hostname() });
 const audioPlayed = require('./audio-played').startAudioPlayed({ engine: audioEngine, broadcast, file: path.join(path.dirname(STATE_FILE), 'audio-played.json') });
 const comeMixi = require('./song-mix').startComeMixi({ file: path.join(path.dirname(STATE_FILE), 'come-mixi.json'), bpmDi: async id => (await audioLib.library()).find(t => t.id === id)?.bpm });
-// Ingresso e Uscita, e come passa da un brano all'altro, imparati da chi suona a mano (audio-learn.js): mai da timeline, app Show o autoplay
+// Ingresso e Uscita, e come passa da un brano all'altro, imparati da chi suona a mano (audio-learn.js): mai da timeline o autoplay.
+// 01/01: l'app Show aperta non basta a fermarsi, conta se la traccia AUDIO dello show e' accesa (chi la esegue non importa)
 require('./audio-learn').startAudioLearn({ engine: { state: () => (audioEngine.up() ? audioEngine.state() : null) },
-  isManual: () => !runLayout()?.audioTimeline?.active && !nativeRuns('audioTimeline') && !audioAuto.active(),
+  isManual: () => require('./audio-learn').suonaLui(runLayout()?.audioTimeline, audioAuto.active()),
   salva: p => audioLib.aggiungiProva(p).then(() => broadcast({ type: 'audio_mix', id: p.id })),
   salvaPassaggio: p => comeMixi.aggiungi(p) });
 // Controller DJ (Traktor Kontrol Z1) sulla Console Audio: comandi al motore, LED dallo stato

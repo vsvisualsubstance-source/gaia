@@ -152,3 +152,11 @@ test('ritmo e tonalita\' nella pagina come nel bridge', () => {
   assert.deepEqual([tlTonalita('8A', 1), tlTonalita('8A', 1.02), tlTonalita('8A', 1.06), tlTonalita('8A', 0.944), tlTonalita('?', 1.06)], ['8A', '8A', '3A', '1A', '?']);
   const a = { bpm: 120, sicura: true }; assert.equal(tmPassaggio(a, a, 64, false, 32).fade, 64); assert.equal(tmPassaggio(a, a, 33, false, 32).fade, 32); assert.equal(tmPassaggio(a, a, 64, false, 16).fade, 32);
 });
+
+test('si impara anche con l\'app Show aperta, se la traccia AUDIO dello show e\' spenta', () => {
+  const { suonaLui } = require('../audio-learn');
+  assert.equal(suonaLui({ active: false, cues: [] }, false), true);
+  assert.equal(suonaLui(undefined, false), true);
+  assert.equal(suonaLui({ active: true, cues: [] }, false), false);
+  assert.equal(suonaLui({ active: false }, true), false);
+});

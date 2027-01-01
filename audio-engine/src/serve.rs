@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::net::{TcpListener, TcpStream};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -703,7 +703,7 @@ fn open_cue(want: &str, rate: f64, hp: Hp, err_tx: Sender<String>, master: &str)
 }
 
 /// uscita per le luci (cavo virtuale): alla frequenza del dispositivo, il buffer adatta
-fn open_tap(want: &str, rate: f64, tap: Hp, err_tx: Sender<String>, master: &str) -> Result<(cpal::Stream, OutputInfo), String> {
+fn open_tap(want: &str, rate: f64, tap: Hp, err_tx: Sender<String>, master: &str, giri: Arc<AtomicU64>, cavo: Arc<crate::luci::Cavo>) -> Result<(cpal::Stream, OutputInfo), String> {
     let dev = find_device_avoid(&Some(want.to_string()), Some(master))?;
     let name = dev.description().map(|n| n.to_string()).unwrap_or_else(|_| "?".into());
     let cfg = f32_config(&dev, Some(rate as u32)).or_else(|_| f32_config(&dev, None)).map_err(|e| format!("{name}: {e}"))?;
@@ -711,12 +711,18 @@ fn open_tap(want: &str, rate: f64, tap: Hp, err_tx: Sender<String>, master: &str
     if let Ok(mut q) = tap.lock() {
         q.set_step(rate / fs);
     }
+    let sente = cavo.clone();
+    let mut lp = 0.0f32;
     let stream = dev
         .build_output_stream(
             cfg,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| match tap.lock() {
-                Ok(mut q) => q.pull(data, ch),
-                Err(_) => data.fill(0.0),
+            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                giri.fetch_add(1, Ordering::Relaxed);
+                match tap.lock() {
+                    Ok(mut q) => q.pull(data, ch),
+                    Err(_) => data.fill(0.0),
+                }
+                sente.ascolta(data, ch, fs, &mut lp);
             },
             move |e| {
                 let _ = err_tx.send(e.to_string());
@@ -725,6 +731,7 @@ fn open_tap(want: &str, rate: f64, tap: Hp, err_tx: Sender<String>, master: &str
         )
         .map_err(|e| format!("{name}: {e}"))?;
     stream.play().map_err(|e| format!("{name}: {e}"))?;
+    cavo.aperta();
     Ok((stream, OutputInfo { device: name, rate: fs, ok: true, error: None }))
 }
 
@@ -960,6 +967,16 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
     let mut tap_stream: Option<cpal::Stream> = None;
     let mut tap_info: Option<OutputInfo> = wants.tap_device.as_ref().map(|d| OutputInfo { device: d.clone(), rate: 0.0, ok: false, error: Some("non aperta".into()) });
     let mut tap_retry_at = Instant::now();
+    // giri della scheda delle luci: se si fermano senza errori l'uscita e' muta e si riapre (vedi STALL_S)
+    let tap_giri = Arc::new(AtomicU64::new(0));
+    let mut tap_visto = (0u64, Instant::now());
+    // DMX Master va riagganciato quando questa uscita si riapre (luci.rs)
+    let cavo = Arc::new(crate::luci::Cavo::default());
+    let tap_nome = Arc::new(Mutex::new(wants.tap_device.clone()));
+    if let (Some(id), false) = (&o.clock, o.no_audio) {
+        let (host, port) = crate::clock::parse_broker(&o.clock_broker)?;
+        crate::luci::start(id, host, port, tap_nome.clone(), cavo.clone());
+    }
     // copia del mix in rete (VBAN): stessa sorgente del tap, spedita da un thread a parte
     let vban_rate = Arc::new(Mutex::new(48000.0f64));
     let (vban_q, vban_info): (Option<crate::vban::Queue>, Option<OutputInfo>) = match &o.vban {
@@ -1036,7 +1053,7 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
     };
     let open_tap_now = |tap_stream: &mut Option<cpal::Stream>, tap_info: &mut Option<OutputInfo>, rate: f64, master: &str, tap_device: &Option<String>| {
         let Some(want) = tap_device else { return };
-        match open_tap(want, rate, tap.clone(), tap_err_tx.clone(), master) {
+        match open_tap(want, rate, tap.clone(), tap_err_tx.clone(), master, tap_giri.clone(), cavo.clone()) {
             Ok((s, i)) => {
                 println!("luci: {} ({} Hz)", i.device, i.rate);
                 if let Ok(mut e) = engine.lock() {
@@ -1110,6 +1127,9 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
                 match save_wants(&o.cache, &wants) {
                     Ok(()) => println!("schede: master {:?}, cuffia {:?}, luci {:?}", wants.device, wants.cue_device, wants.tap_device),
                     Err(e) => error_msg(&clients, &format!("schede cambiate ma non salvate: {e}")),
+                }
+                if let Ok(mut t) = tap_nome.lock() {
+                    *t = wants.tap_device.clone();
                 }
                 tap_stream = None;
                 cue_stream = None;
@@ -1194,6 +1214,20 @@ pub fn serve(o: ServeOpts) -> Result<(), String> {
                 c.error = Some(e);
             }
             tap_retry_at = Instant::now() + Duration::from_secs(5);
+        }
+        // luci mute (31/12): come la scheda principale, Windows puo' smettere di chiamare senza dare errore
+        let giri = tap_giri.load(Ordering::Relaxed);
+        if tap_stream.is_none() || giri != tap_visto.0 {
+            tap_visto = (giri, Instant::now());
+        } else if tap_visto.1.elapsed() > Duration::from_secs_f64(STALL_S) {
+            eprintln!("luci: la scheda non chiede audio da {:.1} s (nessun errore da Windows): la riapro", tap_visto.1.elapsed().as_secs_f64());
+            tap_stream = None;
+            tap_visto.1 = Instant::now();
+            if let Some(c) = tap_info.as_mut() {
+                c.ok = false;
+                c.error = Some("scheda muta, riapro".into());
+            }
+            tap_retry_at = Instant::now() + Duration::from_secs(1);
         }
         if wants.tap_device.is_some() && tap_stream.is_none() && stream.is_some() && Instant::now() >= tap_retry_at {
             tap_retry_at = Instant::now() + Duration::from_secs(5);

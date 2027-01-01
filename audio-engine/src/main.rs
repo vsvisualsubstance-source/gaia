@@ -46,6 +46,7 @@ mod decode;
 mod dsp;
 mod engine;
 mod library;
+mod luci;
 mod rtt;
 mod serve;
 mod tc_gen;
