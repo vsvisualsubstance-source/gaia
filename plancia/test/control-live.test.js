@@ -68,3 +68,23 @@ test('live: no maps, no output, no video engine: nothing breaks', async () => {
     assert.deepEqual(c.status(), { ports: [], video: false, maps: 0 });
   } finally { c.stop(); }
 });
+
+test('senza controlli assegnati i LED non si toccano: possono essere di un altro programma', async () => {
+  const sent = [];
+  class Output { send(type, msg) { sent.push([type, msg]); } close() { sent.push(['close']); } }
+  let layout = {};
+  const c = startControl({ getLayout: () => layout, sendOsc() {}, publish() {}, log() {}, easymidi: { getOutputs: () => ['APC40 mkII'], Output }, videoPort: 1, ledMs: 5, refreshMs: 10 });
+  try {
+    c.onPorts(['APC40 mkII']);
+    await sleep(60);
+    assert.deepEqual(sent, []);
+    layout = { control: { maps: [{ id: 'p', src: { kind: 'note', ch: 1, n: 0, profile: 'apc40mk2' }, t: { type: 'dmx.scene', index: 3 } }] } };
+    await sleep(40);
+    assert.ok(sent.some(x => x[0] === 'sysex') && sent.some(x => x[0] === 'noteon'));
+    layout = {}; await sleep(40);           // tolta l'assegnazione: si spengono una volta, poi basta
+    const n = sent.length; await sleep(40);
+    assert.equal(sent.length, n);
+    c.onPorts([]);
+    assert.deepEqual(sent.slice(n), [['close']]);
+  } finally { c.stop(); }
+});

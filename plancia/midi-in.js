@@ -86,57 +86,77 @@ function midiActions(m, layout, state, { laserId = 'laser-ops', clockTopic = 'ga
   return out;
 }
 
-// Parte viva: apre le porte e chiama onMessage(m, porta). Senza easymidi
-// (pacchetto opzionale) non fa niente.
-// Senza nessun ingresso la libreria MIDI scrive un avviso a ogni controllo:
-// allora si controlla ogni idleMs invece che ogni pollMs (meno righe nel log;
-// con rtpMIDI attivo c'e' sempre almeno una porta).
-// timed(nome, fn): misura le chiamate sincrone al MIDI di Windows (diag.js)
-// isOff(nome): porta spenta dalla Plancia (devices-config.js), non si apre e si chiude se aperta
-function startMidiIn({ onMessage, onPorts = () => {}, exclude = [], isOff = () => false, log = console.log, pollMs = 3000, idleMs = 15000, timed = (w, f) => f() }) {
-  let easymidi;
+// Porte MIDI in ingresso, aperte da un processo a parte (midi-in-proc.js): se la libreria MIDI cade o una porta
+// resta sorda si rifa' solo quello, in meno di un secondo, e la Plancia resta su. Senza easymidi (pacchetto
+// opzionale) non fa niente. isOff(nome): porta spenta dalla Plancia (devices-config.js).
+// avvia(porte): fa partire il processo (i test ne danno uno finto)
+const RIAPRI_MAX = 4;   // tentativi su una porta muta: dopo si smette, per non disturbare gli altri controller
+function avviaProc(porte, { pollMs, provaMs }) {
+  return require('child_process').fork(require('path').join(__dirname, 'midi-in-proc.js'), [JSON.stringify({ porte, pollMs, provaMs })], { windowsHide: true });
+}
+function startMidiIn({ onMessage, onPorts = () => {}, exclude = [], isOff = () => false, log = console.log, pollMs = 3000, provaMs = 30000, ripresaMs = 1000, avvia = avviaProc }) {
   const none = { ports: () => [], available: () => [], rescan() {}, stop() {} };
-  try { easymidi = require('easymidi'); } catch { return none; }
+  if (avvia === avviaProc) { try { require.resolve('easymidi'); } catch { return none; } }
   const want = (process.env.MIDI_IN ?? '').trim();
   if (want.toLowerCase() === 'off') return none;
   const names = want ? want.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) : null;
   const ex = exclude.filter(Boolean).map(s => s.toLowerCase());
-  const open = new Map();
   const wanted = name => !ex.includes(name.toLowerCase()) && (!names || names.some(n => name.toLowerCase().includes(n))) && !isOff(name);
-  let seenList = [], prevList = null;
-  const scan = () => {
-    let list = [];
-    try { list = timed('MIDI elenco porte', () => easymidi.getInputs()); } catch { /* nessun dispositivo */ }
-    let changed = false;
-    // 20/11: si apre solo un elenco fermo da un giro (mentre un dispositivo si collega Windows
-    // mostra per un attimo nomi illeggibili, e aprirli ha fatto cadere il bridge)
-    const key = list.join('|'), stable = prevList === null || key === prevList;
-    prevList = key;
-    if (!stable) return list.length;
-    // elenco cambiato (dispositivo staccato e riattaccato, porte rinumerate): le porte aperte per
-    // nome restano legate al dispositivo vecchio e non ricevono piu' niente -> si riaprono tutte
-    if (seenList.length && key !== seenList.join('|') && open.size) {
-      for (const input of open.values()) { try { input.close(); } catch { /* gia' chiusa */ } }
-      open.clear(); changed = true; log('MIDI in: elenco porte cambiato, riapro');
-    }
-    for (const name of list) if (!open.has(name) && wanted(name)) {
-      try {
-        const input = new easymidi.Input(name);
-        for (const type of ['cc', 'noteon', 'noteoff']) input.on(type, msg => { const m = normalize(type, msg); if (m) onMessage(m, name); });
-        open.set(name, input); changed = true; log(`MIDI in: aperta "${name}"`);
-      } catch (e) { log(`MIDI in: "${name}" non si apre (${e.message})`); }
-    }
-    for (const [name, input] of open) if (!list.includes(name) || !wanted(name)) {
-      try { input.close(); } catch { /* gia' chiusa */ }
-      open.delete(name); changed = true; log(`MIDI in: "${name}" ${list.includes(name) ? 'spenta' : 'scollegata'}`);
-    }
-    if (changed || list.join('|') !== seenList.join('|')) { seenList = list; onPorts([...open.keys()]); }
-    return list.length;
+  let proc = null, timer = null, fermo = false, cadute = 0;
+  let lista = [], prima = null, base = null, chieste = [];   // base = elenco con cui il processo di adesso ha aperto le porte
+  const aperte = new Set(), prove = new Map();
+  const avvisa = () => onPorts([...aperte]);
+  function parti(porte) {
+    clearTimeout(timer); timer = null;
+    const vecchio = proc; proc = null;
+    if (vecchio) { vecchio.removeAllListeners(); vecchio.on('error', () => {}); vecchio.kill(); }
+    chieste = porte; aperte.clear();
+    const p = proc = avvia(porte, { pollMs, provaMs });
+    let attese = porte.length;
+    p.on('message', x => {
+      if (p !== proc) return;
+      if (x.t === 'm') { const m = normalize(x.type, x.msg); if (m) onMessage(m, x.name); }
+      else if (x.t === 'elenco') elenco(x.list);
+      else if (x.t === 'aperta') { aperte.add(x.name); log(`MIDI in: aperta "${x.name}"`); if (--attese <= 0) avvisa(); }
+      else if (x.t === 'errore') { log(`MIDI in: "${x.name}" non si apre (${x.e})`); if (--attese <= 0) avvisa(); }
+      else if (x.t === 'vivo') { cadute = 0; prove.delete(x.name); }
+      else if (x.t === 'muto') {
+        const n = (prove.get(x.name) || 0) + 1; prove.set(x.name, n);
+        if (n <= RIAPRI_MAX) { log(`MIDI in: "${x.name}" non risponde, riapro le porte (${n})`); parti(chieste); }
+        else if (n === RIAPRI_MAX + 1) log(`MIDI in: "${x.name}" ancora muta dopo ${RIAPRI_MAX} tentativi: stacca e riattacca il controller`);
+      }
+    });
+    p.on('error', e => { if (p === proc) log('MIDI in: ' + e.message); });
+    p.on('exit', code => {
+      if (p !== proc || fermo) return;
+      proc = null; cadute++;
+      log(`MIDI in: processo MIDI uscito (${code}), riparte`);
+      // il controller staccato puo' non esserci piu': si riparte dall'elenco nuovo, non dalle porte di prima
+      base = prima = null;
+      timer = setTimeout(() => parti([]), Math.min(15000, ripresaMs * cadute));
+    });
+    if (!porte.length) avvisa();
+  }
+  function elenco(list) {
+    lista = list;
+    // si apre solo un elenco fermo da un giro (mentre un dispositivo si collega Windows mostra per un
+    // attimo nomi illeggibili); alla partenza subito
+    const key = list.join('|'), stabile = prima === null || key === prima; prima = key;
+    if (!stabile) return;
+    const volute = list.filter(wanted);
+    // elenco cambiato (staccato e riattaccato, porte rinumerate): le porte aperte restano legate al
+    // dispositivo vecchio -> si riaprono tutte
+    if (volute.join('|') === chieste.join('|') && (base === null || key === base)) { base = key; return; }
+    if (base !== null && key !== base) { log('MIDI in: elenco porte cambiato, riapro'); prove.clear(); }
+    base = key;
+    parti(volute);
+  }
+  parti([]);
+  return {
+    ports: () => [...aperte], available: () => lista.slice(),
+    rescan: () => { prove.clear(); elenco(lista); },
+    stop() { fermo = true; clearTimeout(timer); if (proc) { proc.removeAllListeners(); proc.kill(); proc = null; } },
   };
-  let timer = null, seen = 0;
-  const loop = () => { seen = scan(); timer = setTimeout(loop, seen ? pollMs : idleMs); };
-  loop();
-  return { ports: () => [...open.keys()], available: () => seenList.slice(), rescan: () => { clearTimeout(timer); loop(); }, stop() { clearTimeout(timer); for (const i of open.values()) try { i.close(); } catch { /* */ } } };
 }
 
 module.exports = { ACTIONS, normalize, matches, midiActions, startMidiIn };

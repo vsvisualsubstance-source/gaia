@@ -18,7 +18,10 @@ function startControl({ getLayout, sendOsc, publish, log = console.log, timed = 
 
   /* uscite MIDI dei controller con profilo */
   try { easymidi = easymidi || require('easymidi'); } catch { easymidi = null; }
-  const outs = new Map();   // porta in ingresso -> {out, name, profile, sent:{}}
+  // 02/01: i LED si toccano solo se almeno un controllo e' assegnato qui (mio). Su msi la Plancia di Gaia Audio,
+  // senza assegnazioni, ogni 10 s spegneva i LED dell'APC40 che PatchDeck (TouchDesigner) aveva acceso
+  const outs = new Map();   // porta in ingresso -> {out, name, profile, sent:{}, mio}
+  const assegnato = (port, o, ms) => ms.some(m => m.t && o.profile.controls.some(c => C.srcMatches(m.src, { kind: c.kind, ch: c.ch, n: c.n }, port)));
   const bare = s => String(s).replace(/^\d+\s*-\s*/, '').trim().toLowerCase();
   function openOut(port, profile) {
     if (!easymidi) return null;
@@ -28,9 +31,9 @@ function startControl({ getLayout, sendOsc, publish, log = console.log, timed = 
     if (!name) { log(`Controller: "${port}" (${profile.name}) senza uscita MIDI: niente LED`); return null; }
     try {
       const out = new easymidi.Output(name);
-      const o = { out, name, profile, sent: {} };
+      const o = { out, name, profile, sent: {}, mio: false };
       outs.set(port, o);
-      for (const bytes of profile.init()) raw(o, bytes);
+      prendi(port, o, currentMaps());
       log(`Controller: ${profile.name} su "${port}" (LED su "${name}")`);
       return o;
     } catch (e) { log(`Controller: uscita "${name}" non si apre (${e.message})`); return null; }
@@ -48,9 +51,14 @@ function startControl({ getLayout, sendOsc, publish, log = console.log, timed = 
       });
     } catch (e) { o.err = (o.err || 0) + 1; if (o.err === 1) log(`Controller: LED su "${o.name}" non mandati (${e.message})`); }
   }
+  function prendi(port, o, ms) {
+    if (o.maps === ms) return;
+    o.maps = ms; const mio = assegnato(port, o, ms);
+    if (mio !== o.mio) { o.mio = mio; o.sent = {}; for (const b of mio ? o.profile.init() : P.allOff(o.profile)) raw(o, b); }
+  }
   function closeOut(port) {
     const o = outs.get(port); if (!o) return;
-    for (const b of P.allOff(o.profile)) raw(o, b);
+    if (o.mio) for (const b of P.allOff(o.profile)) raw(o, b);
     try { o.out.close(); } catch { /* gia' chiusa */ }
     outs.delete(port);
   }
@@ -65,6 +73,8 @@ function startControl({ getLayout, sendOsc, publish, log = console.log, timed = 
     const ms = currentMaps();
     if (force || Date.now() - lastFull > refreshMs) { lastFull = Date.now(); for (const o of outs.values()) o.sent = {}; }
     for (const [port, o] of outs) {
+      prendi(port, o, ms);
+      if (!o.mio) continue;
       for (const { control, st: s } of C.ledsFor(port, ms, st)) {
         const msgs = o.profile.led(control, s), k = JSON.stringify(msgs);
         if (!msgs.length || o.sent[control.id] === k) continue;

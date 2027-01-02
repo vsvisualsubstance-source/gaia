@@ -1259,7 +1259,9 @@ const mano = require('./mano-mia').startManoMia({
 });
 dmxMaster.onChange(() => mano.ridillo());
 midiMqtt?.on('connect', () => mano.ridillo());
-const midiPorts = midiIn.startMidiIn({ onMessage: onMidi, timed: diag.timed, isOff: name => devCfgLib.roleOf(name, devCfg) === 'off',
+// colore delle scene anche sui gruppi luci che la scena non conosce (luci-palette.js)
+require('./luci-palette').startLuciPalette({ mqtt: midiMqtt, id: () => dmxMaster.id() });
+const midiPorts = midiIn.startMidiIn({ onMessage: onMidi, isOff: name => devCfgLib.roleOf(name, devCfg) === 'off',
   // la prima scansione gira dentro startMidiIn, prima che midiPorts esista: il resto al giro dopo
   // porte cambiate: anche l'uscita dei LED della Z1 si riapre (dopo un riattacco la vecchia non arriva piu')
   onPorts: inputs => { control.onPorts(inputs); broadcast({ type: 'midi_ports', inputs }); setImmediate(() => { if (!midiOut) openMidiOut(); try { audioMidi.reopen(); } catch { /* non ancora pronto */ } broadcast(devicesMsg()); }); } });
